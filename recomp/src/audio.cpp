@@ -162,8 +162,8 @@ void halberd::audio_queue_samples(int16_t* data, size_t sample_count) {
     if (avail <= 0) {
         return;
     }
-    g_pull.resize(static_cast<size_t>(avail) / sizeof(float));
-    int got = SDL_AudioStreamGet(g_stream, g_pull.data(), avail);
+    g_pull.resize((static_cast<size_t>(avail) + sizeof(float) - 1) / sizeof(float));
+    int got = SDL_AudioStreamGet(g_stream, g_pull.data(), static_cast<int>(g_pull.size() * sizeof(float)));
     if (got > 0) {
         SDL_QueueAudio(g_device, g_pull.data(), static_cast<Uint32>(got));
     }
