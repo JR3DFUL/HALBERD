@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 HALBERD contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Size the zero-size function symbols N64Recomp would otherwise mis-handle.
+"""Derive the ELF-dependent parts of recomp/kirby64.toml, or check them.
+
+1. function_sizes: size the zero-size function symbols N64Recomp would
+   otherwise mis-handle.
 
 N64Recomp (ELF input mode) only recompiles STT_FUNC symbols with a nonzero
 st_size. A few local functions in our decomp's ELF -- statics of the
@@ -16,8 +19,11 @@ next function start (any FUNC symbol, sized or not, or the end of .text),
 with trailing zero words (alignment nops) trimmed. Output is TOML for
 [input].function_sizes in recomp/kirby64.toml.
 
-  --check FILE.toml   exit 1 unless FILE.toml's function_sizes lists exactly
-                      these names with these sizes (the generator runs this).
+2. The overlay table in the dma_overlay_load hook: { ROM start, ROM end,
+   VRAM } of every .ovlN section, in N order. It must equal the ELF's.
+
+  --check FILE.toml   exit 1 unless FILE.toml's function_sizes and overlay
+                      table match the ELF (the generator runs this).
 """
 import re
 import struct
@@ -75,11 +81,38 @@ def compute(path):
     return sorted(result)
 
 
+def overlay_table(path):
+    sections, syms = read_elf(path)
+    rom = {}
+    for s in syms:
+        m = re.match(r'^(ovl\d+)_ROM_(START|END)$', s['name'])
+        if m:
+            rom.setdefault(m.group(1), {})[m.group(2)] = s['value']
+    rows = []
+    for idx, sec in sections.items():
+        m = re.match(r'^\.ovl(\d+)$', sec['name'])
+        if m:
+            seg = 'ovl' + m.group(1)
+            rows.append((int(m.group(1)), rom[seg]['START'], rom[seg]['END'], sec['addr']))
+            assert rom[seg]['END'] - rom[seg]['START'] == sec['size'], seg
+    return [r[1:] for r in sorted(rows)]
+
+
+def render_overlays(rows):
+    return ', '.join('{0x%06X, 0x%06X, 0x%08X}' % r for r in rows)
+
+
 def main():
     elf = sys.argv[1]
     entries = compute(elf)
+    ovls = overlay_table(elf)
     if len(sys.argv) > 3 and sys.argv[2] == '--check':
         text = open(sys.argv[3]).read()
+        m = re.search(r'kovl_all\[\]\[3\] = \{ (.*?) \};', text)
+        if not m or m.group(1) != render_overlays(ovls):
+            sys.stderr.write('The overlay table in %s does not match the ELF. It must read:\n' % sys.argv[3])
+            sys.stderr.write('static const uint32_t kovl_all[][3] = { %s };\n' % render_overlays(ovls))
+            sys.exit(1)
         have = set(re.findall(r'\{\s*name\s*=\s*"([^"]+)"\s*,\s*size\s*=\s*(0x[0-9A-Fa-f]+|\d+)\s*\}', text))
         have = {(n, int(v, 0)) for n, v in have}
         want = {(n, sz) for _, n, sz in entries}
@@ -91,6 +124,8 @@ def main():
             sys.exit(1)
         return
     sys.stdout.write(render(entries))
+    sys.stdout.write('\n# overlay table for the dma_overlay_load hook:\n')
+    sys.stdout.write('# static const uint32_t kovl_all[][3] = { %s };\n' % render_overlays(ovls))
 
 
 def render(entries):

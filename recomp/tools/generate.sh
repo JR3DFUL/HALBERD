@@ -12,7 +12,7 @@
 #   2. repeat the decomp's own final link with --emit-relocs into
 #      <decomp>/build/recomp/kirby.us.elf (the real build/kirby.us.elf and the
 #      ROM are never touched) and copy it to recomp/gen/kirby.us.elf
-#   3. check recomp/kirby64.toml's function_sizes against that ELF
+#   3. check the ELF-derived parts of recomp/kirby64.toml against that ELF
 #   4. run N64Recomp (third_party/N64Recomp/build/N64Recomp, unmodified) with
 #      recomp/kirby64.toml, writing recomp/RecompiledFuncs/
 #   5. sanity-check the output and print counts
@@ -105,7 +105,7 @@ cp "$DECOMP/build/recomp/kirby.us.elf" "$GEN_DIR/kirby.us.elf"
 cp "$DECOMP/build/recomp/kirby.us.map" "$GEN_DIR/kirby.us.map"
 
 # ---------------------------------------------------------------- 3. config
-python3 "$RECOMP_DIR/tools/kirby64_funcsizes.py" "$GEN_DIR/kirby.us.elf" --check "$CONFIG"
+python3 "$RECOMP_DIR/tools/kirby64_config_check.py" "$GEN_DIR/kirby.us.elf" --check "$CONFIG"
 
 # ---------------------------------------------------------------- 4. N64Recomp
 mkdir -p "$OUT_DIR"
