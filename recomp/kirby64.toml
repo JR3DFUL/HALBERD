@@ -153,3 +153,29 @@ text = "{ void osAiGetLength_recomp(uint8_t* rdram, recomp_context* ctx); gpr ka
 [[patches.hook]]
 func = "func_800F88A0"
 text = "ctx->r2 = 1; return;"
+
+# --- Busy-wait loops ------------------------------------------------------------
+# On the N64 these spin until an interrupt lets a higher-priority thread (the
+# audio thread, the timer) run and change what they poll. ultramodern only
+# switches threads inside OS calls, so a loop that polls game memory or
+# osGetTime spins forever. Yield to the scheduler once per iteration, at the
+# loop head (these are the loops the decomp marks PC_SPIN_YIELD for the
+# native port).
+
+# func_800A74B0 (ovl1): do {} while (func_80020EB4() != 0);  -- audio idle
+[[patches.hook]]
+func = "func_800A74B0"
+before_vram = 0x800A74B8
+text = "{ void yield_self_1ms(uint8_t* rdram); yield_self_1ms(rdram); }"
+
+# func_800A74D8 (ovl1): while (func_80020BB8(0) != 0) {}  -- BGM stopped
+[[patches.hook]]
+func = "func_800A74D8"
+before_vram = 0x800A7508
+text = "{ void yield_self_1ms(uint8_t* rdram); yield_self_1ms(rdram); }"
+
+# crash_screen_sleep (main/fault.c): while (osGetTime() < cycles) {}
+[[patches.hook]]
+func = "crash_screen_sleep"
+before_vram = 0x800220F4
+text = "{ void yield_self_1ms(uint8_t* rdram); yield_self_1ms(rdram); }"
