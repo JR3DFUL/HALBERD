@@ -113,6 +113,24 @@ void halberd::audio_set_frequency(uint32_t freq) {
 
 void halberd::audio_queue_samples(int16_t* data, size_t sample_count) {
     std::lock_guard lock{g_mutex};
+
+    // AI_LEN is an 18-bit register counting 8-byte units, so the hardware
+    // only ever plays (length & 0x3FFF8) bytes. auThreadMain passes the
+    // length as a signed halfword << 2; when its frame arithmetic goes
+    // negative (seen around scene changes) the runtime hands over a length
+    // near 4 GiB, and reading that many samples runs off RDRAM. Apply the
+    // register's mask, as the console does.
+    uint32_t bytes = static_cast<uint32_t>(sample_count * sizeof(int16_t));
+    uint32_t ai_bytes = bytes & 0x3FFF8u;
+    if (ai_bytes != bytes) {
+        static int warned = 0;
+        if (warned < 5) {
+            warned++;
+            fprintf(stderr, "[halberd] AI buffer length 0x%08X masked to 0x%05X (AI_LEN is 18 bits)\n",
+                    bytes, ai_bytes);
+        }
+        sample_count = ai_bytes / sizeof(int16_t);
+    }
     size_t frames = sample_count / kChannels;
 
     if (g_device == 0 || g_stream == nullptr) {
