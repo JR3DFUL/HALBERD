@@ -4,3 +4,7 @@ build/
 third_party/
 out/
 __pycache__/
+
+# N64Recomp inputs/outputs derived from the ROM (recomp/tools/generate.sh): never commit
+recomp/gen/
+recomp/RecompiledFuncs/
