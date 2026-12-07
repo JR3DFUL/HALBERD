@@ -11,11 +11,15 @@
 // Zelda64Recomp contributors), against the newer N64ModernRuntime API.
 
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <exception>
 #include <system_error>
+#include <ctime>
+#include <unistd.h>
 
 #define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
@@ -60,6 +64,7 @@ void print_usage(FILE* out) {
 "  KIRBY_INPUT_SCRIPT   scripted controller for unattended runs, e.g.\n"
 "                       \"300:START,420:A,600:DRIGHT:120,900:QUIT\" or \"autostart\"\n"
 "                       (frames are VIs since boot; see src/input_script.cpp)\n"
+"  HALBERD_STATS=N      print task/pad/screen counters every N VIs\n"
 "  KIRBY_ROM            ROM path when none is given on the command line\n"
 "\n"
 "keys: Return=START  X/C/Z=A/B/Z  arrows=D-pad (moves Kirby)  WASD=stick\n"
@@ -171,6 +176,33 @@ ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::
     return w;
 }
 
+// Once quit has been requested the runtime tears its threads down; with
+// Kirby's hundreds of object threads that teardown can still hit
+// std::terminate or a fault in a game thread being unwound. Nothing is lost
+// by then except the exit code an unattended run depends on, so turn such a
+// failure into a direct exit with the requested code. The short sleep lets
+// librecomp's saving thread (10 ms cadence) finish a pending EEPROM write.
+// Async-signal-safe only.
+[[noreturn]] void exit_after_teardown_failure() {
+    static const char msg[] =
+        "[halberd] runtime teardown failed after quit was requested; exiting with the requested code\n";
+    (void)!write(2, msg, sizeof(msg) - 1);
+    struct timespec ts{0, 100 * 1000 * 1000};
+    nanosleep(&ts, nullptr);
+    _exit(halberd::exit_code());
+}
+
+void on_teardown_signal(int) {
+    exit_after_teardown_failure();
+}
+
+void arm_teardown_guard() {
+    std::set_terminate(exit_after_teardown_failure);
+    std::signal(SIGSEGV, on_teardown_signal);
+    std::signal(SIGABRT, on_teardown_signal);
+    std::signal(SIGBUS, on_teardown_signal);
+}
+
 bool g_game_pending = false;
 bool g_quit_sent = false;
 std::chrono::steady_clock::time_point g_started_at;
@@ -206,6 +238,7 @@ void update_gfx(void*) {
 
     if (halberd::quit_requested() && !g_quit_sent) {
         g_quit_sent = true;
+        arm_teardown_guard();
         ultramodern::quit();
     }
 }

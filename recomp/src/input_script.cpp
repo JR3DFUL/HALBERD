@@ -20,9 +20,13 @@
 //   Scripted input is ORed with real keyboard/pad input.
 //
 //   KIRBY_INPUT_SCRIPT=autostart
-//       From frame 120 on, press START then A alternately once a second
-//       (6 frames each), forever. Punches through logos, title and file
-//       select without knowing what is on screen.
+//       From frame 120 on, one press a second (6 frames each), cycling
+//       START, D-LEFT, A forever. START and A punch through logos, title
+//       and file select without knowing what is on screen; the D-LEFT
+//       before each A answers the game's yes/no prompts ("View the
+//       instructions again?", the world 1-1 "watch the cutscene?"), whose
+//       default is yes, with no -- START and A alone confirm yes and loop
+//       those screens forever.
 //
 //   Example: boot, press START at 5 s, A at 7 s, walk right from 10 s for
 //   2 s, stop after 15 s:
@@ -179,7 +183,8 @@ halberd::ScriptOutput halberd::script_sample(uint64_t frame) {
         if (frame >= 120) {
             uint64_t t = frame - 120;
             if (t % 60 < 6) {
-                out.buttons = ((t / 60) % 2 == 0) ? 0x1000 : 0x8000;
+                static const uint16_t cycle[3] = {0x1000 /* START */, 0x0200 /* DLEFT */, 0x8000 /* A */};
+                out.buttons = cycle[(t / 60) % 3];
                 out.active = true;
             }
         }
