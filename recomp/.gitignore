@@ -1,0 +1,9 @@
+# Build trees (build.sh uses build/; build-*/ for side-by-side configurations).
+/build/
+/build-*/
+# N64Recomp output for the game code: generated, never committed (see README.md).
+/RecompiledFuncs/
+# RSPRecomp output and the resolved config gen_aspmain.sh writes.
+/rsp/generated/
+# A ROM placed here for rsp/aspMain.toml's default rom_file_path.
+/baserom*.z64
