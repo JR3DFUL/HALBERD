@@ -216,8 +216,11 @@ Options: `--help`, `--version`, `--renderer-test[=SECONDS]` (no ROM: window
 `A B Z START L R DUP DDOWN DLEFT DRIGHT CUP CDOWN CLEFT CRIGHT NONE`, joined
 with `+`, plus `SR SL SU SD` for full stick deflection and `QUIT` to end the
 run (exit 0); `<hold>` defaults to 6 frames. Scripted input is ORed with real
-input. `KIRBY_INPUT_SCRIPT=autostart` presses START and A alternately once a
-second from frame 120. Example:
+input. `KIRBY_INPUT_SCRIPT=autostart` presses START, D-LEFT, A in turn, one a
+second, from frame 120: START and A get through logos, title and file select,
+and the D-LEFT answers the yes/no prompts (instructions, world 1-1 cutscene)
+with "no" so they do not loop. It reaches level 1-1 in about a minute. Example
+timeline:
 
     KIRBY_INPUT_SCRIPT="300:START,420:A,600:DRIGHT:120,900:QUIT" halberd-recomp rom.z64
 
@@ -231,3 +234,27 @@ second from frame 120. Example:
 
 `[halberd] RT64 ready: API Vulkan, device "llvmpipe (...)"` confirms the
 renderer; `import -window root shot.png` (ImageMagick) captures the window.
+`HALBERD_STATS=300` adds a line every 300 VIs with the number of graphics
+tasks, audio tasks, controller reads and screen updates so far, which tells
+apart a stalled game thread (tasks stop, screen updates continue), a stalled
+renderer (both stop; on lavapipe this is usually LLVM compiling a new
+pipeline) and a healthy run (≈30 graphics tasks and 60 audio tasks a second).
+
+Once quit has been requested (window closed, `--quit-after-frames`, `QUIT`),
+a crash while the runtime tears down the game threads is turned into a
+direct exit with the requested code, so unattended runs report 0, not
+134/139. A crash *before* the quit request is never masked.
+
+## Status (verified headless, Xvfb + lavapipe)
+
+- Host-only build (`HALBERD_FORCE_STUB_FUNCS=ON`): configures, builds,
+  `--renderer-test` initialises RT64 on `llvmpipe` and presents the
+  pre-boot clear; with the ROM it reaches the entrypoint and exits 3.
+- Full build (RecompiledFuncs from `tools/generate.sh` + recompiled
+  n_aspMain): HAL/Nintendo logos, title, file select (EEPROM save written
+  to `saves/kirby64.n64.us.1.0.bin`), level 1-1 with the HUD; graphics
+  ≈30 tasks/s, audio every VI, controller read every VI.
+- lavapipe is slow: the first use of each RT64 pipeline stalls the gfx
+  thread for seconds while LLVM compiles it. A hardware Vulkan driver
+  compiles pipelines natively and should not stall like this (not tested
+  here: this machine has no GPU).
