@@ -35,13 +35,18 @@ rom_file_path = "../baserom.us.z64"
 output_file_path = "generated/aspMain.cpp"
 output_function_name = "aspMain"
 
-# n_aspMain dispatches audio commands through a table of 16-bit IMEM
-# addresses at the start of its data segment (ROM 0x42940). Entries 7 and 8
-# are 0 (unused commands) and entry 14 (0x02B0) is not an IMEM address; the
-# rest are the command handlers, which are only reached through `jr`, so
-# RSPRecomp must be told about them. gen_aspmain.sh verifies this list
-# against the ROM before recompiling.
+# n_aspMain dispatches audio commands through a table of 16 halfword IMEM
+# addresses at the start of its data segment (ROM 0x42940), indexed by the
+# command byte and reached only through `jr`, so RSPRecomp must be told
+# about every handler. The RSP PC is 12 bits wide, so a stored address is
+# taken modulo 0x1000: entry 14 is stored as 0x02B0 and runs at 0x12B0
+# (RSPRecomp's dispatch switches on (target | 0x1000) as well). Entries 7
+# and 8 are 0 -> 0x1000, below the text: unused commands. gen_aspmain.sh
+# re-derives this list from the ROM and refuses to run if it differs.
+#
+#   table: 10EC 139C 119C 1A64 11C8 17EC 1208 0000
+#          0000 127C 1348 1248 1C84 12D4 02B0 1384
 extra_indirect_branch_targets = [
     0x10EC, 0x139C, 0x119C, 0x1A64, 0x11C8, 0x17EC, 0x1208,
-    0x127C, 0x1348, 0x1248, 0x1C84, 0x12D4, 0x1384,
+    0x127C, 0x1348, 0x1248, 0x1C84, 0x12D4, 0x12B0, 0x1384,
 ]
