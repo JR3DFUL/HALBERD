@@ -41,9 +41,37 @@ lld python3 libsdl2-dev libvulkan-dev libgtk-3-dev`. A Vulkan driver is
 required (Mesa lavapipe works for headless testing).
 
 Without game code in `RecompiledFuncs/` the build is **host only**: it links
-a stub function table and stops at the game entrypoint (see below). Game code
-is produced by `tools/generate.sh` (N64Recomp with `kirby64.toml`, from the
-decomp's ELF).
+a stub function table and stops at the game entrypoint (see below).
+
+### Game code
+
+`build.sh` produces the game code itself when `RecompiledFuncs/` is empty (or
+`HALBERD_REGENERATE=1`): it builds the pinned N64Recomp tool and runs
+`tools/generate.sh`. That needs the decomp set up first:
+
+- `kirby64_decomp` checked out next to HALBERD (or `KIRBY64_DECOMP=/path`),
+  with `baserom.us.z64` in its root;
+- its toolchain ready: MIPS binutils/gcc (`mips-linux-gnu-*`),
+  `make -C tools` in the decomp, and `uv sync`.
+
+`generate.sh` then extracts assets and runs splat on first use, builds the
+decomp with `tools/decomp/mk.sh`, checks the ROM is byte-exact, relinks the
+same objects with `--emit-relocs` into `<decomp>/build/recomp/kirby.us.elf`
+(the real ELF and ROM are untouched; the loaded bytes are compared), checks
+`kirby64.toml` against that ELF, and runs N64Recomp. Options: `--no-build`
+(skip the decomp build), `N64RECOMP=` (tool path), `JOBS=`. When the decomp
+changes so that a hand-kept function size or the overlay table in
+`kirby64.toml` no longer matches, it stops and prints the exact lines to
+paste. Output: 6403 function bodies, main + 20 overlays, no unresolved jumps.
+Neither the ELF nor the generated C may be committed (both derive from the
+ROM).
+
+Patches in `kirby64.toml` (hooks/stubs; see the comments there): overlay
+registration on `dma_overlay_load`; `osAiGetLength` with a clamp in
+`auThreadMain`; yields in three busy-wait loops; `func_800F88A0` forced to 1
+(it probes RAM at 0x200 uncached); `tamper_check_ovl20`, `check_sp_imem`,
+`check_sp_dmem` and the debugger putchar `func_800A4414` stubbed. As decomp
+functions get proper C, these are the places to revisit.
 
 By hand:
 
@@ -264,6 +292,11 @@ direct exit with the requested code, so unattended runs report 0, not
   floats, inhales, and meets Waddle Dees, N-Zs and a Bronto Burt; contact
   damage drains the health bar as on hardware. Checked from a video of the
   Xvfb display (`ffmpeg -f x11grab`), not only from the task counters.
+- Known issue: in the intro and story cutscenes the decorative border
+  around the picture renders as noise (the picture itself is correct). Not
+  yet investigated; could be RT64, the host, or generated code.
+- Not verified: audio output (the microcode runs every VI, but these runs
+  used SDL's dummy audio driver) and any hardware GPU.
 - lavapipe is slow: the first use of each RT64 pipeline stalls the gfx
   thread for seconds while LLVM compiles it. A hardware Vulkan driver
   compiles pipelines natively and should not stall like this (not tested
