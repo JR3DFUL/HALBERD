@@ -1,0 +1,94 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The seam between the host and N64Recomp's output (the RecompiledFuncs
+// slot, see README.md). Everything the host needs from the generated code
+// is referenced from this file and nowhere else:
+//
+//   recomp_overlays.inl   section_table, num_sections, overlay_sections_by_index
+//   lookup.cpp            gpr get_entrypoint_address()
+//   funcs_*.c             extern "C" void recomp_entrypoint(uint8_t*, recomp_context*)
+//
+// Registering the section table with librecomp follows Zelda64Recomp's
+// src/main/register_overlays.cpp (GPL-3.0, Copyright (C) Zelda64Recomp
+// contributors).
+
+#include <cstdio>
+#include <string>
+
+#include "recomp.h"
+#include "recomp_overlays.inl"
+#include "librecomp/overlays.hpp"
+#include "librecomp/game.hpp"
+
+#include "halberd.hpp"
+
+extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
+gpr get_entrypoint_address();
+
+// Defined only by tools/gen_stub_funcs.py's stub table. Weak, so a real
+// N64Recomp output (which never defines it) links with it as null.
+extern "C" const char halberd_recompiled_funcs_stub[] __attribute__((weak));
+
+bool halberd::recompiled_funcs_are_stub() {
+    return &halberd_recompiled_funcs_stub[0] != nullptr;
+}
+
+// Called by the stub's recomp_entrypoint: the ROM was found and loaded, the
+// renderer is up, and the game would start here.
+extern "C" void halberd_stub_entrypoint_reached(uint8_t* rdram, recomp_context* ctx) {
+    (void)rdram;
+    (void)ctx;
+    fprintf(stdout,
+            "[halberd] reached the game entrypoint (0x%08X) -- no game code: this binary was built "
+            "against the stub function table, not N64Recomp output.\n"
+            "[halberd] Generate recomp/RecompiledFuncs/ (see recomp/README.md) and rebuild.\n",
+            static_cast<uint32_t>(get_entrypoint_address()));
+    fflush(stdout);
+    halberd::request_quit(3, "no game code (stub RecompiledFuncs)");
+}
+
+void halberd::register_game_code() {
+    recomp::overlays::overlay_section_table_data_t sections{
+        .code_sections = section_table,
+        .num_code_sections = ARRLEN(section_table),
+        .total_num_sections = num_sections,
+    };
+    recomp::overlays::overlays_by_index_t overlays{
+        .table = overlay_sections_by_index,
+        .len = ARRLEN(overlay_sections_by_index),
+    };
+    recomp::overlays::register_overlays(sections, overlays);
+}
+
+recomp::GameEntry halberd::make_game_entry(const RomInfo& rom) {
+    recomp::GameEntry e{};
+    e.rom_hash = rom.xxh3;
+    e.internal_name = rom.internal_name;
+    e.display_name = kDisplayName;
+    e.game_id = kGameId;
+    // Empty: no mod support. librecomp skips mod loading for such a game.
+    e.mod_game_id = "";
+    // Kirby 64 saves to a 4 Kbit EEPROM: src/ovl1/save_file.c reads 0x118
+    // bytes from block 0 through the osEeprom* calls in src/main/contpad.c.
+    e.save_type = recomp::SaveType::Eep4k;
+    e.is_enabled = true;
+    e.has_compressed_code = false;
+    e.entrypoint_address = get_entrypoint_address();
+    e.entrypoint = recomp_entrypoint;
+    return e;
+}
+
+// Thread ids from the decomp's osCreateThread calls (src/main/main.c,
+// src/main/fault.c); object-manager threads take ids from a counter.
+std::string halberd::game_thread_name(const OSThread* t) {
+    switch (t->id) {
+        case 1: return "[K64] idle";
+        case 3: return "[K64] sched";
+        case 4: return "[K64] audio";
+        case 5: return "[K64] game";
+        case 6: return "[K64] cont";
+        case 8: return "[K64] fault";
+        default: return "[K64] " + std::to_string(t->id);
+    }
+}

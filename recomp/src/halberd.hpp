@@ -1,0 +1,123 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// halberd-recomp: shared declarations for the host application.
+
+#ifndef HALBERD_RECOMP_HPP
+#define HALBERD_RECOMP_HPP
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "ultramodern/ultramodern.hpp"
+#include "ultramodern/renderer_context.hpp"
+#include "ultramodern/input.hpp"
+#include "librecomp/game.hpp"
+#include "librecomp/rsp.hpp"
+
+union SDL_Event;
+struct SDL_Window;
+
+namespace halberd {
+    inline constexpr const char* kVersion = "0.1.0";
+    inline constexpr const char* kExpectedRomSha1 = "6cea2d46b929a3bb347b060a77fccc83526fb855";
+    inline constexpr const char8_t* kGameId = u8"kirby64.n64.us.1.0";
+    inline constexpr const char* kDisplayName = "Kirby 64: The Crystal Shards (US)";
+
+    // ------------------------------------------------------------ app_state.cpp
+    struct Options {
+        std::optional<std::filesystem::path> rom_path;  // positional argument
+        std::filesystem::path data_dir;                 // --data-dir / HALBERD_DATA_DIR
+        bool renderer_test = false;                     // --renderer-test
+        double renderer_test_seconds = 3.0;
+        uint64_t quit_after_frames = 0;                 // --quit-after-frames / HALBERD_QUIT_AFTER_FRAMES
+        bool fullscreen = false;
+        int window_width = 960;
+        int window_height = 720;
+    };
+
+    Options& options();
+    std::filesystem::path executable_dir();
+    std::filesystem::path default_data_dir();
+
+    // Any thread may ask to quit; the main thread (update_gfx) acts on it.
+    void request_quit(int exit_code, const std::string& why);
+    bool quit_requested();
+    int exit_code();
+
+    void set_window(SDL_Window* window);
+    SDL_Window* window();
+
+    // Set by the RT64 context once the device is up.
+    void note_renderer_ready(const std::string& api, const std::string& device_name);
+    bool renderer_ready();
+
+    // ------------------------------------------------------------ sha1.cpp
+    std::string sha1_hex(const uint8_t* data, size_t size);
+
+    // ------------------------------------------------------------ rom.cpp
+    struct RomInfo {
+        std::filesystem::path path;
+        std::string sha1;          // of the big-endian (.z64) image
+        uint64_t xxh3 = 0;         // what librecomp keys stored ROMs on
+        std::string internal_name; // header bytes 0x20..0x33, trailing spaces trimmed
+        std::string byte_order;    // "z64", "v64" or "n64" as found on disk
+    };
+
+    // Searches the command line, $KIRBY_ROM, the binary's directory, the
+    // working directory and the data directory. Returns nullopt and fills
+    // `why` when nothing usable is found.
+    std::optional<RomInfo> find_rom(std::string& why);
+    std::vector<std::filesystem::path> rom_search_paths();
+
+    // ------------------------------------------------------------ rt64_context.cpp
+    std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(
+        uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool developer_mode);
+
+    // ------------------------------------------------------------ input.cpp
+    void input_init();
+    void input_handle_event(const SDL_Event& event);
+    void input_poll();
+    bool input_get(int controller_num, uint16_t* buttons, float* x, float* y);
+    void input_set_rumble(int controller_num, bool on);
+    ultramodern::input::connected_device_info_t input_device_info(int controller_num);
+    void input_on_vi();
+
+    // ------------------------------------------------------------ input_script.cpp
+    struct ScriptOutput {
+        uint16_t buttons = 0;
+        float x = 0.0f;
+        float y = 0.0f;
+        bool active = false;
+    };
+    // Parses KIRBY_INPUT_SCRIPT. Returns false (and prints why) on a syntax error.
+    bool script_init(const char* text);
+    bool script_enabled();
+    // `frame` counts VIs since the game started.
+    ScriptOutput script_sample(uint64_t frame);
+    // True when a QUIT entry is due at `frame`.
+    bool script_quit_due(uint64_t frame);
+
+    // ------------------------------------------------------------ audio.cpp
+    void audio_init(bool have_audio_ucode);
+    void audio_queue_samples(int16_t* data, size_t sample_count);
+    size_t audio_frames_remaining();
+    void audio_set_frequency(uint32_t freq);
+    const char* audio_mode_description();
+
+    // ------------------------------------------------------------ rsp_ucode.cpp
+    bool have_audio_microcode();
+    RspUcodeFunc* get_rsp_microcode(const OSTask* task);
+
+    // ------------------------------------------------------------ game_registration.cpp
+    bool recompiled_funcs_are_stub();
+    void register_game_code();
+    recomp::GameEntry make_game_entry(const RomInfo& rom);
+    std::string game_thread_name(const OSThread* t);
+}
+
+#endif

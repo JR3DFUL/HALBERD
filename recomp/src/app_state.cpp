@@ -1,0 +1,91 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Process-wide state shared between the main thread, the gfx thread and the
+// game threads.
+
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#include <string>
+#include <system_error>
+
+#if defined(__linux__)
+#include <unistd.h>
+#endif
+
+#include "halberd.hpp"
+
+namespace {
+halberd::Options g_options;
+std::atomic<bool> g_quit_requested{false};
+std::atomic<int> g_exit_code{0};
+std::atomic<SDL_Window*> g_window{nullptr};
+std::atomic<bool> g_renderer_ready{false};
+std::mutex g_log_mutex;
+}
+
+halberd::Options& halberd::options() {
+    return g_options;
+}
+
+std::filesystem::path halberd::executable_dir() {
+#if defined(__linux__)
+    std::error_code ec;
+    auto p = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (!ec) {
+        return p.parent_path();
+    }
+#endif
+    return std::filesystem::current_path();
+}
+
+std::filesystem::path halberd::default_data_dir() {
+    if (const char* d = std::getenv("HALBERD_DATA_DIR"); d != nullptr && d[0] != '\0') {
+        return d;
+    }
+    if (const char* x = std::getenv("XDG_DATA_HOME"); x != nullptr && x[0] != '\0') {
+        return std::filesystem::path(x) / "halberd-recomp";
+    }
+    if (const char* h = std::getenv("HOME"); h != nullptr && h[0] != '\0') {
+        return std::filesystem::path(h) / ".local" / "share" / "halberd-recomp";
+    }
+    return executable_dir() / "halberd-data";
+}
+
+void halberd::request_quit(int exit_code, const std::string& why) {
+    bool expected = false;
+    if (g_quit_requested.compare_exchange_strong(expected, true)) {
+        g_exit_code.store(exit_code);
+        std::lock_guard lock{g_log_mutex};
+        fprintf(stdout, "[halberd] quitting (exit code %d): %s\n", exit_code, why.c_str());
+        fflush(stdout);
+    }
+}
+
+bool halberd::quit_requested() {
+    return g_quit_requested.load();
+}
+
+int halberd::exit_code() {
+    return g_exit_code.load();
+}
+
+void halberd::set_window(SDL_Window* window) {
+    g_window.store(window);
+}
+
+SDL_Window* halberd::window() {
+    return g_window.load();
+}
+
+void halberd::note_renderer_ready(const std::string& api, const std::string& device_name) {
+    (void)api;
+    (void)device_name;
+    g_renderer_ready.store(true);
+}
+
+bool halberd::renderer_ready() {
+    return g_renderer_ready.load();
+}
