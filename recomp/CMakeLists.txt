@@ -205,6 +205,13 @@ target_include_directories(halberd-recomp PRIVATE
 
 target_compile_options(halberd-recomp PRIVATE -fno-strict-aliasing)
 
+# librecomp's RSP vector unit (rsp_vu_impl.hpp, used by the recompiled
+# aspMain) is written with SSSE3/SSE4.1 intrinsics. Nehalem (2008) is the
+# baseline Zelda64Recomp builds its executable for as well.
+if (CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
+    target_compile_options(halberd-recomp PRIVATE -march=nehalem)
+endif()
+
 target_link_libraries(halberd-recomp PRIVATE
     RecompiledFuncs
     librecomp
