@@ -24,6 +24,11 @@ std::atomic<int> g_exit_code{0};
 std::atomic<SDL_Window*> g_window{nullptr};
 std::atomic<bool> g_renderer_ready{false};
 std::mutex g_log_mutex;
+halberd::Stats g_stats;
+}
+
+halberd::Stats& halberd::stats() {
+    return g_stats;
 }
 
 halberd::Options& halberd::options() {

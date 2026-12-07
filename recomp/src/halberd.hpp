@@ -6,6 +6,7 @@
 #ifndef HALBERD_RECOMP_HPP
 #define HALBERD_RECOMP_HPP
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -55,6 +56,16 @@ namespace halberd {
     // Set by the RT64 context once the device is up.
     void note_renderer_ready(const std::string& api, const std::string& device_name);
     bool renderer_ready();
+
+    // Counters for HALBERD_STATS=<frames> (a line every <frames> VIs).
+    struct Stats {
+        std::atomic<uint64_t> gfx_tasks{0};
+        std::atomic<uint64_t> audio_tasks{0};
+        std::atomic<uint64_t> input_polls{0};
+        std::atomic<uint64_t> screen_updates{0};
+        std::atomic<uint32_t> last_ucode{0};
+    };
+    Stats& stats();
 
     // ------------------------------------------------------------ sha1.cpp
     std::string sha1_hex(const uint8_t* data, size_t size);
