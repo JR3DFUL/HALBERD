@@ -69,9 +69,14 @@ recomp::GameEntry halberd::make_game_entry(const RomInfo& rom) {
     e.game_id = kGameId;
     // Empty: no mod support. librecomp skips mod loading for such a game.
     e.mod_game_id = "";
-    // Kirby 64 saves to a 4 Kbit EEPROM: src/ovl1/save_file.c reads 0x118
-    // bytes from block 0 through the osEeprom* calls in src/main/contpad.c.
-    e.save_type = recomp::SaveType::Eep4k;
+    // Kirby 64 needs a 16 Kbit EEPROM (256 blocks of 8 bytes). Through the
+    // osEeprom* calls in src/main/contpad.c, src/ovl1/save_file.c writes its
+    // 0x58-byte save files at the blocks in D_800D5150/D_800D5157: 2, 13, 24
+    // and backup copies at 130, 141, 152 -- byte offsets up to ~0x518, past
+    // the 64 blocks (512 bytes) of a 4 Kbit part. With Eep4k librecomp's
+    // 512-byte save buffer is overrun (its bounds asserts are compiled out in
+    // Release), corrupting the heap.
+    e.save_type = recomp::SaveType::Eep16k;
     e.is_enabled = true;
     e.has_compressed_code = false;
     e.entrypoint_address = get_entrypoint_address();
