@@ -1,0 +1,233 @@
+# halberd-recomp — statically recompiled Kirby 64
+
+`recomp/` builds `halberd-recomp`, a PC build of Kirby 64: The Crystal Shards
+(US) made by static recompilation. The game's MIPS code is translated to C by
+N64Recomp from **our own decomp** (`kirby64_decomp`), compiled natively, and
+run on N64ModernRuntime (libultra reimplemented on the host) with RT64
+drawing the game's display lists. This directory is the host application plus
+the slot the generated code drops into. The native port (`src/pc`, `tools/pc`,
+`Makefile.pc`, `port/`) is separate and unaffected.
+
+## Not affiliated — do not report HALBERD problems upstream
+
+HALBERD is **not affiliated with N64Recomp, N64ModernRuntime or RT64** (nor
+with Zelda64Recomp, whose application code parts of `src/` are adapted from).
+**Problems with HALBERD must not be reported to those projects** — no issues,
+pull requests, discussions or bug reports. Their contribution guidelines
+forbid AI-generated contributions; HALBERD uses them only as pinned,
+unmodified dependencies and never sends anything to their repositories. If
+something in a dependency has to behave differently, the change belongs in
+HALBERD's own code (`recomp/src/`), not in a patched copy of the dependency.
+
+This recompilation is independent of any other Kirby 64 recompilation
+project: every symbol and every address comes from our decomp and its
+`kirby64.yaml`.
+
+## License
+
+HALBERD is GPL-3.0 (`../COPYING`). The executable links N64ModernRuntime
+(GPL-3.0), RT64 (MIT) and N64Recomp's headers (MIT). Files adapted from
+Zelda64Recomp (GPL-3.0) say so in their header.
+
+## Build and run
+
+    recomp/build.sh [/path/to/baserom.us.z64]
+    recomp/build/halberd-recomp /path/to/baserom.us.z64
+
+`build.sh` fetches the pinned dependencies (`deps.sh`), recompiles the audio
+microcode when given the ROM (`rsp/gen_aspmain.sh`), and configures and builds
+with CMake + Ninja. Host packages (Debian/Ubuntu): `cmake ninja-build clang
+lld python3 libsdl2-dev libvulkan-dev libgtk-3-dev`. A Vulkan driver is
+required (Mesa lavapipe works for headless testing).
+
+Without game code in `RecompiledFuncs/` the build is **host only**: it links
+a stub function table and stops at the game entrypoint (see below). Game code
+is produced by `tools/generate.sh` (N64Recomp with `kirby64.toml`, from the
+decomp's ELF).
+
+By hand:
+
+    recomp/deps.sh                       # third_party/{N64Recomp,N64ModernRuntime,rt64}
+    cmake -S recomp -B recomp/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+    ninja -C recomp/build halberd-recomp
+
+CMake options:
+
+| option | default | meaning |
+|---|---|---|
+| `HALBERD_DEPS_DIR` | `../third_party` | where the pinned clones live |
+| `HALBERD_RECOMPILED_FUNCS_DIR` | `recomp/RecompiledFuncs` | N64Recomp output for the game |
+| `HALBERD_RSP_GENERATED_DIR` | `recomp/rsp/generated` | RSPRecomp output (`aspMain.cpp`) |
+| `HALBERD_ALLOW_STUB_FUNCS` | `ON` | link the stub table when the slot is empty (else fail) |
+| `HALBERD_FORCE_STUB_FUNCS` | `OFF` | always link the stub (host-only build) |
+
+## Dependencies
+
+Pinned in `deps.sh` (and nowhere else), cloned with submodules into
+`third_party/` (gitignored), used unmodified:
+
+| project | commit | license |
+|---|---|---|
+| N64Recomp | `598ce2080004a5672d604dceadbda436045307b7` | MIT |
+| N64ModernRuntime | `e4342ae030a9d94aa97a81aafd3368ed7daa74df` | GPL-3.0 |
+| rt64 | `d9817c68ffd7328cd0af383af124971489366e18` | MIT |
+
+N64ModernRuntime carries its own N64Recomp submodule at the same commit
+(`598ce20`); the build uses that one's `include/recomp.h`. The standalone
+N64Recomp clone only provides the `N64Recomp` and `RSPRecomp` tools.
+
+Why `third_party/` and not git submodules: `third_party/` is already where
+`build.sh` keeps the native port's pinned dependencies, it is gitignored, and
+rt64's recursive submodules are large (≈1 GB with DXC binaries); a plain
+`git clone` of HALBERD stays small and `build.sh` for the native port is
+unaffected.
+
+## Layout
+
+    recomp/
+      CMakeLists.txt          RecompiledFuncs lib + runtime + RT64 -> halberd-recomp
+      build.sh, deps.sh       one-line build; dependency pins
+      kirby64.toml            N64Recomp config for the game (generator side)
+      tools/generate.sh       decomp ELF -> RecompiledFuncs/ (generator side)
+      tools/gen_stub_funcs.py stub RecompiledFuncs for host-only builds
+      rsp/aspMain.toml        RSPRecomp config for n_aspMain
+      rsp/gen_aspmain.sh      ROM -> rsp/generated/aspMain.cpp
+      src/                    the host application
+        main.cpp              arguments, ROM, recomp::Configuration, SDL window
+        game_registration.cpp the only file that touches the generated code
+        rt64_context.cpp      RT64 as ultramodern's RendererContext
+        input.cpp             keyboard/controller -> N64 pad
+        input_script.cpp      KIRBY_INPUT_SCRIPT
+        audio.cpp             AI buffers -> SDL audio
+        rsp_ucode.cpp         M_AUDTASK -> aspMain (or silent completion)
+        rom.cpp, sha1.cpp     finding and checking the ROM
+      RecompiledFuncs/        GENERATED, gitignored
+      rsp/generated/          GENERATED, gitignored
+      gen/                    GENERATED by tools/generate.sh, gitignored
+
+## The RecompiledFuncs slot
+
+This is the contract between the generator (`tools/generate.sh` /
+N64Recomp) and the host.
+
+**Directory.** `recomp/RecompiledFuncs/` (override with
+`-DHALBERD_RECOMPILED_FUNCS_DIR`). It is N64Recomp's `output_func_path`.
+
+**Files.** All of these must be present, or the build falls back to the stub:
+
+| file | from N64Recomp | used by |
+|---|---|---|
+| `funcs.h` | declarations of every recompiled function | the C files, `recomp_overlays.inl` |
+| `lookup.cpp` | `gpr get_entrypoint_address()`, `const char* get_rom_name()` | `src/game_registration.cpp` |
+| `recomp_overlays.inl` | `section_table`, `num_sections`, `overlay_sections_by_index` | `src/game_registration.cpp` (included there, once) |
+| `funcs_*.c` (any `*.c` / `*.cpp`) | the code | compiled into the `RecompiledFuncs` static library |
+
+Every `*.c` and `*.cpp` in the directory is compiled (CMake glob with
+`CONFIGURE_DEPENDS`, so regenerating with a different file count just needs
+`ninja` again). `recomp_overlays.inl` is *not* compiled on its own.
+
+**Symbols the host links against.**
+
+- `extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx)` —
+  N64Recomp gives this name to the function at `[input] entrypoint` whose ROM
+  address is 0x1000. For Kirby 64 that is `EntryPoint`, VRAM `0x80000400`,
+  ROM `0x1000` (the main segment). The ROM header says `0x80100400`; CIC-6103
+  boot code subtracts 0x100000, so `0x80000400` is right.
+- `gpr get_entrypoint_address()` (C++ linkage) — must return `0x80000400`.
+  librecomp DMAs ROM `0x1000..0x101000` there and registers the sections in
+  that range before calling the entrypoint.
+- `SectionTableEntry section_table[]`, `const size_t num_sections`,
+  `int overlay_sections_by_index[]` — passed to
+  `recomp::overlays::register_overlays()`.
+- Must **not** define `halberd_recompiled_funcs_stub` (that marks the stub).
+
+The export, event and manual-patch tables N64Recomp emits with
+`allow_exports` are not consumed: there is no mod support.
+
+**libultra.** Functions N64Recomp knows as libultra (osContInit, osEeprom*,
+osSpTask*, osVi*, …) are emitted as calls to `<name>_recomp`, which
+N64ModernRuntime implements. `gen/runtime_funcs_required.txt` lists the ones
+this game needs. If one is missing the link fails naming it; provide it in
+`recomp/src/` — never by editing the runtime.
+
+**Game registration** (`src/game_registration.cpp`, `make_game_entry`):
+game id `kirby64.n64.us.1.0`, save type **EEPROM 4 Kbit** (`Eep4k`:
+`src/ovl1/save_file.c` reads 0x118 bytes from block 0 via the `osEeprom*`
+calls in `src/main/contpad.c`), no mods, ROM hash computed at run time from
+the sha1-verified ROM.
+
+**Stub.** With the slot empty, CMake runs `tools/gen_stub_funcs.py` into
+`<build>/RecompiledFuncsStub/`: the same four files with one section and a
+`recomp_entrypoint` that prints `no game code` and exits 3. That proves the
+host side (window, RT64, ROM loading, runtime start) without generated code.
+
+## RSP (audio microcode)
+
+Graphics tasks go to RT64 (it identifies F3DEX2/L3DEX2/S2DEX2 itself). The
+only other RSP task is audio, `M_AUDTASK`, running **n_aspMain**:
+
+| | ROM | VRAM (main) | size |
+|---|---|---|---|
+| text (`textbin main/n_aspMain`) | `0x39E30` | `0x80039230` | `0xC60` |
+| data (`rodata main/n_aspMain`) | `0x42940` | `0x80041D40` | `0x2B0` |
+
+`rsp/aspMain.toml` recompiles the text at IMEM `0x04001080` (rspboot loads
+the ucode at IMEM+0x80). The command handlers are reached only through the
+16-entry halfword jump table at the start of the data segment, listed as
+`extra_indirect_branch_targets`; `gen_aspmain.sh` re-reads the table from the
+ROM and refuses to run if it differs. The data segment itself is DMA'd into
+DMEM by librecomp at task start.
+
+    recomp/rsp/gen_aspmain.sh /path/to/baserom.us.z64   # -> rsp/generated/aspMain.cpp
+
+When `rsp/generated/aspMain.cpp` exists CMake compiles it in
+(`HALBERD_HAVE_ASPMAIN`) and audio tasks run it. Without it, audio tasks
+complete immediately and silence of the right length is queued, so the
+game's audio thread keeps its timing (`--version` says which).
+
+## Running
+
+ROM lookup order: the command-line argument; `$KIRBY_ROM`;
+`baserom.us.z64`, `kirby64.us.z64`, `kirby64.z64`, … next to the binary,
+then in the working directory; the copy librecomp stored in the data
+directory on an earlier run. `.z64`, `.v64` and `.n64` byte orders are
+accepted; the sha1 must be `6cea2d46b929a3bb347b060a77fccc83526fb855`.
+
+Data directory (stored ROM, `saves/`, runtime config): `--data-dir`,
+`$HALBERD_DATA_DIR`, `$XDG_DATA_HOME/halberd-recomp`, or
+`~/.local/share/halberd-recomp`.
+
+Keys (same as the native port): Return = START, X / C / Z = A / B / Z,
+arrows = D-pad (**this moves Kirby**), WASD = stick, I J K L = C up / left /
+down / right, A / S = L / R. Game controllers: A = A, X = B, Start, LB/RB =
+L/R, triggers = Z, D-pad, left stick; right stick and Y / B = C buttons.
+
+Options: `--help`, `--version`, `--renderer-test[=SECONDS]` (no ROM: window
++ RT64 only), `--quit-after-frames N` (`$HALBERD_QUIT_AFTER_FRAMES`),
+`--data-dir DIR`, `--fullscreen`. Exit codes: 0 ok, 1 renderer failed,
+2 usage or ROM error, 3 no game code (stub build).
+
+### Scripted input (headless runs)
+
+    KIRBY_INPUT_SCRIPT="<frame>:<buttons>[:<hold>],..."
+
+`<frame>` counts VIs (60/s) since the game started; `<buttons>` is
+`A B Z START L R DUP DDOWN DLEFT DRIGHT CUP CDOWN CLEFT CRIGHT NONE`, joined
+with `+`, plus `SR SL SU SD` for full stick deflection and `QUIT` to end the
+run (exit 0); `<hold>` defaults to 6 frames. Scripted input is ORed with real
+input. `KIRBY_INPUT_SCRIPT=autostart` presses START and A alternately once a
+second from frame 120. Example:
+
+    KIRBY_INPUT_SCRIPT="300:START,420:A,600:DRIGHT:120,900:QUIT" halberd-recomp rom.z64
+
+### Headless (CI)
+
+    Xvfb :99 -screen 0 1280x1024x24 &
+    export DISPLAY=:99 SDL_AUDIODRIVER=dummy
+    export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json   # Mesa lavapipe
+    recomp/build/halberd-recomp --renderer-test=4     # prints the Vulkan device, exits 0
+    recomp/build/halberd-recomp --quit-after-frames 600 baserom.us.z64
+
+`[halberd] RT64 ready: API Vulkan, device "llvmpipe (...)"` confirms the
+renderer; `import -window root shot.png` (ImageMagick) captures the window.
