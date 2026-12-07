@@ -4,12 +4,13 @@
 #   recomp/build.sh [ROM]
 #
 # 1. fetches the pinned dependencies into third_party/ (recomp/deps.sh);
-# 2. if a ROM is given and the RSP recompiler is built, recompiles the audio
-#    microcode (rsp/gen_aspmain.sh);
-# 3. configures and builds recomp/build/halberd-recomp.
+# 2. if recomp/RecompiledFuncs/ is empty (or HALBERD_REGENERATE=1) and the
+#    decomp is checked out with its baserom.us.z64 ($KIRBY64_DECOMP, default
+#    ../kirby64_decomp), builds N64Recomp and runs tools/generate.sh;
+# 3. if a ROM is given, recompiles the audio microcode (rsp/gen_aspmain.sh);
+# 4. configures and builds recomp/build/halberd-recomp.
 #
-# Game code comes from recomp/RecompiledFuncs/ (N64Recomp output, see
-# README.md). When that directory is empty the build is HOST ONLY: it links a
+# Without game code in RecompiledFuncs/ the build is HOST ONLY: it links a
 # stub function table and stops at the game entrypoint with "no game code".
 #
 # Host packages (Debian/Ubuntu): cmake ninja-build clang lld python3
@@ -28,6 +29,25 @@ CC=${CC:-clang}
 CXX=${CXX:-clang++}
 
 "$HERE/deps.sh" "$ROOT/third_party"
+
+# Game code: N64Recomp over our decomp's ELF (tools/generate.sh). Runs when
+# RecompiledFuncs/ is empty or HALBERD_REGENERATE=1, and the decomp (with its
+# baserom.us.z64) is present; otherwise the build below is host only.
+N64R_DIR="$ROOT/third_party/N64Recomp"
+DECOMP=${KIRBY64_DECOMP:-$ROOT/../kirby64_decomp}
+if [ "${HALBERD_REGENERATE:-0}" = 1 ] || [ ! -s "$HERE/RecompiledFuncs/funcs.h" ]; then
+  if [ -f "$DECOMP/baserom.us.z64" ]; then
+    if [ ! -x "$N64R_DIR/build/N64Recomp" ]; then
+      cmake -S "$N64R_DIR" -B "$N64R_DIR/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX"
+      ninja -C "$N64R_DIR/build" -j"$JOBS" N64Recomp
+    fi
+    KIRBY64_DECOMP="$DECOMP" JOBS="$JOBS" "$HERE/tools/generate.sh"
+  else
+    echo "warning: no $DECOMP/baserom.us.z64 -- skipping game code generation;" >&2
+    echo "         this will be a HOST-ONLY build (see README, 'Game code')." >&2
+  fi
+fi
 
 if [ -n "$ROM" ]; then
   "$HERE/rsp/gen_aspmain.sh" "$ROM" || echo "warning: aspMain recompilation failed; audio will be silent" >&2
