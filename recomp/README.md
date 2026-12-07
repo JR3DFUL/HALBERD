@@ -152,10 +152,11 @@ this game needs. If one is missing the link fails naming it; provide it in
 `recomp/src/` — never by editing the runtime.
 
 **Game registration** (`src/game_registration.cpp`, `make_game_entry`):
-game id `kirby64.n64.us.1.0`, save type **EEPROM 4 Kbit** (`Eep4k`:
-`src/ovl1/save_file.c` reads 0x118 bytes from block 0 via the `osEeprom*`
-calls in `src/main/contpad.c`), no mods, ROM hash computed at run time from
-the sha1-verified ROM.
+game id `kirby64.n64.us.1.0`, save type **EEPROM 16 Kbit** (`Eep16k`:
+`src/ovl1/save_file.c` writes its 0x58-byte files, via the `osEeprom*` calls
+in `src/main/contpad.c`, at blocks 2, 13, 24 and backups at 130, 141, 152
+(`D_800D5150`/`D_800D5157`), beyond the 64 blocks of a 4 Kbit part), no
+mods, ROM hash computed at run time from the sha1-verified ROM.
 
 **Stub.** With the slot empty, CMake runs `tools/gen_stub_funcs.py` into
 `<build>/RecompiledFuncsStub/`: the same four files with one section and a
@@ -252,7 +253,7 @@ direct exit with the requested code, so unattended runs report 0, not
   pre-boot clear; with the ROM it reaches the entrypoint and exits 3.
 - Full build (RecompiledFuncs from `tools/generate.sh` + recompiled
   n_aspMain): HAL/Nintendo logos, title, file select (EEPROM save written
-  to `saves/kirby64.n64.us.1.0.bin`), level 1-1 with the HUD; graphics
+  to `saves/kirby64.n64.us.1.0.bin`, 2 KiB), level 1-1 with the HUD; graphics
   ≈30 tasks/s, audio every VI, controller read every VI.
 - lavapipe is slow: the first use of each RT64 pipeline stalls the gfx
   thread for seconds while LLVM compiles it. A hardware Vulkan driver
