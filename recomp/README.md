@@ -220,8 +220,12 @@ run (exit 0); `<hold>` defaults to 6 frames. Scripted input is ORed with real
 input. `KIRBY_INPUT_SCRIPT=autostart` presses START, D-LEFT, A in turn, one a
 second, from frame 120: START and A get through logos, title and file select,
 and the D-LEFT answers the yes/no prompts (instructions, world 1-1 cutscene)
-with "no" so they do not loop. It reaches level 1-1 in about a minute. Example
-timeline:
+with "no" so they do not loop. It reaches level 1-1 in about 17 seconds and
+then keeps cycling, so inside the level START opens and A closes the pause
+menu ("Continue / Try Again") every three seconds: screenshots taken on a
+three-second grid all land on the pause screen. To play past that point,
+write the timeline out instead, e.g. the autostart cycle up to frame 900
+followed by movement. Example timeline:
 
     KIRBY_INPUT_SCRIPT="300:START,420:A,600:DRIGHT:120,900:QUIT" halberd-recomp rom.z64
 
@@ -254,7 +258,12 @@ direct exit with the requested code, so unattended runs report 0, not
 - Full build (RecompiledFuncs from `tools/generate.sh` + recompiled
   n_aspMain): HAL/Nintendo logos, title, file select (EEPROM save written
   to `saves/kirby64.n64.us.1.0.bin`, 2 KiB), level 1-1 with the HUD; graphics
-  ≈30 tasks/s, audio every VI, controller read every VI.
+  ≈30 tasks/s in menus and ≈19/s in level 1-1 on lavapipe (not compared
+  against hardware), audio every VI, controller read every VI.
+- Playable: a scripted run walks Kirby through the start of 1-1, jumps,
+  floats, inhales, and meets Waddle Dees, N-Zs and a Bronto Burt; contact
+  damage drains the health bar as on hardware. Checked from a video of the
+  Xvfb display (`ffmpeg -f x11grab`), not only from the task counters.
 - lavapipe is slow: the first use of each RT64 pipeline stalls the gfx
   thread for seconds while LLVM compiles it. A hardware Vulkan driver
   compiles pipelines natively and should not stall like this (not tested
