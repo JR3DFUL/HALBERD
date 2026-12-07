@@ -45,9 +45,11 @@ listed = [int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]+",
           re.search(r"extra_indirect_branch_targets\s*=\s*\[(.*?)\]", cfg, re.S).group(1))]
 
 # The jump table: 16 halfwords at the start of the ucode data (ROM 0x42940).
+# The RSP PC is 12 bits, so each entry runs at (entry | 0x1000); entries
+# that land below the text (0 -> 0x1000) are unused commands.
 lo, hi = text_addr & 0xFFFF, (text_addr & 0xFFFF) + text_size
 table = struct.unpack(">16H", rom[0x42940:0x42940 + 32])
-found = [t for t in table if lo <= t < hi and t % 4 == 0]
+found = [t | 0x1000 for t in table if lo <= (t | 0x1000) < hi and t % 4 == 0]
 if found != listed:
     sys.exit("gen_aspmain: jump table in ROM %s != aspMain.toml %s"
              % ([hex(x) for x in found], [hex(x) for x in listed]))
