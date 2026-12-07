@@ -1,0 +1,47 @@
+# RSPRecomp configuration for Kirby 64's audio microcode, n_aspMain (the
+# n_audio "aspMain" variant that libn_audio drives).
+#
+# Copyright (C) 2026 HALBERD contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Run through rsp/gen_aspmain.sh, which checks the ROM's sha1, re-reads the
+# jump table below from the ROM and writes rsp/generated/aspMain.cpp. The
+# CMake build picks that file up automatically (HALBERD_HAVE_ASPMAIN).
+#
+# Where the numbers come from (kirby64.yaml, segment "main": ROM 0x1000 ->
+# VRAM 0x80000400):
+#
+#   - [0x39E30, textbin, main/n_aspMain]   text: ROM 0x39E30..0x3AA90, 0xC60
+#                                          bytes (n_aspMainTextStart,
+#                                          VRAM 0x80039230)
+#   - [0x42940, rodata,  main/n_aspMain]   data: ROM 0x42940..0x42BF0, 0x2B0
+#                                          bytes (n_aspMainDataStart,
+#                                          VRAM 0x80041D40)
+#
+# The game's rspboot DMAs the task's ucode to IMEM offset 0x080 and jumps
+# there, so the text is linked at 0x04001080 and that is where the
+# recompiled function starts executing. (Every entry of the jump table below
+# lies inside 0x1080..0x1CE0, which confirms the base.)
+#
+# The data segment does not need recompiling: librecomp DMAs the task's
+# ucode_data into DMEM before running the function.
+
+text_offset = 0x39E30
+text_size = 0xC60
+text_address = 0x04001080
+# Relative to this file: recomp/baserom.us.z64 (gitignored). gen_aspmain.sh
+# writes a copy of this config with the real ROM path into rsp/generated/.
+rom_file_path = "../baserom.us.z64"
+output_file_path = "generated/aspMain.cpp"
+output_function_name = "aspMain"
+
+# n_aspMain dispatches audio commands through a table of 16-bit IMEM
+# addresses at the start of its data segment (ROM 0x42940). Entries 7 and 8
+# are 0 (unused commands) and entry 14 (0x02B0) is not an IMEM address; the
+# rest are the command handlers, which are only reached through `jr`, so
+# RSPRecomp must be told about them. gen_aspmain.sh verifies this list
+# against the ROM before recompiling.
+extra_indirect_branch_targets = [
+    0x10EC, 0x139C, 0x119C, 0x1A64, 0x11C8, 0x17EC, 0x1208,
+    0x127C, 0x1348, 0x1248, 0x1C84, 0x12D4, 0x1384,
+]
