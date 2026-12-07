@@ -167,6 +167,7 @@ void halberd::input_handle_event(const SDL_Event& event) {
 // Called by the runtime when the game starts a controller read
 // (osContStartReadData). Samples every source once; input_get hands it out.
 void halberd::input_poll() {
+    stats().input_polls.fetch_add(1, std::memory_order_relaxed);
     Snapshot s;
 
     int numkeys = 0;
@@ -265,6 +266,21 @@ ultramodern::input::connected_device_info_t halberd::input_device_info(int contr
 // Called by ultramodern once per VI while the game runs.
 void halberd::input_on_vi() {
     uint64_t frame = g_game_frames.fetch_add(1) + 1;
+    static const uint64_t stats_every = [] {
+        const char* e = std::getenv("HALBERD_STATS");
+        return e != nullptr ? std::strtoull(e, nullptr, 10) : 0ull;
+    }();
+    if (stats_every != 0 && frame % stats_every == 0) {
+        Stats& st = stats();
+        const ultramodern::renderer::ViRegs* vi = ultramodern::renderer::get_vi_regs();
+        fprintf(stdout, "[halberd] frame %llu: gfx tasks %llu (ucode 0x%08X), audio tasks %llu, "
+                        "pad reads %llu, screen updates %llu, VI origin 0x%08X width %u\n",
+                (unsigned long long)frame, (unsigned long long)st.gfx_tasks.load(),
+                st.last_ucode.load(), (unsigned long long)st.audio_tasks.load(),
+                (unsigned long long)st.input_polls.load(), (unsigned long long)st.screen_updates.load(),
+                vi->VI_ORIGIN_REG, vi->VI_WIDTH_REG);
+        fflush(stdout);
+    }
     uint64_t limit = options().quit_after_frames;
     if (limit != 0 && frame >= limit) {
         request_quit(0, "reached --quit-after-frames " + std::to_string(limit));

@@ -22,9 +22,17 @@ extern RspUcodeFunc aspMain;
 
 namespace {
 
+#ifdef HALBERD_HAVE_ASPMAIN
+RspExitReason counted_aspMain(uint8_t* rdram, uint32_t ucode_addr) {
+    halberd::stats().audio_tasks.fetch_add(1, std::memory_order_relaxed);
+    return aspMain(rdram, ucode_addr);
+}
+#endif
+
 RspExitReason silent_audio_ucode(uint8_t* rdram, uint32_t ucode_addr) {
     (void)rdram;
     (void)ucode_addr;
+    halberd::stats().audio_tasks.fetch_add(1, std::memory_order_relaxed);
     static bool warned = false;
     if (!warned) {
         warned = true;
@@ -48,7 +56,7 @@ RspUcodeFunc* halberd::get_rsp_microcode(const OSTask* task) {
     switch (task->t.type) {
         case M_AUDTASK:
 #ifdef HALBERD_HAVE_ASPMAIN
-            return aspMain;
+            return counted_aspMain;
 #else
             return silent_audio_ucode;
 #endif
