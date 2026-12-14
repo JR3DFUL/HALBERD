@@ -22,7 +22,9 @@ For each target it
   * classifies the run: "ok", "crash" (signal or unexpected exit code),
     "nav-timeout" (exit 4: a wait step gave up, the target was not reached),
     "hang" (the graphics task counter did not move for HANG_SECONDS of game
-    time, or the process printed nothing for WATCHDOG_SECONDS);
+    time, or the process printed nothing for WATCHDOG_SECONDS), "exit-hang"
+    (the same, but after the script's QUIT: the process did not exit);
+    thread backtraces of a hung process go to hang_bt.txt (gdb);
   * writes <out>/<target>/{run.log,video.mp4,sheet.png,result.json} and a
     summary table, <out>/summary.md.
 
@@ -276,7 +278,11 @@ def run_target(name, out_root, binary, rom, display, keep_video=True):
         ff.kill()
 
     log_text = open(log_path).read()
-    if hang:
+    if hang and "[halberd] quitting (exit code" in log_text.split("[coverage] HANG")[0]:
+        # The game ran to the script's QUIT; the process then failed to exit
+        # (runtime/renderer teardown). Not a game hang, still a defect.
+        status = "exit-hang"
+    elif hang:
         status = "hang"
     elif rc == 0:
         status = "ok"

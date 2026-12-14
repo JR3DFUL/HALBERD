@@ -305,7 +305,7 @@ def add_area_targets(area_counts):
                 name = "area-%d-%d-%d" % (w + 1, s + 1, a)
                 if w == 6 and a == 2:
                     continue  # stage-7-1-final
-                t = stage_target(w + 1, s + 1, area=a, seconds=32)
+                t = stage_target(w + 1, s + 1, area=a, seconds=20)
                 t["group"] = "areas"
                 t["desc"] = "%s stage %d, area %d (areas 0-%d)" % (WORLDS[w], s + 1, a, n - 1)
                 TARGETS[name] = t
