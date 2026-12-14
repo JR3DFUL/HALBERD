@@ -149,23 +149,25 @@ resizing the window on macOS (Zelda64Recomp patches SDL's Metal view so it
 does not resize the layer itself; HALBERD does not). If D3D12 misbehaves on
 a Windows GPU, `[graphics] api = "vulkan"` selects the path CI does check.
 
-**Game code for Windows and macOS.** `tools/generate.sh` needs the decomp's
-Linux toolchain (MIPS binutils/gcc, splat, the decomp's `tools/`; see "Game
-code"), so the game code is generated on Linux -- on Windows inside WSL
-(Ubuntu), on a Mac in a Linux VM or container (a native macOS decomp
-toolchain is untried). Use the same HALBERD commit on both sides: the
-generated code calls hooks the host implements (`kirby64.toml`). In the
-Linux checkout, with the decomp set up as described there:
+**Game code for Windows and macOS.** `tools/generate.sh` reads a *built*
+decomp (see "Game code"), and the decomp is built its own way with its
+Linux toolchain (MIPS binutils/gcc, splat, its `tools/`); `generate.sh`
+writes nothing into the decomp checkout and builds it only when given
+`--build-decomp` explicitly. So the game code is generated on Linux -- on
+Windows inside WSL (Ubuntu), on a Mac in a Linux VM or container (a native
+macOS decomp toolchain is untried). Use the same HALBERD commit on both
+sides: the generated code calls hooks the host implements (`kirby64.toml`).
+In the Linux checkout, with the decomp built as described there:
 
     recomp/deps.sh
     cmake -S third_party/N64Recomp -B third_party/N64Recomp/build -G Ninja -DCMAKE_BUILD_TYPE=Release
     ninja -C third_party/N64Recomp/build N64RecompCLI     # -> .../build/N64Recomp
-    recomp/tools/generate.sh                         # -> recomp/RecompiledFuncs/
+    recomp/tools/generate.sh                            # -> recomp/RecompiledFuncs/ (decomp only read)
     recomp/rsp/gen_aspmain.sh /path/to/baserom.us.z64   # -> recomp/rsp/generated/aspMain.cpp
 
-(`recomp/build.sh /path/to/baserom.us.z64` does the same and also builds
-the Linux binary.) The output is plain C/C++ with nothing specific to the
-machine that made it. Copy `recomp/RecompiledFuncs/` and
+(`recomp/build.sh /path/to/baserom.us.z64` does the same when the decomp is
+built, and also builds the Linux binary.) The output is plain C/C++ with
+nothing specific to the machine that made it. Copy `recomp/RecompiledFuncs/` and
 `recomp/rsp/generated/` to the same places in the Windows or macOS checkout
 (from WSL, Explorer reaches them under `\\wsl.localhost\Ubuntu\...`), or
 point CMake at them with `-DHALBERD_RECOMPILED_FUNCS_DIR=...` and
