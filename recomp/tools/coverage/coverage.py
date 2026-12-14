@@ -188,7 +188,13 @@ def run_target(name, out_root, binary, rom, display, keep_video=True):
     env = dict(os.environ)
     env.update({
         "DISPLAY": display,
-        "SDL_AUDIODRIVER": env.get("SDL_AUDIODRIVER", "dummy"),
+        # SDL's "disk" driver, not "dummy": with dummy (SDL 2.30) the audio
+        # thread memsets a 512-frame period into the 480-frame buffer that
+        # src/audio.cpp's device was opened with, corrupting the heap
+        # (valgrind; it aborts the merged build at startup). The disk file is
+        # deleted after the run unless COVERAGE_KEEP_AUDIO is set.
+        "SDL_AUDIODRIVER": env.get("SDL_AUDIODRIVER", "disk"),
+        "SDL_DISKAUDIOFILE": env.get("SDL_DISKAUDIOFILE", os.path.join(out, "audio-f32le-48k.raw")),
         "VK_ICD_FILENAMES": env.get("VK_ICD_FILENAMES", "/usr/share/vulkan/icd.d/lvp_icd.json"),
         "HALBERD_STATS": "60",
         "KIRBY_INPUT_SCRIPT": script,
@@ -327,6 +333,9 @@ def run_target(name, out_root, binary, rom, display, keep_video=True):
         json.dump(result, fh, indent=1)
     if not keep_video and os.path.exists(video):
         os.remove(video)
+    audio = os.path.join(out, "audio-f32le-48k.raw")
+    if os.path.exists(audio) and not os.environ.get("COVERAGE_KEEP_AUDIO"):
+        os.remove(audio)
     print("[coverage] %-18s %-11s reached=%s in-target=%5.1fs game=%5.1fs wall=%5.1fs stall=%4.1fs rc=%s%s%s" % (
         name, status, "yes" if reached else "NO", seconds_in_target, result["game_seconds"], wall,
         longest_flat, rc, " left at frame %d (state %d)" % left_at if left_at else "",
