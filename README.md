@@ -13,7 +13,8 @@ for your computer, and run on
 to [BattleShip](https://github.com/JRickey/BattleShip), the SSB64 port.
 
 You need your own copy of the game: a ROM of Kirby 64: The Crystal Shards
-(USA). **No game files are included**, in this repository or in builds.
+(USA). **No game files are included in this repository**: no ROM, no
+graphics, sound or text, and no code generated from the ROM.
 
 ## How to play
 
