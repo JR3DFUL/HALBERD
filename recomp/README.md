@@ -104,7 +104,7 @@ artwork, no game assets). The dependencies' own install rules (zstd headers
 and the like) are excluded. The game code is compiled into the binary; the
 ROM is not installed and never needed at build time except to generate the
 game code, so a package built from a full build still asks every player for
-their own ROM.
+their own ROM. `recomp/tools/ci-linux.sh` checks the install step.
 
 ### Other platforms
 
@@ -158,6 +158,7 @@ unaffected.
 
 ## Layout
 
+    .github/workflows/recomp-host.yml   CI: host-only build + smoke test (Linux)
     recomp/
       CMakeLists.txt          RecompiledFuncs lib + runtime + RT64 -> halberd-recomp
       build.sh, deps.sh       one-line build; dependency pins
@@ -166,6 +167,7 @@ unaffected.
       tools/gen_stub_funcs.py stub RecompiledFuncs for host-only builds
       rsp/aspMain.toml        RSPRecomp config for n_aspMain
       rsp/gen_aspmain.sh      ROM -> rsp/generated/aspMain.cpp
+      tools/ci-linux.sh       host-only build + smoke test (what CI runs)
       dist/                   desktop entry and icon (installed on Linux)
       src/                    the host application
         main.cpp              arguments, ROM, recomp::Configuration, SDL window
@@ -392,6 +394,13 @@ port's N64 buttons and stick, e.g.
 `port 2 buttons START`.
 
 ### Headless (CI)
+
+`.github/workflows/recomp-host.yml` builds the host only (stub game code; no
+ROM, no decomp) on Ubuntu and runs `recomp/tools/ci-linux.sh`: `--version`,
+`--renderer-test` on lavapipe under Xvfb, the settings file being created and
+a broken one being reported, and `cmake --install`. The script runs the same
+way locally (`recomp/tools/ci-linux.sh [DEPS_DIR] [BUILD_DIR]`, build tree
+`recomp/build-ci` by default).
 
     Xvfb :99 -screen 0 1280x1024x24 &
     export DISPLAY=:99 SDL_AUDIODRIVER=dummy
