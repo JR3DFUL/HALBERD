@@ -1,14 +1,14 @@
-# halberd-recomp: host-only build and smoke test.
+# halberd-recomp: host-only build and smoke test on Linux, Windows and macOS.
 #
 # Builds recomp/ against the stub function table (HALBERD_FORCE_STUB_FUNCS),
 # so it needs neither the ROM nor the decomp: no game code is generated,
-# nothing derived from the ROM is involved. Then runs `--version` and
-# `--renderer-test` on Mesa lavapipe under Xvfb, checks the settings file
-# handling and `cmake --install`. All of that is recomp/tools/ci-linux.sh,
-# which runs the same way on a developer machine.
-#
-# Linux only: the host code does not build for Windows or macOS yet (see
-# recomp/README.md, "Other platforms").
+# nothing derived from the ROM is involved. Then runs `--version`, checks the
+# settings file handling and `cmake --install`, and runs `--renderer-test`
+# where the runner can create a graphics device without a GPU: Linux (Mesa
+# lavapipe under Xvfb) and Windows (Vulkan on lavapipe; RT64's D3D12 backend
+# skips WARP). The steps are recomp/tools/ci-{linux,windows,macos}.sh, which
+# run the same way on a developer machine. See recomp/README.md, "Other
+# platforms".
 
 name: recomp host build
 
@@ -71,6 +71,140 @@ jobs:
 
       - name: Build and smoke-test (host only)
         run: recomp/tools/ci-linux.sh
+
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats || true
+
+  windows:
+    name: Windows x64 (host only, clang-cl)
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 2G
+    steps:
+      # Byte-exact checkouts (the scripts are LF) and rt64's long paths.
+      - name: Configure git
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+
+      - uses: actions/checkout@v4
+
+      # vcvars64: puts Visual Studio's clang-cl / lld-link, the Windows SDK
+      # and the MSVC STL on the paths for the following steps.
+      - name: Visual Studio developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install packages
+        run: choco install -y --no-progress ninja ccache
+
+      - name: Cache pinned dependencies
+        uses: actions/cache@v4
+        with:
+          path: third_party
+          key: recomp-deps-windows-${{ hashFiles('recomp/deps.sh') }}
+
+      - name: Fetch pinned dependencies
+        run: recomp/deps.sh
+
+      - name: Cache compiler output
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: recomp-ccache-windows-${{ hashFiles('recomp/deps.sh') }}-${{ github.sha }}
+          restore-keys: |
+            recomp-ccache-windows-${{ hashFiles('recomp/deps.sh') }}-
+
+      # No GPU here, and RT64's D3D12 backend skips software adapters (WARP),
+      # so the renderer test runs on Vulkan: Mesa's lavapipe (mesa-dist-win)
+      # with the Khronos loader (LunarG's runtime package), pinned by version
+      # and SHA-256. Neither is part of the build.
+      - name: Cache software Vulkan driver
+        uses: actions/cache@v4
+        with:
+          path: vk-sw
+          key: vk-sw-mesa-25.1.5-vulkanrt-1.3.296.0
+
+      - name: Software Vulkan driver (Mesa lavapipe + Vulkan loader)
+        run: |
+          if [ ! -f vk-sw/ok ]; then
+            rm -rf vk-sw && mkdir -p vk-sw/dl
+            curl -fsSL -o vk-sw/dl/mesa.7z \
+              https://github.com/pal1000/mesa-dist-win/releases/download/25.1.5/mesa3d-25.1.5-release-msvc.7z
+            curl -fsSL -o vk-sw/dl/vulkanrt.zip \
+              https://sdk.lunarg.com/sdk/download/1.3.296.0/windows/VulkanRT-1.3.296.0-Components.zip
+            sha256sum -c - <<'EOF'
+          607eee32b60396b8ed75494d0635034f270a0d42c66d52c1d9ce46c33296b894 *vk-sw/dl/mesa.7z
+          e0429f91cf356fe99e381f7d22e568ac81945669f1be1772d933a0d189230452 *vk-sw/dl/vulkanrt.zip
+          EOF
+            7z x -y -ovk-sw/mesa vk-sw/dl/mesa.7z > /dev/null
+            7z e -y -ovk-sw/loader vk-sw/dl/vulkanrt.zip 'VulkanRT-1.3.296.0-Components/x64/vulkan-1.dll' > /dev/null
+            rm -rf vk-sw/dl
+            touch vk-sw/ok
+          fi
+          icd=$(ls "$PWD"/vk-sw/mesa/x64/lvp_icd*.json | head -1)
+          [ -f "$icd" ] && [ -f vk-sw/loader/vulkan-1.dll ]
+          cat "$icd"
+          ls -l /c/Windows/System32/vulkan-1.dll 2>/dev/null || echo "no system Vulkan loader"
+          echo "VK_DRIVER_FILES=$(cygpath -w "$icd")" >> "$GITHUB_ENV"
+          echo "VK_ICD_FILENAMES=$(cygpath -w "$icd")" >> "$GITHUB_ENV"
+          cygpath -w "$PWD/vk-sw/loader" >> "$GITHUB_PATH"
+
+      - name: Build and smoke-test (host only)
+        run: recomp/tools/ci-windows.sh
+        env:
+          HALBERD_CI_RENDERER: try
+          LP_NUM_THREADS: "2"
+
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats || true
+
+  macos:
+    name: macOS arm64 (host only, Metal)
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 2G
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install packages
+        run: brew install ninja ccache sdl2
+
+      - name: Cache pinned dependencies
+        uses: actions/cache@v4
+        with:
+          path: third_party
+          key: recomp-deps-macos-${{ hashFiles('recomp/deps.sh') }}
+
+      - name: Fetch pinned dependencies
+        run: recomp/deps.sh
+
+      - name: Cache compiler output
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: recomp-ccache-macos-${{ hashFiles('recomp/deps.sh') }}-${{ github.sha }}
+          restore-keys: |
+            recomp-ccache-macos-${{ hashFiles('recomp/deps.sh') }}-
+
+      - name: Build and smoke-test (host only)
+        run: recomp/tools/ci-macos.sh
+        env:
+          HALBERD_CI_RENDERER: try
 
       - name: ccache statistics
         if: always()
