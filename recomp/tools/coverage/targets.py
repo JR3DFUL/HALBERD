@@ -222,7 +222,7 @@ TARGETS["erase"] = {
 }
 TARGETS["options-screen"] = {
     "group": "menus",
-    "desc": "Options > screen adjustment (state 22): move the picture around, leave",
+    "desc": "Options > Settings (state 22): sound stereo/mono and display, then back",
     "state": [22],
     "script": ",".join([options_item(5, 22), "!target",
                         "+60:DRIGHT:40", "+60:DDOWN:40", "+60:DLEFT:80", "+100:DUP:80", "+100:DRIGHT:40",
