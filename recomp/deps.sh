@@ -7,6 +7,8 @@
 # submodules. third_party/ is gitignored; recomp/CMakeLists.txt finds the
 # clones there (or wherever -DHALBERD_DEPS_DIR points).
 #
+# Runs on Linux, macOS, and Windows from Git Bash (Git for Windows).
+#
 # These projects are used as pinned, UNMODIFIED dependencies. Do not patch
 # them in place, and do not report HALBERD problems to them (see
 # recomp/README.md).
@@ -24,6 +26,16 @@ PINS=(
   "N64ModernRuntime https://github.com/N64Recomp/N64ModernRuntime e4342ae030a9d94aa97a81aafd3368ed7daa74df"
   "rt64 https://github.com/rt64/rt64 d9817c68ffd7328cd0af383af124971489366e18"
 )
+
+# Git for Windows: some files in rt64's submodules (spirv-cross test
+# references) come close to Windows' 260-character path limit. Allow long
+# paths for every git command run here, without touching the user's config.
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    n=${GIT_CONFIG_COUNT:-0}
+    export "GIT_CONFIG_KEY_$n=core.longpaths" "GIT_CONFIG_VALUE_$n=true" "GIT_CONFIG_COUNT=$((n + 1))"
+    ;;
+esac
 
 mkdir -p "$DEPS"
 for pin in "${PINS[@]}"; do
