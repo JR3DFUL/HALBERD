@@ -16,7 +16,19 @@
 
 cmake_minimum_required(VERSION 3.20)
 
+if (APPLE)
+    # C++20 library features (std::filesystem and friends) need macOS 11 at
+    # run time, as in Zelda64Recomp.
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+endif()
+
 project(halberd_recomp LANGUAGES C CXX)
+
+if (APPLE)
+    # RT64 and plume have Objective-C++ sources (Metal, Cocoa); the languages
+    # must be enabled here, above every target that links them.
+    enable_language(OBJC OBJCXX)
+endif()
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_CXX_STANDARD 20)
@@ -35,8 +47,28 @@ endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
-if (NOT CMAKE_SYSTEM_NAME MATCHES "Linux")
-    message(WARNING "halberd-recomp has only been built on Linux so far.")
+# Compilers: GCC or Clang on Linux, Apple Clang on macOS, clang-cl (Visual
+# Studio's "C++ Clang tools") on Windows -- what the dependencies are built
+# with upstream. MSVC's own cl.exe is not tried.
+if (MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    set(HALBERD_CLANG_CL ON)
+else()
+    set(HALBERD_CLANG_CL OFF)
+endif()
+if (NOT CMAKE_SYSTEM_NAME MATCHES "Linux|Windows|Darwin")
+    message(WARNING "halberd-recomp is built on Linux, Windows and macOS; ${CMAKE_SYSTEM_NAME} is untried.")
+endif()
+if (MSVC AND NOT HALBERD_CLANG_CL)
+    message(WARNING "MSVC cl.exe is untried; configure with -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl.")
+endif()
+
+if (WIN32)
+    # For every target, dependencies included: windows.h must not define
+    # min/max (librecomp, RT64 and plume define this in their own scopes).
+    # The constexpr std::mutex constructor of newer MSVC STLs crashes against
+    # an older msvcp140.dll on the player's machine; opting out follows
+    # Zelda64Recomp's CMakeLists.txt.
+    add_compile_definitions(NOMINMAX _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
 endif()
 
 # ---------------------------------------------------------------- options
@@ -76,6 +108,10 @@ endforeach()
 # ---------------------------------------------------------------- RT64
 
 set(RT64_STATIC TRUE)
+# Linux: RT64 draws into the SDL window through SDL's Vulkan surface support.
+# RT64 only honours this on Linux; on Windows it takes the HWND (D3D12 or
+# Vulkan) and on macOS the NSWindow and its CAMetalLayer (Metal), see
+# create_window() in src/main.cpp.
 set(RT64_SDL_WINDOW_VULKAN TRUE)
 add_compile_definitions(HLSL_CPU)
 # EXCLUDE_FROM_ALL (here and for the runtime): only what halberd-recomp links
@@ -134,12 +170,19 @@ file(GLOB HALBERD_FUNC_SOURCES CONFIGURE_DEPENDS
 
 add_library(RecompiledFuncs STATIC ${HALBERD_FUNC_SOURCES})
 
-target_compile_options(RecompiledFuncs PRIVATE
-    -fno-strict-aliasing
-    -Wno-unused-variable
-    -Wno-unused-but-set-variable
-    -Wno-implicit-function-declaration
-)
+# N64Recomp's C relies on type punning through RDRAM. clang-cl takes these
+# GCC-style spellings as well (and, like MSVC, does no type-based alias
+# analysis by default anyway).
+if (MSVC AND NOT HALBERD_CLANG_CL)
+    target_compile_options(RecompiledFuncs PRIVATE /wd4101 /wd4189 /wd4013)
+else()
+    target_compile_options(RecompiledFuncs PRIVATE
+        -fno-strict-aliasing
+        -Wno-unused-variable
+        -Wno-unused-but-set-variable
+        -Wno-implicit-function-declaration
+    )
+endif()
 
 target_include_directories(RecompiledFuncs PRIVATE
     "${HALBERD_FUNCS_DIR}"
@@ -162,9 +205,51 @@ endif()
 
 # ---------------------------------------------------------------- app
 
+# SDL2. Linux and macOS: the system's package (libsdl2-dev, Homebrew sdl2).
+# Windows: RT64 links SDL2 by name from the SDL2 2.26.3 VC development
+# package bundled in its tree (src/contrib/mupen64plus-win32-deps), so that
+# is the default here too; point SDL2_DIR at another SDL2-devel-*-VC/cmake
+# directory, or use vcpkg's sdl2, for a newer one.
+set(HALBERD_RT64_SDL2_WIN "${RT64_DIR}/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3")
+if (WIN32 AND NOT SDL2_DIR AND EXISTS "${HALBERD_RT64_SDL2_WIN}/cmake/sdl2-config.cmake")
+    set(SDL2_DIR "${HALBERD_RT64_SDL2_WIN}/cmake" CACHE PATH "SDL2 CMake package directory")
+endif()
 find_package(SDL2 REQUIRED)
 set(THREADS_PREFER_PTHREAD_FLAG TRUE)
 find_package(Threads REQUIRED)
+
+# The sources include <SDL2/SDL.h>, which every SDL2 package layout provides
+# except SDL's VC development package (SDL.h straight in include/). For that
+# one, forwarding headers under <build>/sdl2-forward/SDL2/ bridge the gap.
+set(HALBERD_SDL2_INCLUDE_DIRS ${SDL2_INCLUDE_DIRS})
+if (TARGET SDL2::SDL2)
+    get_target_property(_sdl2_target_includes SDL2::SDL2 INTERFACE_INCLUDE_DIRECTORIES)
+    if (_sdl2_target_includes)
+        list(APPEND HALBERD_SDL2_INCLUDE_DIRS ${_sdl2_target_includes})
+    endif()
+endif()
+set(HALBERD_SDL2_FORWARD_DIR "")
+set(_sdl2_prefixed OFF)
+foreach(dir ${HALBERD_SDL2_INCLUDE_DIRS} ${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES})
+    if (NOT dir MATCHES "^\\$<" AND EXISTS "${dir}/SDL2/SDL.h")
+        set(_sdl2_prefixed ON)
+        break()
+    endif()
+endforeach()
+if (NOT _sdl2_prefixed)
+    foreach(dir ${HALBERD_SDL2_INCLUDE_DIRS})
+        if (NOT dir MATCHES "^\\$<" AND EXISTS "${dir}/SDL.h")
+            set(HALBERD_SDL2_FORWARD_DIR "${CMAKE_BINARY_DIR}/sdl2-forward")
+            file(GLOB _sdl2_headers RELATIVE "${dir}" "${dir}/*.h")
+            foreach(h ${_sdl2_headers})
+                file(CONFIGURE OUTPUT "${HALBERD_SDL2_FORWARD_DIR}/SDL2/${h}"
+                     CONTENT "#include \"${dir}/${h}\"\n" @ONLY)
+            endforeach()
+            message(STATUS "halberd-recomp: SDL2 headers in ${dir}, forwarded as <SDL2/...>")
+            break()
+        endif()
+    endforeach()
+endif()
 
 add_executable(halberd-recomp
     src/main.cpp
@@ -195,9 +280,16 @@ if (HALBERD_USING_STUB)
 endif()
 
 target_compile_definitions(halberd-recomp PRIVATE
-    RT64_SDL_WINDOW_VULKAN
     HALBERD_RECOMPILED_FUNCS_DIR="${HALBERD_FUNCS_DIR}"
 )
+if (CMAKE_SYSTEM_NAME MATCHES "Linux")
+    # Must match how RT64 was built (its headers depend on it).
+    target_compile_definitions(halberd-recomp PRIVATE RT64_SDL_WINDOW_VULKAN)
+endif()
+if (WIN32)
+    # getenv, fopen, ... are fine here; keep the build log readable.
+    target_compile_definitions(halberd-recomp PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
 
 target_include_directories(halberd-recomp PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -215,16 +307,26 @@ target_include_directories(halberd-recomp PRIVATE
     # toml++ (MIT, header-only) for settings.toml, from N64ModernRuntime's
     # N64Recomp submodule: no extra dependency to fetch.
     "${TOMLPLUSPLUS_INCLUDE_DIR}"
+    ${HALBERD_SDL2_FORWARD_DIR}
     ${SDL2_INCLUDE_DIRS}
 )
 
-target_compile_options(halberd-recomp PRIVATE -fno-strict-aliasing)
+if (NOT (MSVC AND NOT HALBERD_CLANG_CL))
+    target_compile_options(halberd-recomp PRIVATE -fno-strict-aliasing)
+endif()
 
 # librecomp's RSP vector unit (rsp_vu_impl.hpp, used by the recompiled
 # aspMain) is written with SSSE3/SSE4.1 intrinsics. Nehalem (2008) is the
-# baseline Zelda64Recomp builds its executable for as well.
+# baseline Zelda64Recomp builds its executable for as well. clang-cl has no
+# /arch: value for SSE4.1, so the clang option goes through /clang:; cl.exe
+# compiles intrinsics without a flag. On arm64 (Apple silicon) librecomp
+# maps them to NEON through sse2neon.
 if (CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
-    target_compile_options(halberd-recomp PRIVATE -march=nehalem)
+    if (HALBERD_CLANG_CL)
+        target_compile_options(halberd-recomp PRIVATE /clang:-march=nehalem)
+    elseif (NOT MSVC)
+        target_compile_options(halberd-recomp PRIVATE -march=nehalem)
+    endif()
 endif()
 
 target_link_libraries(halberd-recomp PRIVATE
@@ -239,6 +341,30 @@ target_link_libraries(halberd-recomp PRIVATE
 
 if (CMAKE_SYSTEM_NAME MATCHES "Linux")
     target_link_libraries(halberd-recomp PRIVATE atomic)
+endif()
+
+if (APPLE)
+    # plume's Cocoa/Metal code (static, inside rt64) messages Foundation and
+    # AppKit classes; CAMetalLayer comes from QuartzCore.
+    target_link_libraries(halberd-recomp PRIVATE
+        "-framework Foundation" "-framework AppKit" "-framework Metal" "-framework QuartzCore")
+endif()
+
+if (WIN32)
+    # RT64 links "SDL2" and "SDL2main" by name, expecting its bundled
+    # package's lib/x64 on the library path (SDL2main is never pulled in:
+    # SDL_MAIN_HANDLED, console main()).
+    target_link_directories(halberd-recomp PRIVATE "${HALBERD_RT64_SDL2_WIN}/lib/x64")
+    # The DLLs the executable loads at start: SDL2 and RT64's shader
+    # compiler (dxcompiler.dll, which loads dxil.dll), next to the .exe.
+    set(HALBERD_WIN_RUNTIME_DLLS
+        "${RT64_DIR}/src/contrib/dxc/bin/x64/dxcompiler.dll"
+        "${RT64_DIR}/src/contrib/dxc/bin/x64/dxil.dll")
+    add_custom_command(TARGET halberd-recomp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:SDL2::SDL2>" ${HALBERD_WIN_RUNTIME_DLLS}
+                "$<TARGET_FILE_DIR:halberd-recomp>"
+        VERBATIM)
 endif()
 
 # ---------------------------------------------------------------- install
@@ -256,6 +382,10 @@ include(GNUInstallDirs)
 set(HALBERD_INSTALL_DOCDIR "${CMAKE_INSTALL_DATADIR}/doc/halberd-recomp")
 
 install(TARGETS halberd-recomp RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+if (WIN32)
+    install(FILES "$<TARGET_FILE:SDL2::SDL2>" ${HALBERD_WIN_RUNTIME_DLLS}
+            DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/README.md" DESTINATION "${HALBERD_INSTALL_DOCDIR}")
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../COPYING" DESTINATION "${HALBERD_INSTALL_DOCDIR}")
 
@@ -279,6 +409,10 @@ set(HALBERD_THIRD_PARTY_LICENSES
     "ddspp.txt|${RT64_DIR}/src/contrib/ddspp/LICENSE"
     "stb.txt|${RT64_DIR}/src/contrib/stb/LICENSE"
 )
+if (WIN32)
+    # SDL2.dll is shipped next to the executable on Windows (see above).
+    list(APPEND HALBERD_THIRD_PARTY_LICENSES "SDL2.txt|${SDL2_DIR}/../COPYING.txt")
+endif()
 foreach(entry ${HALBERD_THIRD_PARTY_LICENSES})
     string(REPLACE "|" ";" parts "${entry}")
     list(GET parts 0 name)

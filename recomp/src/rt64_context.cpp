@@ -7,7 +7,9 @@
 //   - no texture packs, mods or UI render hooks;
 //   - send_dummy_workload(), which the pinned N64ModernRuntime added after
 //     Zelda64Recomp's pin, clears the pre-boot framebuffer with a raw RDP list;
-//   - logs the graphics API and device name once the device is up.
+//   - logs the graphics API and device name once the device is up;
+//   - the window handle per platform follows Zelda64Recomp's RT64Context
+//     constructor (Linux SDL_Window*, Windows HWND, macOS NSWindow + layer).
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -339,7 +341,14 @@ public:
         rdram_ = rdram;
 
         RT64::Application::Core core{};
+#if defined(_WIN32)
+        core.window = window_handle.window;         // HWND
+#elif defined(__APPLE__)
+        core.window.window = window_handle.window;  // NSWindow*
+        core.window.view = window_handle.view;      // CAMetalLayer*
+#else
         core.window = window_handle;  // SDL_Window* with RT64_SDL_WINDOW_VULKAN
+#endif
         core.checkInterrupts = dummy_check_interrupts;
         core.HEADER = dummy_rom_header;
         core.RDRAM = rdram;
@@ -396,7 +405,13 @@ public:
         }
         user_settings::apply_user_settings(app_.get(), user_settings::Stage::BeforeSetup);
 
-        setup_result = map_setup_result(app_->setup(0));
+#if defined(_WIN32)
+        // RT64 hooks the window's messages on the thread that pumps them.
+        const uint32_t window_thread_id = window_handle.thread_id;
+#else
+        const uint32_t window_thread_id = 0;
+#endif
+        setup_result = map_setup_result(app_->setup(window_thread_id));
         chosen_api = map_graphics_api(app_->chosenGraphicsAPI);
         if (setup_result != ultramodern::renderer::SetupResult::Success) {
             fprintf(stderr, "[halberd] RT64 setup failed (result %d, API %s)\n",
