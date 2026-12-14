@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 HALBERD contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Package a built halberd-recomp as a portable download for this system.
+
+  recomp/tools/package.py --build-dir recomp/build [--out DIR] [--appimage]
+
+Writes, into --out (default recomp/gen/dist):
+  Windows  HALBERD-v<ver>-Windows-x64.zip       halberd-recomp.exe + DLLs
+  Linux    HALBERD-v<ver>-Linux-x64.tar.xz      halberd-recomp + lib/libSDL2
+           HALBERD-v<ver>-Linux-x64.AppImage    (--appimage; needs appimagetool)
+  macOS    HALBERD-v<ver>-macOS-arm64.zip       HALBERD.app
+each with recomplauncher.json (RecompLauncher's manifest), README.txt,
+COPYING and licenses/ at the top. Nothing is installed and nothing needs
+administrator rights; the player's ROM is never part of it.
+
+The program inside is the build it is given: a build with game code
+contains code generated from the ROM of whoever built it. It refuses a
+host-only (stub) build unless --allow-stub (CI uses that to test packaging).
+"""
+import argparse
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+RECOMP = Path(__file__).resolve().parent.parent
+DIST = RECOMP / "dist"
+REPO = "JR3DFUL/HALBERD"
+
+
+def die(msg):
+    sys.exit("package: " + msg)
+
+
+def say(msg):
+    print("package: " + msg, flush=True)
+
+
+def system():
+    if sys.platform.startswith("win"):
+        return "Windows"
+    if sys.platform == "darwin":
+        return "macOS"
+    if sys.platform.startswith("linux"):
+        return "Linux"
+    die("unsupported system %s" % sys.platform)
+
+
+def arch():
+    m = platform.machine().lower()
+    return {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}.get(m, m)
+
+
+def version():
+    text = (RECOMP / "src" / "halberd.hpp").read_text(encoding="utf-8")
+    return re.search(r'kVersion = "([^"]+)"', text).group(1)
+
+
+def manifest(program):
+    """RecompLauncher's recomplauncher.json for this system's download."""
+    return {
+        "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+        "format": 1,
+        "name": "Kirby 64: The Crystal Shards (HALBERD)",
+        "repo": REPO,
+        "inputs": [{
+            "id": "game",
+            "label": "Kirby 64: The Crystal Shards ROM (USA)",
+            "help": "Your own dump of the US cartridge, as a .z64, .v64 or .n64 file.",
+            "formats": [{"type": "file", "extensions": ["z64", "v64", "n64"]}],
+            "check": {"n64_id": "K4"},
+        }],
+        "start": {"program": [program], "args": ["--rom={input:game}"]},
+        "saves": ["{data}/saves"],
+    }
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, check=True, **kw)
+
+
+def common_files(stage, build_dir, program):
+    """README, COPYING, licences (from `cmake --install`) and the manifest."""
+    with tempfile.TemporaryDirectory() as tmp:
+        run(["cmake", "--install", str(build_dir), "--prefix", tmp], stdout=subprocess.DEVNULL)
+        doc = Path(tmp) / "share" / "doc" / "halberd-recomp"
+        shutil.copyfile(doc / "COPYING", stage / "COPYING")
+        shutil.copytree(doc / "licenses", stage / "licenses")
+        if system() == "Windows":
+            for dll in (Path(tmp) / "bin").glob("*.dll"):
+                shutil.copyfile(dll, stage / dll.name)
+    shutil.copyfile(DIST / "README.txt", stage / "README.txt")
+    (stage / "recomplauncher.json").write_text(json.dumps(manifest(program), indent=2) + "\n", encoding="utf-8")
+
+
+def linux_libs(binary):
+    """Paths of the libraries to bundle (SDL2), from ldd."""
+    out = subprocess.run(["ldd", str(binary)], capture_output=True, text=True, check=True).stdout
+    libs = []
+    for line in out.splitlines():
+        m = re.match(r"\s*(libSDL2-2\.0\.so\.0) => (\S+)", line)
+        if m:
+            libs.append((m.group(1), Path(m.group(2)).resolve()))
+    if not libs:
+        die("the binary does not link libSDL2-2.0.so.0 (ldd)")
+    return libs
+
+
+def macos_bundle(stage, binary):
+    """HALBERD.app with the non-system dylibs it needs in Frameworks/."""
+    app = stage / "HALBERD.app" / "Contents"
+    (app / "MacOS").mkdir(parents=True)
+    (app / "Frameworks").mkdir()
+    (app / "Resources").mkdir()
+    exe = app / "MacOS" / "halberd-recomp"
+    shutil.copyfile(binary, exe)
+    exe.chmod(0o755)
+    (app / "Info.plist").write_text("""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>HALBERD</string>
+  <key>CFBundleDisplayName</key><string>Kirby 64 (HALBERD)</string>
+  <key>CFBundleIdentifier</key><string>io.github.jr3dful.halberd</string>
+  <key>CFBundleExecutable</key><string>halberd-recomp</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>%s</string>
+  <key>CFBundleVersion</key><string>%s</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+""" % (version(), version()), encoding="utf-8")
+
+    def deps(path):
+        out = subprocess.run(["otool", "-L", str(path)], capture_output=True, text=True, check=True).stdout
+        return [l.split()[0] for l in out.splitlines()[1:] if l.strip()]
+
+    def bundled(name):
+        return not (name.startswith("/usr/lib/") or name.startswith("/System/") or name.startswith("@"))
+
+    # Copy every non-system dylib reachable from the executable.
+    todo, copied = [exe], {}
+    while todo:
+        cur = todo.pop()
+        for dep in deps(cur):
+            if not bundled(dep) or dep in copied:
+                continue
+            src = Path(dep).resolve()
+            dst = app / "Frameworks" / Path(dep).name
+            shutil.copyfile(src, dst)
+            dst.chmod(0o755)
+            copied[dep] = dst
+            todo.append(dst)
+    # Homebrew's SDL2 is sdl2-compat, which loads SDL3 at run time instead of
+    # linking it: bundle libSDL3 from the same place too.
+    if any(n.startswith("libSDL2") for n in (p.name for p in copied.values())):
+        dirs = {Path(d).parent for d in copied} | {Path("/opt/homebrew/lib"), Path("/usr/local/lib")}
+        for src in sorted(dirs):
+            sdl3 = src / "libSDL3.0.dylib"
+            if sdl3.exists() and not (app / "Frameworks" / sdl3.name).exists():
+                shutil.copyfile(sdl3.resolve(), app / "Frameworks" / sdl3.name)
+                (app / "Frameworks" / sdl3.name).chmod(0o755)
+                copied[str(sdl3)] = app / "Frameworks" / sdl3.name
+    # Point every reference at Frameworks/ and re-sign (ad hoc): arm64
+    # refuses to run modified code without a signature.
+    for f in [exe] + list(copied.values()):
+        for dep in deps(f):
+            if dep in copied:
+                run(["install_name_tool", "-change", dep, "@rpath/" + Path(dep).name, str(f)])
+        if f != exe:
+            run(["install_name_tool", "-id", "@rpath/" + f.name, str(f)])
+    run(["install_name_tool", "-add_rpath", "@executable_path/../Frameworks", str(exe)])
+    run(["codesign", "--force", "--deep", "--sign", "-", str(stage / "HALBERD.app")])
+    return sorted(p.name for p in copied.values())
+
+
+def build_appimage(stage, out, name, appimagetool):
+    appdir = Path(tempfile.mkdtemp()) / "HALBERD.AppDir"
+    shutil.copytree(stage, appdir, symlinks=True)
+    (appdir / "AppRun").symlink_to("halberd-recomp")
+    shutil.copyfile(DIST / "halberd-recomp.desktop", appdir / "halberd-recomp.desktop")
+    shutil.copyfile(DIST / "halberd-recomp.svg", appdir / "halberd-recomp.svg")
+    (appdir / ".DirIcon").symlink_to("halberd-recomp.svg")
+    target = out / (name + ".AppImage")
+    env = dict(os.environ, ARCH="x86_64", APPIMAGE_EXTRACT_AND_RUN="1")
+    run([appimagetool, "--no-appstream", str(appdir), str(target)], env=env)
+    shutil.rmtree(appdir.parent)
+    return target
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--build-dir", required=True)
+    ap.add_argument("--out", default=str(RECOMP / "gen" / "dist"))
+    ap.add_argument("--appimage", action="store_true", help="Linux: also an AppImage (appimagetool)")
+    ap.add_argument("--appimagetool", default=os.environ.get("APPIMAGETOOL", "appimagetool"))
+    ap.add_argument("--allow-stub", action="store_true", help="package a host-only build (tests only)")
+    a = ap.parse_args()
+
+    build_dir = Path(a.build_dir).resolve()
+    sysname = system()
+    exe_name = "halberd-recomp.exe" if sysname == "Windows" else "halberd-recomp"
+    binary = build_dir / exe_name
+    if not binary.exists():
+        die("no %s in %s" % (exe_name, build_dir))
+    info = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=60).stdout
+    if "STUB" in info and not a.allow_stub:
+        die("%s is a host-only build (no game code); build with the ROM first" % binary)
+
+    name = "HALBERD-v%s-%s-%s" % (version(), sysname, arch())
+    out = Path(a.out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    stage = out / name
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir()
+
+    if sysname == "macOS":
+        libs = macos_bundle(stage, binary)
+        common_files(stage, build_dir, "HALBERD.app")
+    else:
+        shutil.copyfile(binary, stage / exe_name)
+        (stage / exe_name).chmod(0o755)
+        libs = []
+        if sysname == "Linux":
+            (stage / "lib").mkdir()
+            for soname, path in linux_libs(binary):
+                shutil.copyfile(path, stage / "lib" / soname)
+                libs.append(soname)
+        common_files(stage, build_dir, exe_name)
+    if libs:
+        say("bundled: %s" % ", ".join(libs))
+
+    made = []
+    if sysname == "Linux":
+        target = out / (name + ".tar.xz")
+        with tarfile.open(target, "w:xz") as tar:
+            for p in sorted(stage.iterdir()):
+                tar.add(p, arcname=p.name)
+        made.append(target)
+        if a.appimage:
+            made.append(build_appimage(stage, out, name, a.appimagetool))
+    elif sysname == "macOS":
+        target = out / (name + ".zip")
+        target.unlink(missing_ok=True)
+        run(["ditto", "-c", "-k", "--sequesterRsrc", str(stage), str(target)])
+        made.append(target)
+    else:
+        target = out / (name + ".zip")
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+            for p in sorted(stage.rglob("*")):
+                z.write(p, p.relative_to(stage).as_posix())
+        made.append(target)
+    for m in made:
+        say("wrote %s (%.1f MB)" % (m, m.stat().st_size / 1e6))
+    say("folder: %s" % stage)
+
+
+if __name__ == "__main__":
+    main()

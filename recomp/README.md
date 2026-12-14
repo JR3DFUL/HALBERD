@@ -101,6 +101,37 @@ CMake options:
 | `HALBERD_RSP_GENERATED_DIR` | `recomp/rsp/generated` | RSPRecomp output (`aspMain.cpp`) |
 | `HALBERD_ALLOW_STUB_FUNCS` | `ON` | link the stub table when the slot is empty (else fail) |
 | `HALBERD_FORCE_STUB_FUNCS` | `OFF` | always link the stub (host-only build) |
+| `HALBERD_WINDOWS_CONSOLE` | `OFF` | Windows: a console program instead of a windowed one |
+
+### Portable downloads
+
+    recomp/tools/package.py --build-dir recomp/build [--out DIR] [--appimage]
+
+packages a full build (with game code) as the download for the system it
+runs on, the way RecompLauncher installs recomps -- portable, no installer,
+no administrator rights:
+
+| system | file | contents |
+|---|---|---|
+| Windows | `HALBERD-v<ver>-Windows-x64.zip` | `halberd-recomp.exe`, `SDL2.dll`, `dxcompiler.dll`, `dxil.dll` |
+| Linux | `HALBERD-v<ver>-Linux-x64.tar.xz` (+ `.AppImage` with `--appimage`, needs `appimagetool`) | `halberd-recomp`, `lib/libSDL2-2.0.so.0` (found through the binary's `$ORIGIN/lib` runpath) |
+| macOS | `HALBERD-v<ver>-macOS-arm64.zip` | `HALBERD.app` (Homebrew's SDL2/SDL3 dylibs in `Contents/Frameworks`, ad-hoc signed, not notarized) |
+
+each with `recomplauncher.json`, `README.txt` (`dist/README.txt`: how to
+play), `COPYING` and `licenses/` at the top. `recomplauncher.json` is
+RecompLauncher's manifest: the player picks the ROM on the launcher's setup
+screen (`.z64`/`.v64`/`.n64`, checked by its cartridge ID `K4`), the
+launcher starts the program with `--rom=<that file>`, saves are
+`{data}/saves`. It validates against RecompLauncher's published schema.
+
+The ROM is never part of a download, but the program in it is the build it
+was given: compiled from code generated from the ROM of whoever built it,
+as with every N64 recompilation's releases. `package.py` refuses a
+host-only build unless `--allow-stub`, which CI uses to test the packaging
+on all three systems (it unpacks each package and runs the program from
+it). For a Linux download that runs on older distributions, build on the
+oldest one to support (e.g. Ubuntu 22.04, glibc 2.35): the binary needs the
+glibc it was built against or newer.
 
 ### Installing (Linux)
 
@@ -187,9 +218,11 @@ like everything generated from the ROM they must not be committed or shared.
    `directx-headers`/`directx12-agility`) is not needed: plume's
    `PLUME_D3D12_AGILITY_SDK_ENABLED` is off by default and the Windows SDK's
    headers suffice. MSVC's own `cl.exe` is untried.
-4. It is a console program: started from a terminal it prints its log
-   there; started from Explorer it opens a console window beside the game.
-   Data directory: `%APPDATA%\halberd-recomp`. RT64 picks D3D12 and falls
+4. It is a windowed program: no console window opens. Started from
+   Explorer or a launcher, its log goes to `halberd.log` in the data
+   directory; output that is redirected (a pipe or a file, as in CI) still
+   arrives there instead. `-DHALBERD_WINDOWS_CONSOLE=ON` builds a console
+   program. Data directory: `%APPDATA%\halberd-recomp`. RT64 picks D3D12 and falls
    back to Vulkan if no D3D12 device can be created (`[graphics] api`
    overrides). Without a GPU, D3D12 comes up on WARP and then crashes (see
    above): choose `vulkan` with a software driver there.
@@ -252,6 +285,7 @@ unaffected.
       kirby64.toml            N64Recomp config for the game (generator side)
       symbols/                function and data symbols (names, addresses, sizes)
       tools/generate.py       ROM + symbols -> RecompiledFuncs/, rsp/generated/
+      tools/package.py        a build -> portable download (zip / tar.xz / .app)
       tools/export_symbols.sh maintainers: decomp ELF -> symbols/
       tools/gen_stub_funcs.py stub RecompiledFuncs for host-only builds
       rsp/aspMain.toml        RSPRecomp config for n_aspMain
@@ -259,7 +293,7 @@ unaffected.
       tools/ci-linux.sh       host-only build + smoke test (what CI runs)
       tools/ci-windows.sh     the same on Windows (Git Bash, clang-cl)
       tools/ci-macos.sh       the same on macOS
-      dist/                   desktop entry and icon (installed on Linux)
+      dist/                   desktop entry, icon, README.txt for downloads
       src/                    the host application
         main.cpp              arguments, ROM, recomp::Configuration, SDL window
         settings.cpp          settings.toml: defaults, parsing, validation
@@ -450,6 +484,11 @@ Options: `--help`, `--version`, `--rom ROM`, `--renderer-test[=SECONDS]` (no ROM
 defaults if missing), `--fullscreen` / `--windowed` (override the setting
 for one run). Exit codes: 0 ok, 1 renderer failed, 2 usage or ROM error,
 3 no game code (stub build), 4 a KIRBY_INPUT_SCRIPT wait step timed out.
+
+The log goes to standard output. When there is nowhere for it to go (a
+windowed Windows build started from Explorer or a launcher, a macOS app
+started from Finder, any program whose output is `/dev/null`) it goes to
+`halberd.log` in the data directory instead, replaced on every start.
 
 The window is titled "Kirby 64 (HALBERD recomp)", with the X11 WM_CLASS /
 Wayland app id `halberd-recomp` (matching the installed desktop entry) and a
