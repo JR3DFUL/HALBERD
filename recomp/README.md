@@ -174,6 +174,8 @@ unaffected.
         settings.cpp          settings.toml: defaults, parsing, validation
         game_registration.cpp the only file that touches the generated code
         rt64_context.cpp      RT64 as ultramodern's RendererContext
+        s2dex_bg_copy.cpp     G_BG_COPY of 4/8-bit images as RDP commands (see Graphics)
+        frame_margins.cpp     repaints the 10-pixel margins after RT64 recreates targets
         input.cpp             keyboard/controllers -> N64 ports 1-4, hotkeys
         input_script.cpp      KIRBY_INPUT_SCRIPT
         test_pads.cpp         HALBERD_TEST_PADS (virtual controllers for tests)
@@ -241,6 +243,38 @@ mods, ROM hash computed at run time from the sha1-verified ROM.
 `<build>/RecompiledFuncsStub/`: the same four files with one section and a
 `recomp_entrypoint` that prints `no game code` and exits 3. That proves the
 host side (window, RT64, ROM loading, runtime start) without generated code.
+
+## Graphics
+
+RT64 interprets the game's F3DEX2/L3DEX2/S2DEX2 display lists. Before each
+task, `send_dl()` (`src/rt64_context.cpp`) runs two host-side passes over
+the task's display list in RDRAM; both only replace an 8-byte command with a
+`G_DL` into a list HALBERD builds above the game's 8 MB of RDRAM (RT64 reads
+display lists synchronously, so these lists are only needed during the
+call):
+
+- `s2dex_bg_copy.cpp`: RT64's S2DEX `G_BG_COPY` sets the tile line to
+  `imageW >> (2 + siz)`, right only for 16-bit images, drops rows left over
+  after its 3-row slices and ignores `imageX`/`imageY`. The storybook
+  border of every cutscene (ovl6 `func_80154938_ovl6`, a 304x220 CI8
+  image) came out as colour streaks because of it. Each `G_BG_COPY` with a
+  4/8-bit (or a scrolled 16-bit) image is replaced by TMEM-sized bands of
+  `LoadTile` + copy-mode `TEXRECT`s. Plain 16-bit copies (the in-level
+  lives counter) stay with RT64. `HALBERD_RT64_BGCOPY=1` disables the pass.
+- `frame_margins.cpp`: the game never draws the outer 10 pixels of its
+  320x240 frame (all its scissors stop 10 pixels short of every edge; the
+  margins are black from a CPU fill at scene start). RT64 recreates its
+  render targets, contents undefined, when the window changes size or a
+  setting discards framebuffers; for eight frames after that the task's
+  first command is preceded by fill rectangles that repaint the margins with
+  the game's clear value.
+
+Presentation: the black frame around the picture in the 960x720 window is
+the game's own 10-pixel margin, not ours (the VI shows the full 320x240
+framebuffer; a reference emulator shows the same margins). The game builds
+its own NTSC VI mode (`src/main/sched.c`), which ultramodern passes to RT64
+unchanged; `aspect_ratio = "original"` presents it at 4:3, scaled by an
+integer factor with `resolution = "window"`.
 
 ## RSP (audio microcode)
 
@@ -453,9 +487,25 @@ direct exit with the requested code, so unattended runs report 0, not
   rumble, a desktop window manager or Wayland, the mini-game menu actually
   offering four players (only the port count handed to `osContInit` was
   checked).
-- Known issue: in the intro and story cutscenes the decorative border
-  around the picture renders as noise (the picture itself is correct). Not
-  yet investigated; could be RT64, the host, or generated code.
+- Rendering compared side by side with mupen64plus (Z64gl LLE video + Z64
+  LLE RSP throughout, Glide64mk2 for the level select) on logos, title,
+  file select, copy-ability tutorial, the attract-mode and new-file
+  storybook cutscenes, the Pop Star level select, the 1-1 intro drawing,
+  level 1-1 with the HUD and the pause menu. The storybook border now
+  matches (it was noise before `s2dex_bg_copy.cpp`). The differences left
+  are, as far as checked, on the reference's side: Z64gl draws dark wedges
+  over the level-select sky (Glide64mk2 and HALBERD do not) and the intro's
+  space scenes,
+  seams across `G_BG_COPY` images (HUD, tutorial text box), and loses the
+  cutscene border after its first frames (the game draws it for ~13 frames
+  into its three framebuffers and relies on them keeping it). Dark Matter's
+  edges are grainy here (RT64's noise dither) and smooth in Z64gl; which
+  one matches hardware is not verified. Not compared: the game-over screen.
+- Graphics throughput on lavapipe is bound by its rendering: at `resolution = "window"`
+  (3x at 960x720) a level-1-1 task takes 40-50 ms in `processDisplayLists`
+  (≈19 tasks/s); at `"original"` 22-26 ms (≈28 tasks/s). Screen updates
+  cost ≈1 ms on average; up to ~10 of them queue behind slow tasks in the
+  level, ~100 during the pipeline compiles at boot.
 - Not verified: audio output (the microcode runs every VI, but these runs
   used SDL's dummy audio driver) and any hardware GPU.
 - lavapipe is slow: the first use of each RT64 pipeline stalls the gfx
