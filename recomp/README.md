@@ -47,22 +47,24 @@ a stub function table and stops at the game entrypoint (see below).
 
 `build.sh` produces the game code itself when `RecompiledFuncs/` is empty (or
 `HALBERD_REGENERATE=1`): it builds the pinned N64Recomp tool and runs
-`tools/generate.sh`. That needs the decomp set up first:
+`tools/generate.sh`. That needs a **built** decomp: `kirby64_decomp` checked
+out next to HALBERD (or `KIRBY64_DECOMP=/path`) with `build/kirby.us.z64`
+present, built the decomp's own way (its README; needs `baserom.us.z64`, MIPS
+binutils/gcc, `make -C tools`, `uv sync`).
 
-- `kirby64_decomp` checked out next to HALBERD (or `KIRBY64_DECOMP=/path`),
-  with `baserom.us.z64` in its root;
-- its toolchain ready: MIPS binutils/gcc (`mips-linux-gnu-*`),
-  `make -C tools` in the decomp, and `uv sync`.
-
-`generate.sh` then extracts assets and runs splat on first use, builds the
-decomp with `tools/decomp/mk.sh`, checks the ROM is byte-exact, relinks the
-same objects with `--emit-relocs` into `<decomp>/build/recomp/kirby.us.elf`
-(the real ELF and ROM are untouched; the loaded bytes are compared), checks
-`kirby64.toml` against that ELF, and runs N64Recomp. Options: `--no-build`
-(skip the decomp build), `N64RECOMP=` (tool path), `JOBS=`. When the decomp
-changes so that a hand-kept function size or the overlay table in
-`kirby64.toml` no longer matches, it stops and prints the exact lines to
-paste. Output: 6403 function bodies, main + 20 overlays, no unresolved jumps.
+**The decomp checkout is read only to HALBERD.** `generate.sh` checks the
+decomp's ROM is byte-exact, takes its final link command from `make -n` (a
+dry run), repeats that link with `--emit-relocs` writing to
+`recomp/gen/kirby.us.elf` (the loaded bytes are compared with the decomp's
+own ELF), checks `kirby64.toml` against that ELF, and runs N64Recomp into
+`RecompiledFuncs/`. Nothing is written into the decomp directory. Only the
+explicit `--build-decomp` option builds the decomp (extract assets, splat,
+`tools/decomp/mk.sh`) before generating; it is never the default and
+`build.sh` never passes it. Other options: `N64RECOMP=` (tool path), `JOBS=`.
+When the decomp changes so that a hand-kept function size or the overlay
+table in `kirby64.toml` no longer matches, it stops and prints the exact
+lines to paste. Output: 6403 function bodies, main + 20 overlays, no
+unresolved jumps.
 Neither the ELF nor the generated C may be committed (both derive from the
 ROM).
 

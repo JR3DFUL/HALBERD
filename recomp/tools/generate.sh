@@ -4,14 +4,18 @@
 # Copyright (C) 2026 HALBERD contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-#   recomp/tools/generate.sh [--no-build]
+#   recomp/tools/generate.sh [--build-decomp]
+#
+# The decomp checkout is READ ONLY to this script: it reads the decomp's
+# finished build (objects, linker script, ROM) and writes nothing there.
+# Everything it produces goes under recomp/ (gen/ and RecompiledFuncs/).
 #
 # Steps:
-#   1. build the decomp (tools/decomp/mk.sh) and check the ROM is byte-exact;
-#      first run on a fresh checkout also extracts assets and runs splat
-#   2. repeat the decomp's own final link with --emit-relocs into
-#      <decomp>/build/recomp/kirby.us.elf (the real build/kirby.us.elf and the
-#      ROM are never touched) and copy it to recomp/gen/kirby.us.elf
+#   1. check the decomp's build exists and its ROM is byte-exact (with
+#      --build-decomp only: first build it -- the one mode that writes into
+#      the decomp checkout, so it is never the default)
+#   2. repeat the decomp's own final link (taken from `make -n`, a dry run)
+#      with --emit-relocs, writing recomp/gen/kirby.us.elf and .map
 #   3. check the ELF-derived parts of recomp/kirby64.toml against that ELF
 #   4. run N64Recomp (third_party/N64Recomp/build/N64Recomp, unmodified) with
 #      recomp/kirby64.toml, writing recomp/RecompiledFuncs/
@@ -38,10 +42,11 @@ GEN_DIR="$RECOMP_DIR/gen"
 OUT_DIR="$RECOMP_DIR/RecompiledFuncs"
 CONFIG="$RECOMP_DIR/kirby64.toml"
 
-BUILD=1
+BUILD=0
 for arg in "$@"; do
     case "$arg" in
-        --no-build) BUILD=0 ;;
+        --build-decomp) BUILD=1 ;;
+        --no-build) BUILD=0 ;;  # the default; accepted for old command lines
         -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
         *) echo "generate.sh: unknown argument $arg" >&2; exit 2 ;;
     esac
@@ -72,7 +77,7 @@ if [ "$BUILD" = 1 ]; then
     )
 fi
 
-[ -f "$DECOMP/build/kirby.us.z64" ] || die "no $DECOMP/build/kirby.us.z64 (run without --no-build)"
+[ -f "$DECOMP/build/kirby.us.z64" ] || die "no $DECOMP/build/kirby.us.z64: build the decomp first (in the decomp checkout), or pass --build-decomp"
 rom_sha1="$(sha1sum "$DECOMP/build/kirby.us.z64" | cut -c1-40)"
 [ "$rom_sha1" = "$EXPECTED_SHA1" ] || die "decomp ROM sha1 is $rom_sha1, expected $EXPECTED_SHA1"
 echo "== decomp ROM matches ($rom_sha1)"
@@ -87,9 +92,12 @@ link_cmd="$(cd "$DECOMP" && make -s -n -W build/kirby.ld build/kirby.us.elf 2>/d
 [ "$(printf '%s\n' "$link_cmd" | grep -c .)" = 1 ] \
     || die "could not find exactly one link command in 'make -n' output of the decomp"
 case "$link_cmd" in *"-Map build/kirby.us.map"*) ;; *) die "unexpected link command: $link_cmd" ;; esac
-mkdir -p "$DECOMP/build/recomp"
-link_cmd="${link_cmd/-Map build\/kirby.us.map/-Map build/recomp/kirby.us.map}"
-link_cmd="${link_cmd/-o build\/kirby.us.elf/--emit-relocs -o build/recomp/kirby.us.elf}"
+# The link runs in the decomp directory (its linker scripts and -L paths are
+# relative) but its only outputs are absolute paths under recomp/gen/.
+mkdir -p "$GEN_DIR"
+gen_q="$(printf '%q' "$GEN_DIR")"
+link_cmd="${link_cmd/-Map build\/kirby.us.map/-Map $gen_q/kirby.us.map}"
+link_cmd="${link_cmd/-o build\/kirby.us.elf/--emit-relocs -o $gen_q/kirby.us.elf}"
 echo "== linking with relocations: $link_cmd"
 (cd "$DECOMP" && eval "$link_cmd")
 
@@ -97,12 +105,9 @@ echo "== linking with relocations: $link_cmd"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mips-linux-gnu-objcopy "$DECOMP/build/kirby.us.elf" "$tmp/a.bin" -O binary
-mips-linux-gnu-objcopy "$DECOMP/build/recomp/kirby.us.elf" "$tmp/b.bin" -O binary
+mips-linux-gnu-objcopy "$GEN_DIR/kirby.us.elf" "$tmp/b.bin" -O binary
 cmp -s "$tmp/a.bin" "$tmp/b.bin" || die "relocation link differs from the ROM link"
 
-mkdir -p "$GEN_DIR"
-cp "$DECOMP/build/recomp/kirby.us.elf" "$GEN_DIR/kirby.us.elf"
-cp "$DECOMP/build/recomp/kirby.us.map" "$GEN_DIR/kirby.us.map"
 
 # ---------------------------------------------------------------- 3. config
 python3 "$RECOMP_DIR/tools/kirby64_config_check.py" "$GEN_DIR/kirby.us.elf" --check "$CONFIG"
