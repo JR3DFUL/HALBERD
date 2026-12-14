@@ -80,8 +80,8 @@ on a 4-core machine. Per target: `run.log`, `video.mp4`, `sheet.png`
 (a still every 2-4 s), `result.json`, and `cmd.txt` with the exact command
 and script, to rerun one by hand.
 
-SDL's audio driver is `disk` (output to a file that is deleted afterwards),
-not `dummy`: see "Findings".
+SDL's audio driver is `disk` (output to a file that is deleted afterwards).
+The runs predate the fix for finding 1, when `dummy` still crashed.
 
 ## Results
 
@@ -217,7 +217,10 @@ Each area after a stage's first, entered with `HALBERD_WARP=<w>-<s>@<area>` and 
 
 ## Findings
 
-1. **`SDL_AUDIODRIVER=dummy` corrupts the heap (audio lane, `src/audio.cpp`).**
+1. **Fixed since: `SDL_AUDIODRIVER=dummy` corrupted the heap (`src/audio.cpp`).**
+   The device is now opened without `SDL_AUDIO_ALLOW_SAMPLES_CHANGE`, so
+   SDL sizes its buffer for the period it actually uses; the CI renderer
+   test runs with `dummy` again. As found:
    On the merged build every start with the dummy driver aborted before the
    game ran (`Fatal glibc error: malloc.c:4376 ... assertion failed`, in
    `check_stored_rom`; 3 of 3 runs). valgrind: SDL 2.30's audio thread
@@ -232,8 +235,11 @@ Each area after a stage's first, entered with `HALBERD_WARP=<w>-<s>@<area>` and 
    real hardware). The headless instructions (README "Headless (CI)") use `dummy`, so
    anyone running them hits this. Fix in `audio.cpp` (e.g. ask for a
    power-of-two period, or no `SDL_AUDIO_ALLOW_SAMPLES_CHANGE`).
-2. **The process can hang on exit (RT64 shutdown race; host fix belongs in
-   `src/main.cpp`).** 1 of the 61 main-run targets (worldmap) ran its whole
+2. **Bounded since: the process could hang on exit (RT64 shutdown race).**
+   `arm_teardown_guard()` in `src/main.cpp` now ends the process with the
+   requested exit code if teardown is still running 10 s after the quit,
+   printing `[halberd] runtime teardown timed out`; the harness still
+   reports such a run as `exit-hang`. As found: 1 of the 61 main-run targets (worldmap) ran its whole
    script, requested the quit, and never exited. gdb: the main thread waits in
    `ultramodern::join_event_threads`, the gfx thread in
    `RT64::Application::end` → `~RasterShaderCache` → `~CompilationThread`

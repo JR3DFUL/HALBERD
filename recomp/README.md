@@ -578,9 +578,8 @@ Off unless asked for; for testing, not play:
   cutscenes, endings) from a complete save, navigates by waiting on game
   variables, records the window at 2 fps and writes a contact sheet, the
   log and a verdict (ok / crash / hang / exit-hang / nav-timeout) per target,
-  using SDL's `disk` audio driver (`dummy` corrupts the heap, see
-  `recomp/COVERAGE.md`, which also has the results and how to reproduce
-  them).
+  using SDL's `disk` audio driver. `recomp/COVERAGE.md` has the results
+  and how to reproduce them.
 
 ### Test controllers and input log
 

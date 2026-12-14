@@ -22,6 +22,7 @@
 #include <system_error>
 #include <ctime>
 #include <optional>
+#include <thread>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
@@ -328,6 +329,14 @@ void on_teardown_signal(int) {
     exit_after_teardown_failure();
 }
 
+// Teardown can also stall rather than fail: RT64's shader compilation
+// threads can miss their stop signal (its CompilationThread clears the
+// running flag without holding the queue mutex), and the graphics thread
+// then joins one forever while the game has already quit -- seen once in
+// about 200 coverage runs. RT64 is used unmodified, so bound the whole
+// teardown instead. A normal shutdown takes well under a second.
+constexpr auto kTeardownLimit = std::chrono::seconds(10);
+
 void arm_teardown_guard() {
     std::set_terminate(exit_after_teardown_failure);
     std::signal(SIGSEGV, on_teardown_signal);
@@ -335,6 +344,13 @@ void arm_teardown_guard() {
 #ifdef SIGBUS
     std::signal(SIGBUS, on_teardown_signal);
 #endif
+    std::thread([] {
+        std::this_thread::sleep_for(kTeardownLimit);
+        fprintf(stderr, "[halberd] runtime teardown timed out (%lld s after quit was requested)\n",
+                static_cast<long long>(kTeardownLimit.count()));
+        fflush(stderr);
+        exit_after_teardown_failure();
+    }).detach();
 }
 
 bool g_game_pending = false;
