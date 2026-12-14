@@ -175,10 +175,18 @@ codesign --verify --deep "$APP" || fail "the app's signature does not verify"
 # SDL (sdl2-compat loading SDL3) must come up from the bundle: the window
 # line is printed once SDL created the window; the Metal path may still
 # fail later on the CI's virtual GPU, so the exit code is not checked.
-with_timeout 120 "$APP/Contents/MacOS/halberd-recomp" --renderer-test=1 --data-dir "$WORK/pkgdata" \
-  > "$WORK/pkgrt.txt" 2>&1 || true
-cat "$WORK/pkgrt.txt"
+DYLD_PRINT_LIBRARIES=1 with_timeout 120 "$APP/Contents/MacOS/halberd-recomp" --renderer-test=1 \
+  --data-dir "$WORK/pkgdata" > "$WORK/pkgrt.txt" 2>&1 || true
+grep -v '^dyld' "$WORK/pkgrt.txt" || true
+grep -i 'libSDL' "$WORK/pkgrt.txt" | grep '^dyld' || true
 grep -q '\[halberd\] window .* created' "$WORK/pkgrt.txt" || fail "SDL did not come up from the bundled libraries"
+# Homebrew's copies are still on this machine: the app must not use them.
+for lib in libSDL2-2.0.0.dylib libSDL3.0.dylib; do
+  grep '^dyld' "$WORK/pkgrt.txt" | grep -q "HALBERD.app/Contents/Frameworks/$lib" \
+    || fail "$lib was not loaded from the app bundle"
+done
+! grep '^dyld' "$WORK/pkgrt.txt" | grep -E -q '(/opt/homebrew|/usr/local)/.*libSDL' \
+  || fail "SDL was loaded from outside the app bundle"
 
 echo
 echo "ci-macos: all checks passed"
