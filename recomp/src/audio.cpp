@@ -443,8 +443,12 @@ void halberd::audio_init(bool have_audio_ucode) {
     want.channels = kChannels;
     want.samples = kDevicePeriodFrames;
     want.callback = audio_callback;
-    g_device = SDL_OpenAudioDevice(nullptr, 0, &want, &have,
-                                   SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
+    // No SDL_AUDIO_ALLOW_SAMPLES_CHANGE: SDL's dummy driver (headless runs,
+    // CI) then picks 512 frames but sizes its mix buffer for the requested
+    // 480 and its thread writes past it (seen under valgrind; the renderer
+    // test aborted). With a fixed period SDL buffers internally and the
+    // callback always gets kDevicePeriodFrames.
+    g_device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
     if (g_device == 0) {
         fprintf(stderr, "[halberd] no audio device (%s); nothing will be played\n", SDL_GetError());
         return;
