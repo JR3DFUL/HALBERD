@@ -297,12 +297,28 @@ std::chrono::steady_clock::time_point g_started_at;
 void update_gfx(void*) {
     halberd::test_pads_update();
 
+    // The game has no use for the mouse: its pointer is hidden over the
+    // window two seconds after it last moved, and shown again on movement.
+    static auto last_mouse_motion = std::chrono::steady_clock::now();
+    static bool cursor_shown = true;
+
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_QUIT) {
             halberd::request_quit(0, "window closed");
         }
+        if (ev.type == SDL_MOUSEMOTION) {
+            last_mouse_motion = std::chrono::steady_clock::now();
+            if (!cursor_shown) {
+                SDL_ShowCursor(SDL_ENABLE);
+                cursor_shown = true;
+            }
+        }
         halberd::input_handle_event(ev);
+    }
+    if (cursor_shown && std::chrono::steady_clock::now() - last_mouse_motion > std::chrono::seconds(2)) {
+        SDL_ShowCursor(SDL_DISABLE);
+        cursor_shown = false;
     }
 
     // Report window mode changes (hotkey, --fullscreen, or the window
