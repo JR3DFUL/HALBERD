@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- halberd-recomp icon. Copyright (C) 2026 HALBERD contributors.
+     SPDX-License-Identifier: GPL-3.0-or-later
+     Original artwork (a halberd polearm); the same shapes are drawn into
+     the window icon by recomp/src/app_icon.cpp - keep the two in step. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2B3A8C"/>
+      <stop offset="1" stop-color="#141D4F"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="64" rx="12" ry="12" fill="url(#bg)"/>
+  <rect x="30" y="12" width="4" height="48" fill="#E8C060"/>
+  <polygon points="32,3 36.5,14 27.5,14" fill="#E6ECF5"/>
+  <polygon points="31,15 17,10 12,18 12,30 17,38 31,33" fill="#E6ECF5"/>
+  <polygon points="33,20 47,24 33,28" fill="#E6ECF5"/>
+</svg>
