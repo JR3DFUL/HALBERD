@@ -190,11 +190,9 @@ def run_target(name, out_root, binary, rom, display, keep_video=True):
     env = dict(os.environ)
     env.update({
         "DISPLAY": display,
-        # SDL's "disk" driver, not "dummy": with dummy (SDL 2.30) the audio
-        # thread memsets a 512-frame period into the 480-frame buffer that
-        # src/audio.cpp's device was opened with, corrupting the heap
-        # (valgrind; it aborts the merged build at startup). The disk file is
-        # deleted after the run unless COVERAGE_KEEP_AUDIO is set.
+        # SDL's "disk" driver: it exercises the real 480-frame callback path
+        # (dummy once crashed here, COVERAGE.md finding 1, since fixed). The
+        # disk file is deleted after the run unless COVERAGE_KEEP_AUDIO is set.
         "SDL_AUDIODRIVER": env.get("SDL_AUDIODRIVER", "disk"),
         "SDL_DISKAUDIOFILE": env.get("SDL_DISKAUDIOFILE", os.path.join(out, "audio-f32le-48k.raw")),
         "VK_ICD_FILENAMES": env.get("VK_ICD_FILENAMES", "/usr/share/vulkan/icd.d/lvp_icd.json"),
@@ -284,6 +282,11 @@ def run_target(name, out_root, binary, rom, display, keep_video=True):
         status = "exit-hang"
     elif hang:
         status = "hang"
+    elif "[halberd] runtime teardown timed out" in log_text:
+        # Same defect, cut short by halberd-recomp's own teardown watchdog
+        # (src/main.cpp arm_teardown_guard): the exit code is right but the
+        # process took the watchdog's 10 s to end.
+        status = "exit-hang"
     elif rc == 0:
         status = "ok"
     elif rc == 4:
