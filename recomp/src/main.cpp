@@ -9,7 +9,8 @@
 // settings.toml in the data directory (settings.cpp). The callback wiring
 // (recomp::Configuration and the ultramodern callback tables) follows the
 // structure of Zelda64Recomp's src/main/main.cpp (GPL-3.0, Copyright (C)
-// Zelda64Recomp contributors), against the newer N64ModernRuntime API.
+// Zelda64Recomp contributors), against the newer N64ModernRuntime API; so
+// does the per-platform window handle in native_window_handle().
 
 #include <chrono>
 #include <csignal>
@@ -20,9 +21,12 @@
 #include <exception>
 #include <system_error>
 #include <ctime>
+#include <optional>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <io.h>
 #include <process.h>
@@ -32,6 +36,9 @@
 
 #define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
+#if defined(_WIN32) || defined(__APPLE__)
+#include <SDL2/SDL_syswm.h>
+#endif
 
 #include "ultramodern/ultramodern.hpp"
 #include "ultramodern/config.hpp"
@@ -210,10 +217,48 @@ ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
     return nullptr;
 }
 
+// What RT64 draws into differs per platform (ultramodern::renderer::
+// WindowHandle, N64ModernRuntime's renderer_context.hpp): on Linux the SDL
+// window itself (RT64_SDL_WINDOW_VULKAN: plume makes its Vulkan surface
+// through SDL), on Windows the HWND plus the id of the thread that pumps its
+// messages (RT64 hooks them; D3D12 or Vulkan surface), on macOS the
+// NSWindow plus a CAMetalLayer that SDL attaches to it (Metal).
+#if defined(__APPLE__)
+constexpr uint32_t kRendererWindowFlags = SDL_WINDOW_METAL;
+#elif defined(_WIN32)
+constexpr uint32_t kRendererWindowFlags = 0;
+#else
+constexpr uint32_t kRendererWindowFlags = SDL_WINDOW_VULKAN;
+#endif
+
+std::optional<ultramodern::renderer::WindowHandle> native_window_handle(SDL_Window* w) {
+#if defined(_WIN32) || defined(__APPLE__)
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (!SDL_GetWindowWMInfo(w, &info)) {
+        fprintf(stderr, "[halberd] SDL_GetWindowWMInfo failed: %s\n", SDL_GetError());
+        return std::nullopt;
+    }
+#endif
+#if defined(_WIN32)
+    // create_window runs on the main thread, which also polls SDL's events.
+    return ultramodern::renderer::WindowHandle{info.info.win.window, GetCurrentThreadId()};
+#elif defined(__APPLE__)
+    SDL_MetalView view = SDL_Metal_CreateView(w);
+    if (view == nullptr) {
+        fprintf(stderr, "[halberd] SDL_Metal_CreateView failed: %s\n", SDL_GetError());
+        return std::nullopt;
+    }
+    return ultramodern::renderer::WindowHandle{info.info.cocoa.window, SDL_Metal_GetLayer(view)};
+#else
+    return w;
+#endif
+}
+
 ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::gfx_data_t) {
     const halberd::Settings& s = halberd::settings();
     const bool fullscreen = start_fullscreen();
-    uint32_t flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN;
+    uint32_t flags = SDL_WINDOW_RESIZABLE | kRendererWindowFlags;
     const char* title = halberd::options().renderer_test ? "HALBERD recomp - renderer test" : kWindowTitle;
     SDL_Window* w = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, s.window_width,
                                      s.window_height, flags);
@@ -226,9 +271,13 @@ ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::
         SDL_SetWindowFullscreen(w, SDL_WINDOW_FULLSCREEN_DESKTOP);
     }
     halberd::set_window(w);
+    std::optional<ultramodern::renderer::WindowHandle> handle = native_window_handle(w);
+    if (!handle) {
+        std::exit(1);
+    }
     fprintf(stdout, "[halberd] window %dx%d%s created\n", s.window_width, s.window_height,
             fullscreen ? " (fullscreen)" : "");
-    return w;
+    return *handle;
 }
 
 } // namespace
@@ -435,7 +484,13 @@ ultramodern::renderer::GraphicsConfig graphics_config_from_settings(const halber
 } // namespace
 
 int main(int argc, char** argv) {
+#if defined(_WIN32)
+    // The MSVC runtime has no line buffering (_IOLBF is full buffering and
+    // rejects a zero size); unbuffered keeps logs in order under a pipe.
+    setvbuf(stdout, nullptr, _IONBF, 0);
+#else
     setvbuf(stdout, nullptr, _IOLBF, 0);
+#endif
 
     int exit_now = -1;
     if (!parse_args(argc, argv, exit_now)) {
