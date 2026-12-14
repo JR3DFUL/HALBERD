@@ -189,8 +189,9 @@ for f in halberd-recomp.exe SDL2.dll dxcompiler.dll dxil.dll recomplauncher.json
   [ -e "$WORK/pkgx/$f" ] || fail "not in the package: $f"
 done
 grep -q '"halberd-recomp.exe"' "$WORK/pkgx/recomplauncher.json" || fail "recomplauncher.json does not start halberd-recomp.exe"
-# A windowed program (no console): its output still arrives through a pipe.
-"$WORK/pkgx/halberd-recomp.exe" --version | grep -q "game code : STUB" \
+# A windowed program (no console): its redirected output still arrives.
+"$WORK/pkgx/halberd-recomp.exe" --version > "$WORK/pkgver.txt" || fail "the packaged program does not run"
+grep -q "game code : STUB" "$WORK/pkgver.txt" \
   || fail "the packaged program does not run (or its output is lost)"
 
 echo

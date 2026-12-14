@@ -119,9 +119,11 @@ m = json.load(open(sys.argv[1]))
 assert m["format"] == 1 and m["start"]["program"] == ["halberd-recomp"], m
 assert m["start"]["args"] == ["--rom={input:game}"] and m["inputs"][0]["id"] == "game", m
 PYEOF
-ldd "$WORK/pkgx/halberd-recomp" | grep -q "$WORK/pkgx/lib/libSDL2-2.0.so.0" \
+ldd "$WORK/pkgx/halberd-recomp" > "$WORK/pkgldd.txt"
+grep -q "$WORK/pkgx/lib/libSDL2-2.0.so.0" "$WORK/pkgldd.txt" \
   || fail "the packaged program does not load its bundled SDL2"
-"$WORK/pkgx/halberd-recomp" --version | grep -q "game code : STUB" || fail "packaged binary does not run"
+"$WORK/pkgx/halberd-recomp" --version > "$WORK/pkgver.txt" || fail "packaged binary does not run"
+grep -q "game code : STUB" "$WORK/pkgver.txt" || fail "packaged binary does not report the stub build"
 
 echo
 echo "ci-linux: all checks passed"

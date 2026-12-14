@@ -169,10 +169,13 @@ done
 ls "$APP/Contents/Frameworks"
 otool -L "$APP/Contents/MacOS/halberd-recomp"
 otool -l "$APP/Contents/MacOS/halberd-recomp" | grep -A2 LC_RPATH || true
-! otool -L "$APP/Contents/MacOS/halberd-recomp" | grep -E -q '/opt/homebrew|/usr/local' \
+otool -L "$APP/Contents/MacOS/halberd-recomp" > "$WORK/pkgotool.txt"
+! grep -E -q '/opt/homebrew|/usr/local' "$WORK/pkgotool.txt" \
   || fail "the app still links libraries outside the bundle"
 codesign --verify --deep "$APP" || fail "the app's signature does not verify"
-with_timeout 60 "$APP/Contents/MacOS/halberd-recomp" --version | grep -q "game code : STUB" \
+with_timeout 60 "$APP/Contents/MacOS/halberd-recomp" --version > "$WORK/pkgver.txt" \
+  || fail "the packaged app does not run"
+grep -q "game code : STUB" "$WORK/pkgver.txt" \
   || fail "the packaged app does not run"
 # SDL (sdl2-compat loading SDL3) must come up from the bundle: the window
 # line is printed once SDL created the window; the Metal path may still
@@ -180,14 +183,15 @@ with_timeout 60 "$APP/Contents/MacOS/halberd-recomp" --version | grep -q "game c
 DYLD_PRINT_LIBRARIES=1 with_timeout 120 "$APP/Contents/MacOS/halberd-recomp" --renderer-test=1 \
   --data-dir "$WORK/pkgdata" > "$WORK/pkgrt.txt" 2>&1 || true
 grep -v '^dyld' "$WORK/pkgrt.txt" || true
-grep -i 'libSDL' "$WORK/pkgrt.txt" | grep '^dyld' || true
+grep -E '^dyld.*libSDL' "$WORK/pkgrt.txt" || true
 grep -q '\[halberd\] window .* created' "$WORK/pkgrt.txt" || fail "SDL did not come up from the bundled libraries"
 # Homebrew's copies are still on this machine: the app must not use them.
+# (Single greps: `grep | grep -q` fails under pipefail when -q stops early.)
 for lib in libSDL2-2.0.0.dylib libSDL3.dylib; do
-  grep '^dyld' "$WORK/pkgrt.txt" | grep -q "HALBERD.app/Contents/Frameworks/$lib" \
+  grep -q "^dyld.*HALBERD.app/Contents/Frameworks/$lib" "$WORK/pkgrt.txt" \
     || fail "$lib was not loaded from the app bundle"
 done
-! grep '^dyld' "$WORK/pkgrt.txt" | grep -E -q '(/opt/homebrew|/usr/local)/.*libSDL' \
+! grep -E -q '^dyld.*(/opt/homebrew|/usr/local)/.*libSDL' "$WORK/pkgrt.txt" \
   || fail "SDL was loaded from outside the app bundle"
 
 echo
