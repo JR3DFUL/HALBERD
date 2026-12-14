@@ -168,6 +168,7 @@ add_executable(halberd-recomp
     src/rt64_context.cpp
     src/input.cpp
     src/input_script.cpp
+    src/test_aids.cpp
     src/audio.cpp
     src/rsp_ucode.cpp
     src/game_registration.cpp

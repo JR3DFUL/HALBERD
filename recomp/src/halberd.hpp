@@ -110,8 +110,17 @@ namespace halberd {
     bool script_enabled();
     // `frame` counts VIs since the game started.
     ScriptOutput script_sample(uint64_t frame);
-    // True when a QUIT entry is due at `frame`.
+    // Called once per VI with the VI count: advances the script (wait steps
+    // poll game RAM here) and returns true when a QUIT entry is due.
     bool script_quit_due(uint64_t frame);
+
+    // ------------------------------------------------------------ test_aids.cpp
+    // Game RAM as the N64 sees it (vaddr 0x80000000.., big-endian values),
+    // available once the game has started; false before that or when the
+    // address is out of range or misaligned. size is 1, 2 or 4.
+    bool test_ram_attached();
+    bool test_ram_read(uint32_t vaddr, int size, uint32_t& out);
+    bool test_ram_write(uint32_t vaddr, int size, uint32_t value);
 
     // ------------------------------------------------------------ audio.cpp
     void audio_init(bool have_audio_ucode);

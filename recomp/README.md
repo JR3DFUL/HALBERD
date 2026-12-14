@@ -235,27 +235,66 @@ L/R, triggers = Z, D-pad, left stick; right stick and Y / B = C buttons.
 Options: `--help`, `--version`, `--renderer-test[=SECONDS]` (no ROM: window
 + RT64 only), `--quit-after-frames N` (`$HALBERD_QUIT_AFTER_FRAMES`),
 `--data-dir DIR`, `--fullscreen`. Exit codes: 0 ok, 1 renderer failed,
-2 usage or ROM error, 3 no game code (stub build).
+2 usage or ROM error, 3 no game code (stub build), 4 a
+KIRBY_INPUT_SCRIPT wait step timed out.
 
 ### Scripted input (headless runs)
 
-    KIRBY_INPUT_SCRIPT="<frame>:<buttons>[:<hold>],..."
+    KIRBY_INPUT_SCRIPT="<step>,<step>,..."
 
-`<frame>` counts VIs (60/s) since the game started; `<buttons>` is
-`A B Z START L R DUP DDOWN DLEFT DRIGHT CUP CDOWN CLEFT CRIGHT NONE`, joined
-with `+`, plus `SR SL SU SD` for full stick deflection and `QUIT` to end the
-run (exit 0); `<hold>` defaults to 6 frames. Scripted input is ORed with real
-input. `KIRBY_INPUT_SCRIPT=autostart` presses START, D-LEFT, A in turn, one a
-second, from frame 120: START and A get through logos, title and file select,
-and the D-LEFT answers the yes/no prompts (instructions, world 1-1 cutscene)
-with "no" so they do not loop. It reaches level 1-1 in about 17 seconds and
-then keeps cycling, so inside the level START opens and A closes the pause
-menu ("Continue / Try Again") every three seconds: screenshots taken on a
-three-second grid all land on the pause screen. To play past that point,
-write the timeline out instead, e.g. the autostart cycle up to frame 900
-followed by movement. Example timeline:
+Steps run in order; presses do not block, so they can overlap (ORed
+together and with real input). `src/input_script.cpp` has the full syntax:
+
+| step | meaning |
+|---|---|
+| `<frame>:<buttons>[:<hold>]` | press at VI `<frame>` since the game started (60/s) |
+| `+<n>:<buttons>[:<hold>]` | press `<n>` VIs after the previous step |
+| `?<addr>[.b\|.h]<op><value>[~<buttons>[/<period>]][@<timeout>]` | wait until the game RAM value compares true (`== != < <= > >= & !&`), tapping `<buttons>` every `<period>` VIs meanwhile; after `<timeout>` VIs the run ends with **exit code 4** |
+| `=<addr>[.b\|.h]=<value>` | write game RAM (a test aid, e.g. health) |
+| `%<addr>[.b\|.h]` | print the value (`[halberd] script: peek ...`) |
+| `!<label>` | print `[halberd] script: mark <label> at frame N` |
+
+`<buttons>` is `A B Z START L R DUP DDOWN DLEFT DRIGHT CUP CDOWN CLEFT CRIGHT
+NONE`, joined with `+`, plus `SR SL SU SD` for full stick deflection and
+`QUIT` to end the run (exit 0); `<hold>` defaults to 6 frames. Addresses are
+N64 addresses of the decomp's symbols (`gGameState` is `0x800BE4F0`); the
+coverage harness lets scripts name them. A script of `<frame>:` steps only
+is the original timeline format (any order). `KIRBY_INPUT_SCRIPT=autostart`
+presses START, D-LEFT, A in turn, one a
+second, from frame 120: START and A get through logos, title and file
+select, and the D-LEFT answers the yes/no prompts (instructions, world 1-1
+cutscene) with "no" so they do not loop. It reaches level 1-1 in about 17
+seconds and then keeps cycling, so inside the level START opens and A
+closes the pause menu ("Continue / Try Again") every three seconds. Example
+timelines:
 
     KIRBY_INPUT_SCRIPT="300:START,420:A,600:DRIGHT:120,900:QUIT" halberd-recomp rom.z64
+    # tap START until the file select (game state 10), then A until the planet select (11)
+    KIRBY_INPUT_SCRIPT="?0x800BE4F0==10~START/40@5400,?0x800BE4F0==11~A/30@1800,+600:QUIT"
+
+### Test aids and the coverage harness
+
+Off unless asked for; for testing, not play:
+
+- `HALBERD_WARP=<world>-<stage>[@<area>]` (world 1 Pop Star .. 7 Dark Star;
+  stage 1-based, the boss being the last: 4/5/5/5/5/4/1 per world): the
+  first planet select and planet map after starting a file return at once
+  with that choice, so the game loads the stage itself. `@<area>` enters at
+  that area the way a door does (`7-1@2` is the final boss).
+  `HALBERD_WARP=state:<n>` replaces the first planet select with game state
+  `<n>` (18: ending after Miracle Matter, 19: final ending and credits).
+  `src/test_aids.cpp` says exactly what is written where; the hooks are the
+  "coverage test aids" block of `kirby64.toml`.
+- `recomp/tools/make_save.py OUT.bin [--complete N] [--new N] [--progress N:W:S]`
+  writes an EEPROM image (default: file 1 at 100%, as the game's own debug
+  completion `saveForceCompleteFile` leaves it), generated from the save
+  format in the decomp; put it at `<data-dir>/saves/kirby64.n64.us.1.0.bin`.
+- `recomp/tools/coverage/coverage.py list | run <target>... | run --group G | all`
+  boots each target (every stage and boss, the menus, minigames, theater
+  cutscenes, endings) from a complete save, navigates by waiting on game
+  variables, records the window at 2 fps and writes a contact sheet, the
+  log and a verdict (ok / crash / hang / nav-timeout) per target. Results and
+  how to reproduce them: `recomp/COVERAGE.md`.
 
 ### Headless (CI)
 
