@@ -153,15 +153,23 @@ jobs:
           [ -f "$icd" ] && [ -f vk-sw/loader/vulkan-1.dll ]
           cat "$icd"
           ls -l /c/Windows/System32/vulkan-1.dll 2>/dev/null || echo "no system Vulkan loader"
-          echo "VK_DRIVER_FILES=$(cygpath -w "$icd")" >> "$GITHUB_ENV"
-          echo "VK_ICD_FILENAMES=$(cygpath -w "$icd")" >> "$GITHUB_ENV"
+          echo "LAVAPIPE_ICD=$(cygpath -w "$icd")" >> "$GITHUB_ENV"
           cygpath -w "$PWD/vk-sw/loader" >> "$GITHUB_PATH"
+
+      # CI steps run elevated, and an elevated Vulkan loader ignores
+      # VK_DRIVER_FILES; drivers listed in the registry are always read.
+      - name: Register lavapipe with the Vulkan loader
+        shell: pwsh
+        run: |
+          reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v "$env:LAVAPIPE_ICD" /t REG_DWORD /d 0 /f
+          reg query 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers'
 
       - name: Build and smoke-test (host only)
         run: recomp/tools/ci-windows.sh
         env:
-          HALBERD_CI_RENDERER: "D3D12:try Vulkan:try"
+          HALBERD_CI_RENDERER: "Vulkan D3D12:setup"
           LP_NUM_THREADS: "2"
+          VK_LOADER_DEBUG: error,warn
 
       - name: ccache statistics
         if: always()

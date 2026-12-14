@@ -22,12 +22,20 @@
 #
 # HALBERD_CI_RENDERER lists the renderer tests to run, one per graphics API
 # (settings.toml [graphics] api), each with an optional mode:
-#   "D3D12 Vulkan:try"   D3D12 must pass; Vulkan is run and reported only
-# Unset or "none" skips them (no GPU, no software driver). Without a GPU,
-# D3D12 runs on WARP ("Microsoft Basic Render Driver") and Vulkan on a
-# software driver such as Mesa's lavapipe (VK_DRIVER_FILES pointing at its
-# ICD, a Vulkan loader on PATH). When a test fails and the Windows SDK's cdb
-# is installed, it is run again under cdb to print the crashing stack.
+#   "Vulkan D3D12:setup"   Vulkan must pass; D3D12 must come up
+#   API         the test must pass
+#   API:setup   RT64 must bring the API up (device, swap chain, pipelines);
+#               drawing may then fail. For D3D12 on WARP, the GPU-less
+#               runners' only D3D12 device: RT64's first frame crashes inside
+#               D3D12Core, called from RT64::NativeTarget::copyFromRAM (the
+#               upload of a framebuffer read back from RDRAM).
+#   API:try     run and report, never fail
+# Unset or "none" skips them. Without a GPU, D3D12 runs on WARP ("Microsoft
+# Basic Render Driver") and Vulkan on a software driver such as Mesa's
+# lavapipe (registered with the Vulkan loader; in an elevated process the
+# loader ignores VK_DRIVER_FILES). When a test does not pass and the Windows
+# SDK's cdb is installed, it is run again under cdb to print the crashing
+# stack.
 #
 # Copyright (C) 2026 HALBERD contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
@@ -123,12 +131,18 @@ renderer_test() {
     return 0
   fi
   if [ -x "$CDB" ]; then
-    step "the failed $api renderer test again, under cdb"
-    (cd "$WORK" && timeout 900 "$CDB" -G -c "sxd av; .symfix c:\\symcache; g; .ecxr; kn 60; ~*kn 10; q" \
-       "$(cygpath -w "$BIN")" --data-dir "$(win "$dir")" --renderer-test=5) 2>&1 | tail -n 300 || true
+    step "the $api renderer test again, under cdb (crashing thread first)"
+    (cd "$WORK" && timeout 900 "$CDB" -G -c "sxd av; .symfix c:\\symcache; g; .reload /f D3D12Core.dll; .ecxr; kn 40; ~*kn 10; q" \
+       "$(cygpath -w "$BIN")" --data-dir "$(win "$dir")" --renderer-test=5) 2>&1 \
+       | grep -v '^ModLoad\|NatVis' | head -n 220 || true
   fi
   if [ "$mode" = try ]; then
     echo "renderer test with $api (try): did not pass; not counted as a failure"
+    return 0
+  fi
+  if [ "$mode" = setup ] && grep -q "RT64 ready: API $api" "$out"; then
+    echo "renderer test with $api: RT64 came up; drawing then failed (expected here, see the"
+    echo "header of this script)"
     return 0
   fi
   fail "renderer test with $api did not pass"
