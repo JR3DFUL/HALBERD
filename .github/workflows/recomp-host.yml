@@ -4,10 +4,12 @@
 # so it needs neither the ROM nor the decomp: no game code is generated,
 # nothing derived from the ROM is involved. Then runs `--version`, checks the
 # settings file handling and `cmake --install`, and runs `--renderer-test`
-# on what the GPU-less runners offer: Mesa lavapipe under Xvfb on Linux, WARP
-# (D3D12) and lavapipe (Vulkan) on Windows, the virtual Metal GPU on macOS.
-# The steps are recomp/tools/ci-{linux,windows,macos}.sh, which run the same
-# way on a developer machine. See recomp/README.md, "Other platforms".
+# on what the GPU-less runners offer: Vulkan on Mesa lavapipe on Linux (under
+# Xvfb) and on Windows, where D3D12 on WARP is only checked to come up; on
+# macOS, Metal on the VM's virtual GPU, also only checked to come up (see
+# recomp/README.md, "Other platforms", for why). The steps are
+# recomp/tools/ci-{linux,windows,macos}.sh, which run the same way on a
+# developer machine.
 
 name: recomp host build
 
