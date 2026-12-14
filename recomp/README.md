@@ -351,9 +351,11 @@ Kirby 64 does not use RT64's extended GBI, so it would do nothing), present
 wait and hardware resolve (driver workarounds), developer mode
 (`HALBERD_RT64_DEVELOPER=1`). With `aspect_ratio = "expand"` RT64 widens the
 3D view, but the game's full-screen 2D images (title screen, menus) are
-stretched to the window, and after the window changes shape (e.g. leaving
-fullscreen) the strips outside the game's picture can show leftover pixels
-until the next scene; `original` has neither problem.
+stretched to the window (`original` keeps them 4:3). After the window
+changes shape, the host repaints the margins for a few frames
+(`src/frame_margins.cpp`), so no leftover pixels remain beside the picture;
+a storybook cutscene border that is on screen during the resize is not
+redrawn until the next cutscene.
 
 ### Keys and hotkeys
 
