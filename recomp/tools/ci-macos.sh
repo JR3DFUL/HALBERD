@@ -168,6 +168,7 @@ for f in HALBERD.app/Contents/MacOS/halberd-recomp HALBERD.app/Contents/Info.pli
 done
 ls "$APP/Contents/Frameworks"
 otool -L "$APP/Contents/MacOS/halberd-recomp"
+otool -l "$APP/Contents/MacOS/halberd-recomp" | grep -A2 LC_RPATH || true
 ! otool -L "$APP/Contents/MacOS/halberd-recomp" | grep -E -q '/opt/homebrew|/usr/local' \
   || fail "the app still links libraries outside the bundle"
 codesign --verify --deep "$APP" || fail "the app's signature does not verify"
