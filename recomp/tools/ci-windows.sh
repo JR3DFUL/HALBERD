@@ -20,13 +20,14 @@
 # the ROM lookup, after the settings are read), optionally --renderer-test
 # (below), then `cmake --install` into a scratch prefix and check it.
 #
-# HALBERD_CI_RENDERER selects the renderer test:
-#   unset/none   skipped (e.g. no GPU and no software Vulkan driver)
-#   D3D12|Vulkan run it; RT64 must come up with that API
-#   try          run it (2 minute limit) and report, but do not fail
-# RT64's D3D12 backend skips software adapters, so WARP cannot be used;
-# without a GPU only Vulkan on a software driver (Mesa lavapipe, with
-# VK_DRIVER_FILES pointing at its ICD and a Vulkan loader on PATH) can work.
+# HALBERD_CI_RENDERER lists the renderer tests to run, one per graphics API
+# (settings.toml [graphics] api), each with an optional mode:
+#   "D3D12 Vulkan:try"   D3D12 must pass; Vulkan is run and reported only
+# Unset or "none" skips them (no GPU, no software driver). Without a GPU,
+# D3D12 runs on WARP ("Microsoft Basic Render Driver") and Vulkan on a
+# software driver such as Mesa's lavapipe (VK_DRIVER_FILES pointing at its
+# ICD, a Vulkan loader on PATH). When a test fails and the Windows SDK's cdb
+# is installed, it is run again under cdb to print the crashing stack.
 #
 # Copyright (C) 2026 HALBERD contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
@@ -38,7 +39,8 @@ DEPS=${1:-$ROOT/third_party}
 BUILD=${2:-$RECOMP/build-ci}
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/halberd-ci.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
-RENDERER=${HALBERD_CI_RENDERER:-none}
+RENDERERS=${HALBERD_CI_RENDERER:-none}
+CDB="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
 
 step() { echo; echo "== $*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -60,6 +62,7 @@ step "configure (host only: HALBERD_FORCE_STUB_FUNCS=ON, clang-cl)"
 cmake -S "$(win "$RECOMP")" -B "$(win "$BUILD")" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_LINKER=lld-link \
+  -DCMAKE_EXE_LINKER_FLAGS="/machine:x64 /DEBUG" \
   "${launcher[@]}" \
   -DHALBERD_DEPS_DIR="$(win "$DEPS")" \
   -DHALBERD_FORCE_STUB_FUNCS=ON
@@ -103,34 +106,48 @@ grep -q '\[graphics\] msaa: "16x" is not one of' "$WORK/bad.txt" || fail "no war
 grep -q 'unknown section \[nonsense\]' "$WORK/bad.txt" || fail "no warning for the unknown section"
 cmp -s "$WORK/bad.toml" "$WORK/bad.orig" || fail "the broken settings file was rewritten"
 
-case "$RENDERER" in
-  none|"")
-    step "--renderer-test: skipped (HALBERD_CI_RENDERER unset; see the header of this script)"
-    ;;
-  *)
-    step "--renderer-test (HALBERD_CI_RENDERER=$RENDERER)"
-    # No sound output: the test is about the window and RT64. A driver name
-    # SDL does not have makes audio_init report "SDL audio unavailable" and
-    # carry on, whatever sound devices the machine has.
-    export SDL_AUDIODRIVER=none
-    rc=0
-    (cd "$WORK" && timeout 120 "$BIN" --data-dir "$(win "$WORK/rdata")" --renderer-test=5) \
-      > "$WORK/renderer.txt" 2>&1 || rc=$?
-    cat "$WORK/renderer.txt"
-    echo "exit code $rc"
-    if [ "$RENDERER" = try ]; then
-      if grep -q 'renderer test passed' "$WORK/renderer.txt"; then
-        echo "renderer test (try): passed"
-      else
-        echo "renderer test (try): did not pass; not counted as a failure"
-      fi
-    else
-      [ "$rc" -eq 0 ] || fail "renderer test exited with $rc"
-      grep -q "RT64 ready: API $RENDERER" "$WORK/renderer.txt" || fail "RT64 did not come up with $RENDERER"
-      grep -q 'renderer test passed' "$WORK/renderer.txt" || fail "renderer test did not pass"
-    fi
-    ;;
-esac
+# renderer_test API MODE: --renderer-test with [graphics] api = API.
+renderer_test() {
+  local api=$1 mode=$2 lower dir out rc=0
+  lower=$(echo "$api" | tr '[:upper:]' '[:lower:]')
+  dir=$WORK/renderer-$lower
+  out=$WORK/renderer-$lower.txt
+  mkdir -p "$dir"
+  printf '[graphics]\napi = "%s"\n' "$lower" > "$dir/settings.toml"
+  step "--renderer-test, api = \"$lower\"${mode:+ ($mode)}"
+  (cd "$WORK" && timeout 120 "$BIN" --data-dir "$(win "$dir")" --renderer-test=5) > "$out" 2>&1 || rc=$?
+  cat "$out"
+  echo "exit code $rc"
+  if [ "$rc" -eq 0 ] && grep -q "RT64 ready: API $api" "$out" && grep -q 'renderer test passed' "$out"; then
+    echo "renderer test with $api: passed"
+    return 0
+  fi
+  if [ -x "$CDB" ]; then
+    step "the failed $api renderer test again, under cdb"
+    (cd "$WORK" && timeout 900 "$CDB" -G -c "sxd av; .symfix c:\\symcache; g; .ecxr; kn 60; ~*kn 10; q" \
+       "$(cygpath -w "$BIN")" --data-dir "$(win "$dir")" --renderer-test=5) 2>&1 | tail -n 300 || true
+  fi
+  if [ "$mode" = try ]; then
+    echo "renderer test with $api (try): did not pass; not counted as a failure"
+    return 0
+  fi
+  fail "renderer test with $api did not pass"
+}
+
+if [ "$RENDERERS" = none ]; then
+  step "--renderer-test: skipped (HALBERD_CI_RENDERER unset; see the header of this script)"
+else
+  # No sound output: the test is about the window and RT64. A driver name
+  # SDL does not have makes audio_init report "SDL audio unavailable" and
+  # carry on, whatever sound devices the machine has.
+  export SDL_AUDIODRIVER=none
+  for entry in $RENDERERS; do
+    case "$entry" in
+      *:*) renderer_test "${entry%%:*}" "${entry#*:}" ;;
+      *) renderer_test "$entry" "" ;;
+    esac
+  done
+fi
 
 step "cmake --install"
 cmake --install "$(win "$BUILD")" --prefix "$(win "$WORK/prefix")"

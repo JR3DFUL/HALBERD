@@ -4,11 +4,10 @@
 # so it needs neither the ROM nor the decomp: no game code is generated,
 # nothing derived from the ROM is involved. Then runs `--version`, checks the
 # settings file handling and `cmake --install`, and runs `--renderer-test`
-# where the runner can create a graphics device without a GPU: Linux (Mesa
-# lavapipe under Xvfb) and Windows (Vulkan on lavapipe; RT64's D3D12 backend
-# skips WARP). The steps are recomp/tools/ci-{linux,windows,macos}.sh, which
-# run the same way on a developer machine. See recomp/README.md, "Other
-# platforms".
+# on what the GPU-less runners offer: Mesa lavapipe under Xvfb on Linux, WARP
+# (D3D12) and lavapipe (Vulkan) on Windows, the virtual Metal GPU on macOS.
+# The steps are recomp/tools/ci-{linux,windows,macos}.sh, which run the same
+# way on a developer machine. See recomp/README.md, "Other platforms".
 
 name: recomp host build
 
@@ -123,10 +122,10 @@ jobs:
           restore-keys: |
             recomp-ccache-windows-${{ hashFiles('recomp/deps.sh') }}-
 
-      # No GPU here, and RT64's D3D12 backend skips software adapters (WARP),
-      # so the renderer test runs on Vulkan: Mesa's lavapipe (mesa-dist-win)
-      # with the Khronos loader (LunarG's runtime package), pinned by version
-      # and SHA-256. Neither is part of the build.
+      # No GPU here: the renderer tests run D3D12 on WARP (part of Windows)
+      # and Vulkan on Mesa's lavapipe (mesa-dist-win) with the Khronos loader
+      # (LunarG's runtime package), both pinned by version and SHA-256.
+      # Neither is part of the build.
       - name: Cache software Vulkan driver
         uses: actions/cache@v4
         with:
@@ -161,7 +160,7 @@ jobs:
       - name: Build and smoke-test (host only)
         run: recomp/tools/ci-windows.sh
         env:
-          HALBERD_CI_RENDERER: try
+          HALBERD_CI_RENDERER: "D3D12:try Vulkan:try"
           LP_NUM_THREADS: "2"
 
       - name: ccache statistics
@@ -204,7 +203,7 @@ jobs:
       - name: Build and smoke-test (host only)
         run: recomp/tools/ci-macos.sh
         env:
-          HALBERD_CI_RENDERER: try
+          HALBERD_CI_RENDERER: Metal:setup
 
       - name: ccache statistics
         if: always()
