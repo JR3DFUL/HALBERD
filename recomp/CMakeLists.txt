@@ -81,6 +81,8 @@ set(HALBERD_RSP_GENERATED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rsp/generated" CACHE 
     "RSPRecomp output directory (aspMain.cpp)")
 option(HALBERD_ALLOW_STUB_FUNCS
     "Build against a generated stub function table when RecompiledFuncs/ is empty" ON)
+option(HALBERD_WINDOWS_CONSOLE
+       "Windows: build a console program (log in the console) instead of a windowed one" OFF)
 option(HALBERD_FORCE_STUB_FUNCS
     "Always build against the stub function table (host-only build), even if RecompiledFuncs/ is populated" OFF)
 
@@ -343,6 +345,10 @@ target_link_libraries(halberd-recomp PRIVATE
 
 if (CMAKE_SYSTEM_NAME MATCHES "Linux")
     target_link_libraries(halberd-recomp PRIVATE atomic)
+    # Portable packages (tools/package.py) put SDL2 in lib/ next to the
+    # program; without that folder the system's copy is used as before.
+    set_target_properties(halberd-recomp PROPERTIES
+        BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "\$ORIGIN/lib")
 endif()
 
 if (APPLE)
@@ -367,6 +373,14 @@ if (WIN32)
                 "$<TARGET_FILE:SDL2::SDL2>" ${HALBERD_WIN_RUNTIME_DLLS}
                 "$<TARGET_FILE_DIR:halberd-recomp>"
         VERBATIM)
+    # A windowed program: started from Explorer or a launcher no console
+    # window opens, and the log goes to halberd.log in the data directory
+    # (src/main.cpp). Output that is redirected (a pipe, a file) still
+    # arrives. main() stays the entry point.
+    if (NOT HALBERD_WINDOWS_CONSOLE)
+        set_target_properties(halberd-recomp PROPERTIES WIN32_EXECUTABLE ON)
+        target_link_options(halberd-recomp PRIVATE "/ENTRY:mainCRTStartup")
+    endif()
 endif()
 
 # ---------------------------------------------------------------- install

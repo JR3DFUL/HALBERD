@@ -45,6 +45,8 @@ trap 'rm -rf "$WORK"' EXIT
 RENDERER=${HALBERD_CI_RENDERER:-none}
 
 step() { echo; echo "== $*"; }
+# Never open the ROM dialog or error windows: nobody is there to answer.
+export HALBERD_NO_DIALOGS=1
 fail() { echo "FAIL: $*" >&2; exit 1; }
 # `timeout` is not part of macOS.
 with_timeout() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
@@ -155,6 +157,28 @@ done
 [ -z "$(find "$WORK/prefix" -name '*.h' -o -name '*.a' -o -name '*.cmake' | head -1)" ] \
   || fail "dependency files leaked into the install"
 "$WORK/prefix/bin/halberd-recomp" --version >/dev/null || fail "installed binary does not run"
+
+step "portable package (tools/package.py on the host-only build)"
+python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg" --allow-stub
+pkg=$(ls "$WORK"/pkg/HALBERD-v*-macOS-*.zip)
+mkdir "$WORK/pkgx" && ditto -x -k "$pkg" "$WORK/pkgx"
+APP=$WORK/pkgx/HALBERD.app
+for f in HALBERD.app/Contents/MacOS/halberd-recomp HALBERD.app/Contents/Info.plist recomplauncher.json README.txt COPYING; do
+  [ -e "$WORK/pkgx/$f" ] || fail "not in the package: $f"
+done
+ls "$APP/Contents/Frameworks"
+otool -L "$APP/Contents/MacOS/halberd-recomp"
+! otool -L "$APP/Contents/MacOS/halberd-recomp" | grep -E -q '/opt/homebrew|/usr/local' \
+  || fail "the app still links libraries outside the bundle"
+codesign --verify --deep "$APP" || fail "the app's signature does not verify"
+"$APP/Contents/MacOS/halberd-recomp" --version | grep -q "game code : STUB" || fail "the packaged app does not run"
+# SDL (sdl2-compat loading SDL3) must come up from the bundle: the window
+# line is printed once SDL created the window; the Metal path may still
+# fail later on the CI's virtual GPU, so the exit code is not checked.
+with_timeout 120 "$APP/Contents/MacOS/halberd-recomp" --renderer-test=1 --data-dir "$WORK/pkgdata" \
+  > "$WORK/pkgrt.txt" 2>&1 || true
+cat "$WORK/pkgrt.txt"
+grep -q '\[halberd\] window .* created' "$WORK/pkgrt.txt" || fail "SDL did not come up from the bundled libraries"
 
 echo
 echo "ci-macos: all checks passed"

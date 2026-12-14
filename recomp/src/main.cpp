@@ -32,6 +32,7 @@
 #include <io.h>
 #include <process.h>
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -370,6 +371,42 @@ void arm_teardown_guard() {
     }).detach();
 }
 
+// With nowhere for output to go -- a windowed Windows build started from
+// Explorer or a launcher (no console, no redirection), or a macOS app
+// started from Finder (stdout is /dev/null) -- the log goes to halberd.log
+// in the data directory, replaced on every start. Output that is a
+// terminal, a pipe or a file is left alone.
+void log_to_file_without_output(const std::filesystem::path& data_dir) {
+#if defined(_WIN32)
+    HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (h != nullptr && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_UNKNOWN) {
+        return;
+    }
+#else
+    struct stat st{};
+    if (isatty(STDOUT_FILENO) || fstat(STDOUT_FILENO, &st) != 0 || !S_ISCHR(st.st_mode)) {
+        return;  // a terminal, a pipe or a file (or no fd at all: leave it)
+    }
+#endif
+    std::error_code ec;
+    std::filesystem::create_directories(data_dir, ec);
+    const std::filesystem::path log = data_dir / "halberd.log";
+#if defined(_WIN32)
+    if (_wfreopen(log.c_str(), L"w", stdout) == nullptr) {
+        return;
+    }
+    _wfreopen(log.c_str(), L"a", stderr);
+    setvbuf(stdout, nullptr, _IONBF, 0);
+#else
+    if (std::freopen(log.c_str(), "w", stdout) == nullptr) {
+        return;
+    }
+    std::freopen(log.c_str(), "a", stderr);
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+#endif
+    setvbuf(stderr, nullptr, _IONBF, 0);
+}
+
 bool g_game_pending = false;
 bool g_quit_sent = false;
 bool g_pads_opened = false;
@@ -531,6 +568,7 @@ int main(int argc, char** argv) {
         return exit_now < 0 ? 2 : exit_now;
     }
     halberd::Options& opt = halberd::options();
+    log_to_file_without_output(opt.data_dir);
 
     fprintf(stdout, "[halberd] halberd-recomp %s\n", halberd::kVersion);
     if (halberd::recompiled_funcs_are_stub()) {

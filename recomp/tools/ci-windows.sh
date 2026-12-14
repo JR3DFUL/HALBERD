@@ -51,6 +51,8 @@ RENDERERS=${HALBERD_CI_RENDERER:-none}
 CDB="/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe"
 
 step() { echo; echo "== $*"; }
+# Never open the ROM dialog or error windows: nobody is there to answer.
+export HALBERD_NO_DIALOGS=1
 fail() { echo "FAIL: $*" >&2; exit 1; }
 # Paths for native programs (CMake, the game): C:/... form.
 win() { cygpath -m "$1"; }
@@ -178,6 +180,18 @@ done
 [ -z "$(find "$WORK/prefix" -name '*.h' -o -name '*.lib' -o -name '*.cmake' | head -1)" ] \
   || fail "dependency files leaked into the install"
 "$WORK/prefix/bin/halberd-recomp.exe" --version >/dev/null || fail "installed binary does not run"
+
+step "portable package (tools/package.py on the host-only build)"
+"$PY" "$(win "$RECOMP")/tools/package.py" --build-dir "$(win "$BUILD")" --out "$(win "$WORK/pkg")" --allow-stub
+pkg=$(ls "$WORK"/pkg/HALBERD-v*-Windows-*.zip)
+"$PY" -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$(win "$pkg")" "$(win "$WORK/pkgx")"
+for f in halberd-recomp.exe SDL2.dll dxcompiler.dll dxil.dll recomplauncher.json README.txt COPYING licenses/rt64.txt; do
+  [ -e "$WORK/pkgx/$f" ] || fail "not in the package: $f"
+done
+grep -q '"halberd-recomp.exe"' "$WORK/pkgx/recomplauncher.json" || fail "recomplauncher.json does not start halberd-recomp.exe"
+# A windowed program (no console): its output still arrives through a pipe.
+"$WORK/pkgx/halberd-recomp.exe" --version | grep -q "game code : STUB" \
+  || fail "the packaged program does not run (or its output is lost)"
 
 echo
 echo "ci-windows: all checks passed"

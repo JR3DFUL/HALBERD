@@ -31,6 +31,8 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/halberd-ci.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
 step() { echo; echo "== $*"; }
+# Never open the ROM dialog or error windows: nobody is there to answer.
+export HALBERD_NO_DIALOGS=1
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 launcher=()
@@ -103,6 +105,23 @@ done
 [ -z "$(find "$WORK/prefix" -name '*.h' -o -name '*.a' -o -name '*.cmake' | head -1)" ] \
   || fail "dependency files leaked into the install"
 "$WORK/prefix/bin/halberd-recomp" --version >/dev/null || fail "installed binary does not run"
+
+step "portable package (tools/package.py on the host-only build)"
+python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg" --allow-stub
+pkg=$(ls "$WORK"/pkg/HALBERD-v*-Linux-*.tar.xz)
+mkdir "$WORK/pkgx" && tar -xJf "$pkg" -C "$WORK/pkgx"
+for f in halberd-recomp lib/libSDL2-2.0.so.0 recomplauncher.json README.txt COPYING licenses/rt64.txt; do
+  [ -e "$WORK/pkgx/$f" ] || fail "not in the package: $f"
+done
+python3 - "$WORK/pkgx/recomplauncher.json" <<'PYEOF' || fail "recomplauncher.json is wrong"
+import json, sys
+m = json.load(open(sys.argv[1]))
+assert m["format"] == 1 and m["start"]["program"] == ["halberd-recomp"], m
+assert m["start"]["args"] == ["--rom={input:game}"] and m["inputs"][0]["id"] == "game", m
+PYEOF
+ldd "$WORK/pkgx/halberd-recomp" | grep -q "$WORK/pkgx/lib/libSDL2-2.0.so.0" \
+  || fail "the packaged program does not load its bundled SDL2"
+"$WORK/pkgx/halberd-recomp" --version | grep -q "game code : STUB" || fail "packaged binary does not run"
 
 echo
 echo "ci-linux: all checks passed"
