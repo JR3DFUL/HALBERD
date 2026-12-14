@@ -125,17 +125,20 @@ text = '''{
 
 # --- Hardware register reads in game code -------------------------------------
 # auThreadMain reads AI_LEN_REG (0xA4500004) directly, twice, instead of
-# calling osAiGetLength. Replace each load with the runtime's osAiGetLength
-# (result in $v0, which is preserved around the call), CLAMPED to 0x640 bytes
-# (400 samples). On hardware AI_LEN is what is left of the DMA now playing,
-# a fraction of one buffer; the runtime reports everything the host has
-# queued, which can be several frames. The game computes the next buffer as
-#   ((frameSize - (AI_LEN >> 2) + 0x5C) / 184) * 184 + 184 samples  (max 920)
-# with no lower bound, so a backlog over ~625 samples at 32 kHz made it
-# negative: osAiSetNextBuffer got len = -736 and the host's audio copy
-# segfaulted (memory past the buffer was corrupted before that). With the
-# clamp the smallest buffer is 368 samples, still less than the 533 a frame
-# plays, so a large backlog drains instead of growing.
+# calling osAiGetLength: right after each retrace (0x80020140) and after an
+# audio restart (0x80020808). KSEG1 I/O is not in rdram, so each load is
+# replaced by halberd_ai_len_read() (src/audio.cpp), which returns what the
+# register holds on the console: the bytes left in the AI DMA that is
+# playing (never more than that buffer, 8-byte units, 18 bits), from
+# src/audio.cpp's model of the AI's two-entry DMA FIFO. The argument is the
+# number of retraces since the previous read (1 at the per-retrace read, 0 at
+# the one after a restart): the model's AI clock steps one VI per retrace the
+# audio thread takes, so host scheduling jitter does not reach the game.
+# The game sizes its next buffer from it,
+#   ((3*F - prev1 - prev2 - (AI_LEN >> 2) + 0x5C) / 184) * 184 + 184 (max 920),
+# which settles at about 184 frames left per retrace with buffers of 552/368
+# frames. (ultramodern's osAiGetLength reports the host's whole output
+# queue instead, which drove that expression negative.)
 [[patches.instruction]]
 func = "auThreadMain"
 vram = 0x80020140
@@ -144,7 +147,7 @@ value = 0x00000000 # lw $t9, 0x4($t8) -> nop
 [[patches.hook]]
 func = "auThreadMain"
 before_vram = 0x80020140
-text = "{ void osAiGetLength_recomp(uint8_t* rdram, recomp_context* ctx); gpr kai_v0 = ctx->r2; osAiGetLength_recomp(rdram, ctx); ctx->r25 = ((uint32_t)ctx->r2 > 0x640u) ? 0x640 : (uint32_t)ctx->r2; ctx->r2 = kai_v0; }"
+text = "{ uint32_t halberd_ai_len_read(uint32_t retraces); ctx->r25 = (gpr)(int32_t)halberd_ai_len_read(1); }"
 
 [[patches.instruction]]
 func = "auThreadMain"
@@ -154,7 +157,7 @@ value = 0x00000000 # lw $t6, 0x4($t9) -> nop
 [[patches.hook]]
 func = "auThreadMain"
 before_vram = 0x80020808
-text = "{ void osAiGetLength_recomp(uint8_t* rdram, recomp_context* ctx); gpr kai_v0 = ctx->r2; osAiGetLength_recomp(rdram, ctx); ctx->r14 = ((uint32_t)ctx->r2 > 0x640u) ? 0x640 : (uint32_t)ctx->r2; ctx->r2 = kai_v0; }"
+text = "{ uint32_t halberd_ai_len_read(uint32_t retraces); ctx->r14 = (gpr)(int32_t)halberd_ai_len_read(0); }"
 
 # func_800F88A0 (ovl2) reads RDRAM 0x200 through KSEG1 (0xA0000200) and returns
 # 1 when it holds the value IPL3 leaves there (0xAC290000). func_800BC298

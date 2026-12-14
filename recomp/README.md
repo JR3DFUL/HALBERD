@@ -67,8 +67,9 @@ Neither the ELF nor the generated C may be committed (both derive from the
 ROM).
 
 Patches in `kirby64.toml` (hooks/stubs; see the comments there): overlay
-registration on `dma_overlay_load`; `osAiGetLength` with a clamp in
-`auThreadMain`; yields in three busy-wait loops; `func_800F88A0` forced to 1
+registration on `dma_overlay_load`; `auThreadMain`'s two direct AI_LEN
+register loads served by the host's AI model (`halberd_ai_len_read`, see
+"Audio" below); yields in three busy-wait loops; `func_800F88A0` forced to 1
 (it probes RAM at 0x200 uncached); `tamper_check_ovl20`, `check_sp_imem`,
 `check_sp_dmem` and the debugger putchar `func_800A4414` stubbed. As decomp
 functions get proper C, these are the places to revisit.
@@ -127,7 +128,7 @@ unaffected.
         rt64_context.cpp      RT64 as ultramodern's RendererContext
         input.cpp             keyboard/controller -> N64 pad
         input_script.cpp      KIRBY_INPUT_SCRIPT
-        audio.cpp             AI buffers -> SDL audio
+        audio.cpp             AI model (AI_LEN, DMA FIFO) + SDL output
         rsp_ucode.cpp         M_AUDTASK -> aspMain (or silent completion)
         rom.cpp, sha1.cpp     finding and checking the ROM
       RecompiledFuncs/        GENERATED, gitignored
@@ -215,6 +216,36 @@ When `rsp/generated/aspMain.cpp` exists CMake compiles it in
 complete immediately and silence of the right length is queued, so the
 game's audio thread keeps its timing (`--version` says which).
 
+## Audio
+
+`auThreadMain` sizes each buffer from the AI_LEN register, read right after
+the retrace: `((3*F - prev1 - prev2 - AI_LEN/4 + 92) / 184) * 184 + 184`
+frames (F = 534 at the game's 32 kHz). On the console AI_LEN holds the bytes
+left in the DMA that is playing, so the loop settles at about 184 frames left
+per retrace and buffers of 552/368 frames. `src/audio.cpp` models that AI: a
+two-entry DMA FIFO (`osAiSetNextBuffer` refused when full), AI_LEN = what is
+left of the playing buffer (8-byte units, 18 bits), and a clock that steps one
+VI per retrace the audio thread takes (so host scheduling jitter never
+reaches the game) but never lags ultramodern's VI count by more than two VIs
+(retraces lost under load are played through, as by the console's DAC). The
+game never calls `osAiGetLength`; ultramodern's would report the host's whole
+output queue, which is what drove the sizing negative before.
+
+Everything the AI accepts goes, in order, to a ring at the AI rate that the
+SDL device (callback mode, 480-frame period) reads through a windowed-sinc
+resampler, keeping 40 ms queued: silence until 40 ms are queued at start and
+after an underrun, a rate trim of at most ±0.5% from the averaged level for
+device-vs-VI clock drift, and any excess over 190 ms skipped.
+
+For checking audio: `HALBERD_AUDIO_LOG=<file.csv>` (one line per buffer: AI
+state, ring level, trim, underruns), `HALBERD_AUDIO_DUMP_AI=<file>` (the AI
+stream, s16le stereo at 32 kHz: what the console's DAC would play) and
+`HALBERD_AUDIO_DUMP_OUT=<file>` (the SDL callback's output, f32le stereo at
+the device rate). `SDL_AUDIODRIVER=disk SDL_DISKAUDIOFILE=<file>` records the
+same output, but SDL's disk driver paces itself with `SDL_Delay` and runs about
+2% slower than real time, so its recordings show the rate trim at its limit
+and occasional skips that a real device does not cause.
+
 ## Running
 
 ROM lookup order: the command-line argument; `$KIRBY_ROM`;
@@ -295,8 +326,16 @@ direct exit with the requested code, so unattended runs report 0, not
 - Known issue: in the intro and story cutscenes the decorative border
   around the picture renders as noise (the picture itself is correct). Not
   yet investigated; could be RT64, the host, or generated code.
-- Not verified: audio output (the microcode runs every VI, but these runs
-  used SDL's dummy audio driver) and any hardware GPU.
+- Audio, compared with mupen64plus 2.5.9 (rsp-hle, audio-sdl) over the
+  intro music and level 1-1 with jumps and inhales: same notes and pitch
+  (0 ± 3 cents), same tempo (within 0.2%), same stereo image and level
+  (±0.6 dB); jump and inhale sound effects present with the same shape. Over
+  5.6 minutes of 1-1 on a real-time sink (PulseAudio null sink) the output
+  queue stayed at 52-58 ms median with no drift. On this overloaded 4-core
+  machine (load ≈9) the game's audio thread loses about 1.4% of retraces
+  (host CPU starvation; it would not on the console), and each loss starves
+  the output, so such runs have a short gap every few seconds.
+- Not verified: any hardware GPU, and audio on a real sound card.
 - lavapipe is slow: the first use of each RT64 pipeline stalls the gfx
   thread for seconds while LLVM compiles it. A hardware Vulkan driver
   compiles pipelines natively and should not stall like this (not tested
