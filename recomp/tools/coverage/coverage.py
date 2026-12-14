@@ -56,7 +56,7 @@ sys.path.insert(0, os.path.join(RECOMP, "tools"))
 
 import elfsyms  # noqa: E402
 import make_save  # noqa: E402
-from targets import TARGETS, GROUPS  # noqa: E402
+from targets import TARGETS, GROUPS, STAGES, add_area_targets  # noqa: E402
 
 HANG_SECONDS = 30       # gfx task counter flat this long (game time) = hang
 STALL_SECONDS = 8       # ... this long = reported stall (lavapipe compiles)
@@ -93,6 +93,26 @@ def resolve(script):
             raise KeyError("unknown decomp symbol %s" % name)
         return "0x%08X" % (_SYMS[name] + (int(off, 0) if off else 0))
     return re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*)([+-]0x[0-9A-Fa-f]+|[+-][0-9]+)?\}", sub, script)
+
+
+def area_counts():
+    """Areas per stage from the stage table D_800D1F98 (src/ovl2/ovl2_2.c:
+    D_800D1F98[world * 12 + stage] -> rows of 9 words, one per area, ended by
+    a row whose first word is 0)."""
+    import struct
+    elf = elf_path()
+    syms = elfsyms.read_symbols(elf)
+    out = []
+    for w, n in enumerate(STAGES):
+        row = []
+        for s in range(n):
+            p, = struct.unpack(">I", elfsyms.read_bytes(elf, syms["D_800D1F98"] + 4 * (w * 12 + s), 4))
+            k = 0
+            while struct.unpack(">I", elfsyms.read_bytes(elf, p + k * 0x24, 4))[0] != 0:
+                k += 1
+            row.append(k)
+        out.append(row)
+    return out
 
 
 def ensure_display(display):
@@ -276,6 +296,8 @@ def run_target(name, out_root, binary, rom, display, keep_video=True):
             else:
                 left_at = (frame, int(val, 16))
                 break
+        if "done" in marks:  # the script waited for the target to finish by itself
+            in_frames = max(in_frames, marks["done"][0] - tf)
         seconds_in_target = round(in_frames / 60.0, 1)
     result = {
         "target": name,
@@ -312,6 +334,64 @@ def run_target(name, out_root, binary, rom, display, keep_video=True):
     return result
 
 
+def overview(out_root, names, frames=6, per_image=12, thumb=(200, 150)):
+    """Contact sheets across targets: one row per target, `frames` stills
+    spread over the time the target was running (from its !target mark to
+    the end of the video), labelled with the target name and verdict.
+    Writes <out>/overview-NN.png; returns their paths."""
+    rows = []
+    tmp = os.path.join(out_root, ".overview")
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    for name in names:
+        d = os.path.join(out_root, name)
+        video, res = os.path.join(d, "video.mp4"), os.path.join(d, "result.json")
+        if not (os.path.exists(video) and os.path.exists(res)):
+            continue
+        r = json.load(open(res))
+        try:
+            dur = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of",
+                                        "csv=p=0", video], capture_output=True, text=True).stdout.strip())
+        except ValueError:
+            continue
+        start = r["marks"]["target"][1] if r.get("marks", {}).get("target") else 0.0
+        start = min(start, max(0.0, dur - 1.0))
+        stills = []
+        for i in range(frames):
+            ts = start + (dur - start) * (i + 0.5) / frames
+            png = os.path.join(tmp, "%s-%d.png" % (name, i))
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", "%.2f" % ts, "-i", video, "-frames:v", "1",
+                            "-vf", "scale=%d:%d" % thumb, png])
+            if os.path.exists(png):
+                stills.append(png)
+        if not stills:
+            continue
+        label = "%s  %s  %ss" % (name, r["status"] if r["reached"] else r["status"] + ",NOT REACHED",
+                                 r["seconds_in_target"])
+        row = os.path.join(tmp, "%s-row.png" % name)
+        inputs = sum((["-i", p] for p in stills), [])
+        n = len(stills)
+        fc = "%shstack=inputs=%d,pad=iw:ih+16:0:16:black,drawtext=text='%s':x=4:y=2:fontcolor=yellow:fontsize=13[o]" % (
+            "".join("[%d]" % i for i in range(n)), n, label.replace(":", "\\:")) if n > 1 else \
+            "[0]pad=iw:ih+16:0:16:black,drawtext=text='%s':x=4:y=2:fontcolor=yellow:fontsize=13[o]" % label
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y"] + inputs + ["-filter_complex", fc, "-map", "[o]", row])
+        if os.path.exists(row):
+            rows.append(row)
+    out = []
+    for k in range(0, len(rows), per_image):
+        chunk = rows[k:k + per_image]
+        png = os.path.join(out_root, "overview-%02d.png" % (k // per_image))
+        inputs = sum((["-i", p] for p in chunk), [])
+        if len(chunk) > 1:
+            fc = "%svstack=inputs=%d[o]" % ("".join("[%d]" % i for i in range(len(chunk))), len(chunk))
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y"] + inputs + ["-filter_complex", fc, "-map", "[o]", png])
+        else:
+            shutil.copy(chunk[0], png)
+        out.append(png)
+    shutil.rmtree(tmp, ignore_errors=True)
+    return out
+
+
 def write_summary(out_root):
     rows = []
     for name in TARGETS:
@@ -336,13 +416,19 @@ def main():
     sub.add_parser("list")
     r = sub.add_parser("run")
     r.add_argument("targets", nargs="*")
-    r.add_argument("--group", action="append", choices=sorted(GROUPS), default=[])
+    r.add_argument("--group", action="append", choices=sorted(GROUPS + ["areas"]), default=[])
     r.add_argument("--no-video", action="store_true", help="delete video.mp4 after making the sheet")
-    a = sub.add_parser("all")
+    a = sub.add_parser("all", help="every target except the areas group (run that with --group areas)")
     a.add_argument("--no-video", action="store_true")
+    rp = sub.add_parser("report", help="Markdown table of the results in $COVERAGE_OUT (for COVERAGE.md)")
+    rp.add_argument("--group", action="append", default=[])
+    o = sub.add_parser("overview", help="one image per 12 targets: a row of stills from each target's run")
+    o.add_argument("targets", nargs="*")
+    o.add_argument("--group", action="append", default=[])
     s = sub.add_parser("script", help="print the resolved KIRBY_INPUT_SCRIPT of a target")
     s.add_argument("target")
     args = ap.parse_args()
+    add_area_targets(area_counts())
 
     if args.cmd == "list":
         for name, t in TARGETS.items():
@@ -353,7 +439,27 @@ def main():
         print(TARGETS[args.target].get("env", {}))
         return 0
 
-    names = list(TARGETS) if args.cmd == "all" else list(args.targets)
+    if args.cmd == "report":
+        out_root = os.environ.get("COVERAGE_OUT", "/tmp/halberd-coverage")
+        print("| target | what | reached | s in target | verdict | longest gfx stall (s) |")
+        print("|---|---|---|---|---|---|")
+        for n, t in TARGETS.items():
+            if args.group and t["group"] not in args.group:
+                continue
+            p = os.path.join(out_root, n, "result.json")
+            if not os.path.exists(p):
+                continue
+            r = json.load(open(p))
+            print("| %s | %s | %s | %s | %s | %s |" % (n, t["desc"], "yes" if r["reached"] else "**no**",
+                                                    r["seconds_in_target"], r["status"], r["longest_gfx_stall_s"]))
+        return 0
+    if args.cmd == "overview":
+        out_root = os.environ.get("COVERAGE_OUT", "/tmp/halberd-coverage")
+        names = list(args.targets) + [n for n, t in TARGETS.items() if t["group"] in args.group]
+        for p in overview(out_root, names or list(TARGETS)):
+            print(p)
+        return 0
+    names = [n for n, t in TARGETS.items() if t["group"] != "areas"] if args.cmd == "all" else list(args.targets)
     if args.cmd == "run" and args.group:
         names += [n for n, t in TARGETS.items() if t["group"] in args.group]
     unknown = [n for n in names if n not in TARGETS]
