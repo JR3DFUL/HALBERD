@@ -67,6 +67,16 @@ std::filesystem::path halberd::default_data_dir() {
     if (const char* d = std::getenv("HALBERD_DATA_DIR"); d != nullptr && d[0] != '\0') {
         return d;
     }
+    // RecompLauncher's per-game data folder ({install}/recompdata).
+    if (const char* d = std::getenv("RECOMPLAUNCHER_DATA"); d != nullptr && d[0] != '\0') {
+        return d;
+    }
+    // Portable install: a portable.txt next to the program keeps everything
+    // in halberd-data/ beside it.
+    std::error_code ec;
+    if (std::filesystem::exists(executable_dir() / "portable.txt", ec)) {
+        return executable_dir() / "halberd-data";
+    }
 #if defined(_WIN32)
     if (const char* a = std::getenv("APPDATA"); a != nullptr && a[0] != '\0') {
         return std::filesystem::path(a) / "halberd-recomp";

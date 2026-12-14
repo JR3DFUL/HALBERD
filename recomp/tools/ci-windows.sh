@@ -66,6 +66,10 @@ clang-cl --version | head -1
 cmake --version | head -1
 echo "ninja $(ninja --version)"
 
+step "generator inputs (tools/generate.py --check: symbol file and config, no ROM)"
+PY=$(command -v python3 || command -v python || command -v py) || fail "no Python on PATH"
+"$PY" "$(win "$RECOMP")/tools/generate.py" --check
+
 step "configure (host only: HALBERD_FORCE_STUB_FUNCS=ON, clang-cl)"
 cmake -S "$(win "$RECOMP")" -B "$(win "$BUILD")" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \

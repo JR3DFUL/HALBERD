@@ -61,6 +61,9 @@ xcrun -sdk macosx metal --version 2>&1 | head -1 || fail "no Metal compiler (xcr
 cmake --version | head -1
 echo "ninja $(ninja --version)"
 
+step "generator inputs (tools/generate.py --check: symbol file and config, no ROM)"
+python3 "$RECOMP/tools/generate.py" --check
+
 step "configure (host only: HALBERD_FORCE_STUB_FUNCS=ON)"
 cmake -S "$RECOMP" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \

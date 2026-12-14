@@ -71,10 +71,10 @@ run was 4 s (lavapipe compiling pipelines).
     recomp/tools/coverage/coverage.py report       # the table below
 
 It starts Xvfb on `:91` unless one runs there (`COVERAGE_DISPLAY`), uses
-Mesa lavapipe, records the window with ffmpeg (2 fps), and needs the ROM at
-`../kirby64_decomp/baserom.us.z64` (`KIRBY_ROM`) and the decomp ELF
-(`recomp/gen/kirby.us.elf` after `tools/generate.sh`, or the decomp's
-`build/kirby.us.elf`) for symbol names. One target takes about 70 s (stages)
+Mesa lavapipe, records the window with ffmpeg (2 fps), and needs the ROM
+(`baserom.us.z64` in the HALBERD folder, or `KIRBY_ROM`); symbol names come
+from `recomp/symbols/`. (The runs below predate that and read the same
+names from the decomp's ELF.) One target takes about 70 s (stages)
 to 5 min (endings); `all` about 80 minutes, `--group areas` about 75 minutes
 on a 4-core machine. Per target: `run.log`, `video.mp4`, `sheet.png`
 (a still every 2-4 s), `result.json`, and `cmd.txt` with the exact command

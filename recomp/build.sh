@@ -5,12 +5,10 @@
 #   recomp/build.sh [ROM]
 #
 # 1. fetches the pinned dependencies into third_party/ (recomp/deps.sh);
-# 2. if recomp/RecompiledFuncs/ is empty (or HALBERD_REGENERATE=1) and the
-#    decomp has been built ($KIRBY64_DECOMP, default ../kirby64_decomp, with
-#    build/kirby.us.z64), builds N64Recomp and runs tools/generate.sh, which
-#    only reads the decomp checkout and never writes into it;
-# 3. if a ROM is given, recompiles the audio microcode (rsp/gen_aspmain.sh);
-# 4. configures and builds recomp/build/halberd-recomp.
+# 2. if a ROM is given, generates the game code and the audio microcode from
+#    it (tools/generate.py: N64Recomp with the committed symbol file, and
+#    RSPRecomp) -- nothing else is needed, and unchanged files are kept;
+# 3. configures and builds recomp/build/halberd-recomp.
 #
 # Without game code in RecompiledFuncs/ the build is HOST ONLY: it links a
 # stub function table and stops at the game entrypoint with "no game code".
@@ -32,28 +30,13 @@ CXX=${CXX:-clang++}
 
 "$HERE/deps.sh" "$ROOT/third_party"
 
-# Game code: N64Recomp over our decomp's ELF (tools/generate.sh). Runs when
-# RecompiledFuncs/ is empty or HALBERD_REGENERATE=1, and the decomp's build
-# exists; otherwise the build below is host only. The decomp is read only.
-N64R_DIR="$ROOT/third_party/N64Recomp"
-DECOMP=${KIRBY64_DECOMP:-$ROOT/../kirby64_decomp}
-if [ "${HALBERD_REGENERATE:-0}" = 1 ] || [ ! -s "$HERE/RecompiledFuncs/funcs.h" ]; then
-  if [ -f "$DECOMP/build/kirby.us.z64" ]; then
-    if [ ! -x "$N64R_DIR/build/N64Recomp" ]; then
-      cmake -S "$N64R_DIR" -B "$N64R_DIR/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX"
-      ninja -C "$N64R_DIR/build" -j"$JOBS" N64Recomp
-    fi
-    KIRBY64_DECOMP="$DECOMP" JOBS="$JOBS" "$HERE/tools/generate.sh"
-  else
-    echo "warning: no $DECOMP/build/kirby.us.z64 (the decomp is not built) --" >&2
-    echo "         skipping game code generation;" >&2
-    echo "         this will be a HOST-ONLY build (see README, 'Game code')." >&2
-  fi
-fi
-
+# Game code and audio microcode, from the ROM (tools/generate.py). Without a
+# ROM the build uses what RecompiledFuncs/ already holds, or is host only.
 if [ -n "$ROM" ]; then
-  "$HERE/rsp/gen_aspmain.sh" "$ROM" || echo "warning: aspMain recompilation failed; audio will be silent" >&2
+  CMAKE_GENERATOR=Ninja CC="$CC" CXX="$CXX" python3 "$HERE/tools/generate.py" "$ROM"
+elif [ ! -s "$HERE/RecompiledFuncs/funcs.h" ]; then
+  echo "warning: no ROM given and no generated game code --" >&2
+  echo "         this will be a HOST-ONLY build (pass the ROM: recomp/build.sh baserom.us.z64)." >&2
 fi
 
 cmake -S "$HERE" -B "$BUILD" -G Ninja \

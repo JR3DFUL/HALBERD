@@ -38,6 +38,9 @@ if command -v ccache >/dev/null 2>&1; then
   launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
 fi
 
+step "generator inputs (tools/generate.py --check: symbol file and config, no ROM)"
+python3 "$RECOMP/tools/generate.py" --check
+
 step "configure (host only: HALBERD_FORCE_STUB_FUNCS=ON)"
 cmake -S "$RECOMP" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \

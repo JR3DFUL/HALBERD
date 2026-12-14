@@ -298,7 +298,7 @@ def add_area_targets(area_counts):
     """area-W-S-A for every area after the first of every stage (the first is
     stage-W-S), entered with HALBERD_WARP=W-S@A. area_counts[w][s] is the
     number of areas of stage s of world w (0-based), read by coverage.py from
-    the stage table D_800D1F98 in the decomp's ELF."""
+    the stage table D_800D1F98 in the ROM."""
     for w, stages in enumerate(area_counts):
         for s, n in enumerate(stages):
             for a in range(1, n):

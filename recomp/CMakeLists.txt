@@ -200,7 +200,7 @@ if (EXISTS "${HALBERD_ASPMAIN_CPP}")
 else()
     set(HALBERD_HAVE_ASPMAIN OFF)
     message(STATUS "halberd-recomp: no ${HALBERD_ASPMAIN_CPP}; audio tasks complete "
-                   "silently (run rsp/gen_aspmain.sh once the ROM is present)")
+                   "silently (run tools/generate.py with the ROM)")
 endif()
 
 # ---------------------------------------------------------------- app
@@ -265,6 +265,7 @@ add_executable(halberd-recomp
     src/input.cpp
     src/input_script.cpp
     src/test_aids.cpp
+    src/rom_picker.cpp
     src/audio.cpp
     src/rsp_ucode.cpp
     src/game_registration.cpp
@@ -334,6 +335,7 @@ target_link_libraries(halberd-recomp PRIVATE
     librecomp
     ultramodern
     rt64
+    nfd
     SDL2::SDL2
     Threads::Threads
     ${CMAKE_DL_LIBS}

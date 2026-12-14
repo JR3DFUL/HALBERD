@@ -31,8 +31,8 @@ namespace halberd {
 
     // ------------------------------------------------------------ app_state.cpp
     struct Options {
-        std::optional<std::filesystem::path> rom_path;  // positional argument
-        std::filesystem::path data_dir;                 // --data-dir / HALBERD_DATA_DIR
+        std::optional<std::filesystem::path> rom_path;  // --rom / positional argument
+        std::filesystem::path data_dir;                 // --data-dir / see default_data_dir()
         bool renderer_test = false;                     // --renderer-test
         double renderer_test_seconds = 3.0;
         uint64_t quit_after_frames = 0;                 // --quit-after-frames / HALBERD_QUIT_AFTER_FRAMES
@@ -43,6 +43,15 @@ namespace halberd {
     Options& options();
     std::filesystem::path executable_dir();
     std::filesystem::path default_data_dir();
+
+    // ------------------------------------------------------------ rom_picker.cpp
+    // Message boxes for a player who started the program by double-clicking.
+    // Off in unattended runs (scripted input, test pads, a frame limit,
+    // HALBERD_NO_DIALOGS=1). ask_for_rom shows `why` and a file dialog;
+    // nullopt if the player quits.
+    bool dialogs_allowed();
+    void show_error(const std::string& message);
+    std::optional<std::filesystem::path> ask_for_rom(const std::string& why);
 
     // Any thread may ask to quit; the main thread (update_gfx) acts on it.
     void request_quit(int exit_code, const std::string& why);
