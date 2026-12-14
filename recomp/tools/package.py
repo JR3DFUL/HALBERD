@@ -161,15 +161,19 @@ def macos_bundle(stage, binary):
             copied[dep] = dst
             todo.append(dst)
     # Homebrew's SDL2 is sdl2-compat, which loads SDL3 at run time instead of
-    # linking it: bundle libSDL3 from the same place too.
+    # linking it, first as "@loader_path/libSDL3.dylib" -- i.e. next to
+    # itself in Frameworks/, under exactly that name. Without it, it shows an
+    # error dialog and waits.
     if any(n.startswith("libSDL2") for n in (p.name for p in copied.values())):
         dirs = {Path(d).parent for d in copied} | {Path("/opt/homebrew/lib"), Path("/usr/local/lib")}
-        for src in sorted(dirs):
-            sdl3 = src / "libSDL3.0.dylib"
-            if sdl3.exists() and not (app / "Frameworks" / sdl3.name).exists():
-                shutil.copyfile(sdl3.resolve(), app / "Frameworks" / sdl3.name)
-                (app / "Frameworks" / sdl3.name).chmod(0o755)
-                copied[str(sdl3)] = app / "Frameworks" / sdl3.name
+        sdl3 = next((d / n for d in sorted(dirs) for n in ("libSDL3.dylib", "libSDL3.0.dylib")
+                     if (d / n).exists()), None)
+        if sdl3 is None:
+            die("SDL2 is sdl2-compat but no libSDL3.dylib was found to bundle with it")
+        dst = app / "Frameworks" / "libSDL3.dylib"
+        shutil.copyfile(sdl3.resolve(), dst)
+        dst.chmod(0o755)
+        copied[str(sdl3)] = dst
     # Point every reference at Frameworks/ and re-sign (ad hoc): arm64
     # refuses to run modified code without a signature.
     for f in [exe] + list(copied.values()):

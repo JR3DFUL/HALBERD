@@ -172,7 +172,8 @@ otool -l "$APP/Contents/MacOS/halberd-recomp" | grep -A2 LC_RPATH || true
 ! otool -L "$APP/Contents/MacOS/halberd-recomp" | grep -E -q '/opt/homebrew|/usr/local' \
   || fail "the app still links libraries outside the bundle"
 codesign --verify --deep "$APP" || fail "the app's signature does not verify"
-"$APP/Contents/MacOS/halberd-recomp" --version | grep -q "game code : STUB" || fail "the packaged app does not run"
+with_timeout 60 "$APP/Contents/MacOS/halberd-recomp" --version | grep -q "game code : STUB" \
+  || fail "the packaged app does not run"
 # SDL (sdl2-compat loading SDL3) must come up from the bundle: the window
 # line is printed once SDL created the window; the Metal path may still
 # fail later on the CI's virtual GPU, so the exit code is not checked.
@@ -182,7 +183,7 @@ grep -v '^dyld' "$WORK/pkgrt.txt" || true
 grep -i 'libSDL' "$WORK/pkgrt.txt" | grep '^dyld' || true
 grep -q '\[halberd\] window .* created' "$WORK/pkgrt.txt" || fail "SDL did not come up from the bundled libraries"
 # Homebrew's copies are still on this machine: the app must not use them.
-for lib in libSDL2-2.0.0.dylib libSDL3.0.dylib; do
+for lib in libSDL2-2.0.0.dylib libSDL3.dylib; do
   grep '^dyld' "$WORK/pkgrt.txt" | grep -q "HALBERD.app/Contents/Frameworks/$lib" \
     || fail "$lib was not loaded from the app bundle"
 done
