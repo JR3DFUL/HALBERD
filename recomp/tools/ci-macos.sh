@@ -18,10 +18,17 @@
 # the ROM lookup, after the settings are read), optionally --renderer-test
 # (below), then `cmake --install` into a scratch prefix and check it.
 #
-# HALBERD_CI_RENDERER selects the renderer test:
-#   unset/none  skipped (no Metal device, as in a VM without a GPU)
-#   Metal       run it; RT64 must come up with Metal
-#   try         run it (2 minute limit) and report, but do not fail
+# HALBERD_CI_RENDERER selects the renderer test (settings.toml [graphics]
+# api = Metal):
+#   unset/none   skipped
+#   Metal        it must pass
+#   Metal:setup  RT64 must bring Metal up (device, swap chain); drawing may
+#                then stop at the one known limit of the GitHub runners'
+#                virtual GPU ("Apple Paravirtual device"): its blit encoder
+#                does not implement sampleCountersInBuffer, which RT64 uses
+#                for its per-frame GPU timestamps, and asserts. Any other
+#                outcome fails.
+#   Metal:try    run and report, never fail
 #
 # Written for macOS's bash 3.2 as well.
 #
@@ -48,7 +55,7 @@ if command -v ccache >/dev/null 2>&1; then
 fi
 
 step "toolchain"
-xcodebuild -version | head -1 || true
+xcodebuild -version 2>/dev/null | sed -n 1p || true
 "${CXX:-clang++}" --version | head -1
 xcrun -sdk macosx metal --version 2>&1 | head -1 || fail "no Metal compiler (xcrun -sdk macosx metal); RT64's shaders need it"
 cmake --version | head -1
@@ -105,26 +112,33 @@ case "$RENDERER" in
     step "--renderer-test: skipped (HALBERD_CI_RENDERER unset; see the header of this script)"
     ;;
   *)
-    step "--renderer-test (HALBERD_CI_RENDERER=$RENDERER)"
+    api=${RENDERER%%:*}
+    mode=""
+    case "$RENDERER" in *:*) mode=${RENDERER#*:} ;; esac
+    lower=$(echo "$api" | tr '[:upper:]' '[:lower:]')
+    step "--renderer-test, api = \"$lower\"${mode:+ ($mode)}"
     # No sound output: the test is about the window and RT64. A driver name
     # SDL does not have makes audio_init report "SDL audio unavailable" and
     # carry on, whatever sound devices the machine has.
     export SDL_AUDIODRIVER=none
+    mkdir -p "$WORK/rdata"
+    printf '[graphics]\napi = "%s"\n' "$lower" > "$WORK/rdata/settings.toml"
     rc=0
     (cd "$WORK" && with_timeout 120 "$BIN" --data-dir "$WORK/rdata" --renderer-test=5) \
       > "$WORK/renderer.txt" 2>&1 || rc=$?
     cat "$WORK/renderer.txt"
     echo "exit code $rc"
-    if [ "$RENDERER" = try ]; then
-      if grep -q 'renderer test passed' "$WORK/renderer.txt"; then
-        echo "renderer test (try): passed"
-      else
-        echo "renderer test (try): did not pass; not counted as a failure"
-      fi
+    if [ "$rc" -eq 0 ] && grep -q "RT64 ready: API $api" "$WORK/renderer.txt" \
+       && grep -q 'renderer test passed' "$WORK/renderer.txt"; then
+      echo "renderer test with $api: passed"
+    elif [ "$mode" = try ]; then
+      echo "renderer test with $api (try): did not pass; not counted as a failure"
+    elif [ "$mode" = setup ] && grep -q "RT64 ready: API $api" "$WORK/renderer.txt" \
+         && grep -q 'PGSerializerBlitCommandEncoder sampleCountersInBuffer' "$WORK/renderer.txt"; then
+      echo "renderer test with $api: RT64 came up; the virtual GPU then stopped at its known"
+      echo "missing sampleCountersInBuffer (see the header of this script)"
     else
-      [ "$rc" -eq 0 ] || fail "renderer test exited with $rc"
-      grep -q "RT64 ready: API $RENDERER" "$WORK/renderer.txt" || fail "RT64 did not come up with $RENDERER"
-      grep -q 'renderer test passed' "$WORK/renderer.txt" || fail "renderer test did not pass"
+      fail "renderer test with $api did not pass"
     fi
     ;;
 esac
