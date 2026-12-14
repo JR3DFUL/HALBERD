@@ -133,6 +133,25 @@ it). For a Linux download that runs on older distributions, build on the
 oldest one to support (e.g. Ubuntu 22.04, glibc 2.35): the binary needs the
 glibc it was built against or newer.
 
+### Making a release
+
+Releases are built by someone who owns the game, from their own ROM; the
+ROM itself is never uploaded anywhere.
+
+1. Set the version in `src/halberd.hpp` (`kVersion`, e.g. `0.2.0`) and
+   commit; tag that commit `v0.2.0`.
+2. On each system (Windows x64, Linux x64 -- on Ubuntu 22.04 or older for
+   a portable binary --, macOS arm64), at that tag:
+   `recomp/build.sh /path/to/your/rom.z64` (or the Windows steps under
+   "Other platforms"), then `recomp/tools/package.py --build-dir
+   recomp/build` (Linux: add `--appimage` with `appimagetool` installed).
+3. Create a GitHub release for the tag, attach the files from
+   `recomp/gen/dist/` exactly as named, and say what changed. A GitHub
+   pre-release is offered as a beta by RecompLauncher.
+4. To be listed on RecompLauncher, send in the repository at
+   <https://recomplauncher.com/submit>; it installs from these releases and
+   reads `recomplauncher.json` from each file.
+
 ### Installing (Linux)
 
     cmake --install recomp/build --prefix ~/.local      # or /usr/local with sudo

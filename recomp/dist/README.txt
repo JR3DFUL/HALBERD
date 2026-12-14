@@ -2,8 +2,9 @@ HALBERD -- Kirby 64: The Crystal Shards, recompiled for PC
 ==========================================================
 
 HALBERD runs Kirby 64: The Crystal Shards (N64, USA) natively on your
-computer. It contains no game files: you need your own ROM of the USA
-release (a .z64, .v64 or .n64 file, or a .zip holding one).
+computer. It does not include the ROM or any of the game's graphics, sound
+or text: you need your own ROM of the USA release (a .z64, .v64 or .n64
+file, or a .zip holding one).
 
 How to play
 -----------
