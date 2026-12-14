@@ -4,7 +4,7 @@
 # Copyright (C) 2026 HALBERD contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Run through rsp/gen_aspmain.sh, which checks the ROM's sha1, re-reads the
+# Run through tools/generate.py, which checks the ROM's sha1, re-reads the
 # jump table below from the ROM and writes rsp/generated/aspMain.cpp. The
 # CMake build picks that file up automatically (HALBERD_HAVE_ASPMAIN).
 #
@@ -29,8 +29,8 @@
 text_offset = 0x39E30
 text_size = 0xC60
 text_address = 0x04001080
-# Relative to this file: recomp/baserom.us.z64 (gitignored). gen_aspmain.sh
-# writes a copy of this config with the real ROM path into rsp/generated/.
+# Relative to this file: recomp/baserom.us.z64 (gitignored). generate.py
+# writes a copy of this config with the real ROM path into recomp/gen/.
 rom_file_path = "../baserom.us.z64"
 output_file_path = "generated/aspMain.cpp"
 output_function_name = "aspMain"
@@ -41,7 +41,7 @@ output_function_name = "aspMain"
 # about every handler. The RSP PC is 12 bits wide, so a stored address is
 # taken modulo 0x1000: entry 14 is stored as 0x02B0 and runs at 0x12B0
 # (RSPRecomp's dispatch switches on (target | 0x1000) as well). Entries 7
-# and 8 are 0 -> 0x1000, below the text: unused commands. gen_aspmain.sh
+# and 8 are 0 -> 0x1000, below the text: unused commands. generate.py
 # re-derives this list from the ROM and refuses to run if it differs.
 #
 #   table: 10EC 139C 119C 1A64 11C8 17EC 1208 0000

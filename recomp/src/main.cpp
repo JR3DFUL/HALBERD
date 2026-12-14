@@ -59,7 +59,7 @@ constexpr const char* kAppId = "halberd-recomp";
 
 void print_usage(FILE* out) {
     fprintf(out,
-"usage: halberd-recomp [options] [ROM]\n"
+"usage: halberd-recomp [options] [ROM | --rom ROM]\n"
 "\n"
 "Statically recompiled Kirby 64 (US). Starts straight into the game.\n"
 "\n"
@@ -67,7 +67,8 @@ void print_usage(FILE* out) {
 "      (.z64, .v64 or .n64 byte order). Without an argument it is looked for\n"
 "      in $KIRBY_ROM, then as baserom.us.z64 / kirby64.z64 / kirby64.us.z64\n"
 "      next to the binary and in the working directory, then as the copy\n"
-"      stored in the data directory by an earlier run.\n"
+"      stored in the data directory by an earlier run. If none is found, a\n"
+"      window asks for it (not in scripted runs).\n"
 "\n"
 "options:\n"
 "  -h, --help                 this text\n"
@@ -77,8 +78,12 @@ void print_usage(FILE* out) {
 "                             renderer initialised\n"
 "  --quit-after-frames N      exit after N VIs of game time (also\n"
 "                             $HALBERD_QUIT_AFTER_FRAMES)\n"
+"  --rom ROM                  the ROM (same as the positional argument)\n"
 "  --data-dir DIR             saves, stored ROM, settings.toml (default\n"
-"                             $HALBERD_DATA_DIR or ~/.local/share/halberd-recomp)\n"
+"                             $HALBERD_DATA_DIR, else $RECOMPLAUNCHER_DATA,\n"
+"                             else halberd-data/ next to the program if a\n"
+"                             portable.txt is there, else the user data folder,\n"
+"                             e.g. ~/.local/share/halberd-recomp)\n"
 "  --settings FILE            read settings from FILE instead of\n"
 "                             DATA_DIR/settings.toml (written with the\n"
 "                             commented defaults if missing)\n"
@@ -93,6 +98,7 @@ void print_usage(FILE* out) {
 "  HALBERD_TEST_PADS    virtual controllers for tests, e.g. \"0:attach,300:1:start\"\n"
 "                       (see src/test_pads.cpp)\n"
 "  KIRBY_ROM            ROM path when none is given on the command line\n"
+"  HALBERD_NO_DIALOGS=1 never open a window to ask for the ROM or show an error\n"
 "\n"
 "default keys (remap in settings.toml): Return=START  X/C/Z=A/B/Z\n"
 "      arrows=D-pad (moves Kirby)  WASD=stick  I/J/K/L=C up/left/down/right\n"
@@ -153,6 +159,15 @@ bool parse_args(int argc, char** argv, int& exit_now) {
             const char* v = need_value("--settings");
             if (v == nullptr) return false;
             opt.settings_path = v;
+        } else if (a == "--rom" || a.rfind("--rom=", 0) == 0) {
+            const char* v = a == "--rom" ? need_value("--rom") : argv[i] + strlen("--rom=");
+            if (v == nullptr) return false;
+            if (opt.rom_path) {
+                fprintf(stderr, "halberd-recomp: more than one ROM given\n");
+                exit_now = 2;
+                return false;
+            }
+            opt.rom_path = std::filesystem::u8path(v);
         } else if (a == "--fullscreen") {
             opt.fullscreen = true;
         } else if (a == "--windowed") {
@@ -265,6 +280,8 @@ ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::
                                      s.window_height, flags);
     if (w == nullptr) {
         fprintf(stderr, "[halberd] SDL_CreateWindow failed: %s\n", SDL_GetError());
+        halberd::show_error(std::string("Could not open the game window: ") + SDL_GetError() +
+                            "\n\nA Vulkan-capable graphics driver is required.");
         std::exit(1);
     }
     halberd::set_window_icon(w);
@@ -440,6 +457,7 @@ void update_gfx(void*) {
 void message_box(const char* msg) {
     fprintf(stderr, "[halberd] %s\n", msg);
     fflush(stderr);
+    halberd::show_error(msg);
 }
 
 void on_vi() {
@@ -536,6 +554,14 @@ int main(int argc, char** argv) {
     if (!opt.renderer_test) {
         std::string why;
         std::optional<halberd::RomInfo> rom = halberd::find_rom(why);
+        while (!rom) {
+            std::optional<std::filesystem::path> picked = halberd::ask_for_rom(why);
+            if (!picked) {
+                break;
+            }
+            opt.rom_path = *picked;
+            rom = halberd::find_rom(why);
+        }
         if (!rom) {
             fprintf(stderr,
                     "halberd-recomp: no usable Kirby 64 ROM.\n%s\n"

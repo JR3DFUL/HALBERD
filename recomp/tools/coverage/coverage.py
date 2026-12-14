@@ -16,7 +16,7 @@ For each target it
   * starts the game under Xvfb (it starts one on $COVERAGE_DISPLAY, default
     :91, unless one is running) with HALBERD_STATS=60 and a
     KIRBY_INPUT_SCRIPT that navigates by waiting on game variables (named
-    after the decomp's symbols, resolved from the decomp ELF) instead of
+    after the decomp's symbols, resolved from recomp/symbols/) instead of
     fixed frame counts, and HALBERD_WARP for stages;
   * records the window at 2 fps (ffmpeg x11grab);
   * classifies the run: "ok", "crash" (signal or unexpected exit code),
@@ -33,9 +33,7 @@ still be garbage on screen. Nothing here judges pixels.
 
 Environment: COVERAGE_OUT (default /tmp/halberd-coverage), COVERAGE_DISPLAY,
 HALBERD_BIN (default recomp/build/halberd-recomp), KIRBY_ROM (default
-<decomp>/baserom.us.z64), KIRBY64_DECOMP (default ../kirby64_decomp next to
-the HALBERD checkout), COVERAGE_ELF (default recomp/gen/kirby.us.elf, else
-<decomp>/build/kirby.us.elf).
+baserom.us.z64 in the HALBERD folder).
 
 The ROM, the video and the frames are game material: keep them out of git.
 """
@@ -56,7 +54,8 @@ HALBERD = os.path.normpath(os.path.join(RECOMP, ".."))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(RECOMP, "tools"))
 
-import elfsyms  # noqa: E402
+import generate  # noqa: E402
+import syms  # noqa: E402
 import make_save  # noqa: E402
 from targets import TARGETS, GROUPS, STAGES, add_area_targets  # noqa: E402
 
@@ -66,33 +65,23 @@ WATCHDOG_SECONDS = 120  # no output at all for this long (wall) = hang
 WINDOW = (960, 720, 160, 152)  # w, h, x, y of the game window on 1280x1024
 
 
-def decomp_dir():
-    return os.environ.get("KIRBY64_DECOMP", os.path.join(HALBERD, "..", "kirby64_decomp"))
-
-
-def elf_path():
-    p = os.environ.get("COVERAGE_ELF")
-    if p:
-        return p
-    for cand in (os.path.join(RECOMP, "gen", "kirby.us.elf"), os.path.join(decomp_dir(), "build", "kirby.us.elf")):
-        if os.path.exists(cand):
-            return cand
-    sys.exit("coverage: no decomp ELF for symbols (set COVERAGE_ELF)")
+def rom_path():
+    return os.environ.get("KIRBY_ROM", os.path.join(HALBERD, "baserom.us.z64"))
 
 
 _SYMS = None
 
 
 def resolve(script):
-    """Replace {symbol} and {symbol+off} with the decomp address in hex."""
+    """Replace {symbol} and {symbol+off} with the symbol's address in hex."""
     global _SYMS
     if _SYMS is None:
-        _SYMS = elfsyms.read_symbols(elf_path())
+        _SYMS = syms.load(os.path.join(RECOMP, "symbols"))[0]
 
     def sub(m):
         name, off = m.group(1), m.group(2)
         if name not in _SYMS:
-            raise KeyError("unknown decomp symbol %s" % name)
+            raise KeyError("unknown symbol %s" % name)
         return "0x%08X" % (_SYMS[name] + (int(off, 0) if off else 0))
     return re.sub(r"\{([A-Za-z_][A-Za-z0-9_]*)([+-]0x[0-9A-Fa-f]+|[+-][0-9]+)?\}", sub, script)
 
@@ -102,15 +91,18 @@ def area_counts():
     D_800D1F98[world * 12 + stage] -> rows of 9 words, one per area, ended by
     a row whose first word is 0)."""
     import struct
-    elf = elf_path()
-    syms = elfsyms.read_symbols(elf)
+    names, sections = syms.load(os.path.join(RECOMP, "symbols"))
+    rom = generate.read_rom(rom_path())
+
+    def word(addr):
+        return struct.unpack(">I", syms.read_bytes(rom, sections, addr, 4))[0]
     out = []
     for w, n in enumerate(STAGES):
         row = []
         for s in range(n):
-            p, = struct.unpack(">I", elfsyms.read_bytes(elf, syms["D_800D1F98"] + 4 * (w * 12 + s), 4))
+            p = word(names["D_800D1F98"] + 4 * (w * 12 + s))
             k = 0
-            while struct.unpack(">I", elfsyms.read_bytes(elf, p + k * 0x24, 4))[0] != 0:
+            while word(p + k * 0x24) != 0:
                 k += 1
             row.append(k)
         out.append(row)
@@ -490,7 +482,7 @@ def main():
 
     out_root = os.environ.get("COVERAGE_OUT", "/tmp/halberd-coverage")
     binary = os.environ.get("HALBERD_BIN", os.path.join(RECOMP, "build", "halberd-recomp"))
-    rom = os.environ.get("KIRBY_ROM", os.path.join(decomp_dir(), "baserom.us.z64"))
+    rom = rom_path()
     display = os.environ.get("COVERAGE_DISPLAY", ":91")
     os.makedirs(out_root, exist_ok=True)
     xvfb = ensure_display(display)

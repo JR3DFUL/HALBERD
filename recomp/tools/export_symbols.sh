@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Generate recomp/RecompiledFuncs/ (N64Recomp output) from our Kirby 64 decomp.
+# MAINTAINERS ONLY. Re-export recomp/symbols/ from our Kirby 64 decomp.
+# Building HALBERD never needs this: tools/generate.py makes the game code
+# from the ROM and the committed symbol files.
 #
 # Copyright (C) 2026 HALBERD contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-#   recomp/tools/generate.sh [--build-decomp]
+#   recomp/tools/export_symbols.sh [--build-decomp]
 #
-# The decomp checkout is READ ONLY to this script: it reads the decomp's
-# finished build (objects, linker script, ROM) and writes nothing there.
-# Everything it produces goes under recomp/ (gen/ and RecompiledFuncs/).
+# Run it when the decomp names or splits functions differently and HALBERD
+# should follow. The decomp checkout is READ ONLY to this script: it reads
+# the decomp's finished build (objects, linker script, ROM) and writes
+# nothing there. Its scratch output goes to recomp/gen/ (gitignored).
 #
 # Steps:
 #   1. check the decomp's build exists and its ROM is byte-exact (with
@@ -16,18 +19,21 @@
 #      the decomp checkout, so it is never the default)
 #   2. repeat the decomp's own final link (taken from `make -n`, a dry run)
 #      with --emit-relocs, writing recomp/gen/kirby.us.elf and .map
-#   3. check the ELF-derived parts of recomp/kirby64.toml against that ELF
-#   4. run N64Recomp (third_party/N64Recomp/build/N64Recomp, unmodified) with
-#      recomp/kirby64.toml, writing recomp/RecompiledFuncs/
-#   5. sanity-check the output and print counts
+#   3. check manual_funcs/function_sizes and the overlay table in
+#      recomp/kirby64.toml against that ELF
+#   4. run N64Recomp (unmodified) on the ELF with --dump-context and write
+#      recomp/symbols/kirby.us.syms.toml (sections, functions) and
+#      recomp/symbols/kirby.us.data.syms.toml (data symbols, for tools)
+#
+# Then run tools/generate.py with the ROM and commit recomp/symbols/.
 #
 # Environment:
 #   KIRBY64_DECOMP   decomp checkout (default: <HALBERD>/../kirby64_decomp)
 #   N64RECOMP        N64Recomp binary (default: third_party/N64Recomp/build/N64Recomp)
 #   JOBS             make -j for the decomp build (default: nproc)
 #
-# The decomp needs baserom.us.z64 (sha1 6cea2d46...) in its root. Neither the
-# ELF nor the generated C may be committed: both are derived from the ROM.
+# The symbol files hold names, addresses and sizes only -- no code or data.
+# The ELF and anything generated from the ROM must never be committed.
 
 set -euo pipefail
 
@@ -39,7 +45,7 @@ DECOMP="${KIRBY64_DECOMP:-$HALBERD_DIR/../kirby64_decomp}"
 N64RECOMP="${N64RECOMP:-$HALBERD_DIR/third_party/N64Recomp/build/N64Recomp}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 GEN_DIR="$RECOMP_DIR/gen"
-OUT_DIR="$RECOMP_DIR/RecompiledFuncs"
+SYM_DIR="$RECOMP_DIR/symbols"
 CONFIG="$RECOMP_DIR/kirby64.toml"
 
 BUILD=0
@@ -47,7 +53,7 @@ for arg in "$@"; do
     case "$arg" in
         --build-decomp) BUILD=1 ;;
         --no-build) BUILD=0 ;;  # the default; accepted for old command lines
-        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
         *) echo "generate.sh: unknown argument $arg" >&2; exit 2 ;;
     esac
 done
@@ -112,18 +118,44 @@ cmp -s "$tmp/a.bin" "$tmp/b.bin" || die "relocation link differs from the ROM li
 # ---------------------------------------------------------------- 3. config
 python3 "$RECOMP_DIR/tools/kirby64_config_check.py" "$GEN_DIR/kirby.us.elf" --check "$CONFIG"
 
-# ---------------------------------------------------------------- 4. N64Recomp
-mkdir -p "$OUT_DIR"
-find "$OUT_DIR" -maxdepth 1 -type f \( -name 'funcs*.c' -o -name 'funcs.h' -o -name 'lookup.cpp' \
-     -o -name 'recomp_overlays.inl' -o -name '*.tmp' \) -delete
-echo "== N64Recomp $CONFIG"
-if ! "$N64RECOMP" "$CONFIG" > "$GEN_DIR/n64recomp.log" 2> "$GEN_DIR/n64recomp.err"; then
-    tail -20 "$GEN_DIR/n64recomp.err" >&2
-    die "N64Recomp failed (full log: $GEN_DIR/n64recomp.log, $GEN_DIR/n64recomp.err)"
+# ---------------------------------------------------------------- 4. symbols
+# kirby64.toml in ELF input mode: the ELF in place of the symbol file and the
+# ROM. Absolute paths, so the config can live in gen/.
+elf_cfg="$GEN_DIR/kirby64.elf-input.toml"
+python3 - "$CONFIG" "$GEN_DIR" "$elf_cfg" <<'PYEOF'
+import re, sys
+cfg, gen, out = sys.argv[1:4]
+s = open(cfg, encoding="utf-8").read()
+def sub(key, line):
+    global s
+    s, n = re.subn(r'^%s\s*=.*$' % key, line.replace('\\', '/'), s, count=1, flags=re.M)
+    if n != 1:
+        sys.exit("export_symbols: no %s line in %s" % (key, cfg))
+sub("symbols_file_path", 'elf_path = "%s/kirby.us.elf"' % gen)
+sub("rom_file_path", "")
+sub("output_func_path", 'output_func_path = "%s/unused"' % gen)
+open(out, "w", encoding="utf-8").write(s)
+PYEOF
+rm -f "$GEN_DIR/dump.toml" "$GEN_DIR/data_dump.toml"
+echo "== N64Recomp --dump-context"
+if ! (cd "$GEN_DIR" && "$N64RECOMP" "$elf_cfg" --dump-context > n64recomp-dump.log 2>&1); then
+    tail -20 "$GEN_DIR/n64recomp-dump.log" >&2
+    die "N64Recomp --dump-context failed (log: $GEN_DIR/n64recomp-dump.log)"
 fi
-
-# ---------------------------------------------------------------- 5. checks
-for f in funcs.h lookup.cpp recomp_overlays.inl; do
-    [ -s "$OUT_DIR/$f" ] || die "N64Recomp did not write $f"
-done
-python3 "$RECOMP_DIR/tools/kirby64_recomp_report.py" "$OUT_DIR" "$GEN_DIR" | tee "$GEN_DIR/report.txt"
+decomp_rev="$(git -C "$DECOMP" rev-parse HEAD 2>/dev/null || echo unknown)"
+mkdir -p "$SYM_DIR"
+write_syms() {  # $1 = N64Recomp dump, $2 = output, $3 = what it holds
+    {
+        echo "# Kirby 64: The Crystal Shards (US, sha1 $EXPECTED_SHA1) -- $3."
+        echo "# Names, addresses and sizes only; no game code or data."
+        echo "# Exported from kirby64_decomp $decomp_rev"
+        echo "# by recomp/tools/export_symbols.sh (N64Recomp --dump-context)."
+        echo "# Do not edit by hand: re-export instead."
+        grep -v '^# Autogenerated from an ELF via N64Recomp' "$1"
+    } > "$2"
+}
+write_syms "$GEN_DIR/dump.toml" "$SYM_DIR/kirby.us.syms.toml" "sections and functions, N64Recomp's symbol-file input"
+write_syms "$GEN_DIR/data_dump.toml" "$SYM_DIR/kirby.us.data.syms.toml" "data symbols, for tools (not used to generate code)"
+echo "== wrote $SYM_DIR/kirby.us.syms.toml ($(grep -c 'name = ' "$SYM_DIR/kirby.us.syms.toml") names)"
+echo "== wrote $SYM_DIR/kirby.us.data.syms.toml ($(grep -c 'name = ' "$SYM_DIR/kirby.us.data.syms.toml") names)"
+echo "== next: recomp/tools/generate.py /path/to/baserom.us.z64, rebuild, test, commit recomp/symbols/"
