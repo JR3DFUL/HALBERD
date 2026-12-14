@@ -34,13 +34,22 @@
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 gpr get_entrypoint_address();
 
-// Defined only by tools/gen_stub_funcs.py's stub table. Weak, so a real
-// N64Recomp output (which never defines it) links with it as null.
-extern "C" const char halberd_recompiled_funcs_stub[] __attribute__((weak));
+// CMake defines HALBERD_STUB_FUNCS exactly when it links tools/
+// gen_stub_funcs.py's stub table instead of N64Recomp output. A stub build
+// also references the marker string only that table defines, so it cannot
+// link against anything else. (No weak symbol: MSVC-style linkers have
+// none, and Apple's ld rejects an undefined one.)
+#if defined(HALBERD_STUB_FUNCS)
+extern "C" const char halberd_recompiled_funcs_stub[];
 
 bool halberd::recompiled_funcs_are_stub() {
-    return &halberd_recompiled_funcs_stub[0] != nullptr;
+    return halberd_recompiled_funcs_stub[0] != '\0';
 }
+#else
+bool halberd::recompiled_funcs_are_stub() {
+    return false;
+}
+#endif
 
 // Called by the stub's recomp_entrypoint: the ROM was found and loaded, the
 // renderer is up, and the game would start here.
