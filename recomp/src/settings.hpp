@@ -1,0 +1,128 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// halberd-recomp: the user settings file (settings.toml in the data
+// directory). See settings.cpp for the file format and README.md,
+// "Settings", for the user documentation.
+
+#ifndef HALBERD_SETTINGS_HPP
+#define HALBERD_SETTINGS_HPP
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace halberd {
+
+// N64 controls a key or a controller input can be bound to, in the order
+// the settings file lists them.
+enum class Control : int {
+    A, B, Z, Start, L, R,
+    DUp, DDown, DLeft, DRight,
+    CUp, CDown, CLeft, CRight,
+    StickUp, StickDown, StickLeft, StickRight,
+    Count
+};
+inline constexpr int kControlCount = static_cast<int>(Control::Count);
+const char* control_name(Control c);   // "a", "dpad_up", "stick_left", ...
+uint16_t control_n64_button(Control c);  // libultra CONT_* bit, 0 for stick directions
+
+enum class GfxApi { Auto, Vulkan, D3D12, Metal };
+enum class ResolutionMode { Window, Original, Manual };
+enum class Msaa { None, X2, X4, X8 };
+enum class AspectMode { Original, Expand, Manual };
+enum class Filtering { Nearest, Linear, PixelScaling };
+enum class Upscale2D { Original, ScaledOnly, All };
+enum class RefreshMode { Original, Display, Manual };
+enum class ColorFormat { Auto, Standard, High };
+enum class Buffering { Double, Triple };
+enum class StickSource { Left, Right, None };
+
+// One game controller input: a button, or an axis pushed one way.
+struct PadInput {
+    enum class Kind : uint8_t { Button, AxisPositive, AxisNegative };
+    Kind kind = Kind::Button;
+    int index = 0;  // SDL_GameControllerButton or SDL_GameControllerAxis
+};
+
+// A key combination: modifier mask (kMod*) plus an SDL scancode.
+inline constexpr uint8_t kModCtrl = 1;
+inline constexpr uint8_t kModAlt = 2;
+inline constexpr uint8_t kModShift = 4;
+inline constexpr uint8_t kModGui = 8;
+struct Hotkey {
+    uint8_t mods = 0;
+    int scancode = 0;
+    std::string text;  // as written in the file, for messages
+};
+
+struct Settings {
+    // [window]
+    int window_width = 960;
+    int window_height = 720;
+    bool fullscreen = false;
+    bool vsync = true;
+
+    // [graphics]
+    GfxApi api = GfxApi::Auto;
+    ResolutionMode resolution = ResolutionMode::Window;
+    double resolution_scale = 2.0;
+    int supersampling = 1;
+    Msaa msaa = Msaa::None;
+    AspectMode aspect_ratio = AspectMode::Original;
+    double aspect_ratio_target = 16.0 / 9.0;
+    Filtering filtering = Filtering::PixelScaling;
+    Upscale2D upscale_2d = Upscale2D::ScaledOnly;
+    bool three_point_filtering = true;
+    RefreshMode refresh_rate = RefreshMode::Original;
+    int refresh_rate_target = 60;
+    ColorFormat color_format = ColorFormat::Auto;
+    Buffering display_buffering = Buffering::Triple;
+
+    // [audio]
+    double volume = 100.0;  // percent
+
+    // [input]
+    int keyboard_port = 1;                       // 1-4, 0 = keyboard off
+    bool controllers_share_keyboard_port = true;
+    int connected_ports = 0;                     // 1-4, 0 = auto
+
+    // [keyboard]  per Control, SDL scancodes
+    std::array<std::vector<int>, kControlCount> keys;
+
+    // [controller]
+    std::array<std::vector<PadInput>, kControlCount> pad;
+    StickSource stick = StickSource::Left;
+    double deadzone = 0.12;
+    double axis_threshold = 0.5;
+    double rumble = 100.0;  // percent
+
+    // [hotkeys]
+    std::vector<Hotkey> hotkey_fullscreen;
+    std::vector<Hotkey> hotkey_quit;
+};
+
+// The settings in effect. Filled once by load_settings() on the main thread
+// before the runtime starts; read-only afterwards, from any thread.
+const Settings& settings();
+
+// Loads `file`, writing the commented defaults there first if it does not
+// exist. Anything unusable (TOML syntax error, unknown key, wrong type, out
+// of range, unknown key or button name) is reported on stderr and that
+// setting keeps its default. Returns the number of problems reported.
+int load_settings(const std::filesystem::path& file);
+
+// The default settings file, comments included.
+const char* default_settings_text();
+
+// One line describing the settings in effect, for the startup log.
+std::string settings_summary();
+
+// Names used in the file, for messages elsewhere.
+std::string hotkey_list(const std::vector<Hotkey>& keys);
+
+} // namespace halberd
+
+#endif

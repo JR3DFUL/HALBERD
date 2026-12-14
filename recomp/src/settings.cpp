@@ -1,0 +1,857 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// settings.toml: the user settings file.
+//
+// The commented default file below (kDefaultSettings) is the single source
+// of the defaults: it is parsed first, then the user's file is applied on
+// top, one setting at a time. A setting that cannot be used (wrong type, out
+// of range, unknown name) is reported with its line number and keeps its
+// default; a file that is not valid TOML is reported and ignored as a
+// whole (and left untouched on disk). Unknown sections and keys are
+// reported too, so typos do not go unnoticed.
+//
+// Parsed with toml++ (MIT), which N64ModernRuntime already carries as a
+// submodule of its N64Recomp checkout; no new dependency.
+
+#include "settings.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <system_error>
+
+#include <SDL2/SDL.h>
+
+#include <toml++/toml.hpp>
+
+namespace halberd {
+
+namespace {
+
+const char kDefaultSettings[] = R"TOML(# halberd-recomp settings
+#
+# Written with the default values the first time halberd-recomp ran. Edit it
+# while the game is closed: it is read once, at startup. Delete it (or any
+# line) to get the defaults back. A value that cannot be used is reported on
+# the terminal at startup and its default is used instead.
+
+[window]
+# Window size in pixels when not fullscreen.
+width = 960
+height = 720
+# Start fullscreen (borderless, desktop resolution). F11 or Alt+Enter
+# toggles it while playing (see [hotkeys]). --fullscreen / --windowed on the
+# command line override this.
+fullscreen = false
+# Wait for the display's vertical blank when presenting, so the picture
+# never tears. false only takes effect where the driver offers an immediate
+# (unsynchronised) present mode.
+vsync = true
+
+[graphics]
+# Rendering API: "auto", "vulkan", "d3d12" (Windows only), "metal" (macOS
+# only). "auto" picks the platform's preferred one.
+api = "auto"
+# Internal rendering resolution:
+#   "window"   - the smallest whole multiple of the game's 240 lines that
+#                covers the window height (sharp at any window size)
+#   "original" - the console's 240 lines, scaled up to the window
+#   "manual"   - 240 lines times resolution_scale
+resolution = "window"
+# Used with resolution = "manual": 1.0 to 32.0 (2.0 = 480 lines).
+resolution_scale = 2.0
+# Supersampling with resolution = "original" or "manual": render this many
+# times larger and scale down (1 = off, up to 8).
+supersampling = 1
+# Multisample anti-aliasing: "none", "2x", "4x", "8x". Falls back to "none"
+# if the GPU cannot do the chosen level.
+msaa = "none"
+# Shape of the picture:
+#   "original" - the game's 4:3, with bars on wider windows
+#   "expand"   - widescreen: widen the 3D view to fill the window
+#   "manual"   - widen to aspect_ratio_target
+aspect_ratio = "original"
+# Used with aspect_ratio = "manual": a number (1.7778) or "W:H" ("16:9").
+aspect_ratio_target = "16:9"
+# How the finished picture is scaled to the window: "pixel_scaling"
+# (sharp, anti-aliased edges), "linear" (smooth), "nearest" (blocky).
+filtering = "pixel_scaling"
+# Which 2D images are drawn at the internal resolution instead of the
+# console's: "scaled_only" (images the game scales), "all", "original"
+# (none; closest to the console).
+upscale_2d = "scaled_only"
+# Emulate the N64's three-point texture filter (true, accurate) or use
+# plain bilinear filtering (false).
+three_point_filtering = true
+# Frame rate: "original" (the game's own, 30 or 60), "display" (the
+# monitor's refresh rate, with generated in-between frames), "manual"
+# (refresh_rate_target, capped at the monitor's rate).
+refresh_rate = "original"
+refresh_rate_target = 60
+# Precision of the internal colour buffers: "auto", "standard", "high".
+color_format = "auto"
+# Swap chain buffers: "triple" (smoother) or "double" (less latency).
+display_buffering = "triple"
+
+[audio]
+# Volume in percent: 0 (mute) to 100 (full).
+volume = 100
+
+[input]
+# N64 controller port (1-4) the keyboard plays on; 0 turns the keyboard off.
+keyboard_port = 1
+# true: the first game controller also plays on the keyboard's port, the
+# next ones on the following ports. false: controllers take the ports the
+# keyboard does not use.
+controllers_share_keyboard_port = true
+# How many controller ports the game sees as connected: "auto" (the
+# keyboard's port plus every controller connected when the game starts) or
+# 1 to 4. Kirby 64 counts its controllers once, when it boots, as on the
+# console: a controller plugged in later only plays if its port was counted,
+# so set 4 to plug controllers in after starting (the 4-player mini-games
+# need four ports).
+connected_ports = "auto"
+
+[keyboard]
+# Keys for each N64 control, as lists of SDL key names: "X", "Return",
+# "Space", "Left Shift", "Up", "Keypad 8", "F5", ... (the names of
+# https://wiki.libsdl.org/SDL2/SDL_Scancode; letters and symbols name the
+# key in that position on a US keyboard). [] leaves a control unbound; a key
+# may drive several controls.
+a = ["X"]
+b = ["C"]
+z = ["Z"]
+start = ["Return"]
+l = ["A"]
+r = ["S"]
+dpad_up = ["Up"]
+dpad_down = ["Down"]
+dpad_left = ["Left"]
+dpad_right = ["Right"]
+c_up = ["I"]
+c_down = ["K"]
+c_left = ["J"]
+c_right = ["L"]
+# The control stick, at full deflection. (A and S double as L and R, as in
+# HALBERD's native port; Kirby walks with the D-pad.)
+stick_up = ["W"]
+stick_down = ["S"]
+stick_left = ["A"]
+stick_right = ["D"]
+
+[controller]
+# Inputs of a game controller for each N64 control, as SDL names, which
+# name positions on an Xbox-style pad: buttons "a" (bottom face button),
+# "b", "x", "y", "back", "guide", "start", "leftstick", "rightstick",
+# "leftshoulder", "rightshoulder", "dpup", "dpdown", "dpleft", "dpright",
+# "misc1", "paddle1".."paddle4", "touchpad"; triggers "lefttrigger",
+# "righttrigger"; stick directions "leftx-", "leftx+", "lefty-" (up),
+# "lefty+" (down), and the same for "rightx" / "righty".
+a = ["a"]
+b = ["x"]
+z = ["lefttrigger", "righttrigger"]
+start = ["start"]
+l = ["leftshoulder"]
+r = ["rightshoulder"]
+dpad_up = ["dpup"]
+dpad_down = ["dpdown"]
+dpad_left = ["dpleft"]
+dpad_right = ["dpright"]
+c_up = ["y", "righty-"]
+c_down = ["righty+"]
+c_left = ["rightx-"]
+c_right = ["b", "rightx+"]
+# Digital inputs that push the control stick fully (the analog stick below
+# is separate and always active).
+stick_up = []
+stick_down = []
+stick_left = []
+stick_right = []
+# Analog stick that drives the N64 control stick: "left", "right", "none".
+stick = "left"
+# Stick dead zone, as a fraction of full travel (0.0 to 0.9).
+deadzone = 0.12
+# How far a trigger or stick direction bound to a button must be pushed to
+# press it (0.1 to 1.0).
+axis_threshold = 0.5
+# Rumble strength in percent (0 turns rumble off).
+rumble = 100
+
+[hotkeys]
+# Key combinations: an SDL key name, optionally prefixed with "Ctrl+",
+# "Alt+", "Shift+" or "Gui+" (Cmd / Windows key). A hotkey without a
+# modifier whose key is also bound in [keyboard] is disabled (the game keeps
+# the key); with a modifier, the game does not see the key while the
+# combination is held.
+fullscreen = ["F11", "Alt+Return"]
+quit = ["Ctrl+Q"]
+)TOML";
+
+const char* const kControlNames[kControlCount] = {
+    "a", "b", "z", "start", "l", "r",
+    "dpad_up", "dpad_down", "dpad_left", "dpad_right",
+    "c_up", "c_down", "c_left", "c_right",
+    "stick_up", "stick_down", "stick_left", "stick_right",
+};
+
+// libultra CONT_* bits.
+const uint16_t kControlBits[kControlCount] = {
+    0x8000, 0x4000, 0x2000, 0x1000, 0x0020, 0x0010,
+    0x0800, 0x0400, 0x0200, 0x0100,
+    0x0008, 0x0004, 0x0002, 0x0001,
+    0, 0, 0, 0,
+};
+
+template <typename T>
+struct EnumName {
+    const char* name;
+    T value;
+};
+
+const EnumName<GfxApi> kApiNames[] = {
+    {"auto", GfxApi::Auto}, {"vulkan", GfxApi::Vulkan}, {"d3d12", GfxApi::D3D12}, {"metal", GfxApi::Metal}};
+const EnumName<ResolutionMode> kResolutionNames[] = {
+    {"window", ResolutionMode::Window}, {"original", ResolutionMode::Original}, {"manual", ResolutionMode::Manual}};
+const EnumName<Msaa> kMsaaNames[] = {
+    {"none", Msaa::None}, {"2x", Msaa::X2}, {"4x", Msaa::X4}, {"8x", Msaa::X8}};
+const EnumName<AspectMode> kAspectNames[] = {
+    {"original", AspectMode::Original}, {"expand", AspectMode::Expand}, {"manual", AspectMode::Manual}};
+const EnumName<Filtering> kFilteringNames[] = {
+    {"pixel_scaling", Filtering::PixelScaling}, {"linear", Filtering::Linear}, {"nearest", Filtering::Nearest}};
+const EnumName<Upscale2D> kUpscaleNames[] = {
+    {"scaled_only", Upscale2D::ScaledOnly}, {"all", Upscale2D::All}, {"original", Upscale2D::Original}};
+const EnumName<RefreshMode> kRefreshNames[] = {
+    {"original", RefreshMode::Original}, {"display", RefreshMode::Display}, {"manual", RefreshMode::Manual}};
+const EnumName<ColorFormat> kColorNames[] = {
+    {"auto", ColorFormat::Auto}, {"standard", ColorFormat::Standard}, {"high", ColorFormat::High}};
+const EnumName<Buffering> kBufferingNames[] = {
+    {"triple", Buffering::Triple}, {"double", Buffering::Double}};
+const EnumName<StickSource> kStickNames[] = {
+    {"left", StickSource::Left}, {"right", StickSource::Right}, {"none", StickSource::None}};
+
+template <typename T, size_t N>
+const char* enum_name(const EnumName<T> (&names)[N], T v) {
+    for (const auto& n : names) {
+        if (n.value == v) {
+            return n.name;
+        }
+    }
+    return "?";
+}
+
+template <typename T, size_t N>
+std::string enum_choices(const EnumName<T> (&names)[N]) {
+    std::string s;
+    for (size_t i = 0; i < N; i++) {
+        s += (i == 0 ? "" : i + 1 == N ? " or " : ", ");
+        s += '"';
+        s += names[i].name;
+        s += '"';
+    }
+    return s;
+}
+
+std::string lower(std::string_view s) {
+    std::string r(s);
+    for (char& c : r) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return r;
+}
+
+std::string trim(std::string_view s) {
+    size_t b = 0;
+    size_t e = s.size();
+    while (b < e && std::isspace(static_cast<unsigned char>(s[b]))) b++;
+    while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) e--;
+    return std::string(s.substr(b, e - b));
+}
+
+std::string fmt_double(double v) {
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%g", v);
+    return buf;
+}
+
+// SDL key name -> scancode, with a few common spellings SDL does not know.
+int parse_key_name(const std::string& name) {
+    static const std::pair<const char*, const char*> kAliases[] = {
+        {"enter", "Return"}, {"esc", "Escape"}, {"spacebar", "Space"},
+        {"lshift", "Left Shift"}, {"rshift", "Right Shift"},
+        {"lctrl", "Left Ctrl"}, {"rctrl", "Right Ctrl"},
+        {"lalt", "Left Alt"}, {"ralt", "Right Alt"},
+    };
+    std::string n = trim(name);
+    if (n.empty()) {
+        return SDL_SCANCODE_UNKNOWN;
+    }
+    std::string ln = lower(n);
+    for (const auto& [alias, real] : kAliases) {
+        if (ln == alias) {
+            n = real;
+            break;
+        }
+    }
+    return static_cast<int>(SDL_GetScancodeFromName(n.c_str()));
+}
+
+bool parse_pad_input(const std::string& raw, PadInput& out) {
+    std::string n = lower(trim(raw));
+    if (n.empty()) {
+        return false;
+    }
+    char sign = n.back();
+    if (sign == '+' || sign == '-') {
+        std::string axis_name = n.substr(0, n.size() - 1);
+        SDL_GameControllerAxis axis = SDL_GameControllerGetAxisFromString(axis_name.c_str());
+        if (axis == SDL_CONTROLLER_AXIS_INVALID) {
+            return false;
+        }
+        out.kind = sign == '+' ? PadInput::Kind::AxisPositive : PadInput::Kind::AxisNegative;
+        out.index = axis;
+        return true;
+    }
+    SDL_GameControllerButton button = SDL_GameControllerGetButtonFromString(n.c_str());
+    if (button != SDL_CONTROLLER_BUTTON_INVALID) {
+        out.kind = PadInput::Kind::Button;
+        out.index = button;
+        return true;
+    }
+    // Triggers only go one way, so they need no sign.
+    SDL_GameControllerAxis axis = SDL_GameControllerGetAxisFromString(n.c_str());
+    if (axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+        out.kind = PadInput::Kind::AxisPositive;
+        out.index = axis;
+        return true;
+    }
+    return false;
+}
+
+std::string pad_input_name(const PadInput& in) {
+    if (in.kind == PadInput::Kind::Button) {
+        const char* n = SDL_GameControllerGetStringForButton(static_cast<SDL_GameControllerButton>(in.index));
+        return n != nullptr ? n : "?";
+    }
+    const char* n = SDL_GameControllerGetStringForAxis(static_cast<SDL_GameControllerAxis>(in.index));
+    std::string s = n != nullptr ? n : "?";
+    if (in.index != SDL_CONTROLLER_AXIS_TRIGGERLEFT && in.index != SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+        s += in.kind == PadInput::Kind::AxisPositive ? "+" : "-";
+    }
+    return s;
+}
+
+bool parse_hotkey(const std::string& raw, Hotkey& out) {
+    static const std::pair<const char*, uint8_t> kMods[] = {
+        {"ctrl", kModCtrl}, {"control", kModCtrl},
+        {"alt", kModAlt}, {"option", kModAlt},
+        {"shift", kModShift},
+        {"gui", kModGui}, {"cmd", kModGui}, {"command", kModGui}, {"super", kModGui},
+        {"win", kModGui}, {"meta", kModGui},
+    };
+    out = Hotkey{};
+    out.text = trim(raw);
+    std::string rest = out.text;
+    for (;;) {
+        size_t plus = rest.find('+');
+        if (plus == std::string::npos || plus == 0) {
+            break;
+        }
+        std::string head = lower(trim(rest.substr(0, plus)));
+        bool is_mod = false;
+        for (const auto& [name, bit] : kMods) {
+            if (head == name) {
+                out.mods |= bit;
+                is_mod = true;
+                break;
+            }
+        }
+        if (!is_mod) {
+            break;
+        }
+        rest = rest.substr(plus + 1);
+    }
+    out.scancode = parse_key_name(rest);
+    return out.scancode != SDL_SCANCODE_UNKNOWN;
+}
+
+// Applies one parsed TOML document to a Settings, reporting what it cannot use.
+class Loader {
+public:
+    Loader(const toml::table& root, std::string label, Settings& s, bool quiet)
+        : root_(root), label_(std::move(label)), s_(s), quiet_(quiet) {}
+
+    int run() {
+        window();
+        graphics();
+        audio();
+        input();
+        keyboard();
+        controller();
+        hotkeys();
+        report_unknown();
+        return problems_;
+    }
+
+private:
+    const toml::table& root_;
+    std::string label_;
+    Settings& s_;
+    bool quiet_;
+    int problems_ = 0;
+    std::set<std::string> known_;
+
+    void problem(const toml::node* n, const std::string& msg) {
+        problems_++;
+        if (quiet_) {
+            return;
+        }
+        if (n != nullptr && n->source().begin.line != 0) {
+            fprintf(stderr, "[halberd] %s:%u: %s\n", label_.c_str(), n->source().begin.line, msg.c_str());
+        } else {
+            fprintf(stderr, "[halberd] %s: %s\n", label_.c_str(), msg.c_str());
+        }
+    }
+
+    const toml::node* find(const char* section, const char* key) {
+        known_.insert(std::string(section) + "." + key);
+        const toml::node* sec = root_.get(section);
+        if (sec == nullptr || !sec->is_table()) {
+            return nullptr;
+        }
+        return sec->as_table()->get(key);
+    }
+
+    static std::string where(const char* section, const char* key) {
+        return std::string("[") + section + "] " + key;
+    }
+
+    void bad(const toml::node* n, const char* section, const char* key, const std::string& why,
+             const std::string& dflt) {
+        problem(n, where(section, key) + ": " + why + "; using the default (" + dflt + ")");
+    }
+
+    void get_bool(const char* section, const char* key, bool& out) {
+        const toml::node* n = find(section, key);
+        if (n == nullptr) return;
+        if (!n->is_boolean()) {
+            bad(n, section, key, "expected true or false", out ? "true" : "false");
+            return;
+        }
+        out = n->as_boolean()->get();
+    }
+
+    void get_int(const char* section, const char* key, int& out, int lo, int hi) {
+        const toml::node* n = find(section, key);
+        if (n == nullptr) return;
+        int64_t v = 0;
+        if (n->is_integer()) {
+            v = n->as_integer()->get();
+        } else if (n->is_floating_point() && std::floor(n->as_floating_point()->get()) == n->as_floating_point()->get()) {
+            v = static_cast<int64_t>(n->as_floating_point()->get());
+        } else {
+            bad(n, section, key, "expected a whole number", std::to_string(out));
+            return;
+        }
+        if (v < lo || v > hi) {
+            bad(n, section, key, std::to_string(v) + " is outside " + std::to_string(lo) + " to " + std::to_string(hi),
+                std::to_string(out));
+            return;
+        }
+        out = static_cast<int>(v);
+    }
+
+    bool number(const toml::node* n, double& v) {
+        if (n->is_integer()) {
+            v = static_cast<double>(n->as_integer()->get());
+            return true;
+        }
+        if (n->is_floating_point()) {
+            v = n->as_floating_point()->get();
+            return std::isfinite(v);
+        }
+        return false;
+    }
+
+    void get_double(const char* section, const char* key, double& out, double lo, double hi) {
+        const toml::node* n = find(section, key);
+        if (n == nullptr) return;
+        double v = 0;
+        if (!number(n, v)) {
+            bad(n, section, key, "expected a number", fmt_double(out));
+            return;
+        }
+        if (v < lo || v > hi) {
+            bad(n, section, key, fmt_double(v) + " is outside " + fmt_double(lo) + " to " + fmt_double(hi),
+                fmt_double(out));
+            return;
+        }
+        out = v;
+    }
+
+    template <typename T, size_t N>
+    void get_enum(const char* section, const char* key, T& out, const EnumName<T> (&names)[N]) {
+        const toml::node* n = find(section, key);
+        if (n == nullptr) return;
+        std::string dflt = std::string("\"") + enum_name(names, out) + "\"";
+        if (!n->is_string()) {
+            bad(n, section, key, "expected one of " + enum_choices(names), dflt);
+            return;
+        }
+        std::string v = lower(trim(n->as_string()->get()));
+        for (const auto& e : names) {
+            if (v == e.name) {
+                out = e.value;
+                return;
+            }
+        }
+        bad(n, section, key, "\"" + n->as_string()->get() + "\" is not one of " + enum_choices(names), dflt);
+    }
+
+    // A list of strings, each converted by `conv`; any bad element rejects
+    // the whole list, which then keeps its default (`desc` renders one).
+    template <typename T, typename Conv, typename Desc>
+    void get_list(const char* section, const char* key, std::vector<T>& out, const char* what, Conv conv,
+                  Desc desc) {
+        const toml::node* n = find(section, key);
+        if (n == nullptr) return;
+        std::string dflt = "[";
+        for (const T& v : out) {
+            dflt += (dflt.size() > 1 ? ", \"" : "\"") + desc(v) + "\"";
+        }
+        dflt += "]";
+        std::vector<T> parsed;
+        auto convert_one = [&](const toml::node& e) -> bool {
+            if (!e.is_string()) {
+                bad(&e, section, key, std::string("expected ") + what + " names in quotes", dflt);
+                return false;
+            }
+            T v{};
+            if (!conv(e.as_string()->get(), v)) {
+                bad(&e, section, key, "unknown " + std::string(what) + " \"" + e.as_string()->get() + "\"", dflt);
+                return false;
+            }
+            parsed.push_back(v);
+            return true;
+        };
+        if (n->is_string()) {  // a single name without brackets is accepted too
+            if (!convert_one(*n)) return;
+        } else if (n->is_array()) {
+            for (const toml::node& e : *n->as_array()) {
+                if (!convert_one(e)) return;
+            }
+        } else {
+            bad(n, section, key, std::string("expected a list of ") + what + " names, e.g. [\"...\"]", dflt);
+            return;
+        }
+        out = std::move(parsed);
+    }
+
+    void window() {
+        get_int("window", "width", s_.window_width, 160, 16384);
+        get_int("window", "height", s_.window_height, 120, 16384);
+        get_bool("window", "fullscreen", s_.fullscreen);
+        get_bool("window", "vsync", s_.vsync);
+    }
+
+    void graphics() {
+        const char* g = "graphics";
+        get_enum(g, "api", s_.api, kApiNames);
+        get_enum(g, "resolution", s_.resolution, kResolutionNames);
+        get_double(g, "resolution_scale", s_.resolution_scale, 1.0, 32.0);
+        get_int(g, "supersampling", s_.supersampling, 1, 8);
+        get_enum(g, "msaa", s_.msaa, kMsaaNames);
+        get_enum(g, "aspect_ratio", s_.aspect_ratio, kAspectNames);
+        aspect_target(g, "aspect_ratio_target", s_.aspect_ratio_target);
+        get_enum(g, "filtering", s_.filtering, kFilteringNames);
+        get_enum(g, "upscale_2d", s_.upscale_2d, kUpscaleNames);
+        get_bool(g, "three_point_filtering", s_.three_point_filtering);
+        get_enum(g, "refresh_rate", s_.refresh_rate, kRefreshNames);
+        get_int(g, "refresh_rate_target", s_.refresh_rate_target, 10, 1000);
+        get_enum(g, "color_format", s_.color_format, kColorNames);
+        get_enum(g, "display_buffering", s_.display_buffering, kBufferingNames);
+
+        if (s_.supersampling > 1 && s_.resolution == ResolutionMode::Window) {
+            problem(find(g, "supersampling"),
+                    "[graphics] supersampling only works with resolution = \"original\" or \"manual\"; ignored");
+        }
+        double base = s_.resolution == ResolutionMode::Manual ? s_.resolution_scale : 1.0;
+        if (s_.resolution != ResolutionMode::Window && base * s_.supersampling > 32.0) {
+            problem(find(g, "supersampling"),
+                    "[graphics] resolution_scale x supersampling exceeds 32; using supersampling = 1");
+            s_.supersampling = 1;
+        }
+    }
+
+    void aspect_target(const char* section, const char* key, double& out) {
+        const toml::node* n = find(section, key);
+        if (n == nullptr) return;
+        double v = 0;
+        if (n->is_string()) {
+            std::string t = trim(n->as_string()->get());
+            size_t colon = t.find(':');
+            double w = 0;
+            double h = 0;
+            if (colon != std::string::npos) {
+                try {
+                    w = std::stod(t.substr(0, colon));
+                    h = std::stod(t.substr(colon + 1));
+                } catch (...) {
+                    w = h = 0;
+                }
+            }
+            if (w <= 0 || h <= 0) {
+                bad(n, section, key, "expected a number or \"W:H\"", fmt_double(out));
+                return;
+            }
+            v = w / h;
+        } else if (!number(n, v)) {
+            bad(n, section, key, "expected a number or \"W:H\"", fmt_double(out));
+            return;
+        }
+        if (v < 0.5 || v > 5.0) {
+            bad(n, section, key, fmt_double(v) + " is outside 0.5 to 5", fmt_double(out));
+            return;
+        }
+        out = v;
+    }
+
+    void audio() {
+        get_double("audio", "volume", s_.volume, 0.0, 100.0);
+    }
+
+    void input() {
+        get_int("input", "keyboard_port", s_.keyboard_port, 0, 4);
+        get_bool("input", "controllers_share_keyboard_port", s_.controllers_share_keyboard_port);
+        const toml::node* n = find("input", "connected_ports");
+        if (n != nullptr) {
+            std::string dflt = s_.connected_ports == 0 ? "\"auto\"" : std::to_string(s_.connected_ports);
+            if (n->is_string() && lower(trim(n->as_string()->get())) == "auto") {
+                s_.connected_ports = 0;
+            } else if (n->is_integer() && n->as_integer()->get() >= 1 && n->as_integer()->get() <= 4) {
+                s_.connected_ports = static_cast<int>(n->as_integer()->get());
+            } else {
+                bad(n, "input", "connected_ports", "expected \"auto\" or 1 to 4", dflt);
+            }
+        }
+    }
+
+    void keyboard() {
+        for (int c = 0; c < kControlCount; c++) {
+            get_list("keyboard", kControlNames[c], s_.keys[c], "key",
+                     [](const std::string& name, int& sc) {
+                         sc = parse_key_name(name);
+                         return sc != SDL_SCANCODE_UNKNOWN;
+                     },
+                     [](int sc) { return std::string(SDL_GetScancodeName(static_cast<SDL_Scancode>(sc))); });
+        }
+    }
+
+    void controller() {
+        const char* p = "controller";
+        for (int c = 0; c < kControlCount; c++) {
+            get_list(p, kControlNames[c], s_.pad[c], "controller input",
+                     [](const std::string& name, PadInput& in) { return parse_pad_input(name, in); },
+                     pad_input_name);
+        }
+        get_enum(p, "stick", s_.stick, kStickNames);
+        get_double(p, "deadzone", s_.deadzone, 0.0, 0.9);
+        get_double(p, "axis_threshold", s_.axis_threshold, 0.1, 1.0);
+        get_double(p, "rumble", s_.rumble, 0.0, 100.0);
+    }
+
+    void hotkeys() {
+        auto conv = [](const std::string& name, Hotkey& hk) { return parse_hotkey(name, hk); };
+        auto desc = [](const Hotkey& hk) { return hk.text; };
+        get_list("hotkeys", "fullscreen", s_.hotkey_fullscreen, "key", conv, desc);
+        get_list("hotkeys", "quit", s_.hotkey_quit, "key", conv, desc);
+    }
+
+    void report_unknown() {
+        for (const auto& [sec_key, sec_node] : root_) {
+            std::string sec(sec_key.str());
+            if (!sec_node.is_table()) {
+                problem(&sec_node, "\"" + sec + "\" is not a [section]; ignored");
+                continue;
+            }
+            bool section_known = false;
+            for (const auto& k : known_) {
+                if (k.compare(0, sec.size() + 1, sec + ".") == 0) {
+                    section_known = true;
+                    break;
+                }
+            }
+            if (!section_known) {
+                problem(&sec_node, "unknown section [" + sec + "]; ignored");
+                continue;
+            }
+            for (const auto& [key, node] : *sec_node.as_table()) {
+                if (known_.count(sec + "." + std::string(key.str())) == 0) {
+                    problem(&node, "unknown setting " + where(sec.c_str(), std::string(key.str()).c_str()) +
+                                       "; ignored");
+                }
+            }
+        }
+    }
+};
+
+Settings g_settings;
+
+// Parses `text`; on a syntax error prints it and returns false.
+bool parse_toml(const std::string& text, const std::string& label, toml::table& out) {
+    try {
+        out = toml::parse(text, label);
+        return true;
+    } catch (const toml::parse_error& e) {
+        fprintf(stderr, "[halberd] %s:%u:%u: %s\n", label.c_str(), e.source().begin.line,
+                e.source().begin.column, std::string(e.description()).c_str());
+        return false;
+    }
+}
+
+Settings make_defaults() {
+    Settings s;
+    toml::table t;
+    if (!parse_toml(kDefaultSettings, "built-in default settings", t)) {
+        return s;
+    }
+    if (Loader(t, "built-in default settings", s, false).run() != 0) {
+        fprintf(stderr, "[halberd] internal error: the built-in default settings have problems (above)\n");
+    }
+    return s;
+}
+
+// A hotkey without modifiers on a key the game uses would steal that key
+// from the game: drop it.
+int drop_conflicting_hotkeys(Settings& s, const char* what, std::vector<Hotkey>& list) {
+    int problems = 0;
+    for (auto it = list.begin(); it != list.end();) {
+        int conflict = -1;
+        if (it->mods == 0) {
+            for (int c = 0; c < kControlCount && conflict < 0; c++) {
+                if (std::find(s.keys[c].begin(), s.keys[c].end(), it->scancode) != s.keys[c].end()) {
+                    conflict = c;
+                }
+            }
+        }
+        if (conflict >= 0) {
+            fprintf(stderr,
+                    "[halberd] settings: [hotkeys] %s \"%s\" is also the [keyboard] %s key; the game keeps it "
+                    "and the hotkey is disabled (add a modifier, e.g. \"Alt+%s\")\n",
+                    what, it->text.c_str(), kControlNames[conflict], it->text.c_str());
+            problems++;
+            it = list.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    return problems;
+}
+
+} // namespace
+
+const char* control_name(Control c) {
+    int i = static_cast<int>(c);
+    return (i >= 0 && i < kControlCount) ? kControlNames[i] : "?";
+}
+
+uint16_t control_n64_button(Control c) {
+    int i = static_cast<int>(c);
+    return (i >= 0 && i < kControlCount) ? kControlBits[i] : 0;
+}
+
+const Settings& settings() {
+    return g_settings;
+}
+
+const char* default_settings_text() {
+    return kDefaultSettings;
+}
+
+int load_settings(const std::filesystem::path& file) {
+    g_settings = make_defaults();
+    const std::string label = file.string();
+
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec)) {
+        if (file.has_parent_path()) {
+            std::filesystem::create_directories(file.parent_path(), ec);
+        }
+        std::ofstream out(file, std::ios::binary);
+        out << kDefaultSettings;
+        out.close();
+        if (out) {
+            fprintf(stdout, "[halberd] settings: wrote the defaults to %s\n", label.c_str());
+        } else {
+            fprintf(stderr, "[halberd] settings: could not write %s; using the defaults\n", label.c_str());
+        }
+        return 0;
+    }
+
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        fprintf(stderr, "[halberd] settings: cannot read %s; using the defaults\n", label.c_str());
+        return 1;
+    }
+    std::stringstream buf;
+    buf << in.rdbuf();
+
+    toml::table t;
+    if (!parse_toml(buf.str(), label, t)) {
+        fprintf(stderr, "[halberd] settings: %s is not valid TOML (above); using the defaults for everything "
+                        "(the file is left as it is)\n", label.c_str());
+        return 1;
+    }
+    int problems = Loader(t, label, g_settings, false).run();
+    problems += drop_conflicting_hotkeys(g_settings, "fullscreen", g_settings.hotkey_fullscreen);
+    problems += drop_conflicting_hotkeys(g_settings, "quit", g_settings.hotkey_quit);
+    if (g_settings.connected_ports != 0 && g_settings.keyboard_port > g_settings.connected_ports) {
+        fprintf(stderr, "[halberd] settings: [input] keyboard_port %d is beyond connected_ports %d, so the game "
+                        "will not see the keyboard\n", g_settings.keyboard_port, g_settings.connected_ports);
+        problems++;
+    }
+    fprintf(stdout, "[halberd] settings: %s (%d problem%s)\n", label.c_str(), problems, problems == 1 ? "" : "s");
+    return problems;
+}
+
+std::string hotkey_list(const std::vector<Hotkey>& keys) {
+    std::string s;
+    for (const auto& k : keys) {
+        s += (s.empty() ? "" : ", ") + k.text;
+    }
+    return s.empty() ? "none" : s;
+}
+
+std::string settings_summary() {
+    const Settings& s = g_settings;
+    char buf[1024];
+    std::string res = enum_name(kResolutionNames, s.resolution);
+    if (s.resolution == ResolutionMode::Manual) {
+        res += " x" + fmt_double(s.resolution_scale);
+    }
+    if (s.supersampling > 1 && s.resolution != ResolutionMode::Window) {
+        res += " ssaa x" + std::to_string(s.supersampling);
+    }
+    std::string aspect = enum_name(kAspectNames, s.aspect_ratio);
+    if (s.aspect_ratio == AspectMode::Manual) {
+        aspect += " " + fmt_double(s.aspect_ratio_target);
+    }
+    std::string ports = s.connected_ports == 0 ? "auto" : std::to_string(s.connected_ports);
+    snprintf(buf, sizeof(buf),
+             "window %dx%d %s, vsync %s | api %s, resolution %s, msaa %s, aspect %s, filtering %s, "
+             "refresh %s | volume %s%% | keyboard port %d, connected ports %s, stick %s, deadzone %s, rumble %s%%",
+             s.window_width, s.window_height, s.fullscreen ? "fullscreen" : "windowed", s.vsync ? "on" : "off",
+             enum_name(kApiNames, s.api), res.c_str(), enum_name(kMsaaNames, s.msaa), aspect.c_str(),
+             enum_name(kFilteringNames, s.filtering), enum_name(kRefreshNames, s.refresh_rate),
+             fmt_double(s.volume).c_str(), s.keyboard_port, ports.c_str(), enum_name(kStickNames, s.stick),
+             fmt_double(s.deadzone).c_str(), fmt_double(s.rumble).c_str());
+    return buf;
+}
+
+} // namespace halberd

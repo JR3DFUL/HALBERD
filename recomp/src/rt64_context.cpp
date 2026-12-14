@@ -28,6 +28,7 @@
 #include "ultramodern/renderer_context.hpp"
 
 #include "halberd.hpp"
+#include "settings.hpp"
 
 namespace {
 
@@ -154,6 +155,169 @@ const char* api_name(RT64::UserConfiguration::GraphicsAPI api) {
     }
 }
 
+// ===========================================================================
+// USER SETTINGS (app lane) -- settings.toml [window] / [graphics] -> RT64.
+//
+// Every RT64 option a player can choose in settings.toml is applied here and
+// only here. apply_user_settings() runs after apply_user_config() (the
+// mapping of ultramodern's GraphicsConfig, which cannot express all of them)
+// both at creation and on every config update, so the settings file wins.
+// Renderer-correctness choices (enhancementConfig, forced options) belong to
+// the code above/below, not in this block.
+// ===========================================================================
+namespace user_settings {
+
+enum class Stage {
+    BeforeSetup,   // constructor, before RT64::Application::setup()
+    AfterSetup,    // constructor, after a successful setup()
+    ConfigUpdate,  // update_config(), after apply_user_config()
+};
+
+// MSAA level RT64 settled on in setup() (it drops to None if the device
+// cannot do the requested one); config updates keep it.
+RT64::UserConfiguration::Antialiasing g_effective_msaa = RT64::UserConfiguration::Antialiasing::None;
+
+RT64::UserConfiguration::GraphicsAPI api(halberd::GfxApi v) {
+    switch (v) {
+        case halberd::GfxApi::Vulkan: return RT64::UserConfiguration::GraphicsAPI::Vulkan;
+        case halberd::GfxApi::D3D12: return RT64::UserConfiguration::GraphicsAPI::D3D12;
+        case halberd::GfxApi::Metal: return RT64::UserConfiguration::GraphicsAPI::Metal;
+        case halberd::GfxApi::Auto: default: return RT64::UserConfiguration::GraphicsAPI::Automatic;
+    }
+}
+
+RT64::UserConfiguration::Antialiasing msaa(halberd::Msaa v) {
+    switch (v) {
+        case halberd::Msaa::X2: return RT64::UserConfiguration::Antialiasing::MSAA2X;
+        case halberd::Msaa::X4: return RT64::UserConfiguration::Antialiasing::MSAA4X;
+        case halberd::Msaa::X8: return RT64::UserConfiguration::Antialiasing::MSAA8X;
+        case halberd::Msaa::None: default: return RT64::UserConfiguration::Antialiasing::None;
+    }
+}
+
+RT64::UserConfiguration::AspectRatio aspect(halberd::AspectMode v) {
+    switch (v) {
+        case halberd::AspectMode::Expand: return RT64::UserConfiguration::AspectRatio::Expand;
+        case halberd::AspectMode::Manual: return RT64::UserConfiguration::AspectRatio::Manual;
+        case halberd::AspectMode::Original: default: return RT64::UserConfiguration::AspectRatio::Original;
+    }
+}
+
+RT64::UserConfiguration::Filtering filtering(halberd::Filtering v) {
+    switch (v) {
+        case halberd::Filtering::Nearest: return RT64::UserConfiguration::Filtering::Nearest;
+        case halberd::Filtering::Linear: return RT64::UserConfiguration::Filtering::Linear;
+        case halberd::Filtering::PixelScaling: default: return RT64::UserConfiguration::Filtering::AntiAliasedPixelScaling;
+    }
+}
+
+RT64::UserConfiguration::Upscale2D upscale_2d(halberd::Upscale2D v) {
+    switch (v) {
+        case halberd::Upscale2D::Original: return RT64::UserConfiguration::Upscale2D::Original;
+        case halberd::Upscale2D::All: return RT64::UserConfiguration::Upscale2D::All;
+        case halberd::Upscale2D::ScaledOnly: default: return RT64::UserConfiguration::Upscale2D::ScaledOnly;
+    }
+}
+
+RT64::UserConfiguration::RefreshRate refresh(halberd::RefreshMode v) {
+    switch (v) {
+        case halberd::RefreshMode::Display: return RT64::UserConfiguration::RefreshRate::Display;
+        case halberd::RefreshMode::Manual: return RT64::UserConfiguration::RefreshRate::Manual;
+        case halberd::RefreshMode::Original: default: return RT64::UserConfiguration::RefreshRate::Original;
+    }
+}
+
+RT64::UserConfiguration::InternalColorFormat color_format(halberd::ColorFormat v) {
+    switch (v) {
+        case halberd::ColorFormat::Standard: return RT64::UserConfiguration::InternalColorFormat::Standard;
+        case halberd::ColorFormat::High: return RT64::UserConfiguration::InternalColorFormat::High;
+        case halberd::ColorFormat::Auto: default: return RT64::UserConfiguration::InternalColorFormat::Automatic;
+    }
+}
+
+void apply_user_settings(RT64::Application* app, Stage stage) {
+    const halberd::Settings& s = halberd::settings();
+    RT64::UserConfiguration& u = app->userConfig;
+
+    if (stage == Stage::AfterSetup) {
+        g_effective_msaa = u.antialiasing;
+        if (u.antialiasing != msaa(s.msaa)) {
+            fprintf(stderr, "[halberd] settings: [graphics] msaa: the device cannot do it; using none\n");
+        }
+        const char* vsync = "on";
+        if (!s.vsync) {
+            app->swapChain->setVsyncEnabled(false);
+            // The present queue rebuilds the swap chain when the requested
+            // present mode differs from the current one, which is only the
+            // case when the driver offers an immediate mode.
+            vsync = app->swapChain->needsResize() ? "off" : "on (the driver offers no immediate present mode)";
+        }
+        static const char* const kFiltering[] = {"nearest", "linear", "pixel_scaling"};
+        static const char* const kUpscale[] = {"original", "scaled_only", "all"};
+        static const char* const kRefresh[] = {"original", "display", "manual"};
+        static const char* const kColor[] = {"standard", "high", "auto"};
+        auto pick = [](const char* const* names, int count, int v) { return (v >= 0 && v < count) ? names[v] : "?"; };
+        fprintf(stdout, "[halberd] RT64 user settings: resolution %s x%g (downsample %d), msaa %ux, aspect %s %.3f, "
+                        "filtering %s, upscale_2d %s, three-point %s, refresh %s %d, color %s, buffering %s, vsync %s\n",
+                u.resolution == RT64::UserConfiguration::Resolution::WindowIntegerScale ? "window"
+                    : u.resolution == RT64::UserConfiguration::Resolution::Original ? "original" : "manual",
+                u.resolutionMultiplier, u.downsampleMultiplier, u.msaaSampleCount(),
+                u.aspectRatio == RT64::UserConfiguration::AspectRatio::Expand ? "expand"
+                    : u.aspectRatio == RT64::UserConfiguration::AspectRatio::Manual ? "manual" : "original",
+                u.aspectTarget, pick(kFiltering, 3, static_cast<int>(u.filtering)),
+                pick(kUpscale, 3, static_cast<int>(u.upscale2D)), u.threePointFiltering ? "on" : "off",
+                pick(kRefresh, 3, static_cast<int>(u.refreshRate)), u.refreshRateTarget,
+                pick(kColor, 3, static_cast<int>(u.internalColorFormat)),
+                u.displayBuffering == RT64::UserConfiguration::DisplayBuffering::Triple ? "triple" : "double", vsync);
+        fflush(stdout);
+        return;
+    }
+
+    if (stage == Stage::BeforeSetup) {
+        u.graphicsAPI = api(s.api);
+        if (!RT64::UserConfiguration::isGraphicsAPISupported(u.graphicsAPI)) {
+            fprintf(stderr, "[halberd] settings: [graphics] api: not available on this platform; using auto\n");
+            u.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Automatic;
+        }
+        u.antialiasing = msaa(s.msaa);
+    } else {
+        u.antialiasing = g_effective_msaa;
+    }
+
+    const int ss = std::max(s.supersampling, 1);
+    switch (s.resolution) {
+        case halberd::ResolutionMode::Window:
+            u.resolution = RT64::UserConfiguration::Resolution::WindowIntegerScale;
+            u.downsampleMultiplier = 1;
+            break;
+        case halberd::ResolutionMode::Original:
+            u.resolution = ss > 1 ? RT64::UserConfiguration::Resolution::Manual
+                                  : RT64::UserConfiguration::Resolution::Original;
+            u.resolutionMultiplier = ss;
+            u.downsampleMultiplier = ss;
+            break;
+        case halberd::ResolutionMode::Manual:
+            u.resolution = RT64::UserConfiguration::Resolution::Manual;
+            u.resolutionMultiplier = s.resolution_scale * ss;
+            u.downsampleMultiplier = ss;
+            break;
+    }
+    u.aspectRatio = aspect(s.aspect_ratio);
+    u.aspectTarget = s.aspect_ratio_target;
+    u.filtering = filtering(s.filtering);
+    u.upscale2D = upscale_2d(s.upscale_2d);
+    u.threePointFiltering = s.three_point_filtering;
+    u.refreshRate = refresh(s.refresh_rate);
+    u.refreshRateTarget = s.refresh_rate_target;
+    u.internalColorFormat = color_format(s.color_format);
+    u.displayBuffering = s.display_buffering == halberd::Buffering::Double
+                             ? RT64::UserConfiguration::DisplayBuffering::Double
+                             : RT64::UserConfiguration::DisplayBuffering::Triple;
+}
+
+} // namespace user_settings
+// ======================================================================= end USER SETTINGS
+
 // Raw RDP commands (opcode = top byte & 0x3F). Independent of the game's GBI,
 // which is why the pre-boot clear can run before any microcode is known.
 constexpr uint32_t kRdpSyncFull = 0x29;
@@ -230,6 +394,7 @@ public:
             default:
                 app_->userConfig.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Automatic; break;
         }
+        user_settings::apply_user_settings(app_.get(), user_settings::Stage::BeforeSetup);
 
         setup_result = map_setup_result(app_->setup(0));
         chosen_api = map_graphics_api(app_->chosenGraphicsAPI);
@@ -241,6 +406,7 @@ public:
         }
 
         app_->setFullScreen(cur_config.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
+        user_settings::apply_user_settings(app_.get(), user_settings::Stage::AfterSetup);
 
         const auto& desc = app_->device->getDescription();
         fprintf(stdout, "[halberd] RT64 ready: API %s, device \"%s\"\n",
@@ -262,7 +428,9 @@ public:
             app_->setFullScreen(new_config.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
         }
         apply_user_config(app_.get(), new_config);
+        user_settings::apply_user_settings(app_.get(), user_settings::Stage::ConfigUpdate);
         app_->updateUserConfig(true);
+        margin_frames_ = kMarginFrames;  // the framebuffers were discarded (frame_margins.cpp)
         if (new_config.msaa_option != old_config.msaa_option) {
             app_->updateMultisampling();
         }
@@ -277,6 +445,20 @@ public:
     void send_dl(const OSTask* task) override {
         halberd::stats().gfx_tasks.fetch_add(1, std::memory_order_relaxed);
         halberd::stats().last_ucode.store(task->t.ucode, std::memory_order_relaxed);
+        halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
+        // RT64 recreates its render targets (contents undefined) when the swap
+        // chain changes size; repaint the margins the game never redraws for a
+        // few frames afterwards (frame_margins.cpp).
+        const uint32_t sw = app_->sharedQueueResources->swapChainWidth;
+        const uint32_t sh = app_->sharedQueueResources->swapChainHeight;
+        if (sw != margins_swap_w_ || sh != margins_swap_h_) {
+            margins_swap_w_ = sw;
+            margins_swap_h_ = sh;
+            margin_frames_ = kMarginFrames;
+        }
+        if (margin_frames_ > 0 && halberd::fix_frame_margins(rdram_, task->t.data_ptr & 0x3FFFFFF)) {
+            margin_frames_--;
+        }
         app_->state->rsp->reset();
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         app_->processDisplayLists(app_->core.RDRAM, task->t.data_ptr & 0x3FFFFFF, 0, true);
@@ -346,6 +528,12 @@ public:
 private:
     std::unique_ptr<RT64::Application> app_;
     uint8_t* rdram_ = nullptr;
+    // Frames still to repaint their margins (frame_margins.cpp): eight cover
+    // the game's three framebuffers with room for RT64 noticing late.
+    static constexpr int kMarginFrames = 8;
+    int margin_frames_ = kMarginFrames;
+    uint32_t margins_swap_w_ = 0;
+    uint32_t margins_swap_h_ = 0;
 };
 
 } // namespace

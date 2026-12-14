@@ -11,8 +11,11 @@
 #include <string>
 #include <system_error>
 
-#if defined(__linux__)
-#include <unistd.h>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
 #endif
 
 #include "halberd.hpp"
@@ -42,6 +45,20 @@ std::filesystem::path halberd::executable_dir() {
     if (!ec) {
         return p.parent_path();
     }
+#elif defined(_WIN32)
+    wchar_t buf[32768];
+    DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
+    if (n > 0 && n < std::size(buf)) {
+        return std::filesystem::path(buf).parent_path();
+    }
+#elif defined(__APPLE__)
+    char buf[4096];
+    uint32_t size = sizeof(buf);
+    if (_NSGetExecutablePath(buf, &size) == 0) {
+        std::error_code ec;
+        auto p = std::filesystem::canonical(buf, ec);
+        return ec ? std::filesystem::path(buf).parent_path() : p.parent_path();
+    }
 #endif
     return std::filesystem::current_path();
 }
@@ -50,6 +67,15 @@ std::filesystem::path halberd::default_data_dir() {
     if (const char* d = std::getenv("HALBERD_DATA_DIR"); d != nullptr && d[0] != '\0') {
         return d;
     }
+#if defined(_WIN32)
+    if (const char* a = std::getenv("APPDATA"); a != nullptr && a[0] != '\0') {
+        return std::filesystem::path(a) / "halberd-recomp";
+    }
+#elif defined(__APPLE__)
+    if (const char* h = std::getenv("HOME"); h != nullptr && h[0] != '\0') {
+        return std::filesystem::path(h) / "Library" / "Application Support" / "halberd-recomp";
+    }
+#endif
     if (const char* x = std::getenv("XDG_DATA_HOME"); x != nullptr && x[0] != '\0') {
         return std::filesystem::path(x) / "halberd-recomp";
     }

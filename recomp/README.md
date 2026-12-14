@@ -37,8 +37,8 @@ Zelda64Recomp (GPL-3.0) say so in their header.
 `build.sh` fetches the pinned dependencies (`deps.sh`), recompiles the audio
 microcode when given the ROM (`rsp/gen_aspmain.sh`), and configures and builds
 with CMake + Ninja. Host packages (Debian/Ubuntu): `cmake ninja-build clang
-lld python3 libsdl2-dev libvulkan-dev libgtk-3-dev`. A Vulkan driver is
-required (Mesa lavapipe works for headless testing).
+lld python3 libsdl2-dev libvulkan-dev libgtk-3-dev libx11-dev libxrandr-dev`.
+A Vulkan driver is required (Mesa lavapipe works for headless testing).
 
 Without game code in `RecompiledFuncs/` the build is **host only**: it links
 a stub function table and stops at the game entrypoint (see below).
@@ -67,11 +67,15 @@ Neither the ELF nor the generated C may be committed (both derive from the
 ROM).
 
 Patches in `kirby64.toml` (hooks/stubs; see the comments there): overlay
-registration on `dma_overlay_load`; `osAiGetLength` with a clamp in
-`auThreadMain`; yields in three busy-wait loops; `func_800F88A0` forced to 1
-(it probes RAM at 0x200 uncached); `tamper_check_ovl20`, `check_sp_imem`,
-`check_sp_dmem` and the debugger putchar `func_800A4414` stubbed. As decomp
-functions get proper C, these are the places to revisit.
+registration on `dma_overlay_load`; `auThreadMain`'s two direct AI_LEN
+register loads served by the host's AI model (`halberd_ai_len_read`, see
+"Audio" below); yields in three busy-wait loops; `tamper_check_ovl20`,
+`check_sp_imem`, `check_sp_dmem` and the debugger putchar `func_800A4414`
+stubbed. As decomp functions get proper C, these are the places to revisit.
+`func_800F88A0` (a copier check reading RDRAM 0x200 through KSEG1) runs
+unpatched: before the entrypoint the host puts back what IPL3 leaves in low
+RDRAM and maps a read-only KSEG1 view of that page
+(`halberd_boot_low_rdram`, `src/game_registration.cpp`).
 
 By hand:
 
@@ -89,6 +93,51 @@ CMake options:
 | `HALBERD_RSP_GENERATED_DIR` | `recomp/rsp/generated` | RSPRecomp output (`aspMain.cpp`) |
 | `HALBERD_ALLOW_STUB_FUNCS` | `ON` | link the stub table when the slot is empty (else fail) |
 | `HALBERD_FORCE_STUB_FUNCS` | `OFF` | always link the stub (host-only build) |
+
+### Installing (Linux)
+
+    cmake --install recomp/build --prefix ~/.local      # or /usr/local with sudo
+
+installs `bin/halberd-recomp`, `share/doc/halberd-recomp/` (this README,
+HALBERD's `COPYING`, and under `licenses/` the licences of everything linked
+into the binary: N64ModernRuntime, N64Recomp, RT64 and their bundled
+libraries, toml++), and a desktop entry plus icon
+(`share/applications/halberd-recomp.desktop`,
+`share/icons/hicolor/scalable/apps/halberd-recomp.svg`; the icon is original
+artwork, no game assets). The dependencies' own install rules (zstd headers
+and the like) are excluded. The game code is compiled into the binary; the
+ROM is not installed and never needed at build time except to generate the
+game code, so a package built from a full build still asks every player for
+their own ROM. `recomp/tools/ci-linux.sh` checks the install step.
+
+### Other platforms
+
+Only Linux has been built and run. The dependencies themselves support
+Windows (D3D12 or Vulkan) and macOS (Metal), but this host does not build
+there yet; what is missing:
+
+- `ultramodern::renderer::WindowHandle` is `SDL_Window*` only on Linux. On
+  Windows it is `{HWND, thread id}` and on macOS `{NSWindow*, CAMetalLayer*}`:
+  `create_window` (`src/main.cpp`) and the RT64 `Core::window` setup
+  (`src/rt64_context.cpp`) need per-platform code, and `RT64_SDL_WINDOW_VULKAN`
+  only applies to Linux.
+- `CMakeLists.txt` passes GCC/Clang flags (`-fno-strict-aliasing`,
+  `-march=nehalem`) that MSVC/clang-cl spell differently, and finds SDL2 with
+  `find_package(SDL2)` (on Windows: vcpkg `sdl2`, or the SDL2 VC development
+  package with `SDL2_DIR` set). RT64's plume also needs vcpkg's
+  `directx-headers` and `directx12-agility` on Windows.
+- `src/game_registration.cpp` detects the stub table with a weak symbol
+  (`__attribute__((weak))`), which MSVC does not have.
+
+The data directory (`%APPDATA%\halberd-recomp`,
+`~/Library/Application Support/halberd-recomp`) and executable-path lookup in
+`src/app_state.cpp`, and the POSIX calls in `src/main.cpp`, are already
+written for all three, but have not been compiled there. A Windows build would
+be, untested: install Visual Studio 2022 with the Clang tools, vcpkg with
+`sdl2 directx-headers directx12-agility`, run `recomp/deps.sh` from Git Bash,
+then `cmake -S recomp -B recomp/build -G Ninja -DCMAKE_C_COMPILER=clang-cl
+-DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`
+and `ninja -C recomp/build halberd-recomp` -- once the points above are done.
 
 ## Dependencies
 
@@ -113,6 +162,7 @@ unaffected.
 
 ## Layout
 
+    .github/workflows/recomp-host.yml   CI: host-only build + smoke test (Linux)
     recomp/
       CMakeLists.txt          RecompiledFuncs lib + runtime + RT64 -> halberd-recomp
       build.sh, deps.sh       one-line build; dependency pins
@@ -121,13 +171,20 @@ unaffected.
       tools/gen_stub_funcs.py stub RecompiledFuncs for host-only builds
       rsp/aspMain.toml        RSPRecomp config for n_aspMain
       rsp/gen_aspmain.sh      ROM -> rsp/generated/aspMain.cpp
+      tools/ci-linux.sh       host-only build + smoke test (what CI runs)
+      dist/                   desktop entry and icon (installed on Linux)
       src/                    the host application
         main.cpp              arguments, ROM, recomp::Configuration, SDL window
+        settings.cpp          settings.toml: defaults, parsing, validation
         game_registration.cpp the only file that touches the generated code
         rt64_context.cpp      RT64 as ultramodern's RendererContext
-        input.cpp             keyboard/controller -> N64 pad
+        s2dex_bg_copy.cpp     G_BG_COPY of 4/8-bit images as RDP commands (see Graphics)
+        frame_margins.cpp     repaints the 10-pixel margins after RT64 recreates targets
+        input.cpp             keyboard/controllers -> N64 ports 1-4, hotkeys
         input_script.cpp      KIRBY_INPUT_SCRIPT
-        audio.cpp             AI buffers -> SDL audio
+        test_pads.cpp         HALBERD_TEST_PADS (virtual controllers for tests)
+        app_icon.cpp          the window icon
+        audio.cpp             AI model (AI_LEN, DMA FIFO) + SDL output
         rsp_ucode.cpp         M_AUDTASK -> aspMain (or silent completion)
         rom.cpp, sha1.cpp     finding and checking the ROM
       RecompiledFuncs/        GENERATED, gitignored
@@ -191,6 +248,38 @@ mods, ROM hash computed at run time from the sha1-verified ROM.
 `recomp_entrypoint` that prints `no game code` and exits 3. That proves the
 host side (window, RT64, ROM loading, runtime start) without generated code.
 
+## Graphics
+
+RT64 interprets the game's F3DEX2/L3DEX2/S2DEX2 display lists. Before each
+task, `send_dl()` (`src/rt64_context.cpp`) runs two host-side passes over
+the task's display list in RDRAM; both only replace an 8-byte command with a
+`G_DL` into a list HALBERD builds above the game's 8 MB of RDRAM (RT64 reads
+display lists synchronously, so these lists are only needed during the
+call):
+
+- `s2dex_bg_copy.cpp`: RT64's S2DEX `G_BG_COPY` sets the tile line to
+  `imageW >> (2 + siz)`, right only for 16-bit images, drops rows left over
+  after its 3-row slices and ignores `imageX`/`imageY`. The storybook
+  border of every cutscene (ovl6 `func_80154938_ovl6`, a 304x220 CI8
+  image) came out as colour streaks because of it. Each `G_BG_COPY` with a
+  4/8-bit (or a scrolled 16-bit) image is replaced by TMEM-sized bands of
+  `LoadTile` + copy-mode `TEXRECT`s. Plain 16-bit copies (the in-level
+  lives counter) stay with RT64. `HALBERD_RT64_BGCOPY=1` disables the pass.
+- `frame_margins.cpp`: the game never draws the outer 10 pixels of its
+  320x240 frame (all its scissors stop 10 pixels short of every edge; the
+  margins are black from a CPU fill at scene start). RT64 recreates its
+  render targets, contents undefined, when the window changes size or a
+  setting discards framebuffers; for eight frames after that the task's
+  first command is preceded by fill rectangles that repaint the margins with
+  the game's clear value.
+
+Presentation: the black frame around the picture in the 960x720 window is
+the game's own 10-pixel margin, not ours (the VI shows the full 320x240
+framebuffer; a reference emulator shows the same margins). The game builds
+its own NTSC VI mode (`src/main/sched.c`), which ultramodern passes to RT64
+unchanged; `aspect_ratio = "original"` presents it at 4:3, scaled by an
+integer factor with `resolution = "window"`.
+
 ## RSP (audio microcode)
 
 Graphics tasks go to RT64 (it identifies F3DEX2/L3DEX2/S2DEX2 itself). The
@@ -215,6 +304,36 @@ When `rsp/generated/aspMain.cpp` exists CMake compiles it in
 complete immediately and silence of the right length is queued, so the
 game's audio thread keeps its timing (`--version` says which).
 
+## Audio
+
+`auThreadMain` sizes each buffer from the AI_LEN register, read right after
+the retrace: `((3*F - prev1 - prev2 - AI_LEN/4 + 92) / 184) * 184 + 184`
+frames (F = 534 at the game's 32 kHz). On the console AI_LEN holds the bytes
+left in the DMA that is playing, so the loop settles at about 184 frames left
+per retrace and buffers of 552/368 frames. `src/audio.cpp` models that AI: a
+two-entry DMA FIFO (`osAiSetNextBuffer` refused when full), AI_LEN = what is
+left of the playing buffer (8-byte units, 18 bits), and a clock that steps one
+VI per retrace the audio thread takes (so host scheduling jitter never
+reaches the game) but never lags ultramodern's VI count by more than two VIs
+(retraces lost under load are played through, as by the console's DAC). The
+game never calls `osAiGetLength`; ultramodern's would report the host's whole
+output queue, which is what drove the sizing negative before.
+
+Everything the AI accepts goes, in order, to a ring at the AI rate that the
+SDL device (callback mode, 480-frame period) reads through a windowed-sinc
+resampler, keeping 40 ms queued: silence until 40 ms are queued at start and
+after an underrun, a rate trim of at most ±0.5% from the averaged level for
+device-vs-VI clock drift, and any excess over 190 ms skipped.
+
+For checking audio: `HALBERD_AUDIO_LOG=<file.csv>` (one line per buffer: AI
+state, ring level, trim, underruns), `HALBERD_AUDIO_DUMP_AI=<file>` (the AI
+stream, s16le stereo at 32 kHz: what the console's DAC would play) and
+`HALBERD_AUDIO_DUMP_OUT=<file>` (the SDL callback's output, f32le stereo at
+the device rate). `SDL_AUDIODRIVER=disk SDL_DISKAUDIOFILE=<file>` records the
+same output, but SDL's disk driver paces itself with `SDL_Delay` and runs about
+2% slower than real time, so its recordings show the rate trim at its limit
+and occasional skips that a real device does not cause.
+
 ## Running
 
 ROM lookup order: the command-line argument; `$KIRBY_ROM`;
@@ -223,20 +342,90 @@ then in the working directory; the copy librecomp stored in the data
 directory on an earlier run. `.z64`, `.v64` and `.n64` byte orders are
 accepted; the sha1 must be `6cea2d46b929a3bb347b060a77fccc83526fb855`.
 
-Data directory (stored ROM, `saves/`, runtime config): `--data-dir`,
+Data directory (stored ROM, `saves/`, `settings.toml`): `--data-dir`,
 `$HALBERD_DATA_DIR`, `$XDG_DATA_HOME/halberd-recomp`, or
-`~/.local/share/halberd-recomp`.
-
-Keys (same as the native port): Return = START, X / C / Z = A / B / Z,
-arrows = D-pad (**this moves Kirby**), WASD = stick, I J K L = C up / left /
-down / right, A / S = L / R. Game controllers: A = A, X = B, Start, LB/RB =
-L/R, triggers = Z, D-pad, left stick; right stick and Y / B = C buttons.
+`~/.local/share/halberd-recomp` (on Windows `%APPDATA%\halberd-recomp`, on
+macOS `~/Library/Application Support/halberd-recomp`; neither built yet).
 
 Options: `--help`, `--version`, `--renderer-test[=SECONDS]` (no ROM: window
 + RT64 only), `--quit-after-frames N` (`$HALBERD_QUIT_AFTER_FRAMES`),
-`--data-dir DIR`, `--fullscreen`. Exit codes: 0 ok, 1 renderer failed,
-2 usage or ROM error, 3 no game code (stub build), 4 a
-KIRBY_INPUT_SCRIPT wait step timed out.
+`--data-dir DIR`, `--settings FILE` (another settings file; created with the
+defaults if missing), `--fullscreen` / `--windowed` (override the setting
+for one run). Exit codes: 0 ok, 1 renderer failed, 2 usage or ROM error,
+3 no game code (stub build), 4 a KIRBY_INPUT_SCRIPT wait step timed out.
+
+The window is titled "Kirby 64 (HALBERD recomp)", with the X11 WM_CLASS /
+Wayland app id `halberd-recomp` (matching the installed desktop entry) and a
+generated icon.
+
+### Settings
+
+`settings.toml` in the data directory is written with every setting, its
+default and a comment the first time halberd-recomp runs; edit it while the
+game is closed (it is read once, at startup), delete a line or the whole file
+to get defaults back. Problems are printed at startup with the line number,
+and the setting keeps its default: a value of the wrong type or out of range,
+an unknown name for a choice, key or controller input, an unknown section or
+key (so typos show up), or a file that is not valid TOML at all (then every
+setting is default and the file is left alone). The startup log ends with a
+one-line summary of the settings in effect.
+
+| section | settings |
+|---|---|
+| `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
+| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`window`: smallest multiple of 240 lines covering the window, `original`: 240 lines, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `three_point_filtering` (true); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`) |
+| `[audio]` | `volume` (0-100, default 100) |
+| `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `controllers_share_keyboard_port` (true); `connected_ports` (`"auto"` or 1-4; see Controllers) |
+| `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
+| `[controller]` | the same controls as SDL game-controller names (`"a"`, `"start"`, `"leftshoulder"`, `"lefttrigger"`, `"righty-"`, ...); `stick` (`left`/`right`/`none`); `deadzone` (0.12, radial, rescaled); `axis_threshold` (0.5, for triggers and stick directions bound to buttons); `rumble` (0-100) |
+| `[hotkeys]` | `fullscreen` (`["F11", "Alt+Return"]`), `quit` (`["Ctrl+Q"]`); modifiers `Ctrl+ Alt+ Shift+ Gui+` |
+
+Not exposed: RT64's extended-display-list aspect setting (`extAspectRatio`;
+Kirby 64 does not use RT64's extended GBI, so it would do nothing), present
+wait and hardware resolve (driver workarounds), developer mode
+(`HALBERD_RT64_DEVELOPER=1`). With `aspect_ratio = "expand"` RT64 widens the
+3D view, but the game's full-screen 2D images (title screen, menus) are
+stretched to the window (`original` keeps them 4:3). After the window
+changes shape, the host repaints the margins for a few frames
+(`src/frame_margins.cpp`), so no leftover pixels remain beside the picture;
+a storybook cutscene border that is on screen during the resize is not
+redrawn until the next cutscene.
+
+### Keys and hotkeys
+
+Defaults (same as the native port): Return = START, X / C / Z = A / B / Z,
+arrows = D-pad (**this moves Kirby**), WASD = stick, I J K L = C up / left /
+down / right, A / S = L / R. Keys are physical positions named after the US
+layout. Remap in `[keyboard]`.
+
+F11 or Alt+Enter toggles fullscreen, Ctrl+Q quits (as does closing the
+window). A hotkey without a modifier on a key that a game control uses is
+disabled with a warning (the game keeps the key); while a hotkey with a
+modifier is held, the game does not see its key, so Alt+Enter never presses
+START.
+
+### Controllers
+
+Any controller SDL knows as a game controller works (Xbox, PlayStation,
+Switch Pro and most others; more mappings can go in `gamecontrollerdb.txt`
+in the data directory). Defaults: A = A, X = B, Start, LB/RB = L/R, either
+trigger = Z, D-pad, left stick; right stick and Y / B = C buttons. Remap in
+`[controller]`.
+
+Up to four controllers play on N64 ports 1-4: each takes the lowest free
+port when it connects (hotplug) and keeps it until unplugged. The keyboard
+plays on port 1, together with the first controller (set
+`controllers_share_keyboard_port = false` to start controllers at port 2, or
+move the keyboard with `keyboard_port`).
+
+Kirby 64 counts its controllers once, at boot, as on the console
+(`osContInit` in `src/main/contpad.c`: `gValidControllerCount`), and the
+mini-game menu offers that many players. With `connected_ports = "auto"`
+the game sees the keyboard's port plus every controller plugged in when it
+starts (controllers are opened before the game boots); a port the game
+counted stays connected while its controller is unplugged, so players never
+shift. To plug controllers in after starting, set `connected_ports` to the
+number of players (4 for four-player mini-games).
 
 ### Scripted input (headless runs)
 
@@ -296,7 +485,30 @@ Off unless asked for; for testing, not play:
   log and a verdict (ok / crash / hang / nav-timeout) per target. Results and
   how to reproduce them: `recomp/COVERAGE.md`.
 
+### Test controllers and input log
+
+    HALBERD_TEST_PADS="<frame>:attach,<frame>:detach:<n>,<frame>:<n>:<inputs>[:<hold>],..."
+
+plugs in SDL virtual game controllers (numbered by attach order), unplugs
+them, and holds their inputs: SDL controller names joined with `+`
+(`a+start`, `lefttrigger`) and stick positions (`leftx=0.6`, `righty=-1`).
+Frames count VIs like `KIRBY_INPUT_SCRIPT`; frame-0 entries happen before the
+game boots. They go through the same SDL events and mapping layer as real
+controllers, so hotplug, port assignment and `[controller]` bindings can be
+tested without hardware. `HALBERD_LOG_INPUT=1` prints every change of each
+port's N64 buttons and stick, e.g.
+`HALBERD_TEST_PADS="0:attach,0:attach,300:2:start"` logs
+`controller ports connected for the game: 1 2` and later
+`port 2 buttons START`.
+
 ### Headless (CI)
+
+`.github/workflows/recomp-host.yml` builds the host only (stub game code; no
+ROM, no decomp) on Ubuntu and runs `recomp/tools/ci-linux.sh`: `--version`,
+`--renderer-test` on lavapipe under Xvfb, the settings file being created and
+a broken one being reported, and `cmake --install`. The script runs the same
+way locally (`recomp/tools/ci-linux.sh [DEPS_DIR] [BUILD_DIR]`, build tree
+`recomp/build-ci` by default).
 
     Xvfb :99 -screen 0 1280x1024x24 &
     export DISPLAY=:99 SDL_AUDIODRIVER=dummy
@@ -331,11 +543,53 @@ direct exit with the requested code, so unattended runs report 0, not
   floats, inhales, and meets Waddle Dees, N-Zs and a Bronto Burt; contact
   damage drains the health bar as on hardware. Checked from a video of the
   Xvfb display (`ffmpeg -f x11grab`), not only from the task counters.
-- Known issue: in the intro and story cutscenes the decorative border
-  around the picture renders as noise (the picture itself is correct). Not
-  yet investigated; could be RT64, the host, or generated code.
-- Not verified: audio output (the microcode runs every VI, but these runs
-  used SDL's dummy audio driver) and any hardware GPU.
+- Application (game runs on Xvfb + lavapipe, keys sent through XTEST,
+  controllers simulated with `HALBERD_TEST_PADS`): `settings.toml` is
+  written with the defaults on first run; a broken file is reported line by
+  line and the defaults are used; non-default settings take effect (a
+  1280x720 window; `resolution = "original"` visibly 240-line next to
+  `"window"`; `aspect_ratio = "expand"` fills a 16:9 window; RT64 reports
+  MSAA 4x and vsync off; `volume = 25` gives 0.247 of the RMS of
+  `volume = 100` over the same music, captured with SDL's disk audio
+  driver). Remapped keys and controller buttons, the stick dead zone, two
+  to five controllers with hotplug and port reassignment, and the count of
+  connected ports the game receives all show in `HALBERD_LOG_INPUT` /
+  startup logs. F11 and Alt+Enter toggle fullscreen (checked under a
+  minimal EWMH window manager: the window becomes 1280x1024 and back) without
+  pressing START, Ctrl+Q exits 0. Window title, `WM_CLASS` and the 64x64
+  icon read back from the X server. Not verified: physical controllers and
+  rumble, a desktop window manager or Wayland, the mini-game menu actually
+  offering four players (only the port count handed to `osContInit` was
+  checked).
+- Rendering compared side by side with mupen64plus (Z64gl LLE video + Z64
+  LLE RSP throughout, Glide64mk2 for the level select) on logos, title,
+  file select, copy-ability tutorial, the attract-mode and new-file
+  storybook cutscenes, the Pop Star level select, the 1-1 intro drawing,
+  level 1-1 with the HUD and the pause menu. The storybook border now
+  matches (it was noise before `s2dex_bg_copy.cpp`). The differences left
+  are, as far as checked, on the reference's side: Z64gl draws dark wedges
+  over the level-select sky (Glide64mk2 and HALBERD do not) and the intro's
+  space scenes,
+  seams across `G_BG_COPY` images (HUD, tutorial text box), and loses the
+  cutscene border after its first frames (the game draws it for ~13 frames
+  into its three framebuffers and relies on them keeping it). Dark Matter's
+  edges are grainy here (RT64's noise dither) and smooth in Z64gl; which
+  one matches hardware is not verified. Not compared: the game-over screen.
+- Graphics throughput on lavapipe is bound by its rendering: at `resolution = "window"`
+  (3x at 960x720) a level-1-1 task takes 40-50 ms in `processDisplayLists`
+  (≈19 tasks/s); at `"original"` 22-26 ms (≈28 tasks/s). Screen updates
+  cost ≈1 ms on average; up to ~10 of them queue behind slow tasks in the
+  level, ~100 during the pipeline compiles at boot.
+- Audio, compared with mupen64plus 2.5.9 (rsp-hle, audio-sdl) over the
+  intro music and level 1-1 with jumps and inhales: same notes and pitch
+  (0 ± 3 cents), same tempo (within 0.2%), same stereo image and level
+  (±0.6 dB); jump and inhale sound effects present with the same shape. Over
+  5.6 minutes of 1-1 on a real-time sink (PulseAudio null sink) the output
+  queue stayed at 52-58 ms median with no drift. On this overloaded 4-core
+  machine (load ≈9) the game's audio thread loses about 1.4% of retraces
+  (host CPU starvation; it would not on the console), and each loss starves
+  the output, so such runs have a short gap every few seconds.
+- Not verified: any hardware GPU, and audio on a real sound card.
 - lavapipe is slow: the first use of each RT64 pipeline stalls the gfx
   thread for seconds while LLVM compiles it. A hardware Vulkan driver
   compiles pipelines natively and should not stall like this (not tested

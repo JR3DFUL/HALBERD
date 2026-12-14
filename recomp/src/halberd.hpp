@@ -36,9 +36,8 @@ namespace halberd {
         bool renderer_test = false;                     // --renderer-test
         double renderer_test_seconds = 3.0;
         uint64_t quit_after_frames = 0;                 // --quit-after-frames / HALBERD_QUIT_AFTER_FRAMES
-        bool fullscreen = false;
-        int window_width = 960;
-        int window_height = 720;
+        std::optional<bool> fullscreen;                 // --fullscreen / --windowed (else settings.toml)
+        std::filesystem::path settings_path;            // --settings (else <data dir>/settings.toml)
     };
 
     Options& options();
@@ -53,6 +52,13 @@ namespace halberd {
     void set_window(SDL_Window* window);
     SDL_Window* window();
 
+    // ------------------------------------------------------------ main.cpp
+    // Flips between windowed and fullscreen. Main thread only.
+    void toggle_fullscreen();
+
+    // ------------------------------------------------------------ app_icon.cpp
+    void set_window_icon(SDL_Window* window);
+
     // Set by the RT64 context once the device is up.
     void note_renderer_ready(const std::string& api, const std::string& device_name);
     bool renderer_ready();
@@ -66,6 +72,18 @@ namespace halberd {
         std::atomic<uint32_t> last_ucode{0};
     };
     Stats& stats();
+
+    // ------------------------------------------------------------ s2dex_bg_copy.cpp
+    // Called by the RT64 context before each graphics task: replaces the S2DEX2
+    // G_BG_COPY commands RT64 would draw wrong (4/8-bit or scrolled images) with
+    // equivalent RDP command lists. See the file for why.
+    void fix_bg_copy(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
+
+    // ------------------------------------------------------------ frame_margins.cpp
+    // Makes the task about to be drawn first repaint the frame's 10-pixel black
+    // margins (which the game never redraws), for use after RT64 recreated its
+    // render targets. Returns false if the list was left alone.
+    bool fix_frame_margins(uint8_t* rdram, uint32_t dl_address);
 
     // ------------------------------------------------------------ sha1.cpp
     std::string sha1_hex(const uint8_t* data, size_t size);
@@ -91,12 +109,21 @@ namespace halberd {
 
     // ------------------------------------------------------------ input.cpp
     void input_init();
+    // Main thread, after SDL_Init and before the game boots.
+    void input_open_connected_pads();
     void input_handle_event(const SDL_Event& event);
     void input_poll();
     bool input_get(int controller_num, uint16_t* buttons, float* x, float* y);
     void input_set_rumble(int controller_num, bool on);
     ultramodern::input::connected_device_info_t input_device_info(int controller_num);
     void input_on_vi();
+    // VIs counted by input_on_vi (the clock of the scripted inputs).
+    uint64_t input_game_frames();
+
+    // ------------------------------------------------------------ test_pads.cpp
+    // HALBERD_TEST_PADS: virtual controllers for unattended tests.
+    bool test_pads_init(const char* text);
+    void test_pads_update();  // main thread
 
     // ------------------------------------------------------------ input_script.cpp
     struct ScriptOutput {
@@ -128,6 +155,8 @@ namespace halberd {
     size_t audio_frames_remaining();
     void audio_set_frequency(uint32_t freq);
     const char* audio_mode_description();
+    // Output volume, 0.0 (mute) to 1.0 (full); any thread.
+    void audio_set_volume(float volume);
 
     // ------------------------------------------------------------ rsp_ucode.cpp
     bool have_audio_microcode();

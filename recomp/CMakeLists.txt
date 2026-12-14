@@ -56,9 +56,12 @@ get_filename_component(HALBERD_DEPS_DIR "${HALBERD_DEPS_DIR}" ABSOLUTE)
 set(N64MODERNRUNTIME_DIR "${HALBERD_DEPS_DIR}/N64ModernRuntime")
 set(RT64_DIR "${HALBERD_DEPS_DIR}/rt64")
 
+set(TOMLPLUSPLUS_INCLUDE_DIR "${N64MODERNRUNTIME_DIR}/N64Recomp/lib/tomlplusplus/include")
+
 foreach(dep_file
         "${N64MODERNRUNTIME_DIR}/CMakeLists.txt"
         "${N64MODERNRUNTIME_DIR}/N64Recomp/include/recomp.h"
+        "${TOMLPLUSPLUS_INCLUDE_DIR}/toml++/toml.hpp"
         "${N64MODERNRUNTIME_DIR}/thirdparty/xxHash/xxh3.h"
         "${RT64_DIR}/CMakeLists.txt"
         "${RT64_DIR}/src/contrib/plume/CMakeLists.txt")
@@ -75,12 +78,15 @@ endforeach()
 set(RT64_STATIC TRUE)
 set(RT64_SDL_WINDOW_VULKAN TRUE)
 add_compile_definitions(HLSL_CPU)
-add_subdirectory(${RT64_DIR} ${CMAKE_BINARY_DIR}/rt64)
+# EXCLUDE_FROM_ALL (here and for the runtime): only what halberd-recomp links
+# gets built, and the dependencies' own install rules (zstd's headers and
+# programs, ...) stay out of `cmake --install`.
+add_subdirectory(${RT64_DIR} ${CMAKE_BINARY_DIR}/rt64 EXCLUDE_FROM_ALL)
 target_include_directories(rt64 PRIVATE ${CMAKE_BINARY_DIR}/rt64/src)
 
 # ---------------------------------------------------------------- runtime
 
-add_subdirectory(${N64MODERNRUNTIME_DIR} ${CMAKE_BINARY_DIR}/N64ModernRuntime)
+add_subdirectory(${N64MODERNRUNTIME_DIR} ${CMAKE_BINARY_DIR}/N64ModernRuntime EXCLUDE_FROM_ALL)
 
 # ---------------------------------------------------------------- game code
 
@@ -163,9 +169,14 @@ find_package(Threads REQUIRED)
 add_executable(halberd-recomp
     src/main.cpp
     src/app_state.cpp
+    src/app_icon.cpp
+    src/settings.cpp
+    src/test_pads.cpp
     src/rom.cpp
     src/sha1.cpp
     src/rt64_context.cpp
+    src/s2dex_bg_copy.cpp
+    src/frame_margins.cpp
     src/input.cpp
     src/input_script.cpp
     src/test_aids.cpp
@@ -201,6 +212,9 @@ target_include_directories(halberd-recomp PRIVATE
     "${RT64_DIR}/src/contrib/dxc/inc"
     "${RT64_DIR}/src/contrib/plume"
     "${CMAKE_BINARY_DIR}/rt64/src"
+    # toml++ (MIT, header-only) for settings.toml, from N64ModernRuntime's
+    # N64Recomp submodule: no extra dependency to fetch.
+    "${TOMLPLUSPLUS_INCLUDE_DIR}"
     ${SDL2_INCLUDE_DIRS}
 )
 
@@ -225,4 +239,58 @@ target_link_libraries(halberd-recomp PRIVATE
 
 if (CMAKE_SYSTEM_NAME MATCHES "Linux")
     target_link_libraries(halberd-recomp PRIVATE atomic)
+endif()
+
+# ---------------------------------------------------------------- install
+#
+#   cmake --install recomp/build --prefix ~/.local     (or /usr/local, ...)
+#
+# bin/halberd-recomp, the README and licences under share/doc/halberd-recomp,
+# and on Linux a desktop entry and icon. Nothing derived from the ROM is
+# installed: the game code is compiled into the binary, and the player
+# supplies the ROM at run time.
+
+include(GNUInstallDirs)
+# Not CMAKE_INSTALL_DOCDIR: a subproject's include(GNUInstallDirs) may have
+# cached it with its own project name first.
+set(HALBERD_INSTALL_DOCDIR "${CMAKE_INSTALL_DATADIR}/doc/halberd-recomp")
+
+install(TARGETS halberd-recomp RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/README.md" DESTINATION "${HALBERD_INSTALL_DOCDIR}")
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../COPYING" DESTINATION "${HALBERD_INSTALL_DOCDIR}")
+
+# Licences of the code linked into the executable.
+set(HALBERD_THIRD_PARTY_LICENSES
+    "N64ModernRuntime.txt|${N64MODERNRUNTIME_DIR}/COPYING"
+    "N64Recomp.txt|${N64MODERNRUNTIME_DIR}/N64Recomp/LICENSE"
+    "tomlplusplus.txt|${N64MODERNRUNTIME_DIR}/N64Recomp/lib/tomlplusplus/LICENSE"
+    "miniz.txt|${N64MODERNRUNTIME_DIR}/thirdparty/miniz/LICENSE"
+    "o1heap.txt|${N64MODERNRUNTIME_DIR}/thirdparty/o1heap/LICENSE"
+    "xxHash.txt|${N64MODERNRUNTIME_DIR}/thirdparty/xxHash/LICENSE"
+    "rt64.txt|${RT64_DIR}/LICENSE"
+    "plume.txt|${RT64_DIR}/src/contrib/plume/LICENSE"
+    "re-spirv.txt|${RT64_DIR}/src/contrib/re-spirv/LICENSE"
+    "zstd.txt|${RT64_DIR}/src/contrib/zstd/LICENSE"
+    "nativefiledialog-extended.txt|${RT64_DIR}/src/contrib/nativefiledialog-extended/LICENSE"
+    "imgui.txt|${RT64_DIR}/src/contrib/imgui/LICENSE.txt"
+    "implot.txt|${RT64_DIR}/src/contrib/implot/LICENSE"
+    "im3d.txt|${RT64_DIR}/src/contrib/im3d/LICENSE"
+    "hlslpp.txt|${RT64_DIR}/src/contrib/hlslpp/LICENSE"
+    "ddspp.txt|${RT64_DIR}/src/contrib/ddspp/LICENSE"
+    "stb.txt|${RT64_DIR}/src/contrib/stb/LICENSE"
+)
+foreach(entry ${HALBERD_THIRD_PARTY_LICENSES})
+    string(REPLACE "|" ";" parts "${entry}")
+    list(GET parts 0 name)
+    list(GET parts 1 file)
+    if (EXISTS "${file}")
+        install(FILES "${file}" DESTINATION "${HALBERD_INSTALL_DOCDIR}/licenses" RENAME "${name}")
+    endif()
+endforeach()
+
+if (CMAKE_SYSTEM_NAME MATCHES "Linux")
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/dist/halberd-recomp.desktop"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/dist/halberd-recomp.svg"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps")
 endif()

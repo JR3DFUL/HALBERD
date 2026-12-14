@@ -1,0 +1,77 @@
+# halberd-recomp: host-only build and smoke test.
+#
+# Builds recomp/ against the stub function table (HALBERD_FORCE_STUB_FUNCS),
+# so it needs neither the ROM nor the decomp: no game code is generated,
+# nothing derived from the ROM is involved. Then runs `--version` and
+# `--renderer-test` on Mesa lavapipe under Xvfb, checks the settings file
+# handling and `cmake --install`. All of that is recomp/tools/ci-linux.sh,
+# which runs the same way on a developer machine.
+#
+# Linux only: the host code does not build for Windows or macOS yet (see
+# recomp/README.md, "Other platforms").
+
+name: recomp host build
+
+on:
+  push:
+    paths:
+      - "recomp/**"
+      - ".github/workflows/recomp-host.yml"
+  pull_request:
+    paths:
+      - "recomp/**"
+      - ".github/workflows/recomp-host.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recomp-host-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (host only, lavapipe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 2G
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build clang lld python3 ccache git \
+            libsdl2-dev libvulkan-dev libgtk-3-dev libx11-dev libxrandr-dev \
+            mesa-vulkan-drivers xvfb xauth
+
+      # recomp/deps.sh is where the dependency pins live, so its hash keys
+      # the cache. rt64's submodules are large; the cache saves the clone.
+      - name: Cache pinned dependencies
+        uses: actions/cache@v4
+        with:
+          path: third_party
+          key: recomp-deps-${{ hashFiles('recomp/deps.sh') }}
+
+      - name: Fetch pinned dependencies
+        run: recomp/deps.sh
+
+      - name: Cache compiler output
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: recomp-ccache-linux-${{ hashFiles('recomp/deps.sh') }}-${{ github.sha }}
+          restore-keys: |
+            recomp-ccache-linux-${{ hashFiles('recomp/deps.sh') }}-
+
+      - name: Build and smoke-test (host only)
+        run: recomp/tools/ci-linux.sh
+
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats || true

@@ -5,7 +5,8 @@
 //
 // No launcher, no menus: given a ROM (command line, $KIRBY_ROM, or a known
 // file name next to the binary or in the working directory) it registers the
-// game with librecomp and boots straight into it. The callback wiring
+// game with librecomp and boots straight into it. User settings come from
+// settings.toml in the data directory (settings.cpp). The callback wiring
 // (recomp::Configuration and the ultramodern callback tables) follows the
 // structure of Zelda64Recomp's src/main/main.cpp (GPL-3.0, Copyright (C)
 // Zelda64Recomp contributors), against the newer N64ModernRuntime API.
@@ -19,7 +20,15 @@
 #include <exception>
 #include <system_error>
 #include <ctime>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <io.h>
+#include <process.h>
+#else
 #include <unistd.h>
+#endif
 
 #define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
@@ -33,8 +42,12 @@
 #include "librecomp/rsp.hpp"
 
 #include "halberd.hpp"
+#include "settings.hpp"
 
 namespace {
+
+constexpr const char* kWindowTitle = "Kirby 64 (HALBERD recomp)";
+constexpr const char* kAppId = "halberd-recomp";
 
 void print_usage(FILE* out) {
     fprintf(out,
@@ -56,19 +69,26 @@ void print_usage(FILE* out) {
 "                             renderer initialised\n"
 "  --quit-after-frames N      exit after N VIs of game time (also\n"
 "                             $HALBERD_QUIT_AFTER_FRAMES)\n"
-"  --data-dir DIR             saves, stored ROM, config (default\n"
+"  --data-dir DIR             saves, stored ROM, settings.toml (default\n"
 "                             $HALBERD_DATA_DIR or ~/.local/share/halberd-recomp)\n"
-"  --fullscreen               start fullscreen\n"
+"  --settings FILE            read settings from FILE instead of\n"
+"                             DATA_DIR/settings.toml (written with the\n"
+"                             commented defaults if missing)\n"
+"  --fullscreen, --windowed   override [window] fullscreen for this run\n"
 "\n"
 "environment:\n"
 "  KIRBY_INPUT_SCRIPT   scripted controller for unattended runs, e.g.\n"
 "                       \"300:START,420:A,600:DRIGHT:120,900:QUIT\" or \"autostart\"\n"
 "                       (frames are VIs since boot; see src/input_script.cpp)\n"
 "  HALBERD_STATS=N      print task/pad/screen counters every N VIs\n"
+"  HALBERD_LOG_INPUT=1  print every change of the N64 pad state, per port\n"
+"  HALBERD_TEST_PADS    virtual controllers for tests, e.g. \"0:attach,300:1:start\"\n"
+"                       (see src/test_pads.cpp)\n"
 "  KIRBY_ROM            ROM path when none is given on the command line\n"
 "\n"
-"keys: Return=START  X/C/Z=A/B/Z  arrows=D-pad (moves Kirby)  WASD=stick\n"
-"      I/J/K/L=C up/left/down/right  A/S=L/R\n"
+"default keys (remap in settings.toml): Return=START  X/C/Z=A/B/Z\n"
+"      arrows=D-pad (moves Kirby)  WASD=stick  I/J/K/L=C up/left/down/right\n"
+"      A/S=L/R   F11 or Alt+Enter=fullscreen   Ctrl+Q=quit\n"
 "\n"
 "exit codes: 0 ok, 1 renderer failed, 2 usage/ROM error, 3 no game code (stub build)\n",
         halberd::kExpectedRomSha1);
@@ -121,8 +141,14 @@ bool parse_args(int argc, char** argv, int& exit_now) {
             const char* v = need_value("--data-dir");
             if (v == nullptr) return false;
             opt.data_dir = v;
+        } else if (a == "--settings") {
+            const char* v = need_value("--settings");
+            if (v == nullptr) return false;
+            opt.settings_path = v;
         } else if (a == "--fullscreen") {
             opt.fullscreen = true;
+        } else if (a == "--windowed") {
+            opt.fullscreen = false;
         } else if (!a.empty() && a[0] == '-') {
             fprintf(stderr, "halberd-recomp: unknown option %s (try --help)\n", a.c_str());
             exit_now = 2;
@@ -143,12 +169,37 @@ bool parse_args(int argc, char** argv, int& exit_now) {
     if (opt.data_dir.empty()) {
         opt.data_dir = halberd::default_data_dir();
     }
+    if (opt.settings_path.empty()) {
+        opt.settings_path = opt.data_dir / "settings.toml";
+    }
     return true;
+}
+
+bool start_fullscreen() {
+    return halberd::options().fullscreen.value_or(halberd::settings().fullscreen);
 }
 
 // ------------------------------------------------------------ gfx callbacks
 
+void set_env_default(const char* name, const char* value) {
+    if (std::getenv(name) == nullptr) {
+#if defined(_WIN32)
+        _putenv_s(name, value);
+#else
+        setenv(name, value, 0);
+#endif
+    }
+}
+
 ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
+    // Identity: the X11 WM_CLASS / Wayland app id (matches the installed
+    // halberd-recomp.desktop), and the name sound servers show.
+    set_env_default("SDL_VIDEO_X11_WMCLASS", kAppId);
+    set_env_default("SDL_VIDEO_WAYLAND_WMCLASS", kAppId);
+#ifdef SDL_HINT_APP_NAME
+    SDL_SetHint(SDL_HINT_APP_NAME, "HALBERD recomp");
+#endif
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_NAME, "HALBERD recomp");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) {
@@ -160,21 +211,48 @@ ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
 }
 
 ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::gfx_data_t) {
-    const halberd::Options& opt = halberd::options();
+    const halberd::Settings& s = halberd::settings();
+    const bool fullscreen = start_fullscreen();
     uint32_t flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN;
-    SDL_Window* w = SDL_CreateWindow("Kirby 64 - HALBERD recomp", SDL_WINDOWPOS_CENTERED,
-                                     SDL_WINDOWPOS_CENTERED, opt.window_width, opt.window_height, flags);
+    const char* title = halberd::options().renderer_test ? "HALBERD recomp - renderer test" : kWindowTitle;
+    SDL_Window* w = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, s.window_width,
+                                     s.window_height, flags);
     if (w == nullptr) {
         fprintf(stderr, "[halberd] SDL_CreateWindow failed: %s\n", SDL_GetError());
         std::exit(1);
     }
-    if (opt.fullscreen) {
+    halberd::set_window_icon(w);
+    if (fullscreen) {
         SDL_SetWindowFullscreen(w, SDL_WINDOW_FULLSCREEN_DESKTOP);
     }
     halberd::set_window(w);
-    fprintf(stdout, "[halberd] window %dx%d created\n", opt.window_width, opt.window_height);
+    fprintf(stdout, "[halberd] window %dx%d%s created\n", s.window_width, s.window_height,
+            fullscreen ? " (fullscreen)" : "");
     return w;
 }
+
+} // namespace
+
+// Main thread (hotkeys arrive in update_gfx). Done with SDL directly rather
+// than through ultramodern::renderer::set_graphics_config: that request
+// waits in the renderer thread's action queue behind every pending screen
+// update, which takes seconds whenever the renderer runs behind the VI rate
+// (seen on lavapipe). RT64 follows the window size on its next present.
+void halberd::toggle_fullscreen() {
+    SDL_Window* w = halberd::window();
+    if (w == nullptr) {
+        return;
+    }
+    const bool to_fullscreen = (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN_DESKTOP) == 0;
+    if (SDL_SetWindowFullscreen(w, to_fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) != 0) {
+        fprintf(stderr, "[halberd] fullscreen %s failed: %s\n", to_fullscreen ? "on" : "off", SDL_GetError());
+        return;
+    }
+    fprintf(stdout, "[halberd] fullscreen %s\n", to_fullscreen ? "on" : "off");
+    fflush(stdout);
+}
+
+namespace {
 
 // Once quit has been requested the runtime tears its threads down; with
 // Kirby's hundreds of object threads that teardown can still hit
@@ -186,9 +264,14 @@ ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::
 [[noreturn]] void exit_after_teardown_failure() {
     static const char msg[] =
         "[halberd] runtime teardown failed after quit was requested; exiting with the requested code\n";
+#if defined(_WIN32)
+    (void)!_write(2, msg, static_cast<unsigned>(sizeof(msg) - 1));
+    Sleep(100);
+#else
     (void)!write(2, msg, sizeof(msg) - 1);
     struct timespec ts{0, 100 * 1000 * 1000};
     nanosleep(&ts, nullptr);
+#endif
     _exit(halberd::exit_code());
 }
 
@@ -200,21 +283,65 @@ void arm_teardown_guard() {
     std::set_terminate(exit_after_teardown_failure);
     std::signal(SIGSEGV, on_teardown_signal);
     std::signal(SIGABRT, on_teardown_signal);
+#ifdef SIGBUS
     std::signal(SIGBUS, on_teardown_signal);
+#endif
 }
 
 bool g_game_pending = false;
 bool g_quit_sent = false;
+bool g_pads_opened = false;
 std::chrono::steady_clock::time_point g_started_at;
 
 // Main thread, about once a millisecond, for the life of the process.
 void update_gfx(void*) {
+    halberd::test_pads_update();
+
+    // The game has no use for the mouse: its pointer is hidden over the
+    // window two seconds after it last moved, and shown again on movement.
+    static auto last_mouse_motion = std::chrono::steady_clock::now();
+    static bool cursor_shown = true;
+
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
         if (ev.type == SDL_QUIT) {
             halberd::request_quit(0, "window closed");
         }
+        if (ev.type == SDL_MOUSEMOTION) {
+            last_mouse_motion = std::chrono::steady_clock::now();
+            if (!cursor_shown) {
+                SDL_ShowCursor(SDL_ENABLE);
+                cursor_shown = true;
+            }
+        }
         halberd::input_handle_event(ev);
+    }
+    if (cursor_shown && std::chrono::steady_clock::now() - last_mouse_motion > std::chrono::seconds(2)) {
+        SDL_ShowCursor(SDL_DISABLE);
+        cursor_shown = false;
+    }
+
+    // Report window mode changes (hotkey, --fullscreen, or the window
+    // manager) as SDL sees them.
+    if (SDL_Window* w = halberd::window(); w != nullptr) {
+        static int last_fullscreen = -1;
+        int fs = (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+        if (fs != last_fullscreen) {
+            if (last_fullscreen != -1) {
+                int ww = 0;
+                int wh = 0;
+                SDL_GetWindowSize(w, &ww, &wh);
+                fprintf(stdout, "[halberd] window is %s (%dx%d)\n", fs ? "fullscreen" : "windowed", ww, wh);
+            }
+            last_fullscreen = fs;
+        }
+    }
+
+    // Controllers already plugged in are opened before the game boots, so
+    // its one-time controller count (osContInit) includes them.
+    if (!g_pads_opened) {
+        g_pads_opened = true;
+        halberd::input_open_connected_pads();
     }
 
     if (g_game_pending) {
@@ -258,6 +385,53 @@ std::string thread_name(const OSThread* t) {
     return halberd::game_thread_name(t);
 }
 
+// ultramodern's view of the [window] / [graphics] settings. ultramodern
+// itself uses the window mode and refresh rate; the RT64 context maps the
+// rest, and then applies the full settings on top (rt64_context.cpp,
+// "USER SETTINGS"), since this struct cannot express all of them.
+ultramodern::renderer::GraphicsConfig graphics_config_from_settings(const halberd::Settings& s, bool fullscreen) {
+    namespace um = ultramodern::renderer;
+    um::GraphicsConfig gfx{};
+    gfx.developer_mode = std::getenv("HALBERD_RT64_DEVELOPER") != nullptr;
+    switch (s.resolution) {
+        case halberd::ResolutionMode::Window: gfx.res_option = um::Resolution::Auto; break;
+        case halberd::ResolutionMode::Original: gfx.res_option = um::Resolution::Original; break;
+        case halberd::ResolutionMode::Manual: gfx.res_option = um::Resolution::Original2x; break;
+    }
+    gfx.wm_option = fullscreen ? um::WindowMode::Fullscreen : um::WindowMode::Windowed;
+    gfx.hr_option = um::HUDRatioMode::Original;
+    switch (s.api) {
+        case halberd::GfxApi::Auto: gfx.api_option = um::GraphicsApi::Auto; break;
+        case halberd::GfxApi::Vulkan: gfx.api_option = um::GraphicsApi::Vulkan; break;
+        case halberd::GfxApi::D3D12: gfx.api_option = um::GraphicsApi::D3D12; break;
+        case halberd::GfxApi::Metal: gfx.api_option = um::GraphicsApi::Metal; break;
+    }
+    switch (s.aspect_ratio) {
+        case halberd::AspectMode::Original: gfx.ar_option = um::AspectRatio::Original; break;
+        case halberd::AspectMode::Expand: gfx.ar_option = um::AspectRatio::Expand; break;
+        case halberd::AspectMode::Manual: gfx.ar_option = um::AspectRatio::Manual; break;
+    }
+    switch (s.msaa) {
+        case halberd::Msaa::None: gfx.msaa_option = um::Antialiasing::None; break;
+        case halberd::Msaa::X2: gfx.msaa_option = um::Antialiasing::MSAA2X; break;
+        case halberd::Msaa::X4: gfx.msaa_option = um::Antialiasing::MSAA4X; break;
+        case halberd::Msaa::X8: gfx.msaa_option = um::Antialiasing::MSAA8X; break;
+    }
+    switch (s.refresh_rate) {
+        case halberd::RefreshMode::Original: gfx.rr_option = um::RefreshRate::Original; break;
+        case halberd::RefreshMode::Display: gfx.rr_option = um::RefreshRate::Display; break;
+        case halberd::RefreshMode::Manual: gfx.rr_option = um::RefreshRate::Manual; break;
+    }
+    switch (s.color_format) {
+        case halberd::ColorFormat::Auto: gfx.hpfb_option = um::HighPrecisionFramebuffer::Auto; break;
+        case halberd::ColorFormat::Standard: gfx.hpfb_option = um::HighPrecisionFramebuffer::Off; break;
+        case halberd::ColorFormat::High: gfx.hpfb_option = um::HighPrecisionFramebuffer::On; break;
+    }
+    gfx.rr_manual_value = s.refresh_rate_target;
+    gfx.ds_option = s.supersampling;
+    return gfx;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -283,6 +457,10 @@ int main(int argc, char** argv) {
     }
     fprintf(stdout, "[halberd] data directory: %s\n", opt.data_dir.string().c_str());
     recomp::register_config_path(opt.data_dir);
+
+    halberd::load_settings(opt.settings_path);
+    const halberd::Settings& settings = halberd::settings();
+    fprintf(stdout, "[halberd] settings in effect: %s\n", halberd::settings_summary().c_str());
 
     if (!opt.renderer_test) {
         std::string why;
@@ -315,22 +493,10 @@ int main(int argc, char** argv) {
 
     halberd::input_init();
     halberd::audio_init(halberd::have_audio_microcode());
+    halberd::audio_set_volume(static_cast<float>(settings.volume / 100.0));
     fprintf(stdout, "[halberd] audio: %s\n", halberd::audio_mode_description());
 
-    ultramodern::renderer::GraphicsConfig gfx{};
-    gfx.developer_mode = std::getenv("HALBERD_RT64_DEVELOPER") != nullptr;
-    gfx.res_option = ultramodern::renderer::Resolution::Auto;
-    gfx.wm_option = opt.fullscreen ? ultramodern::renderer::WindowMode::Fullscreen
-                                   : ultramodern::renderer::WindowMode::Windowed;
-    gfx.hr_option = ultramodern::renderer::HUDRatioMode::Original;
-    gfx.api_option = ultramodern::renderer::GraphicsApi::Vulkan;
-    gfx.ar_option = ultramodern::renderer::AspectRatio::Original;
-    gfx.msaa_option = ultramodern::renderer::Antialiasing::None;
-    gfx.rr_option = ultramodern::renderer::RefreshRate::Original;
-    gfx.hpfb_option = ultramodern::renderer::HighPrecisionFramebuffer::Auto;
-    gfx.rr_manual_value = 60;
-    gfx.ds_option = 1;
-    ultramodern::renderer::set_graphics_config(gfx);
+    ultramodern::renderer::set_graphics_config(graphics_config_from_settings(settings, start_fullscreen()));
 
     recomp::Configuration cfg{};
     cfg.argc = 0;  // librecomp's own --game parsing is not used: the game is started directly
