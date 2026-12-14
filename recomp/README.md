@@ -37,7 +37,7 @@ Zelda64Recomp (GPL-3.0) say so in their header.
 `build.sh` fetches the pinned dependencies (`deps.sh`), recompiles the audio
 microcode when given the ROM (`rsp/gen_aspmain.sh`), and configures and builds
 with CMake + Ninja. Host packages (Debian/Ubuntu): `cmake ninja-build clang
-lld python3 libsdl2-dev libvulkan-dev libgtk-3-dev`.
+lld python3 libsdl2-dev libvulkan-dev libgtk-3-dev libx11-dev libxrandr-dev`.
 A Vulkan driver is required (Mesa lavapipe works for headless testing).
 
 Without game code in `RecompiledFuncs/` the build is **host only**: it links
@@ -90,6 +90,51 @@ CMake options:
 | `HALBERD_ALLOW_STUB_FUNCS` | `ON` | link the stub table when the slot is empty (else fail) |
 | `HALBERD_FORCE_STUB_FUNCS` | `OFF` | always link the stub (host-only build) |
 
+### Installing (Linux)
+
+    cmake --install recomp/build --prefix ~/.local      # or /usr/local with sudo
+
+installs `bin/halberd-recomp`, `share/doc/halberd-recomp/` (this README,
+HALBERD's `COPYING`, and under `licenses/` the licences of everything linked
+into the binary: N64ModernRuntime, N64Recomp, RT64 and their bundled
+libraries, toml++), and a desktop entry plus icon
+(`share/applications/halberd-recomp.desktop`,
+`share/icons/hicolor/scalable/apps/halberd-recomp.svg`; the icon is original
+artwork, no game assets). The dependencies' own install rules (zstd headers
+and the like) are excluded. The game code is compiled into the binary; the
+ROM is not installed and never needed at build time except to generate the
+game code, so a package built from a full build still asks every player for
+their own ROM.
+
+### Other platforms
+
+Only Linux has been built and run. The dependencies themselves support
+Windows (D3D12 or Vulkan) and macOS (Metal), but this host does not build
+there yet; what is missing:
+
+- `ultramodern::renderer::WindowHandle` is `SDL_Window*` only on Linux. On
+  Windows it is `{HWND, thread id}` and on macOS `{NSWindow*, CAMetalLayer*}`:
+  `create_window` (`src/main.cpp`) and the RT64 `Core::window` setup
+  (`src/rt64_context.cpp`) need per-platform code, and `RT64_SDL_WINDOW_VULKAN`
+  only applies to Linux.
+- `CMakeLists.txt` passes GCC/Clang flags (`-fno-strict-aliasing`,
+  `-march=nehalem`) that MSVC/clang-cl spell differently, and finds SDL2 with
+  `find_package(SDL2)` (on Windows: vcpkg `sdl2`, or the SDL2 VC development
+  package with `SDL2_DIR` set). RT64's plume also needs vcpkg's
+  `directx-headers` and `directx12-agility` on Windows.
+- `src/game_registration.cpp` detects the stub table with a weak symbol
+  (`__attribute__((weak))`), which MSVC does not have.
+
+The data directory (`%APPDATA%\halberd-recomp`,
+`~/Library/Application Support/halberd-recomp`) and executable-path lookup in
+`src/app_state.cpp`, and the POSIX calls in `src/main.cpp`, are already
+written for all three, but have not been compiled there. A Windows build would
+be, untested: install Visual Studio 2022 with the Clang tools, vcpkg with
+`sdl2 directx-headers directx12-agility`, run `recomp/deps.sh` from Git Bash,
+then `cmake -S recomp -B recomp/build -G Ninja -DCMAKE_C_COMPILER=clang-cl
+-DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`
+and `ninja -C recomp/build halberd-recomp` -- once the points above are done.
+
 ## Dependencies
 
 Pinned in `deps.sh` (and nowhere else), cloned with submodules into
@@ -121,7 +166,7 @@ unaffected.
       tools/gen_stub_funcs.py stub RecompiledFuncs for host-only builds
       rsp/aspMain.toml        RSPRecomp config for n_aspMain
       rsp/gen_aspmain.sh      ROM -> rsp/generated/aspMain.cpp
-      dist/                   desktop entry and icon
+      dist/                   desktop entry and icon (installed on Linux)
       src/                    the host application
         main.cpp              arguments, ROM, recomp::Configuration, SDL window
         settings.cpp          settings.toml: defaults, parsing, validation
@@ -230,8 +275,7 @@ accepted; the sha1 must be `6cea2d46b929a3bb347b060a77fccc83526fb855`.
 Data directory (stored ROM, `saves/`, `settings.toml`): `--data-dir`,
 `$HALBERD_DATA_DIR`, `$XDG_DATA_HOME/halberd-recomp`, or
 `~/.local/share/halberd-recomp` (on Windows `%APPDATA%\halberd-recomp`, on
-macOS `~/Library/Application Support/halberd-recomp`; neither platform has
-been built yet).
+macOS `~/Library/Application Support/halberd-recomp`; neither built yet).
 
 Options: `--help`, `--version`, `--renderer-test[=SECONDS]` (no ROM: window
 + RT64 only), `--quit-after-frames N` (`$HALBERD_QUIT_AFTER_FRAMES`),
