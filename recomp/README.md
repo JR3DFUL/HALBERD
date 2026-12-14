@@ -140,11 +140,15 @@ ROM itself is never uploaded anywhere.
 
 1. Set the version in `src/halberd.hpp` (`kVersion`, e.g. `0.2.0`) and
    commit; tag that commit `v0.2.0`.
-2. On each system (Windows x64, Linux x64 -- on Ubuntu 22.04 or older for
-   a portable binary --, macOS arm64), at that tag:
+2. On each system (Windows x64, Linux x64, macOS arm64), at that tag:
    `recomp/build.sh /path/to/your/rom.z64` (or the Windows steps under
    "Other platforms"), then `recomp/tools/package.py --build-dir
    recomp/build` (Linux: add `--appimage` with `appimagetool` installed).
+   Build the Linux one on Ubuntu 22.04 (or a container of it) so it runs
+   on older distributions too. Its SDL2 (2.0.20) is too old for RT64, so
+   first run `sudo recomp/tools/build-sdl2.sh`, which builds SDL2 2.30.11
+   (checksum-pinned) into `/usr/local`; the download then carries that SDL2.
+   CI's "Ubuntu 22.04" job does the same, host only.
 3. Create a GitHub release for the tag, attach the files from
    `recomp/gen/dist/` exactly as named, and say what changed. A GitHub
    pre-release is offered as a beta by RecompLauncher.

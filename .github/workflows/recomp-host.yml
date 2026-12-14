@@ -90,12 +90,19 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            cmake ninja-build clang lld python3 git ca-certificates xz-utils file \
-            libsdl2-dev libvulkan-dev libgtk-3-dev libx11-dev libxrandr-dev \
-            mesa-vulkan-drivers xvfb xauth
+            cmake ninja-build clang lld python3 git ca-certificates xz-utils file curl \
+            libvulkan-dev libgtk-3-dev mesa-vulkan-drivers xvfb xauth \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
+            libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev \
+            libdecor-0-dev libdbus-1-dev libudev-dev libpulse-dev libpipewire-0.3-dev \
+            libasound2-dev
           git config --global --add safe.directory '*'
 
       - uses: actions/checkout@v4
+
+      # 22.04's SDL2 (2.0.20) is older than RT64 needs (2.26+).
+      - name: Build SDL2 from source
+        run: recomp/tools/build-sdl2.sh
 
       - name: Cache pinned dependencies
         uses: actions/cache@v4
