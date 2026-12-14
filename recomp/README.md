@@ -37,8 +37,8 @@ Zelda64Recomp (GPL-3.0) say so in their header.
 `build.sh` fetches the pinned dependencies (`deps.sh`), recompiles the audio
 microcode when given the ROM (`rsp/gen_aspmain.sh`), and configures and builds
 with CMake + Ninja. Host packages (Debian/Ubuntu): `cmake ninja-build clang
-lld python3 libsdl2-dev libvulkan-dev libgtk-3-dev`. A Vulkan driver is
-required (Mesa lavapipe works for headless testing).
+lld python3 libsdl2-dev libvulkan-dev libgtk-3-dev`.
+A Vulkan driver is required (Mesa lavapipe works for headless testing).
 
 Without game code in `RecompiledFuncs/` the build is **host only**: it links
 a stub function table and stops at the game entrypoint (see below).
@@ -121,12 +121,16 @@ unaffected.
       tools/gen_stub_funcs.py stub RecompiledFuncs for host-only builds
       rsp/aspMain.toml        RSPRecomp config for n_aspMain
       rsp/gen_aspmain.sh      ROM -> rsp/generated/aspMain.cpp
+      dist/                   desktop entry and icon
       src/                    the host application
         main.cpp              arguments, ROM, recomp::Configuration, SDL window
+        settings.cpp          settings.toml: defaults, parsing, validation
         game_registration.cpp the only file that touches the generated code
         rt64_context.cpp      RT64 as ultramodern's RendererContext
-        input.cpp             keyboard/controller -> N64 pad
+        input.cpp             keyboard/controllers -> N64 ports 1-4, hotkeys
         input_script.cpp      KIRBY_INPUT_SCRIPT
+        test_pads.cpp         HALBERD_TEST_PADS (virtual controllers for tests)
+        app_icon.cpp          the window icon
         audio.cpp             AI buffers -> SDL audio
         rsp_ucode.cpp         M_AUDTASK -> aspMain (or silent completion)
         rom.cpp, sha1.cpp     finding and checking the ROM
@@ -223,19 +227,89 @@ then in the working directory; the copy librecomp stored in the data
 directory on an earlier run. `.z64`, `.v64` and `.n64` byte orders are
 accepted; the sha1 must be `6cea2d46b929a3bb347b060a77fccc83526fb855`.
 
-Data directory (stored ROM, `saves/`, runtime config): `--data-dir`,
+Data directory (stored ROM, `saves/`, `settings.toml`): `--data-dir`,
 `$HALBERD_DATA_DIR`, `$XDG_DATA_HOME/halberd-recomp`, or
-`~/.local/share/halberd-recomp`.
-
-Keys (same as the native port): Return = START, X / C / Z = A / B / Z,
-arrows = D-pad (**this moves Kirby**), WASD = stick, I J K L = C up / left /
-down / right, A / S = L / R. Game controllers: A = A, X = B, Start, LB/RB =
-L/R, triggers = Z, D-pad, left stick; right stick and Y / B = C buttons.
+`~/.local/share/halberd-recomp` (on Windows `%APPDATA%\halberd-recomp`, on
+macOS `~/Library/Application Support/halberd-recomp`; neither platform has
+been built yet).
 
 Options: `--help`, `--version`, `--renderer-test[=SECONDS]` (no ROM: window
 + RT64 only), `--quit-after-frames N` (`$HALBERD_QUIT_AFTER_FRAMES`),
-`--data-dir DIR`, `--fullscreen`. Exit codes: 0 ok, 1 renderer failed,
-2 usage or ROM error, 3 no game code (stub build).
+`--data-dir DIR`, `--settings FILE` (another settings file; created with the
+defaults if missing), `--fullscreen` / `--windowed` (override the setting
+for one run). Exit codes: 0 ok, 1 renderer failed, 2 usage or ROM error,
+3 no game code (stub build).
+
+The window is titled "Kirby 64 (HALBERD recomp)", with the X11 WM_CLASS /
+Wayland app id `halberd-recomp` (matching the installed desktop entry) and a
+generated icon.
+
+### Settings
+
+`settings.toml` in the data directory is written with every setting, its
+default and a comment the first time halberd-recomp runs; edit it while the
+game is closed (it is read once, at startup), delete a line or the whole file
+to get defaults back. Problems are printed at startup with the line number,
+and the setting keeps its default: a value of the wrong type or out of range,
+an unknown name for a choice, key or controller input, an unknown section or
+key (so typos show up), or a file that is not valid TOML at all (then every
+setting is default and the file is left alone). The startup log ends with a
+one-line summary of the settings in effect.
+
+| section | settings |
+|---|---|
+| `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
+| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`window`: smallest multiple of 240 lines covering the window, `original`: 240 lines, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `three_point_filtering` (true); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`) |
+| `[audio]` | `volume` (0-100, default 100) |
+| `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `controllers_share_keyboard_port` (true); `connected_ports` (`"auto"` or 1-4; see Controllers) |
+| `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
+| `[controller]` | the same controls as SDL game-controller names (`"a"`, `"start"`, `"leftshoulder"`, `"lefttrigger"`, `"righty-"`, ...); `stick` (`left`/`right`/`none`); `deadzone` (0.12, radial, rescaled); `axis_threshold` (0.5, for triggers and stick directions bound to buttons); `rumble` (0-100) |
+| `[hotkeys]` | `fullscreen` (`["F11", "Alt+Return"]`), `quit` (`["Ctrl+Q"]`); modifiers `Ctrl+ Alt+ Shift+ Gui+` |
+
+Not exposed: RT64's extended-display-list aspect setting (`extAspectRatio`;
+Kirby 64 does not use RT64's extended GBI, so it would do nothing), present
+wait and hardware resolve (driver workarounds), developer mode
+(`HALBERD_RT64_DEVELOPER=1`). With `aspect_ratio = "expand"` RT64 widens the
+3D view, but the game's full-screen 2D images (title screen, menus) are
+stretched to the window, and after the window changes shape (e.g. leaving
+fullscreen) the strips outside the game's picture can show leftover pixels
+until the next scene; `original` has neither problem.
+
+### Keys and hotkeys
+
+Defaults (same as the native port): Return = START, X / C / Z = A / B / Z,
+arrows = D-pad (**this moves Kirby**), WASD = stick, I J K L = C up / left /
+down / right, A / S = L / R. Keys are physical positions named after the US
+layout. Remap in `[keyboard]`.
+
+F11 or Alt+Enter toggles fullscreen, Ctrl+Q quits (as does closing the
+window). A hotkey without a modifier on a key that a game control uses is
+disabled with a warning (the game keeps the key); while a hotkey with a
+modifier is held, the game does not see its key, so Alt+Enter never presses
+START.
+
+### Controllers
+
+Any controller SDL knows as a game controller works (Xbox, PlayStation,
+Switch Pro and most others; more mappings can go in `gamecontrollerdb.txt`
+in the data directory). Defaults: A = A, X = B, Start, LB/RB = L/R, either
+trigger = Z, D-pad, left stick; right stick and Y / B = C buttons. Remap in
+`[controller]`.
+
+Up to four controllers play on N64 ports 1-4: each takes the lowest free
+port when it connects (hotplug) and keeps it until unplugged. The keyboard
+plays on port 1, together with the first controller (set
+`controllers_share_keyboard_port = false` to start controllers at port 2, or
+move the keyboard with `keyboard_port`).
+
+Kirby 64 counts its controllers once, at boot, as on the console
+(`osContInit` in `src/main/contpad.c`: `gValidControllerCount`), and the
+mini-game menu offers that many players. With `connected_ports = "auto"`
+the game sees the keyboard's port plus every controller plugged in when it
+starts (controllers are opened before the game boots); a port the game
+counted stays connected while its controller is unplugged, so players never
+shift. To plug controllers in after starting, set `connected_ports` to the
+number of players (4 for four-player mini-games).
 
 ### Scripted input (headless runs)
 
@@ -256,6 +330,22 @@ write the timeline out instead, e.g. the autostart cycle up to frame 900
 followed by movement. Example timeline:
 
     KIRBY_INPUT_SCRIPT="300:START,420:A,600:DRIGHT:120,900:QUIT" halberd-recomp rom.z64
+
+### Test controllers and input log
+
+    HALBERD_TEST_PADS="<frame>:attach,<frame>:detach:<n>,<frame>:<n>:<inputs>[:<hold>],..."
+
+plugs in SDL virtual game controllers (numbered by attach order), unplugs
+them, and holds their inputs: SDL controller names joined with `+`
+(`a+start`, `lefttrigger`) and stick positions (`leftx=0.6`, `righty=-1`).
+Frames count VIs like `KIRBY_INPUT_SCRIPT`; frame-0 entries happen before the
+game boots. They go through the same SDL events and mapping layer as real
+controllers, so hotplug, port assignment and `[controller]` bindings can be
+tested without hardware. `HALBERD_LOG_INPUT=1` prints every change of each
+port's N64 buttons and stick, e.g.
+`HALBERD_TEST_PADS="0:attach,0:attach,300:2:start"` logs
+`controller ports connected for the game: 1 2` and later
+`port 2 buttons START`.
 
 ### Headless (CI)
 
@@ -292,6 +382,24 @@ direct exit with the requested code, so unattended runs report 0, not
   floats, inhales, and meets Waddle Dees, N-Zs and a Bronto Burt; contact
   damage drains the health bar as on hardware. Checked from a video of the
   Xvfb display (`ffmpeg -f x11grab`), not only from the task counters.
+- Application (game runs on Xvfb + lavapipe, keys sent through XTEST,
+  controllers simulated with `HALBERD_TEST_PADS`): `settings.toml` is
+  written with the defaults on first run; a broken file is reported line by
+  line and the defaults are used; non-default settings take effect (a
+  1280x720 window; `resolution = "original"` visibly 240-line next to
+  `"window"`; `aspect_ratio = "expand"` fills a 16:9 window; RT64 reports
+  MSAA 4x and vsync off; `volume = 25` gives 0.247 of the RMS of
+  `volume = 100` over the same music, captured with SDL's disk audio
+  driver). Remapped keys and controller buttons, the stick dead zone, two
+  to five controllers with hotplug and port reassignment, and the count of
+  connected ports the game receives all show in `HALBERD_LOG_INPUT` /
+  startup logs. F11 and Alt+Enter toggle fullscreen (checked under a
+  minimal EWMH window manager: the window becomes 1280x1024 and back) without
+  pressing START, Ctrl+Q exits 0. Window title, `WM_CLASS` and the 64x64
+  icon read back from the X server. Not verified: physical controllers and
+  rumble, a desktop window manager or Wayland, the mini-game menu actually
+  offering four players (only the port count handed to `osContInit` was
+  checked).
 - Known issue: in the intro and story cutscenes the decorative border
   around the picture renders as noise (the picture itself is correct). Not
   yet investigated; could be RT64, the host, or generated code.
