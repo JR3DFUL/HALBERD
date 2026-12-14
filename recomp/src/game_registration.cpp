@@ -14,7 +14,15 @@
 // contributors).
 
 #include <cstdio>
+#include <cstring>
 #include <string>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #include "recomp.h"
 #include "recomp_overlays.inl"
@@ -61,6 +69,53 @@ void halberd::register_game_code() {
     recomp::overlays::register_overlays(sections, overlays);
 }
 
+// Low RDRAM as the console's boot leaves it. CIC-6103's IPL3 (cartridge
+// 0x040..0xFFF, run from SP DMEM) copies its second stage -- DMEM
+// 0x4C0..0x767, i.e. cartridge bytes 0x4C0..0x767 -- to physical RDRAM
+// 0x000..0x2A7 and runs it from there: it DMAs the game's first MiB, checks
+// it, stores osTvType..osCicId at 0x300 and jumps to the entrypoint. Nothing
+// later writes 0x000..0x2A7 except libultra's osInitialize, which puts its
+// 16-byte exception preamble at 0x000, 0x080, 0x100 and 0x180 (ultramodern
+// replaces osInitialize; nothing reads the vectors).
+//
+// The game reads one word of this: func_800F88A0 (ovl2), a copier check
+// called by func_800BC298 on one in four copy-ability changes, loads physical
+// 0x200 through KSEG1 (0xA0000200) and wants 0xAC290000 -- the stage-2
+// instruction `sw $t1, 0($at)` from DMEM 0x6C0. N64Recomp's code addresses
+// KSEG1 0xA0000000 + x as rdram + 0x20000000 + x, which the runtime reserves
+// but leaves inaccessible, so that page gets a copy of physical page 0 taken
+// here, made read-only (nothing in the game writes RDRAM through KSEG1; a
+// write would fault instead of silently diverging). Called by librecomp after
+// its own IPL3 stand-in (osTvType etc.) and before the entrypoint.
+extern "C" void halberd_boot_low_rdram(uint8_t* rdram, recomp_context* ctx) {
+    (void)ctx;
+    constexpr uint32_t kIpl3Stage2Rom = 0x4C0;
+    constexpr uint32_t kIpl3Stage2Size = 0x768 - 0x4C0;
+    recomp::do_rom_read(rdram, static_cast<gpr>(static_cast<int32_t>(0x80000000)),
+                        0x10000000 + kIpl3Stage2Rom, kIpl3Stage2Size);
+
+    uint8_t* kseg1_page0 = rdram + 0x20000000;
+#ifdef _WIN32
+    const size_t page = 4096;
+    DWORD old_protect = 0;
+    bool ok = VirtualProtect(kseg1_page0, page, PAGE_READWRITE, &old_protect) != 0;
+    if (ok) {
+        memcpy(kseg1_page0, rdram, page);
+        ok = VirtualProtect(kseg1_page0, page, PAGE_READONLY, &old_protect) != 0;
+    }
+#else
+    const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+    bool ok = mprotect(kseg1_page0, page, PROT_READ | PROT_WRITE) == 0;
+    if (ok) {
+        memcpy(kseg1_page0, rdram, page);
+        ok = mprotect(kseg1_page0, page, PROT_READ) == 0;
+    }
+#endif
+    if (!ok) {
+        fprintf(stderr, "[halberd] could not map the KSEG1 view of RDRAM page 0\n");
+    }
+}
+
 recomp::GameEntry halberd::make_game_entry(const RomInfo& rom) {
     recomp::GameEntry e{};
     e.rom_hash = rom.xxh3;
@@ -81,6 +136,7 @@ recomp::GameEntry halberd::make_game_entry(const RomInfo& rom) {
     e.has_compressed_code = false;
     e.entrypoint_address = get_entrypoint_address();
     e.entrypoint = recomp_entrypoint;
+    e.on_init_callback = halberd_boot_low_rdram;
     return e;
 }
 

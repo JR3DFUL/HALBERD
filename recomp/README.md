@@ -69,10 +69,13 @@ ROM).
 Patches in `kirby64.toml` (hooks/stubs; see the comments there): overlay
 registration on `dma_overlay_load`; `auThreadMain`'s two direct AI_LEN
 register loads served by the host's AI model (`halberd_ai_len_read`, see
-"Audio" below); yields in three busy-wait loops; `func_800F88A0` forced to 1
-(it probes RAM at 0x200 uncached); `tamper_check_ovl20`, `check_sp_imem`,
-`check_sp_dmem` and the debugger putchar `func_800A4414` stubbed. As decomp
-functions get proper C, these are the places to revisit.
+"Audio" below); yields in three busy-wait loops; `tamper_check_ovl20`,
+`check_sp_imem`, `check_sp_dmem` and the debugger putchar `func_800A4414`
+stubbed. As decomp functions get proper C, these are the places to revisit.
+`func_800F88A0` (a copier check reading RDRAM 0x200 through KSEG1) runs
+unpatched: before the entrypoint the host puts back what IPL3 leaves in low
+RDRAM and maps a read-only KSEG1 view of that page
+(`halberd_boot_low_rdram`, `src/game_registration.cpp`).
 
 By hand:
 
