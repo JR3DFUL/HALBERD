@@ -73,6 +73,12 @@ namespace halberd {
     };
     Stats& stats();
 
+    // ------------------------------------------------------------ s2dex_bg_copy.cpp
+    // Called by the RT64 context before each graphics task: replaces the S2DEX2
+    // G_BG_COPY commands RT64 would draw wrong (4/8-bit or scrolled images) with
+    // equivalent RDP command lists. See the file for why.
+    void fix_bg_copy(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
+
     // ------------------------------------------------------------ sha1.cpp
     std::string sha1_hex(const uint8_t* data, size_t size);
 

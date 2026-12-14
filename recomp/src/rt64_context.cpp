@@ -444,6 +444,7 @@ public:
     void send_dl(const OSTask* task) override {
         halberd::stats().gfx_tasks.fetch_add(1, std::memory_order_relaxed);
         halberd::stats().last_ucode.store(task->t.ucode, std::memory_order_relaxed);
+        halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
         app_->state->rsp->reset();
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         app_->processDisplayLists(app_->core.RDRAM, task->t.data_ptr & 0x3FFFFFF, 0, true);

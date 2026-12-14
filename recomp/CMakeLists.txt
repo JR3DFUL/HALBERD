@@ -175,6 +175,7 @@ add_executable(halberd-recomp
     src/rom.cpp
     src/sha1.cpp
     src/rt64_context.cpp
+    src/s2dex_bg_copy.cpp
     src/input.cpp
     src/input_script.cpp
     src/audio.cpp
