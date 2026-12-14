@@ -1,20 +1,31 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Input: SDL keyboard + game controllers -> N64 controller 1, plus the
-// KIRBY_INPUT_SCRIPT scripted pad for unattended runs.
+// Input: keyboard + up to four SDL game controllers -> N64 controller ports
+// 1-4, the hotkeys, and the KIRBY_INPUT_SCRIPT scripted pad (port 1).
 //
-// The keyboard layout is the native port's (src/pc/pc_backend_sdl.c), so
-// both builds are played the same way:
+// Bindings, the keyboard's port, the stick dead zone and the number of
+// ports the game sees all come from settings.toml ([input], [keyboard],
+// [controller], [hotkeys]; see settings.cpp for the defaults).
 //
-//   Return      START          X / C / Z   A / B / Z
-//   arrows      D-pad          W A S D     control stick
-//   I J K L     C up/left/down/right
-//   A / S       L / R          (A and S double as stick left/down, as natively)
+// Ports. The keyboard plays on [input] keyboard_port (default 1). Each
+// controller takes the lowest free port when it connects (the keyboard's
+// port included unless controllers_share_keyboard_port = false) and keeps
+// it until it disconnects; a fifth controller waits for a free port.
 //
-// Kirby walks with the D-pad; the stick is mapped for menus and parity with
-// a real pad (see the top-level README).
+// What the game sees. Kirby 64 calls osContInit once at boot and from then
+// on maps players to the ports that answered (gValidControllerCount and
+// contChannelMap in the decomp's src/main/contpad.c); the mini-game menu
+// offers as many players as that count. So the set of connected ports is
+// fixed when the game first asks: with connected_ports = "auto" it is the
+// keyboard's port plus every port holding a controller at that moment (the
+// controllers already plugged in are opened before the game starts), with
+// 1-4 it is that many ports. A port that was counted stays connected (idle)
+// while its controller is unplugged, so the game's player mapping never
+// shifts, and a controller plugged back in returns to the lowest free port.
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -26,118 +37,250 @@
 #include <SDL2/SDL.h>
 
 #include "halberd.hpp"
+#include "settings.hpp"
 
 namespace {
 
-// N64 controller button bits (libultra CONT_*).
-constexpr uint16_t N64_A = 0x8000;
-constexpr uint16_t N64_B = 0x4000;
-constexpr uint16_t N64_Z = 0x2000;
-constexpr uint16_t N64_START = 0x1000;
-constexpr uint16_t N64_DUP = 0x0800;
-constexpr uint16_t N64_DDOWN = 0x0400;
-constexpr uint16_t N64_DLEFT = 0x0200;
-constexpr uint16_t N64_DRIGHT = 0x0100;
-constexpr uint16_t N64_L = 0x0020;
-constexpr uint16_t N64_R = 0x0010;
-constexpr uint16_t N64_CUP = 0x0008;
-constexpr uint16_t N64_CDOWN = 0x0004;
-constexpr uint16_t N64_CLEFT = 0x0002;
-constexpr uint16_t N64_CRIGHT = 0x0001;
+constexpr int kPorts = 4;
 
-struct KeyBinding {
-    SDL_Scancode key;
-    uint16_t button;
-};
-
-constexpr KeyBinding kKeyboard[] = {
-    {SDL_SCANCODE_X, N64_A},
-    {SDL_SCANCODE_C, N64_B},
-    {SDL_SCANCODE_Z, N64_Z},
-    {SDL_SCANCODE_RETURN, N64_START},
-    {SDL_SCANCODE_A, N64_L},
-    {SDL_SCANCODE_S, N64_R},
-    {SDL_SCANCODE_UP, N64_DUP},
-    {SDL_SCANCODE_DOWN, N64_DDOWN},
-    {SDL_SCANCODE_LEFT, N64_DLEFT},
-    {SDL_SCANCODE_RIGHT, N64_DRIGHT},
-    {SDL_SCANCODE_I, N64_CUP},
-    {SDL_SCANCODE_K, N64_CDOWN},
-    {SDL_SCANCODE_J, N64_CLEFT},
-    {SDL_SCANCODE_L, N64_CRIGHT},
-};
-
-struct PadBinding {
-    SDL_GameControllerButton button;
-    uint16_t n64;
-};
-
-constexpr PadBinding kPad[] = {
-    {SDL_CONTROLLER_BUTTON_A, N64_A},
-    {SDL_CONTROLLER_BUTTON_X, N64_B},
-    {SDL_CONTROLLER_BUTTON_START, N64_START},
-    {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, N64_L},
-    {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, N64_R},
-    {SDL_CONTROLLER_BUTTON_DPAD_UP, N64_DUP},
-    {SDL_CONTROLLER_BUTTON_DPAD_DOWN, N64_DDOWN},
-    {SDL_CONTROLLER_BUTTON_DPAD_LEFT, N64_DLEFT},
-    {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, N64_DRIGHT},
-    // Not in the native port: face buttons as C, so a pad can reach them.
-    {SDL_CONTROLLER_BUTTON_Y, N64_CUP},
-    {SDL_CONTROLLER_BUTTON_B, N64_CRIGHT},
+struct Pad {
+    SDL_GameController* gc = nullptr;
+    SDL_JoystickID id = -1;
+    int port = -1;  // 0-3, or -1 while all ports are taken
+    std::string name;
+    bool rumbling = false;
 };
 
 std::mutex g_pads_mutex;
-std::vector<SDL_GameController*> g_pads;
+std::vector<Pad> g_pads;
 
-// Snapshot taken by poll (game thread) and read by get.
 struct Snapshot {
     uint16_t buttons = 0;
     float x = 0.0f;
     float y = 0.0f;
 };
 std::mutex g_snapshot_mutex;
-Snapshot g_snapshot;
+std::array<Snapshot, kPorts> g_snapshot;
 
 std::atomic<uint64_t> g_game_frames{0};
-std::atomic<bool> g_rumble{false};
+
+// Ports the game was told about at its first query (-1: not asked yet).
+std::atomic<int> g_boot_mask{-1};
+std::atomic<int> g_last_reported_mask{-1};
+
+// Keys that triggered a hotkey: hidden from the game until released.
+std::array<std::atomic<bool>, SDL_NUM_SCANCODES> g_suppressed{};
+
+bool g_log_input = false;
+std::array<Snapshot, kPorts> g_logged;
 
 float axis_unit(Sint16 v) {
-    float f = static_cast<float>(v) / 32767.0f;
-    if (f < -1.0f) f = -1.0f;
-    if (f > 1.0f) f = 1.0f;
-    return f;
+    return std::clamp(static_cast<float>(v) / 32767.0f, -1.0f, 1.0f);
+}
+
+uint8_t mod_bits(Uint16 sdl_mods) {
+    uint8_t m = 0;
+    if (sdl_mods & KMOD_CTRL) m |= halberd::kModCtrl;
+    if (sdl_mods & KMOD_ALT) m |= halberd::kModAlt;
+    if (sdl_mods & KMOD_SHIFT) m |= halberd::kModShift;
+    if (sdl_mods & KMOD_GUI) m |= halberd::kModGui;
+    return m;
+}
+
+std::string port_list(int mask) {
+    std::string s;
+    for (int p = 0; p < kPorts; p++) {
+        if (mask & (1 << p)) {
+            s += (s.empty() ? "" : " ") + std::to_string(p + 1);
+        }
+    }
+    return s.empty() ? "none" : s;
+}
+
+int keyboard_port_index() {
+    return halberd::settings().keyboard_port - 1;  // -1 when the keyboard is off
+}
+
+int pick_port_locked() {
+    const halberd::Settings& s = halberd::settings();
+    for (int p = 0; p < kPorts; p++) {
+        if (!s.controllers_share_keyboard_port && p == keyboard_port_index()) {
+            continue;
+        }
+        bool taken = std::any_of(g_pads.begin(), g_pads.end(), [p](const Pad& pad) { return pad.port == p; });
+        if (!taken) {
+            return p;
+        }
+    }
+    return -1;
+}
+
+// Keyboard port, the script's port and every port holding a controller.
+int in_use_mask_locked() {
+    int mask = 0;
+    if (keyboard_port_index() >= 0) {
+        mask |= 1 << keyboard_port_index();
+    }
+    if (halberd::script_enabled()) {
+        mask |= 1;
+    }
+    for (const Pad& pad : g_pads) {
+        if (pad.port >= 0) {
+            mask |= 1 << pad.port;
+        }
+    }
+    return mask;
+}
+
+int connected_mask() {
+    const int fixed = halberd::settings().connected_ports;
+    if (fixed > 0) {
+        return (1 << fixed) - 1;
+    }
+    std::lock_guard lock{g_pads_mutex};
+    int now = in_use_mask_locked();
+    int boot = g_boot_mask.load();
+    if (boot < 0) {
+        g_boot_mask.store(now);
+        boot = now;
+    }
+    return boot | now;
 }
 
 void open_pad(int device_index) {
     if (!SDL_IsGameController(device_index)) {
+        const char* n = SDL_JoystickNameForIndex(device_index);
+        fprintf(stdout, "[halberd] joystick \"%s\" has no SDL game controller mapping; add one to "
+                        "gamecontrollerdb.txt in the data directory to use it\n", n != nullptr ? n : "?");
         return;
     }
-    SDL_GameController* pad = SDL_GameControllerOpen(device_index);
-    if (pad == nullptr) {
-        return;
-    }
-    std::lock_guard lock{g_pads_mutex};
-    for (auto* p : g_pads) {
-        if (p == pad) {
+    SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(device_index);
+    {
+        std::lock_guard lock{g_pads_mutex};
+        if (std::any_of(g_pads.begin(), g_pads.end(), [id](const Pad& p) { return p.id == id; })) {
             return;
         }
     }
+    SDL_GameController* gc = SDL_GameControllerOpen(device_index);
+    if (gc == nullptr) {
+        fprintf(stderr, "[halberd] cannot open controller %d: %s\n", device_index, SDL_GetError());
+        return;
+    }
+    std::lock_guard lock{g_pads_mutex};
+    Pad pad;
+    pad.gc = gc;
+    pad.id = id;
+    pad.name = SDL_GameControllerName(gc) != nullptr ? SDL_GameControllerName(gc) : "controller";
+    pad.port = pick_port_locked();
     g_pads.push_back(pad);
-    fprintf(stdout, "[halberd] controller connected: %s\n", SDL_GameControllerName(pad));
+    if (pad.port >= 0) {
+        fprintf(stdout, "[halberd] controller connected: %s -> port %d\n", pad.name.c_str(), pad.port + 1);
+    } else {
+        fprintf(stdout, "[halberd] controller connected: %s -> no free port (all four in use); it will take "
+                        "the next port that frees up\n", pad.name.c_str());
+    }
 }
 
-void close_pad(SDL_JoystickID instance_id) {
+void close_pad(SDL_JoystickID id) {
     std::lock_guard lock{g_pads_mutex};
-    for (auto it = g_pads.begin(); it != g_pads.end(); ++it) {
-        SDL_Joystick* js = SDL_GameControllerGetJoystick(*it);
-        if (js != nullptr && SDL_JoystickInstanceID(js) == instance_id) {
-            SDL_GameControllerClose(*it);
-            g_pads.erase(it);
-            fprintf(stdout, "[halberd] controller disconnected\n");
-            return;
+    auto it = std::find_if(g_pads.begin(), g_pads.end(), [id](const Pad& p) { return p.id == id; });
+    if (it == g_pads.end()) {
+        return;
+    }
+    int freed = it->port;
+    fprintf(stdout, "[halberd] controller disconnected: %s (port %s)\n", it->name.c_str(),
+            freed >= 0 ? std::to_string(freed + 1).c_str() : "none");
+    SDL_GameControllerClose(it->gc);
+    g_pads.erase(it);
+    // A controller that was waiting for a port gets this one.
+    for (Pad& p : g_pads) {
+        if (p.port < 0) {
+            p.port = pick_port_locked();
+            if (p.port >= 0) {
+                fprintf(stdout, "[halberd] controller %s -> port %d\n", p.name.c_str(), p.port + 1);
+            }
+            break;
         }
     }
+}
+
+void apply_control(Snapshot& s, int control) {
+    using halberd::Control;
+    switch (static_cast<Control>(control)) {
+        case Control::StickUp: s.y += 1.0f; break;
+        case Control::StickDown: s.y -= 1.0f; break;
+        case Control::StickLeft: s.x -= 1.0f; break;
+        case Control::StickRight: s.x += 1.0f; break;
+        default: s.buttons |= halberd::control_n64_button(static_cast<Control>(control)); break;
+    }
+}
+
+bool pad_input_active(SDL_GameController* gc, const halberd::PadInput& in, float threshold) {
+    using Kind = halberd::PadInput::Kind;
+    switch (in.kind) {
+        case Kind::Button:
+            return SDL_GameControllerGetButton(gc, static_cast<SDL_GameControllerButton>(in.index)) != 0;
+        case Kind::AxisPositive:
+            return axis_unit(SDL_GameControllerGetAxis(gc, static_cast<SDL_GameControllerAxis>(in.index))) >= threshold;
+        case Kind::AxisNegative:
+            return axis_unit(SDL_GameControllerGetAxis(gc, static_cast<SDL_GameControllerAxis>(in.index))) <= -threshold;
+    }
+    return false;
+}
+
+// Radial dead zone, rescaled so the stick still reaches full deflection.
+void analog_stick(SDL_GameController* gc, halberd::StickSource src, float deadzone, float& x, float& y) {
+    if (src == halberd::StickSource::None) {
+        x = y = 0.0f;
+        return;
+    }
+    bool left = src == halberd::StickSource::Left;
+    x = axis_unit(SDL_GameControllerGetAxis(gc, left ? SDL_CONTROLLER_AXIS_LEFTX : SDL_CONTROLLER_AXIS_RIGHTX));
+    y = -axis_unit(SDL_GameControllerGetAxis(gc, left ? SDL_CONTROLLER_AXIS_LEFTY : SDL_CONTROLLER_AXIS_RIGHTY));
+    float m = std::sqrt(x * x + y * y);
+    if (m <= deadzone || m == 0.0f) {
+        x = y = 0.0f;
+        return;
+    }
+    float scale = std::min(1.0f, (m - deadzone) / (1.0f - deadzone)) / m;
+    x *= scale;
+    y *= scale;
+}
+
+// True while a hotkey with modifiers that uses `scancode` is held, so the
+// game does not see e.g. Return (START) during Alt+Return even before the
+// main thread has handled the key event.
+bool held_by_hotkey(int scancode, const Uint8* keys, uint8_t mods) {
+    const halberd::Settings& s = halberd::settings();
+    for (const auto* list : {&s.hotkey_fullscreen, &s.hotkey_quit}) {
+        for (const halberd::Hotkey& hk : *list) {
+            if (hk.mods != 0 && hk.scancode == scancode && keys[scancode] && (mods & hk.mods) == hk.mods) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+std::string describe_buttons(uint16_t b) {
+    static const char* const kNames[16] = {"CRIGHT", "CLEFT", "CDOWN", "CUP", "R", "L", "?", "?",
+                                           "DRIGHT", "DLEFT", "DDOWN", "DUP", "START", "Z", "B", "A"};
+    std::string s;
+    for (int i = 15; i >= 0; i--) {
+        if (b & (1u << i)) {
+            s += (s.empty() ? "" : "+") + std::string(kNames[i]);
+        }
+    }
+    return s.empty() ? "-" : s;
+}
+
+bool hotkey_matches(const std::vector<halberd::Hotkey>& list, int scancode, uint8_t mods) {
+    for (const halberd::Hotkey& hk : list) {
+        if (hk.scancode == scancode && hk.mods == mods) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -149,6 +292,32 @@ void halberd::input_init() {
             request_quit(2, "KIRBY_INPUT_SCRIPT could not be parsed");
         }
     }
+    const char* log = std::getenv("HALBERD_LOG_INPUT");
+    g_log_input = log != nullptr && log[0] != '\0' && log[0] != '0';
+    const char* pads = std::getenv("HALBERD_TEST_PADS");
+    if (pads != nullptr && pads[0] != '\0') {
+        if (!test_pads_init(pads)) {
+            request_quit(2, "HALBERD_TEST_PADS could not be parsed");
+        }
+    }
+}
+
+// Main thread, once SDL is up and before the game boots: extra mappings,
+// then every controller already plugged in, so the game counts them.
+void halberd::input_open_connected_pads() {
+    std::filesystem::path db = options().data_dir / "gamecontrollerdb.txt";
+    std::error_code ec;
+    if (std::filesystem::exists(db, ec)) {
+        int n = SDL_GameControllerAddMappingsFromFile(db.string().c_str());
+        if (n < 0) {
+            fprintf(stderr, "[halberd] %s: %s\n", db.string().c_str(), SDL_GetError());
+        } else {
+            fprintf(stdout, "[halberd] %d controller mappings from %s\n", n, db.string().c_str());
+        }
+    }
+    for (int i = 0; i < SDL_NumJoysticks(); i++) {
+        open_pad(i);
+    }
 }
 
 void halberd::input_handle_event(const SDL_Event& event) {
@@ -159,6 +328,25 @@ void halberd::input_handle_event(const SDL_Event& event) {
         case SDL_CONTROLLERDEVICEREMOVED:
             close_pad(event.cdevice.which);
             break;
+        case SDL_KEYDOWN: {
+            if (event.key.repeat) {
+                break;
+            }
+            int sc = event.key.keysym.scancode;
+            uint8_t mods = mod_bits(event.key.keysym.mod);
+            const Settings& s = settings();
+            if (hotkey_matches(s.hotkey_fullscreen, sc, mods)) {
+                g_suppressed[sc].store(true);
+                toggle_fullscreen();
+            } else if (hotkey_matches(s.hotkey_quit, sc, mods)) {
+                g_suppressed[sc].store(true);
+                request_quit(0, "quit hotkey");
+            }
+            break;
+        }
+        case SDL_KEYUP:
+            g_suppressed[event.key.keysym.scancode].store(false);
+            break;
         default:
             break;
     }
@@ -168,102 +356,126 @@ void halberd::input_handle_event(const SDL_Event& event) {
 // (osContStartReadData). Samples every source once; input_get hands it out.
 void halberd::input_poll() {
     stats().input_polls.fetch_add(1, std::memory_order_relaxed);
-    Snapshot s;
+    const Settings& s = settings();
+    std::array<Snapshot, kPorts> snap{};
 
+    const int kb = keyboard_port_index();
     int numkeys = 0;
     const Uint8* keys = SDL_GetKeyboardState(&numkeys);
-    if (keys != nullptr) {
-        for (const auto& b : kKeyboard) {
-            if (b.key < numkeys && keys[b.key]) {
-                s.buttons |= b.button;
+    if (keys != nullptr && kb >= 0) {
+        uint8_t mods = mod_bits(SDL_GetModState());
+        for (int c = 0; c < kControlCount; c++) {
+            for (int sc : s.keys[c]) {
+                if (sc < numkeys && keys[sc] && !g_suppressed[sc].load() && !held_by_hotkey(sc, keys, mods)) {
+                    apply_control(snap[kb], c);
+                    break;
+                }
             }
         }
-        float kx = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
-        float ky = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
-        s.x += kx;
-        s.y += ky;
     }
 
     {
         std::lock_guard lock{g_pads_mutex};
-        for (SDL_GameController* pad : g_pads) {
-            for (const auto& b : kPad) {
-                if (SDL_GameControllerGetButton(pad, b.button)) {
-                    s.buttons |= b.n64;
+        const float threshold = static_cast<float>(s.axis_threshold);
+        for (const Pad& pad : g_pads) {
+            if (pad.port < 0) {
+                continue;
+            }
+            Snapshot& out = snap[pad.port];
+            for (int c = 0; c < kControlCount; c++) {
+                for (const PadInput& in : s.pad[c]) {
+                    if (pad_input_active(pad.gc, in, threshold)) {
+                        apply_control(out, c);
+                        break;
+                    }
                 }
             }
-            if (SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 8000 ||
-                SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 8000) {
-                s.buttons |= N64_Z;
-            }
-            // Right stick as C buttons.
-            Sint16 rx = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTX);
-            Sint16 ry = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_RIGHTY);
-            if (rx > 16000) s.buttons |= N64_CRIGHT;
-            if (rx < -16000) s.buttons |= N64_CLEFT;
-            if (ry > 16000) s.buttons |= N64_CDOWN;
-            if (ry < -16000) s.buttons |= N64_CUP;
-
-            float px = axis_unit(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX));
-            float py = -axis_unit(SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY));
-            // Small deadzone so a resting stick reads as centred.
-            if (std::fabs(px) < 0.12f) px = 0.0f;
-            if (std::fabs(py) < 0.12f) py = 0.0f;
-            s.x += px;
-            s.y += py;
+            float x = 0.0f;
+            float y = 0.0f;
+            analog_stick(pad.gc, s.stick, static_cast<float>(s.deadzone), x, y);
+            out.x += x;
+            out.y += y;
         }
     }
 
     if (script_enabled()) {
         ScriptOutput so = script_sample(g_game_frames.load());
         if (so.active) {
-            s.buttons |= so.buttons;
-            s.x += so.x;
-            s.y += so.y;
+            snap[0].buttons |= so.buttons;
+            snap[0].x += so.x;
+            snap[0].y += so.y;
         }
     }
 
-    s.x = std::fmax(-1.0f, std::fmin(1.0f, s.x));
-    s.y = std::fmax(-1.0f, std::fmin(1.0f, s.y));
+    for (Snapshot& p : snap) {
+        p.x = std::clamp(p.x, -1.0f, 1.0f);
+        p.y = std::clamp(p.y, -1.0f, 1.0f);
+    }
+
+    if (g_log_input) {
+        for (int p = 0; p < kPorts; p++) {
+            const Snapshot& a = snap[p];
+            Snapshot& b = g_logged[p];
+            if (a.buttons != b.buttons || std::fabs(a.x - b.x) >= 0.05f || std::fabs(a.y - b.y) >= 0.05f) {
+                fprintf(stdout, "[halberd] input frame %llu: port %d buttons %s stick %+.2f %+.2f\n",
+                        (unsigned long long)g_game_frames.load(), p + 1, describe_buttons(a.buttons).c_str(),
+                        a.x, a.y);
+                b = a;
+            }
+        }
+    }
 
     std::lock_guard lock{g_snapshot_mutex};
-    g_snapshot = s;
+    g_snapshot = snap;
 }
 
 bool halberd::input_get(int controller_num, uint16_t* buttons, float* x, float* y) {
-    if (controller_num != 0) {
+    if (controller_num < 0 || controller_num >= kPorts || (connected_mask() & (1 << controller_num)) == 0) {
         return false;
     }
     std::lock_guard lock{g_snapshot_mutex};
-    *buttons = g_snapshot.buttons;
-    *x = g_snapshot.x;
-    *y = g_snapshot.y;
+    const Snapshot& s = g_snapshot[controller_num];
+    *buttons = s.buttons;
+    *x = s.x;
+    *y = s.y;
     return true;
 }
 
 void halberd::input_set_rumble(int controller_num, bool on) {
-    if (controller_num != 0) {
-        return;
-    }
-    if (g_rumble.exchange(on) == on) {
-        return;
-    }
+    const double strength = settings().rumble / 100.0;
     std::lock_guard lock{g_pads_mutex};
-    for (SDL_GameController* pad : g_pads) {
-        SDL_GameControllerRumble(pad, on ? 0x6000 : 0, on ? 0xA000 : 0, on ? 1000 : 0);
+    for (Pad& pad : g_pads) {
+        if (pad.port != controller_num || pad.rumbling == on) {
+            continue;
+        }
+        pad.rumbling = on;
+        if (strength <= 0.0) {
+            continue;
+        }
+        Uint16 low = on ? static_cast<Uint16>(0x6000 * strength) : 0;
+        Uint16 high = on ? static_cast<Uint16>(0xA000 * strength) : 0;
+        SDL_GameControllerRumble(pad.gc, low, high, on ? 0xFFFF : 0);
     }
 }
 
 ultramodern::input::connected_device_info_t halberd::input_device_info(int controller_num) {
-    // Port 1 always has a pad (keyboard or script stand in for one) with a
-    // Rumble Pak, which is what the native port reports too.
-    if (controller_num == 0) {
+    int mask = connected_mask();
+    if (g_last_reported_mask.exchange(mask) != mask) {
+        fprintf(stdout, "[halberd] controller ports connected for the game: %s\n", port_list(mask).c_str());
+        fflush(stdout);
+    }
+    if (controller_num >= 0 && controller_num < kPorts && (mask & (1 << controller_num))) {
+        // Every port reports a Rumble Pak, as the native port does.
         return {ultramodern::input::Device::Controller, ultramodern::input::Pak::RumblePak};
     }
     return {ultramodern::input::Device::None, ultramodern::input::Pak::None};
 }
 
-// Called by ultramodern once per VI while the game runs.
+uint64_t halberd::input_game_frames() {
+    return g_game_frames.load();
+}
+
+// Called by ultramodern once per VI (from before the game boots).
 void halberd::input_on_vi() {
     uint64_t frame = g_game_frames.fetch_add(1) + 1;
     static const uint64_t stats_every = [] {

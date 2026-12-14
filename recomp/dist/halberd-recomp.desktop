@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=HALBERD recomp
+GenericName=Kirby 64 (static recompilation)
+Comment=Kirby 64: The Crystal Shards (US), statically recompiled; needs your own ROM
+Exec=halberd-recomp %f
+Icon=halberd-recomp
+Terminal=false
+Categories=Game;ActionGame;
+StartupWMClass=halberd-recomp

@@ -56,9 +56,12 @@ get_filename_component(HALBERD_DEPS_DIR "${HALBERD_DEPS_DIR}" ABSOLUTE)
 set(N64MODERNRUNTIME_DIR "${HALBERD_DEPS_DIR}/N64ModernRuntime")
 set(RT64_DIR "${HALBERD_DEPS_DIR}/rt64")
 
+set(TOMLPLUSPLUS_INCLUDE_DIR "${N64MODERNRUNTIME_DIR}/N64Recomp/lib/tomlplusplus/include")
+
 foreach(dep_file
         "${N64MODERNRUNTIME_DIR}/CMakeLists.txt"
         "${N64MODERNRUNTIME_DIR}/N64Recomp/include/recomp.h"
+        "${TOMLPLUSPLUS_INCLUDE_DIR}/toml++/toml.hpp"
         "${N64MODERNRUNTIME_DIR}/thirdparty/xxHash/xxh3.h"
         "${RT64_DIR}/CMakeLists.txt"
         "${RT64_DIR}/src/contrib/plume/CMakeLists.txt")
@@ -163,6 +166,9 @@ find_package(Threads REQUIRED)
 add_executable(halberd-recomp
     src/main.cpp
     src/app_state.cpp
+    src/app_icon.cpp
+    src/settings.cpp
+    src/test_pads.cpp
     src/rom.cpp
     src/sha1.cpp
     src/rt64_context.cpp
@@ -200,6 +206,9 @@ target_include_directories(halberd-recomp PRIVATE
     "${RT64_DIR}/src/contrib/dxc/inc"
     "${RT64_DIR}/src/contrib/plume"
     "${CMAKE_BINARY_DIR}/rt64/src"
+    # toml++ (MIT, header-only) for settings.toml, from N64ModernRuntime's
+    # N64Recomp submodule: no extra dependency to fetch.
+    "${TOMLPLUSPLUS_INCLUDE_DIR}"
     ${SDL2_INCLUDE_DIRS}
 )
 
@@ -225,3 +234,4 @@ target_link_libraries(halberd-recomp PRIVATE
 if (CMAKE_SYSTEM_NAME MATCHES "Linux")
     target_link_libraries(halberd-recomp PRIVATE atomic)
 endif()
+

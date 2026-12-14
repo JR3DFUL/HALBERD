@@ -15,6 +15,7 @@
 //     sink drains queued frames by wall clock.
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <mutex>
@@ -64,6 +65,20 @@ void drain_virtual_locked() {
     double dt = std::chrono::duration<double>(now - g_virtual_last).count();
     g_virtual_last = now;
     g_virtual_frames = std::max(0.0, g_virtual_frames - dt * g_input_rate);
+}
+
+// [audio] volume from settings.toml (app lane): audio_set_volume() below,
+// applied to the converted samples right before they are queued.
+std::atomic<float> g_volume{1.0f};
+
+void apply_volume(float* samples, size_t count) {
+    const float v = g_volume.load(std::memory_order_relaxed);
+    if (v == 1.0f) {
+        return;
+    }
+    for (size_t i = 0; i < count; i++) {
+        samples[i] *= v;
+    }
 }
 
 } // namespace
@@ -165,6 +180,7 @@ void halberd::audio_queue_samples(int16_t* data, size_t sample_count) {
     g_pull.resize((static_cast<size_t>(avail) + sizeof(float) - 1) / sizeof(float));
     int got = SDL_AudioStreamGet(g_stream, g_pull.data(), static_cast<int>(g_pull.size() * sizeof(float)));
     if (got > 0) {
+        apply_volume(g_pull.data(), static_cast<size_t>(got) / sizeof(float));
         SDL_QueueAudio(g_device, g_pull.data(), static_cast<Uint32>(got));
     }
 }
@@ -180,4 +196,8 @@ size_t halberd::audio_frames_remaining() {
     double pending_in = double(SDL_AudioStreamAvailable(g_stream)) / (sizeof(float) * kChannels);
     double in_frames = (out_frames + pending_in) * double(g_input_rate) / double(kOutputRate);
     return static_cast<size_t>(in_frames);
+}
+
+void halberd::audio_set_volume(float volume) {
+    g_volume.store(std::clamp(volume, 0.0f, 1.0f), std::memory_order_relaxed);
 }
