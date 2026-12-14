@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Host-only build and smoke test of halberd-recomp on macOS (Apple silicon or
+# Intel): what the "macos" job of .github/workflows/recomp-host.yml runs
+# after fetching the dependencies. Needs neither the ROM nor the decomp.
+#
+#   recomp/tools/ci-macos.sh [DEPS_DIR] [BUILD_DIR]
+#
+#   DEPS_DIR   the pinned clones from recomp/deps.sh (default <repo>/third_party)
+#   BUILD_DIR  default recomp/build-ci
+#
+# Needs Xcode (Apple clang, and the Metal compiler RT64's shaders are built
+# with: `xcrun -sdk macosx metal`), CMake, Ninja, Python 3 and SDL2
+# (Homebrew: `brew install cmake ninja sdl2`); ccache is used when present.
+#
+# Steps: configure with HALBERD_FORCE_STUB_FUNCS=ON, build, check --version,
+# check that a fresh data directory gets a settings.toml and that a broken
+# one is reported and survived (no ROM: these runs end with exit code 2 at
+# the ROM lookup, after the settings are read), optionally --renderer-test
+# (below), then `cmake --install` into a scratch prefix and check it.
+#
+# HALBERD_CI_RENDERER selects the renderer test (settings.toml [graphics]
+# api = Metal):
+#   unset/none   skipped
+#   Metal        it must pass
+#   Metal:setup  RT64 must bring Metal up (device, swap chain); drawing may
+#                then stop at the one known limit of the GitHub runners'
+#                virtual GPU ("Apple Paravirtual device"): its blit encoder
+#                does not implement sampleCountersInBuffer, which RT64 uses
+#                for its per-frame GPU timestamps, and asserts. Any other
+#                outcome fails.
+#   Metal:try    run and report, never fail
+#
+# Written for macOS's bash 3.2 as well.
+#
+# Copyright (C) 2026 HALBERD contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+
+RECOMP=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(cd "$RECOMP/.." && pwd)
+DEPS=${1:-$ROOT/third_party}
+BUILD=${2:-$RECOMP/build-ci}
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/halberd-ci.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+RENDERER=${HALBERD_CI_RENDERER:-none}
+
+step() { echo; echo "== $*"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+# `timeout` is not part of macOS.
+with_timeout() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
+
+launcher=""
+if command -v ccache >/dev/null 2>&1; then
+  launcher=ccache
+fi
+
+step "toolchain"
+xcodebuild -version 2>/dev/null | sed -n 1p || true
+"${CXX:-clang++}" --version | head -1
+xcrun -sdk macosx metal --version 2>&1 | head -1 || fail "no Metal compiler (xcrun -sdk macosx metal); RT64's shaders need it"
+cmake --version | head -1
+echo "ninja $(ninja --version)"
+
+step "configure (host only: HALBERD_FORCE_STUB_FUNCS=ON)"
+cmake -S "$RECOMP" -B "$BUILD" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER="${CC:-clang}" -DCMAKE_CXX_COMPILER="${CXX:-clang++}" \
+  -DCMAKE_C_COMPILER_LAUNCHER="$launcher" -DCMAKE_CXX_COMPILER_LAUNCHER="$launcher" \
+  -DCMAKE_OBJC_COMPILER_LAUNCHER="$launcher" -DCMAKE_OBJCXX_COMPILER_LAUNCHER="$launcher" \
+  -DHALBERD_DEPS_DIR="$DEPS" \
+  -DHALBERD_FORCE_STUB_FUNCS=ON
+
+step "build"
+ninja -C "$BUILD" halberd-recomp
+BIN=$BUILD/halberd-recomp
+file "$BIN"
+
+step "--version"
+"$BIN" --version | tee "$WORK/version.txt"
+grep -q "game code : STUB" "$WORK/version.txt" || fail "--version does not report the stub build"
+
+# Without a ROM (none next to the binary, none in the working directory,
+# KIRBY_ROM unset, fresh data directory) the program stops with exit code 2
+# right after reading the settings.
+run_no_rom() {
+  local out=$1
+  shift
+  local rc=0
+  (cd "$WORK" && env -u KIRBY_ROM "$BIN" "$@") > "$out" 2>&1 || rc=$?
+  cat "$out"
+  [ "$rc" -eq 2 ] || fail "expected exit code 2 (no ROM), got $rc"
+  grep -q 'no usable Kirby 64 ROM' "$out" || fail "no 'no usable Kirby 64 ROM' message"
+}
+
+step "settings file: written with the defaults to a fresh data directory"
+run_no_rom "$WORK/fresh.txt" --data-dir "$WORK/data"
+[ -s "$WORK/data/settings.toml" ] || fail "no settings.toml written to the data directory"
+grep -q '^\[graphics\]' "$WORK/data/settings.toml" || fail "settings.toml lacks [graphics]"
+grep -q 'settings in effect:' "$WORK/fresh.txt" || fail "no settings summary"
+
+step "settings file: a broken one is reported and left alone"
+printf '[window]\nwidth = "wide"\n[graphics]\nmsaa = "16x"\n[nonsense]\nx = 1\n' > "$WORK/bad.toml"
+cp "$WORK/bad.toml" "$WORK/bad.orig"
+run_no_rom "$WORK/bad.txt" --data-dir "$WORK/data" --settings "$WORK/bad.toml"
+grep -q '\[window\] width: expected a whole number; using the default (960)' "$WORK/bad.txt" || fail "no warning for width"
+grep -q '\[graphics\] msaa: "16x" is not one of' "$WORK/bad.txt" || fail "no warning for msaa"
+grep -q 'unknown section \[nonsense\]' "$WORK/bad.txt" || fail "no warning for the unknown section"
+cmp -s "$WORK/bad.toml" "$WORK/bad.orig" || fail "the broken settings file was rewritten"
+
+case "$RENDERER" in
+  none|"")
+    step "--renderer-test: skipped (HALBERD_CI_RENDERER unset; see the header of this script)"
+    ;;
+  *)
+    api=${RENDERER%%:*}
+    mode=""
+    case "$RENDERER" in *:*) mode=${RENDERER#*:} ;; esac
+    lower=$(echo "$api" | tr '[:upper:]' '[:lower:]')
+    step "--renderer-test, api = \"$lower\"${mode:+ ($mode)}"
+    # No sound output: the test is about the window and RT64. A driver name
+    # SDL does not have makes audio_init report "SDL audio unavailable" and
+    # carry on, whatever sound devices the machine has.
+    export SDL_AUDIODRIVER=none
+    mkdir -p "$WORK/rdata"
+    printf '[graphics]\napi = "%s"\n' "$lower" > "$WORK/rdata/settings.toml"
+    rc=0
+    (cd "$WORK" && with_timeout 120 "$BIN" --data-dir "$WORK/rdata" --renderer-test=5) \
+      > "$WORK/renderer.txt" 2>&1 || rc=$?
+    cat "$WORK/renderer.txt"
+    echo "exit code $rc"
+    if [ "$rc" -eq 0 ] && grep -q "RT64 ready: API $api" "$WORK/renderer.txt" \
+       && grep -q 'renderer test passed' "$WORK/renderer.txt"; then
+      echo "renderer test with $api: passed"
+    elif [ "$mode" = try ]; then
+      echo "renderer test with $api (try): did not pass; not counted as a failure"
+    elif [ "$mode" = setup ] && grep -q "RT64 ready: API $api" "$WORK/renderer.txt" \
+         && grep -q 'PGSerializerBlitCommandEncoder sampleCountersInBuffer' "$WORK/renderer.txt"; then
+      echo "renderer test with $api: RT64 came up; the virtual GPU then stopped at its known"
+      echo "missing sampleCountersInBuffer (see the header of this script)"
+    else
+      fail "renderer test with $api did not pass"
+    fi
+    ;;
+esac
+
+step "cmake --install"
+cmake --install "$BUILD" --prefix "$WORK/prefix"
+for f in bin/halberd-recomp share/doc/halberd-recomp/README.md share/doc/halberd-recomp/COPYING \
+         share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt; do
+  [ -e "$WORK/prefix/$f" ] || fail "not installed: $f"
+done
+[ -z "$(find "$WORK/prefix" -name '*.h' -o -name '*.a' -o -name '*.cmake' | head -1)" ] \
+  || fail "dependency files leaked into the install"
+"$WORK/prefix/bin/halberd-recomp" --version >/dev/null || fail "installed binary does not run"
+
+echo
+echo "ci-macos: all checks passed"

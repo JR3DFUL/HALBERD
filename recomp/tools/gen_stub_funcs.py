@@ -18,8 +18,9 @@ plus one marker the real generator never emits:
 
   const char halberd_recompiled_funcs_stub[]   C linkage
 
-The host looks the marker up through a weak reference to report "stub build"
-at startup. The stub entrypoint calls back into the host
+A host built against the stub (CMake defines HALBERD_STUB_FUNCS) references
+the marker, so it links only with this table, and reports "stub build" at
+startup. The stub entrypoint calls back into the host
 (halberd_stub_entrypoint_reached), which prints "no game code" and quits, so
 a ROM-backed run of a host-only build ends cleanly instead of hanging.
 

@@ -39,6 +39,7 @@ microcode when given the ROM (`rsp/gen_aspmain.sh`), and configures and builds
 with CMake + Ninja. Host packages (Debian/Ubuntu): `cmake ninja-build clang
 lld python3 libsdl2-dev libvulkan-dev libgtk-3-dev libx11-dev libxrandr-dev`.
 A Vulkan driver is required (Mesa lavapipe works for headless testing).
+Windows and macOS: see "Other platforms" below.
 
 Without game code in `RecompiledFuncs/` the build is **host only**: it links
 a stub function table and stops at the game entrypoint (see below).
@@ -114,32 +115,120 @@ their own ROM. `recomp/tools/ci-linux.sh` checks the install step.
 
 ### Other platforms
 
-Only Linux has been built and run. The dependencies themselves support
-Windows (D3D12 or Vulkan) and macOS (Metal), but this host does not build
-there yet; what is missing:
+The host builds and runs on Linux, Windows and macOS. Every change to
+`recomp/` builds it on all three in CI (`.github/workflows/recomp-host.yml`)
+as a **host-only** build -- stub game code, no ROM, no decomp -- and runs
+the same checks on each: `--version`, `settings.toml` written to a fresh data
+directory and a broken one reported and left alone, `cmake --install`, and
+`--renderer-test` on what the GPU-less runners offer:
 
-- `ultramodern::renderer::WindowHandle` is `SDL_Window*` only on Linux. On
-  Windows it is `{HWND, thread id}` and on macOS `{NSWindow*, CAMetalLayer*}`:
-  `create_window` (`src/main.cpp`) and the RT64 `Core::window` setup
-  (`src/rt64_context.cpp`) need per-platform code, and `RT64_SDL_WINDOW_VULKAN`
-  only applies to Linux.
-- `CMakeLists.txt` passes GCC/Clang flags (`-fno-strict-aliasing`,
-  `-march=nehalem`) that MSVC/clang-cl spell differently, and finds SDL2 with
-  `find_package(SDL2)` (on Windows: vcpkg `sdl2`, or the SDL2 VC development
-  package with `SDL2_DIR` set). RT64's plume also needs vcpkg's
-  `directx-headers` and `directx12-agility` on Windows.
-- `src/game_registration.cpp` detects the stub table with a weak symbol
-  (`__attribute__((weak))`), which MSVC does not have.
+| | Linux x86-64 | Windows x64 | macOS arm64 |
+|---|---|---|---|
+| CI runner | ubuntu-24.04 | windows-2022 | macos-15 |
+| compiler | clang | clang-cl 19 (Visual Studio 2022) | Apple clang 17 (Xcode 16.4) |
+| SDL2 | libsdl2-dev | RT64's bundled 2.26.3 | Homebrew `sdl2` (sdl2-compat 2.32 on SDL3) |
+| script | `tools/ci-linux.sh` | `tools/ci-windows.sh` (Git Bash) | `tools/ci-macos.sh` |
+| renderer test | Vulkan on lavapipe: passes | Vulkan on lavapipe: passes; D3D12 on WARP: comes up, then crashes | Metal on the VM's virtual GPU: comes up, then aborts |
 
-The data directory (`%APPDATA%\halberd-recomp`,
-`~/Library/Application Support/halberd-recomp`) and executable-path lookup in
-`src/app_state.cpp`, and the POSIX calls in `src/main.cpp`, are already
-written for all three, but have not been compiled there. A Windows build would
-be, untested: install Visual Studio 2022 with the Clang tools, vcpkg with
-`sdl2 directx-headers directx12-agility`, run `recomp/deps.sh` from Git Bash,
-then `cmake -S recomp -B recomp/build -G Ninja -DCMAKE_C_COMPILER=clang-cl
--DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`
-and `ninja -C recomp/build halberd-recomp` -- once the points above are done.
+What the two partial results mean. Windows: RT64 creates its D3D12 device
+and swap chain on WARP ("Microsoft Basic Render Driver"), then the first
+RDP list crashes inside D3D12Core, called from
+`RT64::NativeTarget::copyFromRAM` (RT64's upload of a framebuffer read back
+from RDRAM) -- RT64's D3D12 backend on WARP; Vulkan through the same HWND
+draws and presents. macOS: RT64 creates its Metal device, swap chain and
+pipelines on the "Apple Paravirtual device", then that virtual GPU asserts in
+`sampleCountersInBuffer` ("Not implemented"), which RT64 calls for its
+per-frame GPU timestamps; a real Mac's GPU implements it. Neither is HALBERD
+code, and RT64 is used unmodified, so CI checks only that the API comes up
+there (`D3D12:setup`, `Metal:setup` in the scripts).
+
+**Not verified anywhere but Linux:** the game itself (game code is only
+generated and run on Linux so far), any GPU (all CI is software rendering),
+D3D12 or Metal drawing a frame, audio output, controllers, fullscreen,
+resizing the window on macOS (Zelda64Recomp patches SDL's Metal view so it
+does not resize the layer itself; HALBERD does not). If D3D12 misbehaves on
+a Windows GPU, `[graphics] api = "vulkan"` selects the path CI does check.
+
+**Game code for Windows and macOS.** `tools/generate.sh` needs the decomp's
+Linux toolchain (MIPS binutils/gcc, splat, the decomp's `tools/`; see "Game
+code"), so the game code is generated on Linux -- on Windows inside WSL
+(Ubuntu), on a Mac in a Linux VM or container (a native macOS decomp
+toolchain is untried). Use the same HALBERD commit on both sides: the
+generated code calls hooks the host implements (`kirby64.toml`). In the
+Linux checkout, with the decomp set up as described there:
+
+    recomp/deps.sh
+    cmake -S third_party/N64Recomp -B third_party/N64Recomp/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+    ninja -C third_party/N64Recomp/build N64RecompCLI     # -> .../build/N64Recomp
+    recomp/tools/generate.sh                         # -> recomp/RecompiledFuncs/
+    recomp/rsp/gen_aspmain.sh /path/to/baserom.us.z64   # -> recomp/rsp/generated/aspMain.cpp
+
+(`recomp/build.sh /path/to/baserom.us.z64` does the same and also builds
+the Linux binary.) The output is plain C/C++ with nothing specific to the
+machine that made it. Copy `recomp/RecompiledFuncs/` and
+`recomp/rsp/generated/` to the same places in the Windows or macOS checkout
+(from WSL, Explorer reaches them under `\\wsl.localhost\Ubuntu\...`), or
+point CMake at them with `-DHALBERD_RECOMPILED_FUNCS_DIR=...` and
+`-DHALBERD_RSP_GENERATED_DIR=...`; then configure and build natively as
+below. `--version` says which game code and audio microcode were linked.
+Like everything generated from the ROM, these directories must not be
+committed or shared.
+
+**Windows** (x64):
+
+1. Visual Studio 2022 with "Desktop development with C++" (its CMake tools
+   bring CMake and Ninja) and "C++ Clang tools for Windows" (clang-cl,
+   lld-link), Python 3, Git for Windows.
+2. In Git Bash: `recomp/deps.sh` (it enables long paths for its own git
+   commands; rt64's submodules include SDL2 2.26.3 and DXC for Windows).
+3. In an "x64 Native Tools Command Prompt for VS 2022":
+
+       cmake -S recomp -B recomp\build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+             -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+       ninja -C recomp\build halberd-recomp
+
+   `recomp\build\halberd-recomp.exe` needs `SDL2.dll`, `dxcompiler.dll` and
+   `dxil.dll` next to it; the build copies them there and `cmake --install
+   recomp\build --prefix <dir>` installs all four into `<dir>\bin` (plus
+   the README and licences under `<dir>\share\doc\halberd-recomp`). For a
+   newer SDL2, pass `-DSDL2_DIR=<SDL2-devel-2.x-VC>\cmake` or vcpkg's
+   toolchain file with its `sdl2` port. The D3D12 Agility SDK (vcpkg
+   `directx-headers`/`directx12-agility`) is not needed: plume's
+   `PLUME_D3D12_AGILITY_SDK_ENABLED` is off by default and the Windows SDK's
+   headers suffice. MSVC's own `cl.exe` is untried.
+4. It is a console program: started from a terminal it prints its log
+   there; started from Explorer it opens a console window beside the game.
+   Data directory: `%APPDATA%\halberd-recomp`. RT64 picks D3D12 and falls
+   back to Vulkan if no D3D12 device can be created (`[graphics] api`
+   overrides). Without a GPU, D3D12 comes up on WARP and then crashes (see
+   above): choose `vulkan` with a software driver there.
+
+`recomp/tools/ci-windows.sh` runs the host-only version of steps 3 and 4
+from Git Bash inside such a developer environment.
+
+**macOS** (Apple silicon; Intel untried):
+
+1. Xcode (Apple clang and the Metal compiler: `xcrun -sdk macosx metal`
+   must work; from Xcode 26 it is a separate download, `xcodebuild
+   -downloadComponent MetalToolchain`), Homebrew `cmake ninja sdl2`.
+2. `recomp/deps.sh`, then the CMake/Ninja commands of "Build and run" with
+   the default compilers (what `tools/ci-macos.sh` does, host only).
+   `recomp/build.sh` does the same but is not run in CI on macOS.
+3. The result is a plain executable, `recomp/build/halberd-recomp`, linked
+   against Homebrew's SDL2 -- no `.app` bundle, not signed or notarized.
+   Data directory: `~/Library/Application Support/halberd-recomp`. RT64
+   draws with Metal.
+
+What the port changed in the host, for reference: `create_window`
+(`src/main.cpp`) hands RT64 what N64ModernRuntime's
+`ultramodern::renderer::WindowHandle` is on each platform (`SDL_Window*` on
+Linux, `{HWND, thread id}` on Windows, `{NSWindow*, CAMetalLayer*}` from
+`SDL_Metal_CreateView` on macOS), and `src/rt64_context.cpp` passes it on as
+RT64's `Core::window`; `CMakeLists.txt` keeps the GCC-style flags for
+clang-cl (`-march=nehalem` as `/clang:-march=nehalem`), defines
+`RT64_SDL_WINDOW_VULKAN` only on Linux and `NOMINMAX` on Windows, and copies
+the Windows DLLs; the stub table is detected through CMake
+(`HALBERD_STUB_FUNCS`) instead of a weak symbol.
 
 ## Dependencies
 
@@ -164,7 +253,7 @@ unaffected.
 
 ## Layout
 
-    .github/workflows/recomp-host.yml   CI: host-only build + smoke test (Linux)
+    .github/workflows/recomp-host.yml   CI: host-only build + smoke test (Linux, Windows, macOS)
     recomp/
       CMakeLists.txt          RecompiledFuncs lib + runtime + RT64 -> halberd-recomp
       build.sh, deps.sh       one-line build; dependency pins
@@ -174,6 +263,8 @@ unaffected.
       rsp/aspMain.toml        RSPRecomp config for n_aspMain
       rsp/gen_aspmain.sh      ROM -> rsp/generated/aspMain.cpp
       tools/ci-linux.sh       host-only build + smoke test (what CI runs)
+      tools/ci-windows.sh     the same on Windows (Git Bash, clang-cl)
+      tools/ci-macos.sh       the same on macOS
       dist/                   desktop entry and icon (installed on Linux)
       src/                    the host application
         main.cpp              arguments, ROM, recomp::Configuration, SDL window
@@ -347,7 +438,7 @@ accepted; the sha1 must be `6cea2d46b929a3bb347b060a77fccc83526fb855`.
 Data directory (stored ROM, `saves/`, `settings.toml`): `--data-dir`,
 `$HALBERD_DATA_DIR`, `$XDG_DATA_HOME/halberd-recomp`, or
 `~/.local/share/halberd-recomp` (on Windows `%APPDATA%\halberd-recomp`, on
-macOS `~/Library/Application Support/halberd-recomp`; neither built yet).
+macOS `~/Library/Application Support/halberd-recomp`).
 
 Options: `--help`, `--version`, `--renderer-test[=SECONDS]` (no ROM: window
 + RT64 only), `--quit-after-frames N` (`$HALBERD_QUIT_AFTER_FRAMES`),
@@ -472,7 +563,8 @@ ROM, no decomp) on Ubuntu and runs `recomp/tools/ci-linux.sh`: `--version`,
 `--renderer-test` on lavapipe under Xvfb, the settings file being created and
 a broken one being reported, and `cmake --install`. The script runs the same
 way locally (`recomp/tools/ci-linux.sh [DEPS_DIR] [BUILD_DIR]`, build tree
-`recomp/build-ci` by default).
+`recomp/build-ci` by default). Windows and macOS jobs do the same with
+`tools/ci-windows.sh` and `tools/ci-macos.sh` (see "Other platforms").
 
     Xvfb :99 -screen 0 1280x1024x24 &
     export DISPLAY=:99 SDL_AUDIODRIVER=dummy

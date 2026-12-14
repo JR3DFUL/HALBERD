@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# One-line build of halberd-recomp (Linux).
+# One-line build of halberd-recomp (Linux; macOS with Homebrew's sdl2 and
+# ninja also works. Windows: see README.md, "Other platforms").
 #
 #   recomp/build.sh [ROM]
 #
@@ -25,7 +26,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/.." && pwd)
 ROM=${1:-}
 BUILD=${HALBERD_RECOMP_BUILD_DIR:-$HERE/build}
-JOBS=${JOBS:-$(nproc)}
+JOBS=${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 CC=${CC:-clang}
 CXX=${CXX:-clang++}
 
