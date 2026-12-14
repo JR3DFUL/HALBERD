@@ -159,12 +159,11 @@ func = "auThreadMain"
 before_vram = 0x80020808
 text = "{ uint32_t halberd_ai_len_read(uint32_t retraces); ctx->r14 = (gpr)(int32_t)halberd_ai_len_read(0); }"
 
-# func_800F88A0 (ovl2) reads RDRAM 0x200 through KSEG1 (0xA0000200) and returns
-# 1 when it holds the value IPL3 leaves there (0xAC290000). func_800BC298
-# zeroes the lives/stage counters at random when it returns 0. Return 1.
-[[patches.hook]]
-func = "func_800F88A0"
-text = "ctx->r2 = 1; return;"
+# func_800F88A0 (ovl2) is NOT patched: it reads physical RDRAM 0x200 through
+# KSEG1 and expects 0xAC290000, an instruction of IPL3's second stage, which
+# IPL3 copies to RDRAM 0x000..0x2A7 and leaves there. The host recreates that
+# low memory and a readable KSEG1 view of it before the entrypoint
+# (halberd_boot_low_rdram, src/game_registration.cpp).
 
 # --- Busy-wait loops ------------------------------------------------------------
 # On the N64 these spin until an interrupt lets a higher-priority thread (the
