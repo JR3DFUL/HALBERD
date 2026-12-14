@@ -21,7 +21,8 @@ graphics, sound or text, and no code generated from the ROM.
 1. Build HALBERD (see *Build from source* below; downloads are not
    published yet).
 2. Start `halberd-recomp`. The first time, it asks for your ROM (a `.z64`,
-   `.v64` or `.n64` file of the USA release) and checks it; after that it
+   `.v64` or `.n64` file of the USA release, or a `.zip` holding one) and
+   checks it; after that it
    remembers it. You can also pass the ROM on the command line, or put it
    next to the program as `baserom.us.z64`.
 3. Play. Keyboard: arrow keys = D-pad (**this is what moves Kirby**),
@@ -92,8 +93,8 @@ The supported dump:
 |---------|-------|
 | **US** -- NTSC-U | `6cea2d46b929a3bb347b060a77fccc83526fb855` |
 
-`.z64`, `.v64` and `.n64` byte orders are all accepted; any other dump is
-refused with a message saying why.
+`.z64`, `.v64` and `.n64` byte orders are all accepted, zipped or not; any
+other dump is refused with a message saying why.
 
 ## Not affiliated
 

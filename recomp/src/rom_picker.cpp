@@ -45,7 +45,8 @@ std::optional<std::filesystem::path> halberd::ask_for_rom(const std::string& why
         return std::nullopt;
     }
     std::string text =
-        "HALBERD needs your own copy of Kirby 64: The Crystal Shards (USA), as a .z64, .v64 or .n64 file.\n\n";
+        "HALBERD needs your own copy of Kirby 64: The Crystal Shards (USA), as a .z64, .v64 or .n64 file "
+        "(or a .zip holding one).\n\n";
     text += why;
     if (!text.empty() && text.back() != '\n') {
         text += '\n';
@@ -70,7 +71,7 @@ std::optional<std::filesystem::path> halberd::ask_for_rom(const std::string& why
         fprintf(stderr, "[halberd] file dialog unavailable: %s\n", NFD_GetError());
         return std::nullopt;
     }
-    const nfdu8filteritem_t filters[] = {{"N64 ROM", "z64,v64,n64"}};
+    const nfdu8filteritem_t filters[] = {{"N64 ROM", "z64,v64,n64,zip"}};
     nfdu8char_t* out = nullptr;
     std::optional<std::filesystem::path> picked;
     if (NFD_OpenDialogU8(&out, filters, 1, nullptr) == NFD_OKAY && out != nullptr) {

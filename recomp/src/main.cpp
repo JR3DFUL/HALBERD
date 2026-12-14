@@ -616,6 +616,10 @@ int main(int argc, char** argv) {
         halberd::register_game_code();
         recomp::register_game(halberd::make_game_entry(*rom));
         recomp::RomValidationError err = recomp::select_rom(rom->path, halberd::kGameId);
+        if (rom->unpacked) {
+            std::error_code rm_ec;
+            std::filesystem::remove(rom->path, rm_ec);
+        }
         if (err != recomp::RomValidationError::Good) {
             fprintf(stderr, "halberd-recomp: librecomp rejected the ROM (error %d)\n", static_cast<int>(err));
             return 2;
