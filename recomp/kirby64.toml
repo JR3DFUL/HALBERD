@@ -188,3 +188,30 @@ text = "{ void yield_self_1ms(uint8_t* rdram); yield_self_1ms(rdram); }"
 func = "crash_screen_sleep"
 before_vram = 0x800220F4
 text = "{ void yield_self_1ms(uint8_t* rdram); yield_self_1ms(rdram); }"
+
+# --- Coverage test aids (src/test_aids.cpp) -------------------------------------
+# Inert unless HALBERD_WARP / KIRBY_INPUT_SCRIPT wait steps are used.
+# game_tick (ovl1) is entered once, at boot, on the game thread: hand the host
+# the RDRAM pointer so scripted input can wait on game variables.
+[[patches.hook]]
+func = "game_tick"
+text = "{ void halberd_test_attach(uint8_t* rdram); halberd_test_attach(rdram); }"
+
+# HALBERD_WARP=<world>-<stage>: the first planet select and the planet map
+# after it return at once with the requested choice (what the menus write
+# when a player confirms; see test_aids.cpp). Off by default: both return 0.
+[[patches.hook]]
+func = "func_80159A54_ovl4"
+text = "{ int halberd_test_warp_world(uint8_t* rdram); if (halberd_test_warp_world(rdram)) return; }"
+
+[[patches.hook]]
+func = "func_8015531C_ovl4"
+text = "{ int halberd_test_warp_level(uint8_t* rdram); if (halberd_test_warp_level(rdram)) return; }"
+
+# HALBERD_WARP=state:<n>: just before game_tick's `switch (gGameState)`
+# (0x800A3820 is the lw of gGameState at the loop head), swap the first
+# state 11 for <n>. Off by default.
+[[patches.hook]]
+func = "game_tick"
+before_vram = 0x800A3820
+text = "{ void halberd_test_state_hook(uint8_t* rdram); halberd_test_state_hook(rdram); }"
