@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# Host-only build and smoke test of halberd-recomp on Windows x64, run from
+# Git Bash: what the "windows" job of .github/workflows/recomp-host.yml runs
+# after fetching the dependencies. Needs neither the ROM nor the decomp.
+#
+#   recomp/tools/ci-windows.sh [DEPS_DIR] [BUILD_DIR]
+#
+#   DEPS_DIR   the pinned clones from recomp/deps.sh (default <repo>/third_party)
+#   BUILD_DIR  default recomp/build-ci
+#
+# Needs the Visual Studio x64 developer environment (vcvars64.bat; in CI
+# ilammy/msvc-dev-cmd) with Visual Studio's "C++ Clang tools for Windows"
+# (clang-cl, lld-link), plus CMake, Ninja and Python 3 on PATH; ccache is
+# used when present.
+#
+# Steps: configure with clang-cl and HALBERD_FORCE_STUB_FUNCS=ON, build,
+# check --version (which also proves SDL2.dll and RT64's dxcompiler.dll load),
+# check that a fresh data directory gets a settings.toml and that a broken
+# one is reported and survived (no ROM: these runs end with exit code 2 at
+# the ROM lookup, after the settings are read), optionally --renderer-test
+# (below), then `cmake --install` into a scratch prefix and check it.
+#
+# HALBERD_CI_RENDERER selects the renderer test:
+#   unset/none   skipped (e.g. no GPU and no software Vulkan driver)
+#   D3D12|Vulkan run it; RT64 must come up with that API
+#   try          run it (2 minute limit) and report, but do not fail
+# RT64's D3D12 backend skips software adapters, so WARP cannot be used;
+# without a GPU only Vulkan on a software driver (Mesa lavapipe, with
+# VK_DRIVER_FILES pointing at its ICD and a Vulkan loader on PATH) can work.
+#
+# Copyright (C) 2026 HALBERD contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+
+RECOMP=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(cd "$RECOMP/.." && pwd)
+DEPS=${1:-$ROOT/third_party}
+BUILD=${2:-$RECOMP/build-ci}
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/halberd-ci.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+RENDERER=${HALBERD_CI_RENDERER:-none}
+
+step() { echo; echo "== $*"; }
+fail() { echo "FAIL: $*" >&2; exit 1; }
+# Paths for native programs (CMake, the game): C:/... form.
+win() { cygpath -m "$1"; }
+
+launcher=()
+if command -v ccache >/dev/null 2>&1; then
+  launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+fi
+
+step "toolchain"
+command -v clang-cl >/dev/null || fail "clang-cl not on PATH (Visual Studio's C++ Clang tools, developer environment)"
+clang-cl --version | head -1
+cmake --version | head -1
+echo "ninja $(ninja --version)"
+
+step "configure (host only: HALBERD_FORCE_STUB_FUNCS=ON, clang-cl)"
+cmake -S "$(win "$RECOMP")" -B "$(win "$BUILD")" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_LINKER=lld-link \
+  "${launcher[@]}" \
+  -DHALBERD_DEPS_DIR="$(win "$DEPS")" \
+  -DHALBERD_FORCE_STUB_FUNCS=ON
+
+step "build"
+ninja -C "$(win "$BUILD")" halberd-recomp
+BIN=$BUILD/halberd-recomp.exe
+for f in halberd-recomp.exe SDL2.dll dxcompiler.dll dxil.dll; do
+  [ -f "$BUILD/$f" ] || fail "not in the build directory: $f"
+done
+
+step "--version"
+"$BIN" --version | tee "$WORK/version.txt"
+grep -q "game code : STUB" "$WORK/version.txt" || fail "--version does not report the stub build"
+
+# Without a ROM (none next to the binary, none in the working directory,
+# KIRBY_ROM unset, fresh data directory) the program stops with exit code 2
+# right after reading the settings.
+run_no_rom() {
+  local out=$1
+  shift
+  local rc=0
+  (cd "$WORK" && env -u KIRBY_ROM "$BIN" "$@") > "$out" 2>&1 || rc=$?
+  cat "$out"
+  [ "$rc" -eq 2 ] || fail "expected exit code 2 (no ROM), got $rc"
+  grep -q 'no usable Kirby 64 ROM' "$out" || fail "no 'no usable Kirby 64 ROM' message"
+}
+
+step "settings file: written with the defaults to a fresh data directory"
+run_no_rom "$WORK/fresh.txt" --data-dir "$(win "$WORK/data")"
+[ -s "$WORK/data/settings.toml" ] || fail "no settings.toml written to the data directory"
+grep -q '^\[graphics\]' "$WORK/data/settings.toml" || fail "settings.toml lacks [graphics]"
+grep -q 'settings in effect:' "$WORK/fresh.txt" || fail "no settings summary"
+
+step "settings file: a broken one is reported and left alone"
+printf '[window]\nwidth = "wide"\n[graphics]\nmsaa = "16x"\n[nonsense]\nx = 1\n' > "$WORK/bad.toml"
+cp "$WORK/bad.toml" "$WORK/bad.orig"
+run_no_rom "$WORK/bad.txt" --data-dir "$(win "$WORK/data")" --settings "$(win "$WORK/bad.toml")"
+grep -q '\[window\] width: expected a whole number; using the default (960)' "$WORK/bad.txt" || fail "no warning for width"
+grep -q '\[graphics\] msaa: "16x" is not one of' "$WORK/bad.txt" || fail "no warning for msaa"
+grep -q 'unknown section \[nonsense\]' "$WORK/bad.txt" || fail "no warning for the unknown section"
+cmp -s "$WORK/bad.toml" "$WORK/bad.orig" || fail "the broken settings file was rewritten"
+
+case "$RENDERER" in
+  none|"")
+    step "--renderer-test: skipped (HALBERD_CI_RENDERER unset; see the header of this script)"
+    ;;
+  *)
+    step "--renderer-test (HALBERD_CI_RENDERER=$RENDERER)"
+    # No sound output: the test is about the window and RT64. A driver name
+    # SDL does not have makes audio_init report "SDL audio unavailable" and
+    # carry on, whatever sound devices the machine has.
+    export SDL_AUDIODRIVER=none
+    rc=0
+    (cd "$WORK" && timeout 120 "$BIN" --data-dir "$(win "$WORK/rdata")" --renderer-test=5) \
+      > "$WORK/renderer.txt" 2>&1 || rc=$?
+    cat "$WORK/renderer.txt"
+    echo "exit code $rc"
+    if [ "$RENDERER" = try ]; then
+      if grep -q 'renderer test passed' "$WORK/renderer.txt"; then
+        echo "renderer test (try): passed"
+      else
+        echo "renderer test (try): did not pass; not counted as a failure"
+      fi
+    else
+      [ "$rc" -eq 0 ] || fail "renderer test exited with $rc"
+      grep -q "RT64 ready: API $RENDERER" "$WORK/renderer.txt" || fail "RT64 did not come up with $RENDERER"
+      grep -q 'renderer test passed' "$WORK/renderer.txt" || fail "renderer test did not pass"
+    fi
+    ;;
+esac
+
+step "cmake --install"
+cmake --install "$(win "$BUILD")" --prefix "$(win "$WORK/prefix")"
+for f in bin/halberd-recomp.exe bin/SDL2.dll bin/dxcompiler.dll bin/dxil.dll \
+         share/doc/halberd-recomp/README.md share/doc/halberd-recomp/COPYING \
+         share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt \
+         share/doc/halberd-recomp/licenses/SDL2.txt; do
+  [ -e "$WORK/prefix/$f" ] || fail "not installed: $f"
+done
+[ -z "$(find "$WORK/prefix" -name '*.h' -o -name '*.lib' -o -name '*.cmake' | head -1)" ] \
+  || fail "dependency files leaked into the install"
+"$WORK/prefix/bin/halberd-recomp.exe" --version >/dev/null || fail "installed binary does not run"
+
+echo
+echo "ci-windows: all checks passed"
