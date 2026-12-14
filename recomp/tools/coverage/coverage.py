@@ -339,6 +339,10 @@ def run_target(name, out_root, binary, rom, display, keep_video=True):
         json.dump(result, fh, indent=1)
     if not keep_video and os.path.exists(video):
         os.remove(video)
+    # librecomp keeps a copy of the ROM in each data directory (32 MiB a run).
+    for f in os.listdir(os.path.join(out, "data")):
+        if f.endswith(".z64"):
+            os.remove(os.path.join(out, "data", f))
     audio = os.path.join(out, "audio-f32le-48k.raw")
     if os.path.exists(audio) and not os.environ.get("COVERAGE_KEEP_AUDIO"):
         os.remove(audio)
