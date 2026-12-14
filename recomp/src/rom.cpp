@@ -16,6 +16,7 @@
 #include <system_error>
 #include <vector>
 
+#include "miniz.h"
 #include "xxHash/xxh3.h"
 
 #include "halberd.hpp"
@@ -67,6 +68,45 @@ const char* normalise_byte_order(std::vector<uint8_t>& rom) {
         return "n64";
     }
     return nullptr;
+}
+
+bool n64_magic(const uint8_t* p) {
+    return (p[0] == 0x80 && p[1] == 0x37 && p[2] == 0x12 && p[3] == 0x40) ||
+           (p[0] == 0x37 && p[1] == 0x80 && p[2] == 0x40 && p[3] == 0x12) ||
+           (p[0] == 0x40 && p[1] == 0x12 && p[2] == 0x37 && p[3] == 0x80);
+}
+
+bool is_zip(const std::vector<uint8_t>& data) {
+    return data.size() >= 4 && data[0] == 'P' && data[1] == 'K' && data[2] == 3 && data[3] == 4;
+}
+
+// A .zip holding the ROM (how many people keep their dumps): replaces `data`
+// with the first entry that is an N64 image, decompressed in memory (miniz,
+// which librecomp already links for mods). False if there is none.
+bool unzip_rom(std::vector<uint8_t>& data, std::string& entry_name) {
+    mz_zip_archive zip{};
+    if (!mz_zip_reader_init_mem(&zip, data.data(), data.size(), 0)) {
+        return false;
+    }
+    std::vector<uint8_t> rom;
+    for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&zip) && rom.empty(); i++) {
+        mz_zip_archive_file_stat st;
+        if (!mz_zip_reader_file_stat(&zip, i, &st) || st.m_is_directory || st.m_uncomp_size < 0x1000 ||
+            st.m_uncomp_size > 128 * 1024 * 1024) {
+            continue;
+        }
+        std::vector<uint8_t> buf(static_cast<size_t>(st.m_uncomp_size));
+        if (mz_zip_reader_extract_to_mem(&zip, i, buf.data(), buf.size(), 0) && n64_magic(buf.data())) {
+            rom = std::move(buf);
+            entry_name = st.m_filename;
+        }
+    }
+    mz_zip_reader_end(&zip);
+    if (rom.empty()) {
+        return false;
+    }
+    data = std::move(rom);
+    return true;
 }
 
 const char* const kCandidateNames[] = {
@@ -122,6 +162,12 @@ std::optional<halberd::RomInfo> halberd::find_rom(std::string& why) {
             why += "could not read " + path.string() + "\n";
             continue;
         }
+        std::string zip_entry;
+        const bool zipped = is_zip(rom);
+        if (zipped && !unzip_rom(rom, zip_entry)) {
+            why += path.string() + " is a .zip with no N64 ROM inside\n";
+            continue;
+        }
         const char* order = normalise_byte_order(rom);
         if (order == nullptr) {
             why += path.string() + " is not an N64 ROM image\n";
@@ -137,6 +183,21 @@ std::optional<halberd::RomInfo> halberd::find_rom(std::string& why) {
             continue;
         }
         info.xxh3 = XXH3_64bits(rom.data(), rom.size());
+        if (zipped) {
+            // librecomp reads the ROM from a file and keeps its own copy:
+            // hand it the unpacked image, removed again once it has.
+            info.byte_order = std::string(order) + " in .zip (" + zip_entry + ")";
+            std::error_code ec;
+            std::filesystem::create_directories(options().data_dir, ec);
+            info.path = options().data_dir / "rom-from-zip.z64";
+            std::ofstream out{info.path, std::ios::binary | std::ios::trunc};
+            out.write(reinterpret_cast<const char*>(rom.data()), static_cast<std::streamsize>(rom.size()));
+            if (!out.good()) {
+                why += "could not unpack " + path.string() + " into " + info.path.string() + "\n";
+                continue;
+            }
+            info.unpacked = true;
+        }
         std::string name(reinterpret_cast<const char*>(rom.data()) + 0x20, 20);
         while (!name.empty() && (name.back() == ' ' || name.back() == '\0')) {
             name.pop_back();

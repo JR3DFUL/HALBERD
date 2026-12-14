@@ -462,7 +462,9 @@ ROM lookup order: the command-line argument (`ROM` or `--rom ROM`);
 `$KIRBY_ROM`; `baserom.us.z64`, `kirby64.us.z64`, `kirby64.z64`, … next to
 the binary, then in the working directory; the copy librecomp stored in the
 data directory on an earlier run. `.z64`, `.v64` and `.n64` byte orders are
-accepted; the sha1 must be `6cea2d46b929a3bb347b060a77fccc83526fb855`. If
+accepted, also inside a `.zip` (the first entry that is an N64 image; it is
+unpacked into the data directory for librecomp to store, then removed); the
+sha1 must be `6cea2d46b929a3bb347b060a77fccc83526fb855`. If
 none of these is a usable ROM, a window says why and offers a file dialog
 ("Choose ROM..."); the chosen file is checked the same way, and once it is
 good librecomp keeps its copy in the data directory, so later starts do not

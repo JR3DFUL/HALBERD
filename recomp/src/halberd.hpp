@@ -104,6 +104,7 @@ namespace halberd {
         uint64_t xxh3 = 0;         // what librecomp keys stored ROMs on
         std::string internal_name; // header bytes 0x20..0x33, trailing spaces trimmed
         std::string byte_order;    // "z64", "v64" or "n64" as found on disk
+        bool unpacked = false;     // path is a temporary .z64 unpacked from a .zip
     };
 
     // Searches the command line, $KIRBY_ROM, the binary's directory, the
