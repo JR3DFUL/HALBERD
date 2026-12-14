@@ -178,7 +178,20 @@ def macos_bundle(stage, binary):
                 run(["install_name_tool", "-change", dep, "@rpath/" + Path(dep).name, str(f)])
         if f != exe:
             run(["install_name_tool", "-id", "@rpath/" + f.name, str(f)])
-    run(["install_name_tool", "-add_rpath", "@executable_path/../Frameworks", str(exe)])
+    # Run paths into the build machine's library folders (CMake adds them
+    # for Homebrew's SDL2, and Homebrew's dylibs carry their own) come before
+    # Frameworks/ and would pick those copies wherever they exist: drop every
+    # absolute one, so @rpath only ever means Frameworks/.
+    def rpaths(path):
+        out = subprocess.run(["otool", "-l", str(path)], capture_output=True, text=True, check=True).stdout
+        return re.findall(r"cmd LC_RPATH\n\s*cmdsize \d+\n\s*path (.+?) \(offset \d+\)", out)
+
+    for f in [exe] + list(copied.values()):
+        for rp in rpaths(f):
+            if not rp.startswith("@"):
+                run(["install_name_tool", "-delete_rpath", rp, str(f)])
+    if "@executable_path/../Frameworks" not in rpaths(exe):
+        run(["install_name_tool", "-add_rpath", "@executable_path/../Frameworks", str(exe)])
     run(["codesign", "--force", "--deep", "--sign", "-", str(stage / "HALBERD.app")])
     return sorted(p.name for p in copied.values())
 
