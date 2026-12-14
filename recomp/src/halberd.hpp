@@ -79,6 +79,12 @@ namespace halberd {
     // equivalent RDP command lists. See the file for why.
     void fix_bg_copy(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
 
+    // ------------------------------------------------------------ frame_margins.cpp
+    // Makes the task about to be drawn first repaint the frame's 10-pixel black
+    // margins (which the game never redraws), for use after RT64 recreated its
+    // render targets. Returns false if the list was left alone.
+    bool fix_frame_margins(uint8_t* rdram, uint32_t dl_address);
+
     // ------------------------------------------------------------ sha1.cpp
     std::string sha1_hex(const uint8_t* data, size_t size);
 

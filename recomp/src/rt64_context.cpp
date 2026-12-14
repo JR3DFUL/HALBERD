@@ -430,6 +430,7 @@ public:
         apply_user_config(app_.get(), new_config);
         user_settings::apply_user_settings(app_.get(), user_settings::Stage::ConfigUpdate);
         app_->updateUserConfig(true);
+        margin_frames_ = kMarginFrames;  // the framebuffers were discarded (frame_margins.cpp)
         if (new_config.msaa_option != old_config.msaa_option) {
             app_->updateMultisampling();
         }
@@ -445,6 +446,19 @@ public:
         halberd::stats().gfx_tasks.fetch_add(1, std::memory_order_relaxed);
         halberd::stats().last_ucode.store(task->t.ucode, std::memory_order_relaxed);
         halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
+        // RT64 recreates its render targets (contents undefined) when the swap
+        // chain changes size; repaint the margins the game never redraws for a
+        // few frames afterwards (frame_margins.cpp).
+        const uint32_t sw = app_->sharedQueueResources->swapChainWidth;
+        const uint32_t sh = app_->sharedQueueResources->swapChainHeight;
+        if (sw != margins_swap_w_ || sh != margins_swap_h_) {
+            margins_swap_w_ = sw;
+            margins_swap_h_ = sh;
+            margin_frames_ = kMarginFrames;
+        }
+        if (margin_frames_ > 0 && halberd::fix_frame_margins(rdram_, task->t.data_ptr & 0x3FFFFFF)) {
+            margin_frames_--;
+        }
         app_->state->rsp->reset();
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         app_->processDisplayLists(app_->core.RDRAM, task->t.data_ptr & 0x3FFFFFF, 0, true);
@@ -514,6 +528,12 @@ public:
 private:
     std::unique_ptr<RT64::Application> app_;
     uint8_t* rdram_ = nullptr;
+    // Frames still to repaint their margins (frame_margins.cpp): eight cover
+    // the game's three framebuffers with room for RT64 noticing late.
+    static constexpr int kMarginFrames = 8;
+    int margin_frames_ = kMarginFrames;
+    uint32_t margins_swap_w_ = 0;
+    uint32_t margins_swap_h_ = 0;
 };
 
 } // namespace
