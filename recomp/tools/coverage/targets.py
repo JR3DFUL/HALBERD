@@ -178,10 +178,8 @@ TARGETS["worldmap"] = {
         "+120:DRIGHT:8", "+60:DRIGHT:8", "+90:A",      # Rock Star -> Neo Star
         "?{gGameState}==12@900",
         "+120:DRIGHT:120", "+150:DLEFT:120", "+150:B",
-        "?{gGameState}==11@900",
-        "+120:B",                                     # back to the file select
-        "?{gGameState}==10@900",
-        "+180:NONE",
+        "?{gGameState}==11@900",                      # (the planet select has no way back)
+        idle(8),
         end(("gGameState",)),
     ]),
 }
@@ -293,5 +291,25 @@ TARGETS["ending-final"] = {
     "script": ",".join([TO_FILE_SELECT, START_FILE1.replace("==11", "==19"), "!target",
                         "?{gGameState}!=19@36000", "!done", idle(12), end(("gGameState",))]),
 }
+
+
+
+def add_area_targets(area_counts):
+    """area-W-S-A for every area after the first of every stage (the first is
+    stage-W-S), entered with HALBERD_WARP=W-S@A. area_counts[w][s] is the
+    number of areas of stage s of world w (0-based), read by coverage.py from
+    the stage table D_800D1F98 in the decomp's ELF."""
+    for w, stages in enumerate(area_counts):
+        for s, n in enumerate(stages):
+            for a in range(1, n):
+                name = "area-%d-%d-%d" % (w + 1, s + 1, a)
+                if w == 6 and a == 2:
+                    continue  # stage-7-1-final
+                t = stage_target(w + 1, s + 1, area=a, seconds=32)
+                t["group"] = "areas"
+                t["desc"] = "%s stage %d, area %d (areas 0-%d)" % (WORLDS[w], s + 1, a, n - 1)
+                TARGETS[name] = t
+    GROUPS[:] = sorted(set(t["group"] for t in TARGETS.values()))
+
 
 GROUPS = sorted(set(t["group"] for t in TARGETS.values()))

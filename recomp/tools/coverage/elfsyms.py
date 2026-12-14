@@ -34,3 +34,23 @@ def read_symbols(path):
             if "." not in name and name not in syms:
                 syms[name] = st_value
     return syms
+
+
+_DATA = {}
+
+
+def read_bytes(path, addr, size):
+    """`size` bytes at N64 address `addr` from the ELF's loadable sections
+    (the same bytes the ROM holds there)."""
+    if path not in _DATA:
+        with open(path, "rb") as fh:
+            _DATA[path] = fh.read()
+    data = _DATA[path]
+    e_shoff, = struct.unpack_from(">I", data, 0x20)
+    e_shentsize, e_shnum, _ = struct.unpack_from(">HHH", data, 0x2E)
+    for i in range(e_shnum):
+        sh = struct.unpack_from(">IIIIIIIIII", data, e_shoff + i * e_shentsize)
+        sh_type, sh_addr, sh_offset, sh_size = sh[1], sh[3], sh[4], sh[5]
+        if sh_type == 1 and sh_addr <= addr and addr + size <= sh_addr + sh_size:  # SHT_PROGBITS
+            return data[sh_offset + addr - sh_addr:sh_offset + addr - sh_addr + size]
+    raise KeyError("0x%08X is not in a loadable section of %s" % (addr, path))
