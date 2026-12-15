@@ -16,6 +16,9 @@ How to play
    Return = START, W A S D = stick, I J K L = C buttons, A / S = L / R.
    F11 or Alt+Enter = fullscreen, Ctrl+Q = quit. Controllers (Xbox,
    PlayStation, Switch Pro, ...) work too, up to four players.
+4. Escape (or a controller's Back button) opens the settings menu:
+   graphics, widescreen, higher frame rates, audio and controls, changed
+   while you play and saved for next time.
 
 Your files
 ----------

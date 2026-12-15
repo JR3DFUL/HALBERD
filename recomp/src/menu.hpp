@@ -1,0 +1,63 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The in-game settings menu: Dear ImGui (built into RT64 already), drawn on
+// top of the game through RT64's render hook, themed after the game. Opened
+// with Escape (settings.toml [hotkeys] menu) or a controller's Back button.
+// Changes apply while the game runs and are saved to settings.toml when the
+// menu closes.
+//
+// Threads: events arrive on the main thread (menu_handle_event); the menu
+// itself is built and drawn on RT64's present thread (menu_render.cpp);
+// graphics changes are applied by the renderer on the game's graphics
+// thread (menu_take_changes, rt64_context.cpp); fullscreen changes by the
+// main thread (menu_take_fullscreen_request, main.cpp).
+
+#ifndef HALBERD_MENU_HPP
+#define HALBERD_MENU_HPP
+
+#include <cstdint>
+#include <string>
+
+#include <SDL2/SDL.h>
+
+struct ImDrawData;
+
+namespace RT64 {
+struct Application;
+}
+
+namespace halberd {
+
+// ------------------------------------------------------------ main thread
+bool menu_open();
+void menu_set_open(bool open);
+// Opens/closes the menu on its hotkey or a controller's Back button, and
+// while it is open hands keyboard, mouse and controller events to it.
+// True if the event was the menu toggle (nothing else should act on it).
+bool menu_handle_event(const SDL_Event& event);
+// A fullscreen change made in the menu: true once, with the wanted state.
+bool menu_take_fullscreen_request(bool& fullscreen);
+
+// ------------------------------------------------------------ graphics thread
+enum MenuChange : uint32_t {
+    kMenuChangeGraphics = 1u << 0,    // RT64 user configuration (resolution, aspect, ...)
+    kMenuChangeMsaa = 1u << 1,        // multisampling
+    kMenuChangeVsync = 1u << 2,       // swap chain present mode
+    kMenuChangeRaytracing = 1u << 3,  // RT64's path tracer on/off
+};
+uint32_t menu_take_changes();
+bool menu_raytracing_wanted();
+// What the renderer can do, shown in the menu (set once RT64 is up).
+void menu_set_renderer_info(const std::string& api, const std::string& device, bool raytracing);
+
+// ------------------------------------------------------------ present thread
+// RT64 is set up: install the draw hook that renders the menu.
+void menu_render_attach(RT64::Application* app);
+// Called by the draw hook every presented frame with the ImGui context
+// current. Returns the frame to draw, or null when the menu is closed.
+ImDrawData* menu_build_frame(int width, int height);
+
+} // namespace halberd
+
+#endif

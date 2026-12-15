@@ -192,6 +192,9 @@ rumble = 100
 # combination is held.
 fullscreen = ["F11", "Alt+Return"]
 quit = ["Ctrl+Q"]
+# Opens and closes the in-game settings menu (a controller's Back / Select /
+# View button does too). Changes made there are saved to this file.
+menu = ["Escape"]
 )TOML";
 
 const char* const kControlNames[kControlCount] = {
@@ -671,6 +674,7 @@ private:
         auto desc = [](const Hotkey& hk) { return hk.text; };
         get_list("hotkeys", "fullscreen", s_.hotkey_fullscreen, "key", conv, desc);
         get_list("hotkeys", "quit", s_.hotkey_quit, "key", conv, desc);
+        get_list("hotkeys", "menu", s_.hotkey_menu, "key", conv, desc);
     }
 
     void report_unknown() {
@@ -770,6 +774,10 @@ const Settings& settings() {
     return g_settings;
 }
 
+Settings& settings_for_menu() {
+    return g_settings;
+}
+
 const char* default_settings_text() {
     return kDefaultSettings;
 }
@@ -811,6 +819,7 @@ int load_settings(const std::filesystem::path& file) {
     int problems = Loader(t, label, g_settings, false).run();
     problems += drop_conflicting_hotkeys(g_settings, "fullscreen", g_settings.hotkey_fullscreen);
     problems += drop_conflicting_hotkeys(g_settings, "quit", g_settings.hotkey_quit);
+    problems += drop_conflicting_hotkeys(g_settings, "menu", g_settings.hotkey_menu);
     if (g_settings.connected_ports != 0 && g_settings.keyboard_port > g_settings.connected_ports) {
         fprintf(stderr, "[halberd] settings: [input] keyboard_port %d is beyond connected_ports %d, so the game "
                         "will not see the keyboard\n", g_settings.keyboard_port, g_settings.connected_ports);
@@ -818,6 +827,181 @@ int load_settings(const std::filesystem::path& file) {
     }
     fprintf(stdout, "[halberd] settings: %s (%d problem%s)\n", label.c_str(), problems, problems == 1 ? "" : "s");
     return problems;
+}
+
+namespace {
+
+struct Change {
+    const char* section;
+    const char* key;
+    std::string value;
+};
+
+std::string quoted(const char* s) {
+    return std::string("\"") + s + "\"";
+}
+
+// A float that stays a float in TOML ("2.0", not "2").
+std::string float_text(double v) {
+    std::string t = fmt_double(v);
+    return t.find_first_of(".e") == std::string::npos ? t + ".0" : t;
+}
+
+std::string ratio_text(double r) {
+    static const std::pair<const char*, double> kRatios[] = {
+        {"4:3", 4.0 / 3.0}, {"16:10", 16.0 / 10.0}, {"16:9", 16.0 / 9.0}, {"21:9", 21.0 / 9.0}, {"32:9", 32.0 / 9.0},
+    };
+    for (const auto& [text, value] : kRatios) {
+        if (std::fabs(r - value) < 1e-6) {
+            return quoted(text);
+        }
+    }
+    return float_text(r);
+}
+
+std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
+    std::vector<Change> out;
+    auto add = [&](bool differs, const char* section, const char* key, std::string value) {
+        if (differs) {
+            out.push_back({section, key, std::move(value)});
+        }
+    };
+    auto boolean = [](bool v) { return std::string(v ? "true" : "false"); };
+    add(a.fullscreen != b.fullscreen, "window", "fullscreen", boolean(b.fullscreen));
+    add(a.vsync != b.vsync, "window", "vsync", boolean(b.vsync));
+    add(a.api != b.api, "graphics", "api", quoted(enum_name(kApiNames, b.api)));
+    add(a.resolution != b.resolution, "graphics", "resolution", quoted(enum_name(kResolutionNames, b.resolution)));
+    add(a.resolution_scale != b.resolution_scale, "graphics", "resolution_scale", float_text(b.resolution_scale));
+    add(a.supersampling != b.supersampling, "graphics", "supersampling", std::to_string(b.supersampling));
+    add(a.msaa != b.msaa, "graphics", "msaa", quoted(enum_name(kMsaaNames, b.msaa)));
+    add(a.aspect_ratio != b.aspect_ratio, "graphics", "aspect_ratio", quoted(enum_name(kAspectNames, b.aspect_ratio)));
+    add(a.aspect_ratio_target != b.aspect_ratio_target, "graphics", "aspect_ratio_target",
+        ratio_text(b.aspect_ratio_target));
+    add(a.filtering != b.filtering, "graphics", "filtering", quoted(enum_name(kFilteringNames, b.filtering)));
+    add(a.upscale_2d != b.upscale_2d, "graphics", "upscale_2d", quoted(enum_name(kUpscaleNames, b.upscale_2d)));
+    add(a.three_point_filtering != b.three_point_filtering, "graphics", "three_point_filtering",
+        boolean(b.three_point_filtering));
+    add(a.refresh_rate != b.refresh_rate, "graphics", "refresh_rate", quoted(enum_name(kRefreshNames, b.refresh_rate)));
+    add(a.refresh_rate_target != b.refresh_rate_target, "graphics", "refresh_rate_target",
+        std::to_string(b.refresh_rate_target));
+    add(a.color_format != b.color_format, "graphics", "color_format", quoted(enum_name(kColorNames, b.color_format)));
+    add(a.display_buffering != b.display_buffering, "graphics", "display_buffering",
+        quoted(enum_name(kBufferingNames, b.display_buffering)));
+    add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
+    add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
+    add(a.controllers_share_keyboard_port != b.controllers_share_keyboard_port, "input",
+        "controllers_share_keyboard_port", boolean(b.controllers_share_keyboard_port));
+    add(a.connected_ports != b.connected_ports, "input", "connected_ports",
+        b.connected_ports == 0 ? quoted("auto") : std::to_string(b.connected_ports));
+    add(a.stick != b.stick, "controller", "stick", quoted(enum_name(kStickNames, b.stick)));
+    add(a.deadzone != b.deadzone, "controller", "deadzone", fmt_double(b.deadzone));
+    add(a.axis_threshold != b.axis_threshold, "controller", "axis_threshold", fmt_double(b.axis_threshold));
+    add(a.rumble != b.rumble, "controller", "rumble", fmt_double(b.rumble));
+    return out;
+}
+
+// "key = value" lines are matched by key within their [section]; anything
+// else in the file is kept as it is.
+void apply_change(std::vector<std::string>& lines, const Change& c) {
+    const std::string header = std::string("[") + c.section + "]";
+    const std::string line = std::string(c.key) + " = " + c.value;
+    size_t start = lines.size();
+    for (size_t i = 0; i < lines.size(); i++) {
+        if (trim(lines[i]) == header) {
+            start = i;
+            break;
+        }
+    }
+    if (start == lines.size()) {
+        lines.push_back("");
+        lines.push_back(header);
+        lines.push_back(line);
+        return;
+    }
+    size_t end = start + 1;
+    while (end < lines.size() && trim(lines[end]).rfind('[', 0) != 0) {
+        end++;
+    }
+    size_t last = start;
+    for (size_t i = start + 1; i < end; i++) {
+        const std::string t = trim(lines[i]);
+        if (t.empty() || t[0] == '#') {
+            continue;
+        }
+        last = i;
+        size_t eq = t.find('=');
+        if (eq != std::string::npos && trim(t.substr(0, eq)) == c.key) {
+            lines[i] = line;
+            return;
+        }
+    }
+    lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(last + 1), line);
+}
+
+} // namespace
+
+bool save_settings_changes(const std::filesystem::path& file, const Settings& before, const Settings& after,
+                           std::string& why) {
+    const std::vector<Change> changes = setting_changes(before, after);
+    if (changes.empty()) {
+        return true;
+    }
+    std::string text = kDefaultSettings;
+    std::error_code ec;
+    if (std::filesystem::exists(file, ec)) {
+        std::ifstream in(file, std::ios::binary);
+        if (!in) {
+            why = "cannot read " + file.string();
+            return false;
+        }
+        std::stringstream buf;
+        buf << in.rdbuf();
+        text = buf.str();
+    }
+    std::vector<std::string> lines;
+    {
+        std::string cur;
+        for (char ch : text) {
+            if (ch == '\n') {
+                lines.push_back(cur);
+                cur.clear();
+            } else {
+                cur += ch;
+            }
+        }
+        if (!cur.empty()) {
+            lines.push_back(cur);
+        }
+    }
+    for (const Change& c : changes) {
+        apply_change(lines, c);
+    }
+    std::string out_text;
+    for (const std::string& l : lines) {
+        out_text += l;
+        out_text += '\n';
+    }
+    if (file.has_parent_path()) {
+        std::filesystem::create_directories(file.parent_path(), ec);
+    }
+    std::filesystem::path tmp = file;
+    tmp += ".new";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << out_text;
+        if (!out) {
+            why = "cannot write " + tmp.string();
+            return false;
+        }
+    }
+    std::filesystem::rename(tmp, file, ec);
+    if (ec) {
+        why = "cannot replace " + file.string() + ": " + ec.message();
+        return false;
+    }
+    fprintf(stdout, "[halberd] settings: saved %zu change%s to %s\n", changes.size(),
+            changes.size() == 1 ? "" : "s", file.string().c_str());
+    return true;
 }
 
 std::string hotkey_list(const std::vector<Hotkey>& keys) {

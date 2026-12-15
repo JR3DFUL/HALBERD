@@ -332,6 +332,8 @@ unaffected.
         rsp_ucode.cpp         M_AUDTASK -> aspMain (or silent completion)
         rom.cpp, sha1.cpp     finding and checking the ROM
         rom_picker.cpp        asking for the ROM / showing errors in a window
+        menu.cpp              the in-game settings menu (pages, theme, live changes)
+        menu_render.cpp       draws it through RT64's render hook (ImGui backends)
       RecompiledFuncs/        GENERATED, gitignored
       rsp/generated/          GENERATED, gitignored
       gen/                    scratch of generate.py / export_symbols.sh, gitignored
@@ -552,6 +554,42 @@ changes shape, the host repaints the margins for a few frames
 a storybook cutscene border that is on screen during the resize is not
 redrawn until the next cutscene.
 
+### In-game menu
+
+Escape or a controller's Back button opens a settings menu over the game
+(`src/menu.cpp`), in the game's colours; the same key closes it, as do B (C
+on the keyboard) and "Resume". Pages: **Graphics** (fullscreen, vsync,
+resolution, supersampling, MSAA, texture filtering, three-point filtering,
+2D upscaling, colour precision; graphics API and buffering apply after a
+restart), **Enhancements** (aspect ratio / widescreen, frame rate above 30
+fps through RT64's frame interpolation, RT64's experimental path tracer),
+**Audio** (volume), **Controls** (stick, deadzone, rumble, keyboard player;
+controller ports after a restart), **General** (version, data folder, quit).
+Every other change takes effect while the game runs: RT64 options are
+applied on the graphics thread the way a configuration update is, volume
+and controller options at once. When the menu closes, the settings that
+changed are written to `settings.toml` -- only those lines, so comments and
+everything else in the file stay. Key and button remapping stays in
+`settings.toml`.
+
+Mouse, keyboard (arrows, Enter or X to choose, C back, A / S switch pages)
+and controller (D-pad or stick, A, B, L / R) all work. While the menu is
+open the game keeps running but sees no keyboard or controller input, so
+pause the game first (START) if Kirby is in danger.
+
+How it is drawn: RT64 calls a host draw hook (`RT64::SetRenderHooks`) on
+its present thread after the game's image, and `src/menu_render.cpp`
+renders the menu there with Dear ImGui and its Vulkan / Direct3D 12 / Metal
+backends -- the ones RT64 already builds for its developer inspector, set
+up the same way. Nothing new is linked and RT64 is not changed. The menu
+only updates while the game presents frames. Checked on Linux with Vulkan
+(lavapipe): drawing, mouse, keyboard and a virtual controller
+(`HALBERD_TEST_PADS`), changes applied live and saved, the game seeing no
+input while it is open. The Direct3D 12 and Metal paths are built in CI
+but have not drawn a menu yet (CI has no GPU that runs the game), and the
+path-tracing switch needs a ray-tracing GPU. `HALBERD_TEST_MENU=1` opens
+the menu at start (for tests).
+
 ### Keys and hotkeys
 
 Defaults (same as the native port): Return = START, X / C / Z = A / B / Z,
@@ -559,8 +597,9 @@ arrows = D-pad (**this moves Kirby**), WASD = stick, I J K L = C up / left /
 down / right, A / S = L / R. Keys are physical positions named after the US
 layout. Remap in `[keyboard]`.
 
-F11 or Alt+Enter toggles fullscreen, Ctrl+Q quits (as does closing the
-window). A hotkey without a modifier on a key that a game control uses is
+Escape (or a controller's Back / Select / View button) opens the in-game
+menu (below). F11 or Alt+Enter toggles fullscreen, Ctrl+Q quits (as does
+closing the window). A hotkey without a modifier on a key that a game control uses is
 disabled with a warning (the game keeps the key); while a hotkey with a
 modifier is held, the game does not see its key, so Alt+Enter never presses
 START.
