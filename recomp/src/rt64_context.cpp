@@ -30,6 +30,7 @@
 #include "ultramodern/renderer_context.hpp"
 
 #include "halberd.hpp"
+#include "menu.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -428,6 +429,9 @@ public:
                 api_name(app_->chosenGraphicsAPI), desc.name.c_str());
         fflush(stdout);
         halberd::note_renderer_ready(api_name(app_->chosenGraphicsAPI), desc.name);
+        halberd::menu_set_renderer_info(api_name(app_->chosenGraphicsAPI), desc.name,
+                                        app_->device->getCapabilities().raytracing);
+        halberd::menu_render_attach(app_.get());
     }
 
     ~RT64Context() override = default;
@@ -511,7 +515,37 @@ public:
 
     void update_screen() override {
         halberd::stats().screen_updates.fetch_add(1, std::memory_order_relaxed);
+        apply_menu_changes();
         app_->updateScreen();
+    }
+
+    // Settings changed in the in-game menu (menu.cpp), applied here on the
+    // graphics thread, where RT64 takes configuration changes.
+    void apply_menu_changes() {
+        const uint32_t changes = halberd::menu_take_changes();
+        if (changes == 0) {
+            return;
+        }
+        if (changes & halberd::kMenuChangeMsaa) {
+            user_settings::g_effective_msaa = user_settings::msaa(halberd::settings().msaa);
+        }
+        if (changes & (halberd::kMenuChangeGraphics | halberd::kMenuChangeMsaa)) {
+            user_settings::apply_user_settings(app_.get(), user_settings::Stage::ConfigUpdate);
+            app_->updateUserConfig(true);
+            margin_frames_ = kMarginFrames;  // the framebuffers were discarded (frame_margins.cpp)
+        }
+        if (changes & halberd::kMenuChangeMsaa) {
+            app_->updateMultisampling();
+            user_settings::g_effective_msaa = app_->userConfig.antialiasing;  // RT64 may settle lower
+        }
+        if (changes & halberd::kMenuChangeVsync) {
+            app_->swapChain->setVsyncEnabled(halberd::settings().vsync);
+        }
+        if ((changes & halberd::kMenuChangeRaytracing) && app_->device->getCapabilities().raytracing) {
+            app_->workloadQueue->rtEnabled = halberd::menu_raytracing_wanted();
+        }
+        fprintf(stdout, "[halberd] menu: applied changes (0x%x)\n", changes);
+        fflush(stdout);
     }
 
     void shutdown() override {

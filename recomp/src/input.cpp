@@ -37,6 +37,7 @@
 #include <SDL2/SDL.h>
 
 #include "halberd.hpp"
+#include "menu.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -252,7 +253,7 @@ void analog_stick(SDL_GameController* gc, halberd::StickSource src, float deadzo
 // main thread has handled the key event.
 bool held_by_hotkey(int scancode, const Uint8* keys, uint8_t mods) {
     const halberd::Settings& s = halberd::settings();
-    for (const auto* list : {&s.hotkey_fullscreen, &s.hotkey_quit}) {
+    for (const auto* list : {&s.hotkey_fullscreen, &s.hotkey_quit, &s.hotkey_menu}) {
         for (const halberd::Hotkey& hk : *list) {
             if (hk.mods != 0 && hk.scancode == scancode && keys[scancode] && (mods & hk.mods) == hk.mods) {
                 return true;
@@ -321,6 +322,16 @@ void halberd::input_open_connected_pads() {
 }
 
 void halberd::input_handle_event(const SDL_Event& event) {
+    if (event.type == SDL_KEYDOWN && !event.key.repeat) {
+        // A key that opens or closes the menu never reaches the game.
+        if (menu_handle_event(event)) {
+            g_suppressed[event.key.keysym.scancode].store(true);
+            return;
+        }
+    } else if (event.type != SDL_CONTROLLERDEVICEADDED && event.type != SDL_CONTROLLERDEVICEREMOVED &&
+               menu_handle_event(event)) {
+        return;
+    }
     switch (event.type) {
         case SDL_CONTROLLERDEVICEADDED:
             open_pad(event.cdevice.which);
@@ -359,10 +370,13 @@ void halberd::input_poll() {
     const Settings& s = settings();
     std::array<Snapshot, kPorts> snap{};
 
+    // While the in-game menu is open, the keyboard and controllers work the
+    // menu, and the game sees nothing pressed.
+    const bool menu = menu_open();
     const int kb = keyboard_port_index();
     int numkeys = 0;
     const Uint8* keys = SDL_GetKeyboardState(&numkeys);
-    if (keys != nullptr && kb >= 0) {
+    if (keys != nullptr && kb >= 0 && !menu) {
         uint8_t mods = mod_bits(SDL_GetModState());
         for (int c = 0; c < kControlCount; c++) {
             for (int sc : s.keys[c]) {
@@ -378,7 +392,7 @@ void halberd::input_poll() {
         std::lock_guard lock{g_pads_mutex};
         const float threshold = static_cast<float>(s.axis_threshold);
         for (const Pad& pad : g_pads) {
-            if (pad.port < 0) {
+            if (pad.port < 0 || menu) {
                 continue;
             }
             Snapshot& out = snap[pad.port];

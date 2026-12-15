@@ -268,6 +268,8 @@ add_executable(halberd-recomp
     src/input_script.cpp
     src/test_aids.cpp
     src/rom_picker.cpp
+    src/menu.cpp
+    src/menu_render.cpp
     src/audio.cpp
     src/rsp_ucode.cpp
     src/game_registration.cpp
@@ -303,6 +305,7 @@ target_include_directories(halberd-recomp PRIVATE
     "${RT64_DIR}/src/rhi"
     "${RT64_DIR}/src/render"
     "${RT64_DIR}/src/contrib"
+    "${RT64_DIR}/src/contrib/imgui"   # ImGui's backends include "imgui.h" (src/menu_render.cpp)
     "${RT64_DIR}/src/contrib/hlslpp/include"
     "${RT64_DIR}/src/contrib/dxc/inc"
     "${RT64_DIR}/src/contrib/plume"
@@ -352,6 +355,10 @@ if (CMAKE_SYSTEM_NAME MATCHES "Linux")
 endif()
 
 if (APPLE)
+    # The menu (src/menu_render.cpp) uses RT64's Metal types and ImGui's
+    # metal-cpp backend, built into rt64 with IMGUI_IMPL_METAL_CPP.
+    target_include_directories(halberd-recomp PRIVATE "${RT64_DIR}/src/contrib/plume/contrib/metal-cpp")
+    target_compile_definitions(halberd-recomp PRIVATE IMGUI_IMPL_METAL_CPP)
     # plume's Cocoa/Metal code (static, inside rt64) messages Foundation and
     # AppKit classes; CAMetalLayer comes from QuartzCore.
     target_link_libraries(halberd-recomp PRIVATE

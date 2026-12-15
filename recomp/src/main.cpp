@@ -51,6 +51,7 @@
 #include "librecomp/rsp.hpp"
 
 #include "halberd.hpp"
+#include "menu.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -435,9 +436,26 @@ void update_gfx(void*) {
         }
         halberd::input_handle_event(ev);
     }
+    // The in-game menu takes the mouse: the pointer stays while it is open.
+    if (halberd::menu_open()) {
+        last_mouse_motion = std::chrono::steady_clock::now();
+        if (!cursor_shown) {
+            SDL_ShowCursor(SDL_ENABLE);
+            cursor_shown = true;
+        }
+    }
     if (cursor_shown && std::chrono::steady_clock::now() - last_mouse_motion > std::chrono::seconds(2)) {
         SDL_ShowCursor(SDL_DISABLE);
         cursor_shown = false;
+    }
+
+    // Fullscreen switched in the menu.
+    if (bool want_fullscreen = false; halberd::menu_take_fullscreen_request(want_fullscreen)) {
+        SDL_Window* w = halberd::window();
+        const bool is_fullscreen = w != nullptr && (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+        if (w != nullptr && is_fullscreen != want_fullscreen) {
+            halberd::toggle_fullscreen();
+        }
     }
 
     // Report window mode changes (hotkey, --fullscreen, or the window
@@ -569,6 +587,10 @@ int main(int argc, char** argv) {
     }
     halberd::Options& opt = halberd::options();
     log_to_file_without_output(opt.data_dir);
+    // Test aid (CI): open the in-game menu from the start.
+    if (const char* m = std::getenv("HALBERD_TEST_MENU"); m != nullptr && m[0] == '1') {
+        halberd::menu_set_open(true);
+    }
 
     fprintf(stdout, "[halberd] halberd-recomp %s\n", halberd::kVersion);
     if (halberd::recompiled_funcs_are_stub()) {

@@ -102,11 +102,24 @@ struct Settings {
     // [hotkeys]
     std::vector<Hotkey> hotkey_fullscreen;
     std::vector<Hotkey> hotkey_quit;
+    std::vector<Hotkey> hotkey_menu;
 };
 
 // The settings in effect. Filled once by load_settings() on the main thread
 // before the runtime starts; read-only afterwards, from any thread.
 const Settings& settings();
+
+// The in-game menu (menu.cpp) changes the scalar settings in place, one
+// field at a time, on RT64's present thread; other threads read them as
+// before. Lists (key bindings, hotkeys) are never changed at run time.
+Settings& settings_for_menu();
+
+// Writes the settings that differ between `before` and `after` into `file`,
+// replacing only those `key = value` lines (comments and everything else
+// stay), adding a key under its section if the file lacks it. Writes the
+// defaults first if the file does not exist. False with `why` on failure.
+bool save_settings_changes(const std::filesystem::path& file, const Settings& before, const Settings& after,
+                           std::string& why);
 
 // Loads `file`, writing the commented defaults there first if it does not
 // exist. Anything unusable (TOML syntax error, unknown key, wrong type, out
