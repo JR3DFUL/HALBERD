@@ -579,7 +579,9 @@ void page_enhancements(halberd::Settings& s) {
             ImGui::Checkbox("##menus43", &s.menus_4_3);
         }
 
-        entry("Remove black border", s.remove_black_border);
+        if (entry("Remove black border", s.remove_black_border)) {
+            mark(halberd::kMenuChangeGraphics);  // RT64's border option and the margins' repaint
+        }
         entry("Co-op (experimental)", s.coop);
 
         for (size_t i = 0; i < halberd::patch_count(); i++) {
