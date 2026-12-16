@@ -67,6 +67,8 @@ command -v clang-cl >/dev/null || fail "clang-cl not on PATH (Visual Studio's C+
 clang-cl --version | head -1
 cmake --version | head -1
 echo "ninja $(ninja --version)"
+PY=$(command -v python3 || command -v python || command -v py) || fail "no Python on PATH"
+"$PY" --version
 
 step "configure (clang-cl)"
 cmake -S "$(win "$RECOMP")" -B "$(win "$BUILD")" -G Ninja \
