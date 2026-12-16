@@ -210,10 +210,10 @@ struct Wrap {
 };
 void around_sky_layers(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // below
 // The game's cutscene player, which returns when the cutscene is over: no
-// in-between frames meanwhile (interp_guard.cpp).
+// in-between frames meanwhile (interp_guard.cpp), and co-op's partner in it.
 void around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     halberd::set_cutscene_playing(true);
-    original(rdram, ctx);
+    halberd::coop_around_cutscene(rdram, ctx, original);  // (co-op: player 2 beside Kirby)
     halberd::set_cutscene_playing(false);
 }
 constexpr Wrap kWraps[] = {
@@ -254,6 +254,16 @@ constexpr Wrap kWraps[] = {
     {"func_80110B00", nullptr, halberd::coop_around_contact},
     {"func_80110FD4", nullptr, halberd::coop_around_contact},
     {"request_job", nullptr, halberd::coop_around_request_job},
+    // (story cutscenes: player 2 beside Kirby)
+    {"func_80152DB8_ovl6", nullptr, halberd::coop_around_scene_model},  // a cutscene actor made, with its model
+    {"func_80152EA8_ovl6", nullptr, halberd::coop_around_scene_model},  // a cutscene actor's model set
+    {"func_8015170C_ovl6", nullptr, halberd::coop_around_scene_draw},   // a cutscene actor's draws
+    {"func_8015198C_ovl6", nullptr, halberd::coop_around_scene_draw},
+    {"func_801524C8_ovl6", nullptr, halberd::coop_around_scene_draw},
+    {"func_80152B28_ovl6", nullptr, halberd::coop_around_scene_draw},
+    {"func_80152B9C_ovl6", nullptr, halberd::coop_around_scene_draw},
+    {"func_80152C10_ovl6", nullptr, halberd::coop_around_scene_draw},
+    {"func_80152C84_ovl6", nullptr, halberd::coop_around_scene_draw},
 };
 
 // Game functions the hook functions call, resolved when the code is built.
