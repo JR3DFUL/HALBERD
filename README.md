@@ -20,15 +20,13 @@ graphics, sound or text, and no code generated from the ROM.
 
 ## How to play
 
-1. Download HALBERD for your system: in this repository's **Actions** tab,
-   open the latest green run of *recomp host build* and, under
-   **Artifacts**, download `HALBERD-Windows-x64`, `HALBERD-macOS-arm64` or
-   `HALBERD-Linux-x64`. Unzip it. (Releases will be published later.)
-2. Start `halberd-recomp` (`halberd-recomp.exe` on Windows; on a Mac,
-   unzip the `.zip` inside too and right-click `HALBERD.app` > Open the
-   first time, as it is not notarized). The first time, it asks for your ROM (a `.z64`,
-   `.v64` or `.n64` file of the USA release, or a `.zip` holding one) and
-   checks it; after that it
+1. Double-click the one-click file for your system in this folder:
+   **`Play HALBERD.bat`** (Windows), **`Play HALBERD.command`** (Mac) or
+   **`play-halberd.sh`** (Linux). The first time, it installs what
+   building needs (it asks first), builds HALBERD and starts it -- that
+   takes a while once; after that it starts HALBERD straight away.
+2. HALBERD asks for your ROM (a `.z64`, `.v64` or `.n64` file of the USA
+   release, or a `.zip` holding one) and checks it; after that it
    remembers it. You can also pass the ROM on the command line, or put it
    next to the program as `baserom.us.z64`.
 3. Play. Keyboard: arrow keys = D-pad (**this is what moves Kirby**),
