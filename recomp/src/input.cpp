@@ -469,18 +469,34 @@ void halberd::input_poll() {
 }
 
 namespace {
-// Co-op (coop.cpp): when player 2 carries on as the game's player, the
-// first two players' controllers trade places.
-std::atomic<bool> g_players_swapped{false};
+// Co-op (coop.cpp): when player 2-4 carries on as the game's player, its
+// controller and player 1's trade places.
+std::atomic<int> g_lead_player{0};
 int player_port(int controller_num) {
-    return (g_players_swapped.load(std::memory_order_relaxed) && controller_num >= 0 && controller_num < 2)
-               ? controller_num ^ 1
-               : controller_num;
+    const int lead = g_lead_player.load(std::memory_order_relaxed);
+    if (lead == 0 || controller_num < 0) return controller_num;
+    return controller_num == 0 ? lead : controller_num == lead ? 0 : controller_num;
 }
 } // namespace
 
+void halberd::input_set_lead(int player) {
+    g_lead_player.store(player >= 0 && player < kPorts ? player : 0);
+}
+
 void halberd::input_swap_players(bool swapped) {
-    g_players_swapped.store(swapped);
+    input_set_lead(swapped ? 1 : 0);
+}
+
+bool halberd::input_get_player(int player, uint16_t* buttons, float* x, float* y) {
+    if (player < 0 || player >= kPorts || (connected_mask() & (1 << player)) == 0) {
+        return false;
+    }
+    std::lock_guard lock{g_snapshot_mutex};
+    const Snapshot& s = g_snapshot[player];
+    *buttons = s.buttons;
+    *x = s.x;
+    *y = s.y;
+    return true;
 }
 
 bool halberd::input_get(int controller_num, uint16_t* buttons, float* x, float* y) {

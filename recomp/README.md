@@ -622,7 +622,21 @@ entry in `page_enhancements` (`src/menu.cpp`).
 - Co-op (experimental; `coop`, default false): in a level, START on
   controller 2 drops in a second Kirby, drawn as Keeby (yellow), with half
   of player 1's health (rounded down; at least one to give); holding START
-  for two seconds drops out. The camera follows a point between the two,
+  for two seconds drops out. Controllers 3 and 4 drop in a third and a
+  fourth Kirby the same way, red and green (Kirby & the Amazing Mirror's
+  four colours), each in an object slot of its own (0x6F, 0x6E, 0x6D) with
+  its own copy of the player globals, taking half the healthiest Kirby's
+  health; everything below holds for each partner (the camera leans
+  toward the partners' middle, a boss's health grows with each player, only
+  all down costs a life, the lead going down hands slot 0 to a Kirby
+  playing on, any Kirby can inhale any other (a partner holds one in its
+  own place), friendly fire is between any two, an enemy picks among all
+  the Kirbys playing, and in cutscenes each partner has its place and
+  colour), and with three or four players the HUD's health row and
+  ability box are split in quadrants (players 1 and 2 left, 3 and 4 right:
+  six pips at half size each way over the bar's own bands, the empty slots
+  the game's shape at half size darkened as the bar's are, and the ability
+  combiner at half size tinted in each player's colour). The camera follows a point between the two,
   nearer the lead (30% of the way; `func_800FA5C0`, its focus); with either
   off screen for half a second (by
   the game's own view x projection) the partner flies back to the lead as
