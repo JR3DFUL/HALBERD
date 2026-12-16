@@ -216,6 +216,7 @@ void backend_new_frame() {
 
 // RT64's present thread, every presented frame, after the game's image.
 void draw_hook(plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer) {
+    halberd::stats().presented_frames.fetch_add(1, std::memory_order_relaxed);
     if (g_r.failed || list == nullptr || framebuffer == nullptr) {
         return;
     }
