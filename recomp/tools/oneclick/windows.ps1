@@ -81,11 +81,28 @@ function Find-VisualStudio {
     return $null
 }
 
+# RT64's Direct3D 12 renderer needs a Windows SDK whose d3d12.h has
+# D3D12_HEAP_TYPE_GPU_UPLOAD: 10.0.26100 or newer (10.0.22621 does not).
+$SdkComponent = 'Microsoft.VisualStudio.Component.Windows11SDK.26100'
+function Find-WindowsSdk {
+    $root = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Include'
+    if (-not (Test-Path $root)) { return $null }
+    foreach ($dir in (Get-ChildItem -Path $root -Directory | Sort-Object Name -Descending)) {
+        $header = Join-Path $dir.FullName 'um\d3d12.h'
+        if ((Test-Path $header) -and (Select-String -Path $header -Pattern 'D3D12_HEAP_TYPE_GPU_UPLOAD' -SimpleMatch -Quiet)) {
+            return $dir.Name
+        }
+    }
+    return $null
+}
+
 $needGit = -not (Get-Command git -ErrorAction SilentlyContinue)
 $vs = Find-VisualStudio
 $needVs = -not $vs
+$sdk = Find-WindowsSdk
+$needSdk = -not $sdk
 
-if ($needGit -or $needVs) {
+if ($needGit -or $needVs -or $needSdk) {
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
         Fail ('winget is missing. Install "App Installer" from the Microsoft Store, then run Play HALBERD.bat again.')
     }
@@ -93,6 +110,7 @@ if ($needGit -or $needVs) {
     Write-Host 'To build HALBERD this computer needs (free, from Microsoft and the Git project):' -ForegroundColor Cyan
     if ($needGit) { Write-Host '  - Git for Windows' }
     if ($needVs) { Write-Host '  - Visual Studio 2022 Build Tools with the C++ and Clang compilers (several GB; Windows asks for permission)' }
+    if ($needSdk -and -not $needVs) { Write-Host '  - the Windows 11 SDK 10.0.26100, added to your Visual Studio (Windows asks for permission)' }
     Write-Host ''
     Write-Host 'They are installed with winget, which accepts their licence terms for you.'
     Read-Host 'Press Enter to install them, or close this window to stop' | Out-Null
@@ -108,7 +126,7 @@ if ($needGit -or $needVs) {
         $vsArgs = '--passive --wait --norestart' +
                   ' --add Microsoft.VisualStudio.Workload.VCTools' +
                   ' --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64' +
-                  ' --add Microsoft.VisualStudio.Component.Windows11SDK.22621' +
+                  " --add $SdkComponent" +
                   ' --add Microsoft.VisualStudio.Component.VC.CMake.Project' +
                   ' --add Microsoft.VisualStudio.Component.VC.Llvm.Clang' +
                   ' --add Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset'
@@ -116,14 +134,32 @@ if ($needGit -or $needVs) {
         $vs = Find-VisualStudio
         if (-not $vs) { Fail 'Visual Studio Build Tools did not install with the C++, Clang and CMake parts.' }
     }
+    if (-not (Find-WindowsSdk)) {
+        Say 'Adding the Windows 11 SDK 10.0.26100 to Visual Studio (this takes a few minutes)'
+        $installer = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\setup.exe'
+        if (Test-Path $installer) {
+            $modifyArgs = "modify --installPath `"$vs`" --add $SdkComponent --passive --norestart --wait"
+            try {
+                Start-Process -FilePath $installer -ArgumentList $modifyArgs -Verb RunAs -Wait | Out-Null
+            } catch {
+                Write-Host "Visual Studio's installer did not run: $($_.Exception.Message)"
+            }
+        }
+        if (-not (Find-WindowsSdk)) {
+            # The SDK on its own, if Visual Studio's installer could not add it.
+            & winget install --id Microsoft.WindowsSDK.10.0.26100 -e --source winget --accept-package-agreements --accept-source-agreements
+        }
+    }
+    $sdk = Find-WindowsSdk
+    if (-not $sdk) { Fail 'the Windows 11 SDK 10.0.26100 did not install.' }
 }
 
 # ---------------------------------------------------------------- the compiler environment
 
-Say "Using Visual Studio at $vs"
+Say "Using Visual Studio at $vs, Windows SDK $sdk"
 $vsDevCmd = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
 if (-not (Test-Path $vsDevCmd)) { Fail "no VsDevCmd.bat in $vs" }
-$envLines = & cmd.exe /c "`"$vsDevCmd`" -arch=amd64 -host_arch=amd64 -no_logo && set"
+$envLines = & cmd.exe /c "`"$vsDevCmd`" -arch=amd64 -host_arch=amd64 -winsdk=$sdk -no_logo && set"
 if ($LASTEXITCODE -ne 0) { Fail 'the Visual Studio developer environment did not start.' }
 foreach ($line in $envLines) {
     if ($line -match '^([^=]+)=(.*)$') {
@@ -149,10 +185,19 @@ if ($LASTEXITCODE -ne 0) { Fail 'downloading the dependencies failed (see above)
 
 # ---------------------------------------------------------------- build
 
+# A build folder made with another Windows SDK (or by an older version of
+# this script) is started over.
+$SdkStamp = Join-Path $Build 'oneclick-windows-sdk.txt'
+if ((Test-Path $Build) -and (-not (Test-Path $SdkStamp) -or (Get-Content $SdkStamp -Raw).Trim() -ne $sdk)) {
+    Say 'Starting the build over (the Windows SDK changed)'
+    Remove-Item -Recurse -Force $Build
+}
+
 Say 'Building HALBERD (the first time takes a while)'
 & cmake -S (Join-Path $Repo 'recomp') -B $Build -G Ninja -DCMAKE_BUILD_TYPE=Release `
         -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
 if ($LASTEXITCODE -ne 0) { Fail 'configuring the build failed (see above).' }
+Set-Content -Path $SdkStamp -Value $sdk
 & ninja -C $Build halberd-recomp
 if ($LASTEXITCODE -ne 0) { Fail 'the build failed (see above).' }
 if (-not (Test-Path $Exe)) { Fail "the build finished without $Exe" }
