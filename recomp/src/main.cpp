@@ -1054,6 +1054,19 @@ void update_gfx(void*) {
         }
     }
 
+    // Window size picked in the menu (when fullscreen, SDL keeps it for
+    // when the window comes back).
+    if (int ww = 0, wh = 0; halberd::menu_take_window_size_request(ww, wh)) {
+        if (SDL_Window* w = halberd::window(); w != nullptr) {
+            SDL_SetWindowSize(w, ww, wh);
+            if ((SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN_DESKTOP) == 0) {
+                SDL_SetWindowPosition(w, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+            }
+            fprintf(stdout, "[halberd] window size %dx%d\n", ww, wh);
+            fflush(stdout);
+        }
+    }
+
     // Report window mode changes (hotkey, --fullscreen, or the window
     // manager) as SDL sees them.
     if (SDL_Window* w = halberd::window(); w != nullptr) {

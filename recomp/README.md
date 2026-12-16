@@ -531,9 +531,9 @@ one-line summary of the settings in effect.
 | section | settings |
 |---|---|
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
-| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `three_point_filtering` (true); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second and the game's own frames per second) |
+| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `remove_black_border` (false); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second and the game's own frames per second) |
 | `[audio]` | `volume` (0-100, default 100) |
-| `[enhancements]` | changes to how the game plays, see Enhancements: `kirby_speed` (1.0-3.0, default 1.0); `widescreen_objects` (true) |
+| `[enhancements]` | changes to how the game plays, see Enhancements: `kirby_speed` (1.0-3.0, default 1.0); `widescreen_objects` (true); `menus_4_3` (true: widescreen only while a level is played) |
 | `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `controllers_share_keyboard_port` (true); `connected_ports` (`"auto"` or 1-4; see Controllers) |
 | `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
 | `[controller]` | the same controls as SDL game-controller names (`"a"`, `"start"`, `"leftshoulder"`, `"lefttrigger"`, `"righty-"`, ...); `stick` (`left`/`right`/`none`); `deadzone` (0.12, radial, rescaled); `axis_threshold` (0.5, for triggers and stick directions bound to buttons); `rumble` (0-100) |
@@ -570,6 +570,11 @@ patch to `kirby64.toml`, and a setting.
   Emanuar's double-speed GameShark code (`810B54C8 4608 / 810B54CA 4200 /
   810B54D4 E428 / 810B54D6 64D0`), at any multiple. Measured in 1-1:
   197.5 units in 90 VIs of holding right at 1x, 395.0 at 2x.
+- `menus_4_3` (default true): with a widened picture, everything but a
+  level being played (`gGameState` 15: title, file select, world and level
+  select, cutscenes, theater) is shown at 4:3, since those screens mix 3D
+  that RT64 widens with 2D laid out for 4:3. RT64's aspect is switched when
+  the state changes (`rt64_context.cpp`, `update_screen`).
 - `widescreen_objects` (default true): the game decides what to spawn and
   what is on screen from its own view x projection matrix (`D_800D6ED0`,
   built in `func_800F6830`; used by the spawner `func_800F7578` and the
@@ -584,18 +589,31 @@ patch to `kirby64.toml`, and a setting.
   without it was removed once it left the 4:3 area behind Kirby stays until
   it leaves the picture.
 
+Texture filters RT64 lacks (`texture_filter = "nearest"`, a different
+filter for 2D images): RT64 filters each draw as the game's othermode says,
+so `src/texture_filter.cpp` walks each task's display list before RT64
+reads it (like `fix_bg_copy`), sets the texture-filter field of the
+othermode commands feeding 3D draws (triangles) or 2D draws (texture
+rectangles, S2DEX objects) to point sampling as chosen, and puts the words
+back once RT64 has read the list (synchronously, in `send_dl`).
+
 ### In-game menu
 
 Escape or a controller's Back button opens a settings menu over the game
 (`src/menu.cpp`), in the game's colours; the same key closes it, as do B (C
-on the keyboard) and "Resume". Pages: **Graphics** (fullscreen, vsync,
-resolution, supersampling, MSAA, texture filtering, three-point filtering,
-2D upscaling, colour precision; graphics API and buffering apply after a
-restart; show FPS), **Enhancements** (aspect ratio / widescreen and
-enemies in the extra width, Kirby's speed, frame rate above 30 fps through
-RT64's frame interpolation, RT64's experimental path tracer),
-**Audio** (volume), **Controls** (stick, deadzone, rumble, keyboard player;
-controller ports after a restart), **General** (version, data folder, quit).
+on the keyboard) and "Resume"; with a drop-down list open, Escape / Back
+close just the list. Pages: **Graphics** (display: fullscreen, window size,
+vsync, frame rate, show FPS, black border; picture: resolution, aspect
+ratio, supersampling, MSAA; textures: 3D and 2D filter, distant-texture
+detail, 2D upscaling, screen scaling; renderer: graphics API, buffering and
+colour precision, marked "restart"), **Enhancements** (Kirby's speed;
+widescreen: enemies at the edges, 4:3 menus; RT64's experimental path
+tracer), **Audio** (volume), **Controls** (stick, deadzone, rumble, keyboard
+player and whether the first controller shares it, re-paired at once;
+controller ports the game sees, "restart"), **General** (version, data
+folder, quit). Resolution, aspect ratio, frame rate and window size are
+lists of common values ("Match the window" / "Match the display" among
+them); a value set in settings.toml that is not on a list shows as itself.
 Every other change takes effect while the game runs: RT64 options are
 applied on the graphics thread the way a configuration update is, volume
 and controller options at once. When the menu closes, the settings that

@@ -65,10 +65,18 @@ namespace halberd {
     // The window's width / height, kept current by the main thread
     // (note_window_size, from update_gfx); any thread may read it.
     void note_window_size(int width, int height);
+    void window_size(int& width, int& height);  // as last noted
     // How much wider than the game's 4:3 the 3D picture is drawn (RT64's
     // aspect handling: the window's ratio for "expand", the target for
     // "manual", never narrower than 4:3); 1 for "original".
     float widescreen_factor();
+    // RDRAM, for reading game state from host threads (set once by the
+    // renderer context); gGameState (0x800BE4F0), 15 while a level is played.
+    void note_rdram(uint8_t* rdram);
+    uint32_t game_state();
+    // Whether the picture is widened right now: a wide aspect ratio, and
+    // with [enhancements] menus_4_3 only while a level is played.
+    bool widescreen_now();
 
     // ------------------------------------------------------------ main.cpp
     // Flips between windowed and fullscreen. Main thread only.
@@ -96,6 +104,21 @@ namespace halberd {
     // G_BG_COPY commands RT64 would draw wrong (4/8-bit or scrolled images) with
     // equivalent RDP command lists. See the file for why.
     void fix_bg_copy(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
+    // Whether the microcode whose data segment starts there is S2DEX.
+    bool ucode_is_s2dex(const uint8_t* rdram, uint32_t ucode_data_address);
+
+    // ------------------------------------------------------------ texture_filter.cpp
+    // [graphics] texture_filter / texture_filter_2d choices RT64 lacks
+    // ("nearest"): the texture filter field of the task's othermode commands
+    // is set before RT64 reads the list, and put back afterwards.
+    struct FilterUndo {
+        uint32_t address;
+        uint32_t word;
+    };
+    bool texture_filter_active();
+    void texture_filter_apply(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address,
+                              std::vector<FilterUndo>& undo);
+    void texture_filter_restore(uint8_t* rdram, const std::vector<FilterUndo>& undo);
 
     // ------------------------------------------------------------ frame_margins.cpp
     // Makes the task about to be drawn first repaint the frame's 10-pixel black
@@ -137,6 +160,10 @@ namespace halberd {
     void input_set_rumble(int controller_num, bool on);
     ultramodern::input::connected_device_info_t input_device_info(int controller_num);
     void input_on_vi();
+    // Gives every connected controller its port again, in the order they
+    // connected (after the menu changed keyboard_port or
+    // controllers_share_keyboard_port). Any thread.
+    void input_reassign_ports();
     // VIs counted by input_on_vi (the clock of the scripted inputs).
     uint64_t input_game_frames();
 

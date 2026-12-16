@@ -124,16 +124,54 @@ SDL_Window* halberd::window() {
 
 namespace {
 std::atomic<float> g_window_aspect{4.0f / 3.0f};
+std::atomic<int> g_window_w{0};
+std::atomic<int> g_window_h{0};
 }
 
 void halberd::note_window_size(int width, int height) {
     if (width > 0 && height > 0) {
+        g_window_w.store(width, std::memory_order_relaxed);
+        g_window_h.store(height, std::memory_order_relaxed);
         g_window_aspect.store(static_cast<float>(width) / static_cast<float>(height), std::memory_order_relaxed);
     }
 }
 
+void halberd::window_size(int& width, int& height) {
+    width = g_window_w.load(std::memory_order_relaxed);
+    height = g_window_h.load(std::memory_order_relaxed);
+}
+
+namespace {
+std::atomic<uint8_t*> g_rdram{nullptr};
+constexpr uint32_t kGameStateAddr = 0x800BE4F0;  // gGameState
+constexpr uint32_t kStateInLevel = 15;
+}
+
+void halberd::note_rdram(uint8_t* rdram) {
+    g_rdram.store(rdram);
+}
+
+uint32_t halberd::game_state() {
+    const uint8_t* rdram = g_rdram.load();
+    if (rdram == nullptr) {
+        return 0;
+    }
+    return *reinterpret_cast<const uint32_t*>(rdram + (kGameStateAddr & 0x00FFFFFF));
+}
+
+bool halberd::widescreen_now() {
+    const Settings& s = settings();
+    if (s.aspect_ratio == AspectMode::Original) {
+        return false;
+    }
+    return !s.menus_4_3 || game_state() == kStateInLevel;
+}
+
 float halberd::widescreen_factor() {
     constexpr float kGameAspect = 4.0f / 3.0f;  // 320x240, RT64's source ratio
+    if (!widescreen_now()) {
+        return 1.0f;
+    }
     const Settings& s = settings();
     float target = kGameAspect;
     switch (s.aspect_ratio) {

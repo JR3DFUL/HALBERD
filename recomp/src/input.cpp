@@ -205,6 +205,23 @@ void close_pad(SDL_JoystickID id) {
     }
 }
 
+} // namespace
+
+void halberd::input_reassign_ports() {
+    std::lock_guard lock{g_pads_mutex};
+    for (Pad& p : g_pads) {
+        p.port = -1;
+    }
+    for (Pad& p : g_pads) {
+        p.port = pick_port_locked();
+        fprintf(stdout, "[halberd] controller %s -> %s\n", p.name.c_str(),
+                p.port >= 0 ? ("port " + std::to_string(p.port + 1)).c_str() : "no free port");
+    }
+    fflush(stdout);
+}
+
+namespace {
+
 void apply_control(Snapshot& s, int control) {
     using halberd::Control;
     switch (static_cast<Control>(control)) {

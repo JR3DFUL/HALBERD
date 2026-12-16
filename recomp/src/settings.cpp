@@ -87,9 +87,17 @@ filtering = "pixel_scaling"
 # console's: "scaled_only" (images the game scales), "all", "original"
 # (none; closest to the console).
 upscale_2d = "scaled_only"
-# Emulate the N64's three-point texture filter (true, accurate) or use
-# plain bilinear filtering (false).
-three_point_filtering = true
+# Texture filtering for 3D: "n64" (the console's three-point filter),
+# "bilinear" (smooth), "nearest" (sharp, blocky texels).
+texture_filter = "n64"
+# 2D images (HUD, text, menus): "same" (as texture_filter), "nearest"
+# (sharp), "game" (as the game sets them).
+texture_filter_2d = "same"
+# Keep distant textures detailed at high resolutions (false: they blur as
+# on the console).
+sharp_distant_textures = true
+# Hide the game's black frame around the picture.
+remove_black_border = false
 # Frame rate: "original" (the game's own, 30 or 60), "display" (the
 # monitor's refresh rate, with generated in-between frames), "manual"
 # (refresh_rate_target, capped at the monitor's rate).
@@ -118,6 +126,9 @@ kirby_speed = 1.0
 # objects in the extra width wake up and act as they would on screen,
 # instead of standing still until they reach the original 4:3 area.
 widescreen_objects = true
+# With a widened picture, show menus, the level select and cutscenes at the
+# game's 4:3 (their pictures are made for it) and widen only the levels.
+menus_4_3 = true
 
 [input]
 # N64 controller port (1-4) the keyboard plays on; 0 turns the keyboard off.
@@ -241,6 +252,10 @@ const EnumName<Msaa> kMsaaNames[] = {
     {"none", Msaa::None}, {"2x", Msaa::X2}, {"4x", Msaa::X4}, {"8x", Msaa::X8}};
 const EnumName<AspectMode> kAspectNames[] = {
     {"original", AspectMode::Original}, {"expand", AspectMode::Expand}, {"manual", AspectMode::Manual}};
+const EnumName<TextureFilter> kTextureFilterNames[] = {
+    {"n64", TextureFilter::N64}, {"bilinear", TextureFilter::Bilinear}, {"nearest", TextureFilter::Nearest}};
+const EnumName<TextureFilter2D> kTextureFilter2DNames[] = {
+    {"same", TextureFilter2D::Same}, {"nearest", TextureFilter2D::Nearest}, {"game", TextureFilter2D::Game}};
 const EnumName<Filtering> kFilteringNames[] = {
     {"pixel_scaling", Filtering::PixelScaling}, {"linear", Filtering::Linear}, {"nearest", Filtering::Nearest}};
 const EnumName<Upscale2D> kUpscaleNames[] = {
@@ -590,7 +605,16 @@ private:
         aspect_target(g, "aspect_ratio_target", s_.aspect_ratio_target);
         get_enum(g, "filtering", s_.filtering, kFilteringNames);
         get_enum(g, "upscale_2d", s_.upscale_2d, kUpscaleNames);
-        get_bool(g, "three_point_filtering", s_.three_point_filtering);
+        get_enum(g, "texture_filter", s_.texture_filter, kTextureFilterNames);
+        get_enum(g, "texture_filter_2d", s_.texture_filter_2d, kTextureFilter2DNames);
+        get_bool(g, "sharp_distant_textures", s_.sharp_distant_textures);
+        get_bool(g, "remove_black_border", s_.remove_black_border);
+        // Older files: three_point_filtering = true/false, when texture_filter is not there.
+        if (find(g, "three_point_filtering") != nullptr && find(g, "texture_filter") == nullptr) {
+            bool three_point = s_.texture_filter != TextureFilter::Bilinear;
+            get_bool(g, "three_point_filtering", three_point);
+            s_.texture_filter = three_point ? TextureFilter::N64 : TextureFilter::Bilinear;
+        }
         get_enum(g, "refresh_rate", s_.refresh_rate, kRefreshNames);
         get_int(g, "refresh_rate_target", s_.refresh_rate_target, 10, 1000);
         get_enum(g, "color_format", s_.color_format, kColorNames);
@@ -649,6 +673,7 @@ private:
     void enhancements() {
         get_double("enhancements", "kirby_speed", s_.kirby_speed, 1.0, 3.0);
         get_bool("enhancements", "widescreen_objects", s_.widescreen_objects);
+        get_bool("enhancements", "menus_4_3", s_.menus_4_3);
     }
 
     void input() {
@@ -901,8 +926,16 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
         ratio_text(b.aspect_ratio_target));
     add(a.filtering != b.filtering, "graphics", "filtering", quoted(enum_name(kFilteringNames, b.filtering)));
     add(a.upscale_2d != b.upscale_2d, "graphics", "upscale_2d", quoted(enum_name(kUpscaleNames, b.upscale_2d)));
-    add(a.three_point_filtering != b.three_point_filtering, "graphics", "three_point_filtering",
-        boolean(b.three_point_filtering));
+    add(a.texture_filter != b.texture_filter, "graphics", "texture_filter",
+        quoted(enum_name(kTextureFilterNames, b.texture_filter)));
+    add(a.texture_filter_2d != b.texture_filter_2d, "graphics", "texture_filter_2d",
+        quoted(enum_name(kTextureFilter2DNames, b.texture_filter_2d)));
+    add(a.sharp_distant_textures != b.sharp_distant_textures, "graphics", "sharp_distant_textures",
+        boolean(b.sharp_distant_textures));
+    add(a.remove_black_border != b.remove_black_border, "graphics", "remove_black_border",
+        boolean(b.remove_black_border));
+    add(a.window_width != b.window_width, "window", "width", std::to_string(b.window_width));
+    add(a.window_height != b.window_height, "window", "height", std::to_string(b.window_height));
     add(a.refresh_rate != b.refresh_rate, "graphics", "refresh_rate", quoted(enum_name(kRefreshNames, b.refresh_rate)));
     add(a.refresh_rate_target != b.refresh_rate_target, "graphics", "refresh_rate_target",
         std::to_string(b.refresh_rate_target));
@@ -914,6 +947,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.kirby_speed != b.kirby_speed, "enhancements", "kirby_speed", float_text(b.kirby_speed));
     add(a.widescreen_objects != b.widescreen_objects, "enhancements", "widescreen_objects",
         boolean(b.widescreen_objects));
+    add(a.menus_4_3 != b.menus_4_3, "enhancements", "menus_4_3", boolean(b.menus_4_3));
     add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
     add(a.controllers_share_keyboard_port != b.controllers_share_keyboard_port, "input",
         "controllers_share_keyboard_port", boolean(b.controllers_share_keyboard_port));

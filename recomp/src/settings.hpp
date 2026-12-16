@@ -34,6 +34,8 @@ enum class ResolutionMode { Window, Original, Manual };
 enum class Msaa { None, X2, X4, X8 };
 enum class AspectMode { Original, Expand, Manual };
 enum class Filtering { Nearest, Linear, PixelScaling };
+enum class TextureFilter { N64, Bilinear, Nearest };   // 3D textures
+enum class TextureFilter2D { Same, Nearest, Game };    // 2D images: as 3D, sharp, or as the game sets them
 enum class Upscale2D { Original, ScaledOnly, All };
 enum class RefreshMode { Original, Display, Manual };
 enum class ColorFormat { Auto, Standard, High };
@@ -75,7 +77,10 @@ struct Settings {
     double aspect_ratio_target = 16.0 / 9.0;
     Filtering filtering = Filtering::PixelScaling;
     Upscale2D upscale_2d = Upscale2D::ScaledOnly;
-    bool three_point_filtering = true;
+    TextureFilter texture_filter = TextureFilter::N64;
+    TextureFilter2D texture_filter_2d = TextureFilter2D::Same;
+    bool sharp_distant_textures = true;  // RT64's texture LOD scaling
+    bool remove_black_border = false;    // RT64's removeBlackBorders
     RefreshMode refresh_rate = RefreshMode::Original;
     int refresh_rate_target = 60;
     ColorFormat color_format = ColorFormat::Auto;
@@ -88,6 +93,7 @@ struct Settings {
     // [enhancements]  (changes to how the game plays; game_code.cpp's hooks)
     double kirby_speed = 1.0;        // multiple of Kirby's own speed, 1 to 3
     bool widescreen_objects = true;  // objects in the widened view act as on screen
+    bool menus_4_3 = true;           // widescreen only in levels; menus and cutscenes at 4:3
 
     // [input]
     int keyboard_port = 1;                       // 1-4, 0 = keyboard off
