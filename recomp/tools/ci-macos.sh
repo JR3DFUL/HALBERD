@@ -40,6 +40,13 @@ RECOMP=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=$(cd "$RECOMP/.." && pwd)
 DEPS=${1:-$ROOT/third_party}
 BUILD=${2:-$RECOMP/build-ci}
+# Where CI keeps the finished download (optional; relative to the current
+# directory, made absolute before anything changes it).
+PACKAGE_OUT=""
+if [ -n "${HALBERD_CI_PACKAGE_OUT:-}" ]; then
+  mkdir -p "$HALBERD_CI_PACKAGE_OUT"
+  PACKAGE_OUT=$(cd "$HALBERD_CI_PACKAGE_OUT" && pwd)
+fi
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/halberd-ci.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 RENDERER=${HALBERD_CI_RENDERER:-none}
@@ -199,6 +206,13 @@ for lib in libSDL2-2.0.0.dylib libSDL3.dylib; do
 done
 ! grep -E -q '^dyld.*(/opt/homebrew|/usr/local)/.*libSDL' "$WORK/pkgrt.txt" \
   || fail "SDL was loaded from outside the app bundle"
+
+# CI keeps the download that passed the checks above (HALBERD_CI_PACKAGE_OUT,
+# uploaded by .github/workflows/recomp-host.yml).
+if [ -n "$PACKAGE_OUT" ]; then
+  cp "$pkg" "$PACKAGE_OUT/"
+  ls -la "$PACKAGE_OUT"
+fi
 
 echo
 echo "ci-macos: all checks passed"

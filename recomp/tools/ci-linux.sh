@@ -27,6 +27,13 @@ RECOMP=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=$(cd "$RECOMP/.." && pwd)
 DEPS=${1:-$ROOT/third_party}
 BUILD=${2:-$RECOMP/build-ci}
+# Where CI keeps the finished download (optional; relative to the current
+# directory, made absolute before anything changes it).
+PACKAGE_OUT=""
+if [ -n "${HALBERD_CI_PACKAGE_OUT:-}" ]; then
+  mkdir -p "$HALBERD_CI_PACKAGE_OUT"
+  PACKAGE_OUT=$(cd "$HALBERD_CI_PACKAGE_OUT" && pwd)
+fi
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/halberd-ci.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 
@@ -126,6 +133,13 @@ grep -q "$WORK/pkgx/lib/libSDL2-2.0.so.0" "$WORK/pkgldd.txt" \
   || fail "the packaged program does not load its bundled SDL2"
 "$WORK/pkgx/halberd-recomp" --version > "$WORK/pkgver.txt" || fail "packaged binary does not run"
 grep -q "game code : recompiled from your ROM at start" "$WORK/pkgver.txt" || fail "packaged binary does not describe the game code"
+
+# CI keeps the download that passed the checks above (HALBERD_CI_PACKAGE_OUT,
+# uploaded by .github/workflows/recomp-host.yml).
+if [ -n "$PACKAGE_OUT" ]; then
+  cp "$pkg" "$PACKAGE_OUT/"
+  ls -la "$PACKAGE_OUT"
+fi
 
 echo
 echo "ci-linux: all checks passed"

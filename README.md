@@ -20,9 +20,13 @@ graphics, sound or text, and no code generated from the ROM.
 
 ## How to play
 
-1. Get HALBERD: build it (see *Build from source* below -- no ROM needed
-   for that) until downloads are published.
-2. Start `halberd-recomp`. The first time, it asks for your ROM (a `.z64`,
+1. Download HALBERD for your system: in this repository's **Actions** tab,
+   open the latest green run of *recomp host build* and, under
+   **Artifacts**, download `HALBERD-Windows-x64`, `HALBERD-macOS-arm64` or
+   `HALBERD-Linux-x64`. Unzip it. (Releases will be published later.)
+2. Start `halberd-recomp` (`halberd-recomp.exe` on Windows; on a Mac,
+   unzip the `.zip` inside too and right-click `HALBERD.app` > Open the
+   first time, as it is not notarized). The first time, it asks for your ROM (a `.z64`,
    `.v64` or `.n64` file of the USA release, or a `.zip` holding one) and
    checks it; after that it
    remembers it. You can also pass the ROM on the command line, or put it
