@@ -695,8 +695,7 @@ and 2D filter, distant-texture detail, 2D upscaling, screen scaling;
 renderer: graphics API, buffering and colour precision, marked "restart",
 and RT64's experimental path tracer), **Enhancements** (see Enhancements
 and Patches), **Audio** (volume), **Controls** (stick, deadzone, rumble,
-keyboard player and whether the first controller shares it, re-paired at
-once; controller ports the game sees, "restart"; the stick working the
+keyboard player, re-paired at once; controller ports the game sees, "restart"; the stick working the
 D-pad), **General** (version, data folder). At the bottom: Resume on the
 left; Restart (lit when a change waits for it; HALBERD quits as usual and
 starts itself again with the same command line, `src/restart.cpp`) and

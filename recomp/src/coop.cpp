@@ -161,8 +161,9 @@ constexpr Rgb kPlayerColour[2] = {{1.00f, 0.55f, 0.74f}, {1.00f, 0.86f, 0.20f}};
 constexpr uint32_t kModelOf = 0x800DF4D0;
 constexpr uint32_t kKeebyPalettes = 0x80A40000;  // 32 bytes each
 constexpr uint32_t kKeebyPaletteSlots = 8;
-constexpr uint32_t kKeebyModels = 0x80A40400;    // two copies, used in turn
+constexpr uint32_t kKeebyModels = 0x80A40400;    // kKeebyModelCopies copies
 constexpr uint32_t kKeebyModelBytes = 0x10000;
+constexpr uint32_t kKeebyModelCopies = 8;         // up to 0x80AC0400, below border_zoom's area
 
 // ---------------------------------------------------------------- RDRAM
 // N64Recomp keeps RDRAM as native-endian 32-bit words (byte address ^ 3).
@@ -220,9 +221,16 @@ struct Coop {
     bool knocked_out = false;
     bool fell = false;
     bool hud_split = false;  // the HUD shows both players (draw_split_hud)
-    uint32_t model_src = 0, model_copy = 0;  // player 2's model and its Keeby copy
-    int model_turn = 0;
     uint32_t palette_src[kKeebyPaletteSlots] = {};
+    // Keeby model copies: source, a checksum of its start (a model cache
+    // entry can be reused for another model), last use.
+    struct ModelCopy {
+        uint32_t src = 0, sum = 0, used = 0;
+        bool body = false;  // uses one of player 2's body palettes
+    } models[kKeebyModelCopies];
+    uint32_t model_tick = 0;
+    std::array<uint32_t, 0x70> slot_model{};  // the source behind a slot's copy
+    std::array<uint32_t, kKeebyPaletteSlots> body_palettes{};  // in player 2's own models
     int offscreen_frames = 0;
     int fresh_windows = 0;  // windows left in which player 2 starts at player 1's spot
     uint32_t saved_entry_node = 0, saved_entry_progress = 0;
@@ -246,6 +254,8 @@ recomp_func_t* g_despawn = nullptr;       // func_800B1900(slot)
 recomp_func_t* g_kirby_guarded = nullptr; // func_801103C4(slot): nonzero while Kirby cannot be hurt
 recomp_func_t* g_hud_picture = nullptr;   // func_800A8BAC(id): a HUD picture (16-byte header)
 recomp_func_t* g_draw_pip = nullptr;      // draw_hp_segment(i, filled)
+
+void keeby_slot(uint8_t* rdram, uint32_t slot, bool own);  // Keeby, below
 
 size_t globals_size() {
     size_t n = 0;
@@ -393,6 +403,7 @@ void leave(uint8_t* rdram) {
         if (i != kP2Slot && g.free_before[i] && word(rdram, kJobKind + 4 * i) != 0xFFFFFFFF &&
             word(rdram, kParentOf + 4 * i) == 0) {
             word(rdram, kParentOf + 4 * i) = kP2Slot;
+            keeby_slot(rdram, i, false);
         }
     }
     if (p2_alive(rdram)) {
@@ -460,10 +471,12 @@ void spawn(uint8_t* rdram, recomp_context* ctx) {
     copy_globals_out(rdram);          // starts as a copy of player 1's, set up by plyInit on its first run
     set_p2_word(kKirbyHp, 0x40C00000);  // 6.0f: full health
     set_p2_word(kKirbyHp + 4, 0);         // no ability
+    set_p2_word(kHudPower, 0);            // (its HUD copy too: player 1's was copied)
     g.active = true;
     g.knocked_out = false;
-    g.model_copy = 0;  // a new object: its model is copied again when drawn
-    std::fill(std::begin(g.palette_src), std::end(g.palette_src), 0u);
+    std::fill(std::begin(g.palette_src), std::end(g.palette_src), 0u);  // model caches may have moved
+    for (auto& m : g.models) m = {};
+    g.body_palettes.fill(0);
     g.fresh_windows = 30;  // its first frames: update and processes, plyInit among them
     g.frames = 0;
     g.far_frames = 0;
@@ -570,21 +583,60 @@ uint32_t keeby_palette(uint8_t* rdram, uint32_t src) {
     return dst;
 }
 
-// Player 2's model as Keeby: a copy, with the body palette loads
-// (G_SETTIMG of a 16-colour TLUT) pointed at a yellow palette and the skin
-// coloured primitive colours (the arms) made yellow.
-void keeby_model(uint8_t* rdram) {
-    const uint32_t cur = word(rdram, kModelOf + 4 * kP2Slot);
-    if (cur == g.model_copy || cur == 0) return;
-    if ((cur & 0x00FFFFFF) >= 0x00800000 || (cur & 7) != 0) return;
-    const uint32_t dst = kKeebyModels + kKeebyModelBytes * static_cast<uint32_t>(g.model_turn);
-    g.model_turn ^= 1;
-    std::memcpy(rdram + (dst & 0x00FFFFFF), rdram + (cur & 0x00FFFFFF), kKeebyModelBytes);
+uint32_t model_sum(uint8_t* rdram, uint32_t src) {
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < 64; i += 4) sum = sum * 31 + word(rdram, src + i);
+    return sum;
+}
+
+bool is_body_palette(uint32_t pal) {
+    for (uint32_t b : g.body_palettes) {
+        if (b != 0 && b == (pal & 0x00FFFFFF)) return true;
+    }
+    return false;
+}
+
+// A Keeby copy of a model (whatever is drawn through segment 4): body
+// palette loads (G_SETTIMG of a 16-colour TLUT holding skin colours)
+// pointed at yellow palettes, skin coloured primitive colours (the arms)
+// made yellow. Copies are kept by source and reused.
+uint32_t keeby_copy(uint8_t* rdram, uint32_t src, bool own) {
+    const uint32_t sum = model_sum(rdram, src);
+    for (uint32_t i = 0; i < kKeebyModelCopies; i++) {
+        Coop::ModelCopy& m = g.models[i];
+        if (m.src == src && m.sum == sum) {
+            m.used = ++g.model_tick;
+            return kKeebyModels + kKeebyModelBytes * i;
+        }
+    }
+    // Not player 2's own model: only if it shares player 2's body palette
+    // (an attack drawn as Kirby), never an enemy's.
+    bool body = own;
+    for (uint32_t o = 0; !own && o + 8 <= kKeebyModelBytes; o += 8) {
+        if (word(rdram, src + o) == 0xFD100000 && is_body_palette(word(rdram, src + o + 4))) body = true;
+    }
+    if (!body) return 0;
+    uint32_t slot = 0;
+    for (uint32_t i = 1; i < kKeebyModelCopies; i++) {
+        if (g.models[i].used < g.models[slot].used) slot = i;
+    }
+    const uint32_t dst = kKeebyModels + kKeebyModelBytes * slot;
+    std::memcpy(rdram + (dst & 0x00FFFFFF), rdram + (src & 0x00FFFFFF), kKeebyModelBytes);
     for (uint32_t o = 0; o + 8 <= kKeebyModelBytes; o += 8) {
         const uint32_t w0 = word(rdram, dst + o), w1 = word(rdram, dst + o + 4);
         if (w0 == 0xFD100000) {  // G_SETTIMG RGBA 16-bit, width 1: a TLUT load
             const uint32_t pal = keeby_palette(rdram, w1);
-            if (pal != 0) word(rdram, dst + o + 4) = (w1 & 0xFF000000) == 0x80000000 ? pal : (pal & 0x00FFFFFF);
+            if (pal != 0) {
+                word(rdram, dst + o + 4) = (w1 & 0xFF000000) == 0x80000000 ? pal : (pal & 0x00FFFFFF);
+                if (own && !is_body_palette(w1)) {
+                    for (uint32_t& b : g.body_palettes) {
+                        if (b == 0) {
+                            b = w1 & 0x00FFFFFF;
+                            break;
+                        }
+                    }
+                }
+            }
         } else if (w0 == 0xFA000000) {  // G_SETPRIMCOLOR
             float r = (w1 >> 24) / 255.0f, gg = ((w1 >> 16) & 0xFF) / 255.0f, b = ((w1 >> 8) & 0xFF) / 255.0f;
             if (is_skin(r, gg, b)) {
@@ -594,9 +646,30 @@ void keeby_model(uint8_t* rdram) {
             }
         }
     }
-    g.model_src = cur;
-    g.model_copy = dst;
-    word(rdram, kModelOf + 4 * kP2Slot) = dst;
+    g.models[slot] = {src, sum, ++g.model_tick, true};
+    // Slots drawn from what this copy held go back to their own models.
+    for (uint32_t i = 0; i < kSlots; i++) {
+        if (word(rdram, kModelOf + 4 * i) == dst && g.slot_model[i] != src) {
+            word(rdram, kModelOf + 4 * i) = g.slot_model[i];
+            g.slot_model[i] = 0;
+        }
+    }
+    return dst;
+}
+
+// The model a slot is drawn with, as Keeby: player 2 itself (`own`) or
+// something player 2 made. Checked after their runs and before drawing,
+// since an ability changes the model.
+void keeby_slot(uint8_t* rdram, uint32_t slot, bool own) {
+    const uint32_t cur = word(rdram, kModelOf + 4 * slot);
+    if (cur == 0) return;
+    const bool is_copy = cur >= kKeebyModels && cur < kKeebyModels + kKeebyModelBytes * kKeebyModelCopies;
+    if (is_copy) return;
+    if ((cur & 0x00FFFFFF) >= 0x00800000 || (cur & 7) != 0) return;
+    const uint32_t copy = keeby_copy(rdram, cur, own);
+    if (copy == 0) return;
+    g.slot_model[slot] = cur;
+    word(rdram, kModelOf + 4 * slot) = copy;
 }
 
 // ---------------------------------------------------------------- HUD
@@ -651,35 +724,51 @@ void draw_half_pip(uint8_t* rdram, const recomp_context* ctx, int player, int i,
     }
 }
 
+// A player's panel: its white made a pale shade of the player's colour, so
+// whose ability is whose shows at a glance.
+uint16_t panel_tint(uint16_t px, int player) {
+    const float r = ((px >> 11) & 31) / 31.0f, g = ((px >> 6) & 31) / 31.0f, b = ((px >> 1) & 31) / 31.0f;
+    if (std::min({r, g, b}) < 0.85f) return px;
+    const Rgb& t = kPlayerColour[player];
+    const float k = 0.35f;
+    return rgba(r * (1.0f - k + k * t.r), g * (1.0f - k + k * t.g), b * (1.0f - k + k * t.b), px);
+}
+
 // An ability icon (24x32) at panel x, whole or halved into (x + dx, 15).
-void draw_icon(uint8_t* rdram, const recomp_context* ctx, uint32_t icon, uint32_t x, bool halved, uint32_t dx) {
+void draw_icon(uint8_t* rdram, const recomp_context* ctx, uint32_t icon, uint32_t x, bool halved, uint32_t dx,
+               int player) {
     const uint32_t theme = word(rdram, kHudTheme);
     const uint32_t src = hud_picture(rdram, ctx, kHudIconIds, theme * 10 + icon);
     if (!halved) {
         const uint32_t dst = kHudImage + (7 * 320 + x) * 2;
         for (uint32_t r = 0; r < 32; r++) {
-            for (uint32_t k = 0; k < 48; k += 4) word(rdram, dst + r * kHudRowBytes + k) = word(rdram, src + r * 48 + k);
+            for (uint32_t c = 0; c < 24; c++) {
+                half(rdram, dst + r * kHudRowBytes + c * 2) = panel_tint(half(rdram, src + (r * 24 + c) * 2), player);
+            }
         }
         return;
     }
     const uint32_t dst = kHudImage + (15 * 320 + x + dx) * 2;
     for (uint32_t r = 0; r < 16; r++) {
-        for (uint32_t c = 0; c < 12; c++) half(rdram, dst + r * kHudRowBytes + c * 2) = half(rdram, src + (2 * r * 24 + 2 * c) * 2);
+        for (uint32_t c = 0; c < 12; c++) {
+            half(rdram, dst + r * kHudRowBytes + c * 2) = panel_tint(half(rdram, src + (2 * r * 24 + 2 * c) * 2), player);
+        }
     }
 }
 
 // A player's power in their panel: one icon, or a combo's two halved.
-void draw_power(uint8_t* rdram, const recomp_context* ctx, uint32_t power, uint32_t x) {
+void draw_power(uint8_t* rdram, const recomp_context* ctx, uint32_t power, int player) {
+    const uint32_t x = kPanelX[player];
     if (power > 37) power = 0;
     const uint32_t first = byte_at(rdram, kPowerIcons + power * 2);
     const uint32_t second = byte_at(rdram, kPowerIcons + power * 2 + 1);
     if (first > 9 || second > 9) return;
     if (second == 0) {
-        draw_icon(rdram, ctx, first, x, false, 0);
+        draw_icon(rdram, ctx, first, x, false, 0, player);
     } else {
-        draw_icon(rdram, ctx, 0, x, false, 0);
-        draw_icon(rdram, ctx, first, x, true, 0);
-        draw_icon(rdram, ctx, second, x, true, 12);
+        draw_icon(rdram, ctx, 0, x, false, 0, player);
+        draw_icon(rdram, ctx, first, x, true, 0, player);
+        draw_icon(rdram, ctx, second, x, true, 12, player);
     }
 }
 
@@ -692,8 +781,8 @@ void draw_split_hud(uint8_t* rdram, const recomp_context* ctx) {
         draw_half_pip(rdram, ctx, 0, i, i < p1, 4);
         draw_half_pip(rdram, ctx, 1, i, i < p2, 17);
     }
-    draw_power(rdram, ctx, word(rdram, kHudPower), kPanelX[0]);
-    draw_power(rdram, ctx, p2_word(kHudPower), kPanelX[1]);
+    draw_power(rdram, ctx, word(rdram, kHudPower), 0);
+    draw_power(rdram, ctx, p2_word(kHudPower), 1);
     word(rdram, kHudPowerDrawn) = word(rdram, kHudPower);
 }
 
@@ -753,6 +842,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         if (g.active) {
             set_p2_word(kKirbyHp, hp);
             set_p2_word(kKirbyHp + 4, ability);
+            set_p2_word(kHudPower, ability);  // as the game does for player 1 (game.c)
         }
         return;
     }
@@ -834,6 +924,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
         enter(rdram);
         original(rdram, ctx);
         leave(rdram);
+        if (g.active) keeby_slot(rdram, kP2Slot, true);
         return;
     }
     if (owned_by_p2(rdram, gobj)) {
@@ -843,6 +934,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
         original(rdram, ctx);
         if (word(rdram, kParentOf + 4 * slot) == 0) word(rdram, kParentOf + 4 * slot) = kP2Slot;
         leave(rdram);
+        if (slot < kSlots && word(rdram, kParentOf + 4 * slot) == kP2Slot) keeby_slot(rdram, slot, false);
         return;
     }
     if (!g.active || g.swapped || gobj == 0) {
@@ -876,7 +968,7 @@ void halberd::coop_around_process(uint8_t* rdram, recomp_context* ctx, recomp_fu
 // (its own hurt blink), which its update wrote into its copy.
 void halberd::coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const bool p2 = g.active && !g.swapped && static_cast<uint32_t>(ctx->r4) == g.p2_gobj && !g.globals.empty();
-    if (p2) keeby_model(rdram);
+    if (p2) keeby_slot(rdram, kP2Slot, true);
     if (p2) swap_region(rdram, kLight, kLightSize);
     original(rdram, ctx);
     if (p2) swap_region(rdram, kLight, kLightSize);
