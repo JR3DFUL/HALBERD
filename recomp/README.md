@@ -589,7 +589,12 @@ entry in `page_enhancements` (`src/menu.cpp`).
   What is drawn still comes from the camera's own matrix. In a 16:9 window
   its X scale is 0.75x the original (1.395 vs 1.860), and an entity that
   without it was removed once it left the 4:3 area behind Kirby stays until
-  it leaves the picture. `menus_4_3` (default true): everything but a level
+  it leaves the picture. A level's sky (`func_80100790`: layers of texture
+  rectangles across the screen) is one RT64 stretches to the wider picture,
+  which made it wider than the world and slide faster than it as the
+  camera turned; while it is drawn, each layer that spans the screen is
+  squeezed by the same factor (its x scale and position, around the
+  middle), so after the stretch it is its own size and reaches the sides. `menus_4_3` (default true): everything but a level
   being played (`gGameState` 15: title, file select, world and level
   select, cutscenes, theater) is shown at 4:3, since those screens mix 3D
   that RT64 widens with 2D laid out for 4:3; RT64's aspect is switched when
@@ -617,9 +622,11 @@ entry in `page_enhancements` (`src/menu.cpp`).
 - Co-op (experimental; `coop`, default false): in a level, START on
   controller 2 drops in a second Kirby, drawn as Keeby (yellow), with half
   of player 1's health (rounded down; at least one to give); holding START
-  for two seconds drops out. As in Kirby's Return to Dream Land the camera
-  stays with the lead: a partner off screen for a second (by the game's
-  own view x projection) is brought back to the lead, a pit costs one
+  for two seconds drops out. The camera follows the two players' midpoint
+  (`func_800FA5C0`, its focus); with either off screen for a second (by
+  the game's own view x projection) the partner flies back to the lead as
+  a star, as a helper does in Kirby Super Star Ultra (hidden and held while
+  the invincibility candy's sparkles travel to the lead), a pit costs one
   health and brings that Kirby back by the other, and a new room (or the
   level again after a lost life) brings the partner along with the health
   and ability it had. A Kirby that runs out of health while the other
@@ -634,7 +641,8 @@ entry in `page_enhancements` (`src/menu.cpp`).
   play: the health row holds both players' pips at half height, player 1's
   pink and player 2's yellow (the HUD theme's pictures, recoloured), and
   the ability box is split into rows the same way (player 1's power on
-  top, player 2's below, half size); the point-star / boss row and the
+  top, player 2's below, half size; the whole box, frame included, pink
+  above and yellow below); the point-star / boss row and the
   lives stay as they are. `src/coop.cpp`: the
   second Kirby is the game's own player object (job 0x12) in object slot
   0x6F, and whenever the object manager runs it (`omGUpdateObj`,

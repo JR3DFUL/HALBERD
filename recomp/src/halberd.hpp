@@ -272,7 +272,8 @@ namespace halberd {
     void coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,
                    recomp_func_t* hud_picture, recomp_func_t* draw_pip, recomp_func_t* change_hp,
                    recomp_func_t* rect_colour, recomp_func_t* spawn_rect, recomp_func_t* free_shadow,
-                   recomp_func_t* play_music, recomp_func_t* bgm_volume, recomp_func_t* puff);
+                   recomp_func_t* play_music, recomp_func_t* bgm_volume, recomp_func_t* puff,
+                   recomp_func_t* effect, recomp_func_t* effect_end);
     void coop_frame(uint8_t* rdram, recomp_context* ctx);  // entry of func_800F61A0
     // "Around" wraps: run with the wrapped function's original body.
     void coop_around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // omGUpdateObj
@@ -286,6 +287,7 @@ namespace halberd {
     void coop_around_hud_power(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BDAA8
     void coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_8011D40C
     void coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // Kirby's death
+    void coop_around_camera_focus(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800FA5C0
     void coop_around_down_skip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // (see coop.cpp)
     void coop_around_bgm_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // auSetBGMVolume
     void coop_around_sleep_forever(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // curObjSleepForever
