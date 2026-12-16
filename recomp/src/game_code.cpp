@@ -229,6 +229,7 @@ constexpr Wrap kWraps[] = {
     {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},
     {"func_80156050_ovl3", nullptr, halberd::coop_around_door},  // Kirby going into a door
     {"func_8011E438", nullptr, halberd::coop_around_crystal_pose},  // a boss's crystal taken: the pose
+    {"func_800F9438", nullptr, halberd::coop_around_door_target},  // where the door on Kirby's path leads
     {"func_800BC1FC", nullptr, halberd::coop_around_boss_health},  // a boss's health bar starts
     {"func_801F0050_ovl10", nullptr, halberd::coop_around_goal_game},  // the goal room's game
     {"func_800AF27C", nullptr, halberd::coop_around_anim_wait},
