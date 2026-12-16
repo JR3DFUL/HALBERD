@@ -535,7 +535,7 @@ one-line summary of the settings in effect.
 | `[audio]` | `volume` (0-100, default 100) |
 | `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false) with `kirby_speed` (1.0-3.0, default 1.5); `menus_4_3` (true: widescreen only while a level is played); `remove_black_border` (false); `coop` (false, experimental: controller 2 drops in a second Kirby) |
 | `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
-| `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `controllers_share_keyboard_port` (true); `connected_ports` (`"auto"` or 1-4; see Controllers) |
+| `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `connected_ports` (`"auto"` or 1-4; see Controllers) |
 | `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
 | `[controller]` | the same controls as SDL game-controller names (`"a"`, `"start"`, `"leftshoulder"`, `"lefttrigger"`, `"righty-"`, ...); `stick` (`left`/`right`/`none`); `deadzone` (0.12, radial, rescaled); `axis_threshold` (0.5, for triggers and stick directions bound to buttons); `rumble` (0-100); `stick_as_dpad` (true: the stick also presses the D-pad directions past half way) |
 | `[hotkeys]` | `fullscreen` (`["F11", "Alt+Return"]`), `quit` (`["Ctrl+Q"]`); modifiers `Ctrl+ Alt+ Shift+ Gui+` |
@@ -625,8 +625,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the health and ability they had. The game's own HUD is split while they
   play: the health row holds both players' pips at half height, player 1's
   pink and player 2's yellow (the HUD theme's pictures, recoloured), and
-  each player has an ability panel (a combo as two half-size icons); the
-  point-star / boss row and the lives stay as they are. `src/coop.cpp`: the
+  the ability box is split into rows the same way (player 1's power on
+  top, player 2's below, half size); the point-star / boss row and the
+  lives stay as they are. `src/coop.cpp`: the
   second Kirby is the game's own player object (job 0x12) in object slot
   0x6F, and whenever the object manager runs it (`omGUpdateObj`,
   `omGDispatchProc`) it impersonates player 1 -- slot 0 and 0x6F trade
@@ -749,11 +750,11 @@ in the data directory). Defaults: A = A, X = B, Start, LB/RB = L/R, either
 trigger = Z, D-pad, left stick; right stick and Y / B = C buttons. Remap in
 `[controller]`.
 
-Up to four controllers play on N64 ports 1-4: each takes the lowest free
-port when it connects (hotplug) and keeps it until unplugged. The keyboard
-plays on port 1, together with the first controller (set
-`controllers_share_keyboard_port = false` to start controllers at port 2, or
-move the keyboard with `keyboard_port`).
+Controllers play on N64 ports 1-4: each takes the lowest free port the
+keyboard does not play on when it connects (hotplug) and keeps it until
+unplugged. The keyboard plays on port 1, so the first controller is player
+2; set the keyboard to another player or off (`keyboard_port`, or Controls
+in the menu) to have a controller play as player 1.
 
 Kirby 64 counts its controllers once, at boot, as on the console
 (`osContInit` in `src/main/contpad.c`: `gValidControllerCount`), and the

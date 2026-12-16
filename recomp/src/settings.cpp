@@ -140,10 +140,6 @@ remove_black_border = false
 [input]
 # N64 controller port (1-4) the keyboard plays on; 0 turns the keyboard off.
 keyboard_port = 1
-# true: the first game controller also plays on the keyboard's port, the
-# next ones on the following ports. false: controllers take the ports the
-# keyboard does not use.
-controllers_share_keyboard_port = true
 # How many controller ports the game sees as connected: "auto" (the
 # keyboard's port plus every controller connected when the game starts) or
 # 1 to 4. Kirby 64 counts its controllers once, when it boots, as on the
@@ -716,7 +712,7 @@ private:
 
     void input() {
         get_int("input", "keyboard_port", s_.keyboard_port, 0, 4);
-        get_bool("input", "controllers_share_keyboard_port", s_.controllers_share_keyboard_port);
+        known_.insert("input.controllers_share_keyboard_port");  // older files; controllers never share now
         const toml::node* n = find("input", "connected_ports");
         if (n != nullptr) {
             std::string dflt = s_.connected_ports == 0 ? "\"auto\"" : std::to_string(s_.connected_ports);
@@ -1006,8 +1002,6 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.menus_4_3 != b.menus_4_3, "enhancements", "menus_4_3", boolean(b.menus_4_3));
     add(a.coop != b.coop, "enhancements", "coop", boolean(b.coop));
     add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
-    add(a.controllers_share_keyboard_port != b.controllers_share_keyboard_port, "input",
-        "controllers_share_keyboard_port", boolean(b.controllers_share_keyboard_port));
     add(a.connected_ports != b.connected_ports, "input", "connected_ports",
         b.connected_ports == 0 ? quoted("auto") : std::to_string(b.connected_ports));
     add(a.stick != b.stick, "controller", "stick", quoted(enum_name(kStickNames, b.stick)));

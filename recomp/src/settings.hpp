@@ -101,7 +101,6 @@ struct Settings {
 
     // [input]
     int keyboard_port = 1;                       // 1-4, 0 = keyboard off
-    bool controllers_share_keyboard_port = true;
     int connected_ports = 0;                     // 1-4, 0 = auto
 
     // [keyboard]  per Control, SDL scancodes
