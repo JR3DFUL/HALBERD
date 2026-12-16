@@ -26,7 +26,8 @@ foreach(i RANGE ${_last})
     string(LENGTH "${_hex}" _len)
     math(EXPR _size "${_len} / 2")
     string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _bytes "${_hex}")
-    string(REGEX REPLACE "((0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,)(0x..,))" "\\1\n" _bytes "${_bytes}")
+    # 16 bytes a line. (One group only: CMake before 3.29 allows 10.)
+    string(REGEX REPLACE "(0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,0x..,)" "\\1\n" _bytes "${_bytes}")
     string(APPEND _out
         "extern \"C\" const unsigned char ${_name}[] = {\n${_bytes}0x00};\n"
         "extern \"C\" const unsigned long long ${_name}_size = ${_size};\n")
