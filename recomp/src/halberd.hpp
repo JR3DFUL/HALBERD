@@ -212,8 +212,13 @@ namespace halberd {
     // Gives every connected controller its port again, in the order they
     // connected (after the menu changed keyboard_port). Any thread.
     void input_reassign_ports();
-    // Co-op: the first two players' controllers trade places (true) or not.
+    // Co-op: player `player` (0-3) plays as the game's player, so the
+    // game's controller 1 and theirs trade places (0: as they are).
+    // input_swap_players(b) is input_set_lead(b ? 1 : 0).
+    void input_set_lead(int player);
     void input_swap_players(bool swapped);
+    // A player's own controller (port `player`), whoever leads.
+    bool input_get_player(int player, uint16_t* buttons, float* x, float* y);
     // VIs counted by input_on_vi (the clock of the scripted inputs).
     uint64_t input_game_frames();
 
@@ -272,7 +277,7 @@ namespace halberd {
     recomp_func_t* game_code_entrypoint();
 
     // ------------------------------------------------------------ coop.cpp
-    // [enhancements] coop: a second Kirby on controller 2 (see coop.cpp).
+    // [enhancements] coop: up to three more Kirbys on controllers 2-4 (see coop.cpp).
     void coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,
                    recomp_func_t* hud_picture, recomp_func_t* draw_pip, recomp_func_t* change_hp,
                    recomp_func_t* rect_colour, recomp_func_t* spawn_rect, recomp_func_t* free_shadow,
