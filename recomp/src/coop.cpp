@@ -915,25 +915,19 @@ void draw_half_pip(uint8_t* rdram, const recomp_context* ctx, int player, int i,
         }
     }
     const Rgb& tint = kPlayerColour[player];
-    const uint32_t full = filled ? src : hud_picture(rdram, ctx, kHudPipIds, theme * 2 + 1);
     const uint32_t dst = kHudImage + (top * 320 + 90 + 20 * static_cast<uint32_t>(i)) * 2;
-    auto in_slot = [&](uint32_t row, uint32_t c) {  // the slot's oval (where a full pip covers it)
-        const uint16_t f = half(rdram, full + (row * 20 + c) * 2);
-        return f != half(rdram, empty + (row * 20 + c) * 2) && f != half(rdram, full);
-    };
     for (uint32_t r = 0; r < 13; r++) {
         const uint32_t sr = 2 * r;
-        // The screen row's place in the full-size picture: an empty slot's
-        // bands are taken from there, so they line up with the bar's frame
-        // as the game's own do (halved, they came out twice as narrow).
+        // Behind the pips, the bar exactly as one player's (the full-size
+        // empty slot, row for row), so nothing in it is squashed; only the
+        // pip itself is half height.
         const uint32_t row = std::min<uint32_t>(25, top - 4 + r);
         for (uint32_t c = 0; c < 20; c++) {
-            uint16_t px = half(rdram, src + (sr * 20 + c) * 2);
-            if (filled && brightest > 0.0f && px != half(rdram, empty + (sr * 20 + c) * 2) && px != corner) {
-                const float l = std::min(1.0f, luminance(px) / brightest * 1.05f);
-                px = rgba(tint.r * l, tint.g * l, tint.b * l, px);
-            } else if (!filled && in_slot(sr, c)) {
-                px = half(rdram, empty + (row * 20 + (in_slot(row, c) ? c : 10)) * 2);
+            uint16_t px = half(rdram, empty + (row * 20 + c) * 2);
+            const uint16_t pip = half(rdram, src + (sr * 20 + c) * 2);
+            if (filled && brightest > 0.0f && pip != half(rdram, empty + (sr * 20 + c) * 2) && pip != corner) {
+                const float l = std::min(1.0f, luminance(pip) / brightest * 1.05f);
+                px = rgba(tint.r * l, tint.g * l, tint.b * l, pip);
             }
             half(rdram, dst + r * kHudRowBytes + c * 2) = px;
         }
