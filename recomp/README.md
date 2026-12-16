@@ -691,6 +691,15 @@ entry in `page_enhancements` (`src/menu.cpp`).
   (`func_8011E438`, run again for the other at the lead's place; the
   crystal runs as player 2's once player 2 touches it, so then the lead
   follows a frame later).
+  A power star any player lets go of (held up with C, thrown with B,
+  knocked loose by a hit) acts as player 1's does: it bounces about,
+  any player can inhale it, and any player's thrown star combines with a
+  star or an enemy's power; a thrown star that reaches another Kirby
+  bursts there and gives it its power, or the two combined by the game's
+  own table (`func_8011E1E8`), shown in that player's part of the ability
+  box. (A partner's held star used to burst at once: the joint it sits on
+  is picked by comparing the holder's model, `func_800AA8E4`, and a
+  partner's is a copy, so those checks are asked of the copy's source.)
   `coop_boss_scale` (default 100, "Boss health" in the menu, 0-200%
   in steps of 25 in the menu): a boss (and a miniboss: anything that puts up
   the boss bar) starts with its health plus that percent of it for each
@@ -760,7 +769,11 @@ entry in `page_enhancements` (`src/menu.cpp`).
   lead's actions; `HALBERD_COOP_TEST_BOSS_KO=<frames>` knocks a boss out
   that long after its bar starts (Whispy Woods, or a boss taking damage
   through `D_800EC660`); `HALBERD_COOP_TEST_TARGET=1` (or `2`) sends every
-  enemy to the lead (or to player 2).
+  enemy to the lead (or to player 2);
+  `HALBERD_COOP_TEST_POWER=<lead>,<partner>[,...]` gives
+  powers after a join, `HALBERD_COOP_TEST_DROP=<frame>[,<lead's frame>]`
+  knocks one loose, and `HALBERD_COOP_TEST_P2="<frame>:<buttons>[:<held>[:<stick x>]],..."`
+  presses controller 2 that many frames into a level.
 
 ### Patches
 
