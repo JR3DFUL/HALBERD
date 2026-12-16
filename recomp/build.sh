@@ -10,8 +10,9 @@
 #    RSPRecomp) -- nothing else is needed, and unchanged files are kept;
 # 3. configures and builds recomp/build/halberd-recomp.
 #
-# Without game code in RecompiledFuncs/ the build is HOST ONLY: it links a
-# stub function table and stops at the game entrypoint with "no game code".
+# The game code is built as a module next to the program
+# (build/halberd-game.so). Without game code in RecompiledFuncs/ only the
+# program is built, and it reports that the game code is not built yet.
 #
 # Host packages (Debian/Ubuntu): cmake ninja-build clang lld python3
 #   libsdl2-dev libvulkan-dev libgtk-3-dev (nativefiledialog in RT64)

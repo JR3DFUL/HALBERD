@@ -13,7 +13,7 @@
 # (clang-cl, lld-link), plus CMake, Ninja and Python 3 on PATH; ccache is
 # used when present.
 #
-# Steps: configure with clang-cl and HALBERD_FORCE_STUB_FUNCS=ON, build,
+# Steps: configure with clang-cl and HALBERD_HOST_ONLY=ON, build,
 # check --version (which also proves SDL2.dll and RT64's dxcompiler.dll load),
 # check that a fresh data directory gets a settings.toml and that a broken
 # one is reported and survived (no ROM: these runs end with exit code 2 at
@@ -72,14 +72,14 @@ step "generator inputs (tools/generate.py --check: symbol file and config, no RO
 PY=$(command -v python3 || command -v python || command -v py) || fail "no Python on PATH"
 "$PY" "$(win "$RECOMP")/tools/generate.py" --check
 
-step "configure (host only: HALBERD_FORCE_STUB_FUNCS=ON, clang-cl)"
+step "configure (host only: HALBERD_HOST_ONLY=ON, clang-cl)"
 cmake -S "$(win "$RECOMP")" -B "$(win "$BUILD")" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_LINKER=lld-link \
   -DCMAKE_EXE_LINKER_FLAGS="/machine:x64 /DEBUG" \
   "${launcher[@]}" \
   -DHALBERD_DEPS_DIR="$(win "$DEPS")" \
-  -DHALBERD_FORCE_STUB_FUNCS=ON
+  -DHALBERD_HOST_ONLY=ON
 
 step "build"
 ninja -C "$(win "$BUILD")" halberd-recomp
@@ -90,7 +90,7 @@ done
 
 step "--version"
 "$BIN" --version | tee "$WORK/version.txt"
-grep -q "game code : STUB" "$WORK/version.txt" || fail "--version does not report the stub build"
+grep -q "game code : not built" "$WORK/version.txt" || fail "--version does not report the missing game code"
 
 # Without a ROM (none next to the binary, none in the working directory,
 # KIRBY_ROM unset, fresh data directory) the program stops with exit code 2
@@ -182,7 +182,7 @@ done
 "$WORK/prefix/bin/halberd-recomp.exe" --version >/dev/null || fail "installed binary does not run"
 
 step "portable package (tools/package.py on the host-only build)"
-"$PY" "$(win "$RECOMP")/tools/package.py" --build-dir "$(win "$BUILD")" --out "$(win "$WORK/pkg")" --allow-stub
+"$PY" "$(win "$RECOMP")/tools/package.py" --build-dir "$(win "$BUILD")" --out "$(win "$WORK/pkg")"
 pkg=$(ls "$WORK"/pkg/HALBERD-v*-Windows-*.zip)
 "$PY" -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$(win "$pkg")" "$(win "$WORK/pkgx")"
 for f in halberd-recomp.exe SDL2.dll dxcompiler.dll dxil.dll recomplauncher.json README.txt COPYING licenses/rt64.txt; do
@@ -191,7 +191,7 @@ done
 grep -q '"halberd-recomp.exe"' "$WORK/pkgx/recomplauncher.json" || fail "recomplauncher.json does not start halberd-recomp.exe"
 # A windowed program (no console): its redirected output still arrives.
 "$WORK/pkgx/halberd-recomp.exe" --version > "$WORK/pkgver.txt" || fail "the packaged program does not run"
-grep -q "game code : STUB" "$WORK/pkgver.txt" \
+grep -q "game code : not built" "$WORK/pkgver.txt" \
   || fail "the packaged program does not run (or its output is lost)"
 
 echo

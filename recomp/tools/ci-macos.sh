@@ -12,7 +12,7 @@
 # with: `xcrun -sdk macosx metal`), CMake, Ninja, Python 3 and SDL2
 # (Homebrew: `brew install cmake ninja sdl2`); ccache is used when present.
 #
-# Steps: configure with HALBERD_FORCE_STUB_FUNCS=ON, build, check --version,
+# Steps: configure with HALBERD_HOST_ONLY=ON, build, check --version,
 # check that a fresh data directory gets a settings.toml and that a broken
 # one is reported and survived (no ROM: these runs end with exit code 2 at
 # the ROM lookup, after the settings are read), optionally --renderer-test
@@ -66,14 +66,14 @@ echo "ninja $(ninja --version)"
 step "generator inputs (tools/generate.py --check: symbol file and config, no ROM)"
 python3 "$RECOMP/tools/generate.py" --check
 
-step "configure (host only: HALBERD_FORCE_STUB_FUNCS=ON)"
+step "configure (host only: HALBERD_HOST_ONLY=ON)"
 cmake -S "$RECOMP" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER="${CC:-clang}" -DCMAKE_CXX_COMPILER="${CXX:-clang++}" \
   -DCMAKE_C_COMPILER_LAUNCHER="$launcher" -DCMAKE_CXX_COMPILER_LAUNCHER="$launcher" \
   -DCMAKE_OBJC_COMPILER_LAUNCHER="$launcher" -DCMAKE_OBJCXX_COMPILER_LAUNCHER="$launcher" \
   -DHALBERD_DEPS_DIR="$DEPS" \
-  -DHALBERD_FORCE_STUB_FUNCS=ON
+  -DHALBERD_HOST_ONLY=ON
 
 step "build"
 ninja -C "$BUILD" halberd-recomp
@@ -82,7 +82,7 @@ file "$BIN"
 
 step "--version"
 "$BIN" --version | tee "$WORK/version.txt"
-grep -q "game code : STUB" "$WORK/version.txt" || fail "--version does not report the stub build"
+grep -q "game code : not built" "$WORK/version.txt" || fail "--version does not report the missing game code"
 
 # Without a ROM (none next to the binary, none in the working directory,
 # KIRBY_ROM unset, fresh data directory) the program stops with exit code 2
@@ -159,7 +159,7 @@ done
 "$WORK/prefix/bin/halberd-recomp" --version >/dev/null || fail "installed binary does not run"
 
 step "portable package (tools/package.py on the host-only build)"
-python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg" --allow-stub
+python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg"
 pkg=$(ls "$WORK"/pkg/HALBERD-v*-macOS-*.zip)
 mkdir "$WORK/pkgx" && ditto -x -k "$pkg" "$WORK/pkgx"
 APP=$WORK/pkgx/HALBERD.app
@@ -175,7 +175,7 @@ otool -L "$APP/Contents/MacOS/halberd-recomp" > "$WORK/pkgotool.txt"
 codesign --verify --deep "$APP" || fail "the app's signature does not verify"
 with_timeout 60 "$APP/Contents/MacOS/halberd-recomp" --version > "$WORK/pkgver.txt" \
   || fail "the packaged app does not run"
-grep -q "game code : STUB" "$WORK/pkgver.txt" \
+grep -q "game code : not built" "$WORK/pkgver.txt" \
   || fail "the packaged app does not run"
 # SDL (sdl2-compat loading SDL3) must come up from the bundle: the window
 # line is printed once SDL created the window; the Metal path may still

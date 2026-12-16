@@ -16,18 +16,13 @@
 
 #include "halberd.hpp"
 
-#ifdef HALBERD_HAVE_ASPMAIN
-extern RspUcodeFunc aspMain;
-#endif
-
 namespace {
 
-#ifdef HALBERD_HAVE_ASPMAIN
+// n_aspMain, recompiled into the game-code module (game_module.cpp).
 RspExitReason counted_aspMain(uint8_t* rdram, uint32_t ucode_addr) {
     halberd::stats().audio_tasks.fetch_add(1, std::memory_order_relaxed);
-    return aspMain(rdram, ucode_addr);
+    return static_cast<RspExitReason>(halberd::game_module_run_audio(rdram, ucode_addr));
 }
-#endif
 
 RspExitReason silent_audio_ucode(uint8_t* rdram, uint32_t ucode_addr) {
     (void)rdram;
@@ -45,21 +40,13 @@ RspExitReason silent_audio_ucode(uint8_t* rdram, uint32_t ucode_addr) {
 } // namespace
 
 bool halberd::have_audio_microcode() {
-#ifdef HALBERD_HAVE_ASPMAIN
-    return true;
-#else
-    return false;
-#endif
+    return game_module_has_audio();
 }
 
 RspUcodeFunc* halberd::get_rsp_microcode(const OSTask* task) {
     switch (task->t.type) {
         case M_AUDTASK:
-#ifdef HALBERD_HAVE_ASPMAIN
-            return counted_aspMain;
-#else
-            return silent_audio_ucode;
-#endif
+            return game_module_has_audio() ? counted_aspMain : silent_audio_ucode;
         default:
             fprintf(stderr, "[halberd] unhandled RSP task type %" PRIu32 "\n", task->t.type);
             return nullptr;

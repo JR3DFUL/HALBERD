@@ -14,9 +14,10 @@ each with recomplauncher.json (RecompLauncher's manifest), README.txt,
 COPYING and licenses/ at the top. Nothing is installed and nothing needs
 administrator rights; the player's ROM is never part of it.
 
-The program inside is the build it is given: a build with game code
-contains code generated from the ROM of whoever built it. It refuses a
-host-only (stub) build unless --allow-stub (CI uses that to test packaging).
+The package holds the program only. The game code is built on the
+player's machine from the player's own ROM (the game-code module,
+halberd-game.dll/.so/.dylib), so it is never packaged: a module in the build
+directory is left out, and so is anything else generated from a ROM.
 """
 import argparse
 import json
@@ -220,7 +221,6 @@ def main():
     ap.add_argument("--out", default=str(RECOMP / "gen" / "dist"))
     ap.add_argument("--appimage", action="store_true", help="Linux: also an AppImage (appimagetool)")
     ap.add_argument("--appimagetool", default=os.environ.get("APPIMAGETOOL", "appimagetool"))
-    ap.add_argument("--allow-stub", action="store_true", help="package a host-only build (tests only)")
     a = ap.parse_args()
 
     build_dir = Path(a.build_dir).resolve()
@@ -229,9 +229,6 @@ def main():
     binary = build_dir / exe_name
     if not binary.exists():
         die("no %s in %s" % (exe_name, build_dir))
-    info = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=60).stdout
-    if "STUB" in info and not a.allow_stub:
-        die("%s is a host-only build (no game code); build with the ROM first" % binary)
 
     name = "HALBERD-v%s-%s-%s" % (version(), sysname, arch())
     out = Path(a.out).resolve()
@@ -256,6 +253,10 @@ def main():
         common_files(stage, build_dir, exe_name)
     if libs:
         say("bundled: %s" % ", ".join(libs))
+    # Nothing generated from a ROM may ship.
+    for p in stage.rglob("*"):
+        if p.name.startswith("halberd-game") or p.suffix.lower() in (".z64", ".n64", ".v64"):
+            die("refusing to package %s: game code and ROMs are never part of a release" % p)
 
     made = []
     if sysname == "Linux":
