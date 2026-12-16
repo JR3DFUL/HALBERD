@@ -475,21 +475,38 @@ public:
     // which freed a texture under the D3D12 present and crashed. So the
     // discard is held for the next task, and both queues are drained first
     // (as RT64's own destroyShaderCache does); presents queued after the
-    // task wait for it, and with it the rebuild, to finish.
+    // task wait for it, and with it the rebuild, to finish. The framebuffers
+    // also change size for a while after such a change (the black border:
+    // the picture's rows), and RT64 resizes a target the same way, so the
+    // next kSettleTasks tasks are drained before too.
+    static constexpr int kSettleTasks = 30;
     void apply_pending_discard() {
-        if (!discard_pending_) {
+        if (!discard_pending_ && settle_tasks_ == 0) {
             return;
         }
-        discard_pending_ = false;
         app_->workloadQueue->waitForWorkloadId(app_->state->workloadId);
         app_->presentQueue->waitForPresentId(app_->state->presentId);
         app_->workloadQueue->waitForIdle();
         app_->presentQueue->waitForIdle();
+        if (settle_tasks_ > 0) {
+            settle_tasks_--;
+        }
+        if (!discard_pending_) {
+            return;
+        }
+        discard_pending_ = false;
+        settle_tasks_ = kSettleTasks;
         app_->updateUserConfig(true);
         margin_frames_ = kMarginFrames;  // the framebuffers are discarded (frame_margins.cpp)
     }
 
     void send_dl(const OSTask* task) override {
+        // The border remover's lists change the picture's size from this
+        // task on (border_zoom.cpp), whenever the menu's change gets here.
+        if (halberd::settings().remove_black_border != border_seen_) {
+            border_seen_ = halberd::settings().remove_black_border;
+            settle_tasks_ = kSettleTasks;
+        }
         apply_pending_discard();
         if (halberd::stats().gfx_tasks.fetch_add(1, std::memory_order_relaxed) == 0) {
             fprintf(stdout, "[halberd] boot: first graphics task\n");
@@ -660,6 +677,8 @@ private:
     ultramodern::renderer::ViRegs vi_shadow_{};  // what RT64 reads (update_vi_shadow)
     bool widescreen_applied_ = false;  // texture_filter.cpp, one task at a time
     bool discard_pending_ = false;     // apply_pending_discard
+    int settle_tasks_ = 0;             // tasks still to drain before (apply_pending_discard)
+    bool border_seen_ = halberd::settings().remove_black_border;
     uint32_t margins_swap_w_ = 0;
     uint32_t margins_swap_h_ = 0;
 };
