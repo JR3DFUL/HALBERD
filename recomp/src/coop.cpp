@@ -420,6 +420,11 @@ bool scene_hides(uint8_t* rdram, int i);
 void scene_stack_shift(uint8_t* rdram, int i, uint32_t dobj);
 void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj);
 void scene_partner_left(int person);
+void test_p2_input(uint16_t& buttons, float& x);  // power stars, below (a test aid)
+void star_test_aids(uint8_t* rdram, bool in_level);
+void pass_powers(uint8_t* rdram, const recomp_context* ctx);
+bool star_hit_test(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+void other_caught(uint8_t* rdram, int i, int by, uint32_t slot, uint16_t inhaling);
 
 // ---------------------------------------------------------------- places
 // Helpers by place: `for_partners` runs f(i) for places 1-3.
@@ -719,6 +724,7 @@ void update_pads() {
             buttons = 0;
             x = y = 0.0f;
         }
+        if (person == 1) test_p2_input(buttons, x);
         Pad& p = g.people[person].pad;
         p.pressed = buttons & ~p.held;
         p.released = p.held & ~buttons;
@@ -1994,6 +2000,8 @@ constexpr uint32_t kDObjPosY = 0x20, kDObjScale = 0x40;
 constexpr uint32_t kPauseObj = 0x800BE544;  // D_800BE544: the pause screen's object while paused
 constexpr float kStarRise = 20.0f;   // a spit star flies this far above Kirby's feet (func_801ABBA0_ovl7)
 constexpr float kGulpReach = 100.0f;  // the inhale's reach in front, to the side, below and above
+constexpr float kGulpNearest = 6.0f;   // nearer than this (on top of each other) is not in front
+constexpr int kGulpWait = 8;           // inhale frames the game's own catch gets first
 constexpr float kGulpSide = 40.0f, kGulpBelow = 30.0f, kGulpAbove = 40.0f;
 constexpr int kPullFrames = 12;
 constexpr int kFlyMost = 150;  // a star that never ends lets its passenger out anyway
@@ -2073,7 +2081,7 @@ bool gulp_in_reach(uint8_t* rdram, uint32_t from, uint32_t to) {
                 from, th, along, side, dy);
         fflush(stdout);
     }
-    return std::isfinite(along + side + dy) && along > -8.0f && along < kGulpReach && side < kGulpSide &&
+    return std::isfinite(along + side + dy) && along > kGulpNearest && along < kGulpReach && side < kGulpSide &&
            dy > -kGulpBelow && dy < kGulpAbove;
 }
 
@@ -2403,13 +2411,20 @@ void update_gulp(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     // A Kirby inhales another (the lead first); a lead caught is made the
-    // partner first.
+    // partner first. The game's own inhale goes first: a Kirby that has
+    // inhaled for kGulpWait frames without anything on its way to the mouth
+    // (a star, an enemy) catches the other.
+    static int inhaled_for[kPlayers] = {};
+    for (int h = 0; h < kPlayers; h++) {
+        inhaled_for[h] = gulp_free(rdram, h) && gulp_inhaling(rdram, h) ? inhaled_for[h] + 1 : 0;
+    }
     for (int h = 0; h < kPlayers; h++) {
         for (int v = 0; v < kPlayers; v++) {
-            if (v == h || !gulp_free(rdram, h) || !gulp_free(rdram, v)) continue;
-            if (!gulp_inhaling(rdram, h) || !gulp_catchable(rdram, v) || !gulp_in_reach(rdram, kSlotOf[h], kSlotOf[v])) {
+            if (v == h || inhaled_for[h] < kGulpWait || !gulp_free(rdram, v)) continue;
+            if (!gulp_catchable(rdram, v) || !gulp_in_reach(rdram, kSlotOf[h], kSlotOf[v])) {
                 continue;
             }
+            std::fill(std::begin(inhaled_for), std::end(inhaled_for), 0);
             int holder = h, victim = v;
             if (victim == 0) {
                 swap_roles(rdram, holder);
@@ -2889,6 +2904,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         if (p.cooldown > 0) p.cooldown--;
     }
     const bool in_level = word(rdram, kGameState) == kStateInLevel;
+    star_test_aids(rdram, in_level);
     const bool p1 = word(rdram, kJobKind) == kKirbyJob;
     if (g.stutter > 0) g.stutter--;
     if (!settings().coop || !in_level || !p1) {
@@ -3030,6 +3046,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     if (!any_active()) return;
     friendly_fire(rdram, ctx);
     if (!any_gulp()) update_share(rdram, ctx);
+    pass_powers(rdram, ctx);
     draw_split_hud(rdram, ctx);
     g.frames++;
     // Test aid: HALBERD_COOP_TEST_EAT=<frame>: the lead gains 2 health then, as food would.
@@ -3072,8 +3089,16 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
         const int person = g.k[i].person;
         enter(rdram, i, false);
         word(rdram, kParentOf + 4 * slot) = 0;  // its parent is "the player" for the call
+        const uint16_t inhaling = half(rdram, kNumberInhaling);
         original(rdram, ctx);
-        if (word(rdram, kParentOf + 4 * slot) == 0) word(rdram, kParentOf + 4 * slot) = own;
+        const uint32_t parent = word(rdram, kParentOf + 4 * slot);
+        if (parent == 0) {
+            word(rdram, kParentOf + 4 * slot) = own;
+        } else if (parent == own) {  // (the lead's, for the call)
+            other_caught(rdram, i, 0, slot, inhaling);
+        } else if (const int j = partner_of_slot(parent); j != 0 && j != i) {
+            other_caught(rdram, i, j, slot, inhaling);
+        }
         leave(rdram);
         if (person > 0 && slot < kSlots && word(rdram, kParentOf + 4 * slot) == own) keeby_slot(rdram, slot, false, person);
         return;
@@ -3591,13 +3616,13 @@ void halberd::coop_around_sleep_forever(uint8_t* rdram, recomp_context* ctx, rec
     original(rdram, ctx);
 }
 
-// func_80110150 / func_80110B00 / func_80110FD4(out): an enemy's checks
+// func_80110150 / func_80110B00 / func_80110FD4(out): an object's checks
 // against the players' bodies, shots and effects. In an enemy's call run
 // as a partner's ("targets") they run with everything traded back; a hit
-// leaves it so for the rest of the call.
+// leaves it so for the rest of the call. A power star's: see "power stars".
 void halberd::coop_around_contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (!g_view.on) {
-        original(rdram, ctx);
+        if (!star_hit_test(rdram, ctx, original)) original(rdram, ctx);  // ("power stars")
         return;
     }
     const uint32_t partner = g_view.partner, out = static_cast<uint32_t>(ctx->r4);
@@ -3991,4 +4016,346 @@ void halberd::coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp
     if (!(scale > 0.01f && scale < 100.0f)) scale = 1.0f;
     const float width = (g_scene.model[slot] >> 16) == 4 ? kCutsceneWidth : kSceneWidth;
     for (int k = 0; k < n; k++) draw_partner(rdram, ctx, original, gobj, slot, right, away, width * scale, k, people[k]);
+}
+
+// ---------------------------------------------------------------- power stars
+//
+// The power star (job 0x1F, kind 6; yakulib.c's reqDumpStarTrk and
+// reqMixStarTrk) a Kirby lets go of: held over its head after C
+// (func_80174504_ovl3) and thrown with B, or knocked out of it by a hit
+// (func_80121F50), bouncing about until it is inhaled again or bursts.
+//   - Held up, it sits on a joint of its holder's model, the one for the
+//     model the holder has (func_800AA8E4 against gSegment4StartArray).
+//     A partner's model is a copy in its colours: the star sat at its
+//     feet, touched the ground and burst at once (its event table). The
+//     model checks are asked of the copy's source.
+//   - Only a player's newest star lives (D_800D7090, in the player
+//     globals): a star that is any Kirby's newest lives.
+//   - A star on the loose bursts when anything but "Kirby" (slot 0) hits it,
+//     unless that is a thrown star it combines with (func_801C02D0_ovl7,
+//     func_801C1BB8_ovl7, func_801A0244_ovl7): a partner touching it burst
+//     it, as did a partner's thrown star. Any Kirby's touch counts as
+//     Kirby's, and any Kirby's thrown star combines (with an enemy's power
+//     too). A partner's star runs in its place (slot 0 is that partner
+//     then): its hit tests see the hit lists' owners traded too, and
+//     another Kirby inhaling it there takes it.
+//   - A thrown star that reaches another Kirby gives it its power, or the
+//     combination of the two by the game's own table (func_8011E1E8).
+
+namespace {
+
+// (kStarJob, 0x1F: items, blocks and power stars; the gulp section above)
+constexpr uint32_t kItemKind = 0x800E7730;    // D_800E7730 (u8 per slot): 6, a star
+constexpr uint32_t kItemId = 0x800E77A0;      // D_800E77A0 (u16 per slot): a star's power; 0x24 on, an enemy spat out
+constexpr uint32_t kTheStar = 0x800D7090;     // D_800D7090: the newest star (any older one bursts)
+constexpr uint32_t kHitEvent = 0x800E83E0;    // D_800E83E0: what hit an object
+constexpr uint32_t kStarBursts = 1;           // (a thrown star bursts on it, func_801AC11C_ovl7)
+constexpr uint32_t kUpdateOf = 0x800DF150;    // D_800DF150: an object's update
+// A thrown star's update: a power's (func_801C2478_ovl7), a combined power's (func_801C2264_ovl7).
+constexpr uint32_t kThrownUpdates[] = {0x801C2478, 0x801C2264};
+constexpr uint32_t kAbility = 0x8012E850;     // gKirbyState.ability
+constexpr uint32_t kAbilityInUse = 0x8012E860;
+constexpr uint32_t kCarriedPower = 0x800D6E54;  // D_800D6E54: the power taken to the next room
+constexpr uint32_t kCombineSound = 0xF4, kPowerSound = 0x104;  // (func_801C02D0_ovl7, func_8012310C)
+constexpr uint32_t kLastPower = 0x23;
+constexpr float kReach = 26.0f;               // a thrown star this near a Kirby (across) reaches it
+
+recomp_func_t* g_combine = nullptr;  // func_8011E1E8(a, b): the power two powers make
+
+bool power_star(uint8_t* rdram, uint32_t slot) {
+    if (slot == 0 || slot >= kSlots || word(rdram, kJobKind + 4 * slot) != kStarJob || byte_at(rdram, kItemKind + slot) != 6) {
+        return false;
+    }
+    const uint32_t power = half(rdram, kItemId + 2 * slot);
+    return power > 0 && power < 0x2C;
+}
+
+uint32_t running_slot(uint8_t* rdram) {
+    const uint32_t cur = word(rdram, kOmCurrentObj);
+    return cur != 0 ? word(rdram, cur + kGObjObjId) : kSlots;
+}
+
+// A Kirby's slot: the lead's (0) or a partner's in the game.
+bool kirby_slot(uint32_t slot) {
+    return slot == 0 || partner_of_slot(slot) != 0;
+}
+
+// Whether a star is the newest of a Kirby whose globals are not in place
+// (the partners' copies; in a partner's window, the lead's among them).
+bool others_newest(uint32_t slot) {
+    for (int i = 1; i < kPlayers; i++) {
+        if (g.k[i].active && !g.k[i].globals.empty() && get_word(i, kTheStar) == slot) return true;
+    }
+    return false;
+}
+
+// The owners of the player hit lists' entries traded between the lead and
+// partner i, as their slots are in partner i's place.
+void trade_hit_owners(uint8_t* rdram, int i) {
+    const uint32_t slot = kSlotOf[i];
+    for (const HitList* list : {&kBodies, &kShots, &kEffects}) {
+        const uint32_t count = std::min<uint32_t>(word(rdram, list->count), list->capacity);
+        for (uint32_t e = 0; e < count; e++) {
+            uint32_t& owner = word(rdram, list->entries + kHitStride * e);
+            if (owner == 0) {
+                owner = slot;
+            } else if (owner == slot) {
+                owner = 0;
+            }
+        }
+    }
+}
+
+// The model a slot drawn in a player's colours really has: its copy's source.
+uint32_t keeby_source(uint32_t model) {
+    if (is_copy(model) && (model - kKeebyModels) % kKeebyModelBytes == 0) {
+        const Coop::ModelCopy& m = g.models[(model - kKeebyModels) / kKeebyModelBytes];
+        if (m.src != 0) return m.src;
+    }
+    return model;
+}
+
+void model_is(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t slot) {
+    const uint32_t copy = slot < kSlots ? word(rdram, kModelOf + 4 * slot) : 0;
+    const uint32_t src = keeby_source(copy);
+    if (src != copy) word(rdram, kModelOf + 4 * slot) = src;
+    original(rdram, ctx);
+    if (src != copy) word(rdram, kModelOf + 4 * slot) = copy;
+}
+
+// Run in partner i's place (run_object), a star of partner i's was inhaled
+// by another Kirby (`by`: the lead, or another partner): it is that Kirby's,
+// and so is the catch counted on partner i (gKirbyState.numberInhaling, in
+// place). In partner i's window the lead's globals are in i's copy.
+void other_caught(uint8_t* rdram, int i, int by, uint32_t slot, uint16_t inhaling) {
+    if (!power_star(rdram, slot)) return;
+    word(rdram, kParentOf + 4 * slot) = kSlotOf[by];  // (the lead: slot 0, as it is after the window)
+    const uint16_t now = half(rdram, kNumberInhaling);
+    if (now == inhaling) return;
+    half(rdram, kNumberInhaling) = inhaling;
+    const int copy = by == 0 ? i : by;
+    ks_set(rdram, copy, kNumberInhaling, 2, ks_get(rdram, copy, kNumberInhaling, 2) + static_cast<uint16_t>(now - inhaling));
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: power star %u: %s inhales the partner's\n", slot,
+                by == 0 ? "the lead" : "another partner");
+        fflush(stdout);
+    }
+}
+
+// Whether Kirby i can take a power now: playing, not holding anything (an
+// enemy or a star of its own) and not using its power.
+bool takes_power(uint8_t* rdram, int i) {
+    if (i != 0 && (!playing(rdram, i) || g.k[i].ret.active || held(i))) return false;
+    if (going_down(i) || g.pose) return false;
+    return health(rdram, i) > 0.0f && ks_get(rdram, i, kKsMouth, 1) == 0 && ks_get(rdram, i, kAbilityInUse, 4) == 0;
+}
+
+// Kirby i gets a power, as swallowing one does (func_8011E190: its ability,
+// func_8012310C: the sound, the HUD's power and the one taken along).
+void give_power(uint8_t* rdram, const recomp_context* ctx, int i, uint32_t power, bool combined) {
+    ks_set(rdram, i, kAbility, 4, power);
+    ks_set(rdram, i, kCarriedPower, 4, power);
+    ks_set(rdram, i, kHudPower, 4, power);
+    if (g_play_sound != nullptr) {
+        if (combined) call(rdram, ctx, g_play_sound, kCombineSound);
+        call(rdram, ctx, g_play_sound, kPowerSound);
+    }
+}
+
+// Test aid: HALBERD_COOP_TEST_P2="<frame>:<buttons>[:<frames held>[:<stick x>]],...": controller
+// 2 pressed that many level frames after a level starts (buttons A B Z START L R CU CD CL CR DD,
+// joined with '+'; stick x from -1 to 1).
+int g_test_frame = -1;  // level frames since the level started (-1: not in one)
+
+void test_p2_input(uint16_t& buttons, float& x) {
+    static const char* const script = std::getenv("HALBERD_COOP_TEST_P2");
+    if (script == nullptr || g_test_frame < 0) return;
+    static const struct {
+        const char* name;
+        uint16_t bit;
+    } kButtons[] = {{"START", 0x1000}, {"A", 0x8000}, {"B", 0x4000}, {"Z", 0x2000}, {"L", 0x20},    {"R", 0x10},
+                    {"CU", 0x08},      {"CD", 0x04},  {"CL", 0x02},  {"CR", 0x01},  {"DD", 0x0400}};
+    for (const char* p = script; *p != '\0';) {
+        char* end = nullptr;
+        const long at = std::strtol(p, &end, 10);
+        p = end;
+        uint16_t bits = 0;
+        long hold = 6;
+        float sx = 0.0f;
+        if (*p == ':') p++;
+        while (*p != '\0' && *p != ':' && *p != ',') {
+            bool known = false;
+            for (const auto& b : kButtons) {
+                const size_t len = std::strlen(b.name);
+                if (std::strncmp(p, b.name, len) == 0) {
+                    bits |= b.bit;
+                    p += len;
+                    known = true;
+                    break;
+                }
+            }
+            if (!known || *p == '+') p++;
+        }
+        if (*p == ':') hold = std::strtol(p + 1, &end, 10), p = end;
+        if (*p == ':') sx = std::strtof(p + 1, &end), p = end;
+        if (g_test_frame >= at && g_test_frame < at + hold) {
+            buttons |= bits;
+            if (sx != 0.0f) x = sx;
+            if (sx >= 0.5f) buttons |= 0x0100;  // (the stick as the d-pad, as input.cpp has it)
+            if (sx <= -0.5f) buttons |= 0x0200;
+        }
+        while (*p != '\0' && *p != ',') p++;
+        if (*p == ',') p++;
+    }
+}
+
+// Once a level frame (coop_frame): the test aids below, and the stars in the trace.
+//   HALBERD_COOP_TEST_POWER=<lead>,<partner>[,<partner 2>,<partner 3>]: the players' powers a
+//   few frames after a join (partners by place).
+//   HALBERD_COOP_TEST_DROP=<frame>[,<lead's frame>]: the first partner (the lead) loses its power
+//   that many frames after a join, as a second hit while its power flashes does (func_80120BCC).
+void star_test_aids(uint8_t* rdram, bool in_level) {
+    g_test_frame = in_level ? g_test_frame + 1 : -1;
+    if (!any_active() || !in_level) return;
+    if (const char* t = std::getenv("HALBERD_COOP_TEST_POWER"); t != nullptr && g.frames == 5) {
+        static bool given = false;
+        if (!given) {
+            given = true;
+            const char* p = t;
+            for (int i = 0; i < kPlayers && *p != '\0'; i++) {
+                char* end = nullptr;
+                const uint32_t power = static_cast<uint32_t>(std::strtoul(p, &end, 0));
+                for (uint32_t a : {kAbility, kCarriedPower, kHudPower}) ks_set(rdram, i, a, 4, power);
+                p = *end == ',' ? end + 1 : end;
+            }
+        }
+    }
+    if (const char* t = std::getenv("HALBERD_COOP_TEST_DROP"); t != nullptr) {
+        char* end = nullptr;
+        const long partner_at = std::strtol(t, &end, 10);
+        const long lead_at = *end == ',' ? std::strtol(end + 1, nullptr, 10) : -1;
+        constexpr uint32_t kDamage = 0x8012E89C;   // isTakingDamage, droppedAbility, abilityDropTimer
+        constexpr uint32_t kHpAfter = 0x8012E8A0;  // hpAfterDamage
+        for (const int i : {1, 0}) {
+            const uint32_t power = ks_get(rdram, i, kAbility, 4);
+            if ((i == 0 ? lead_at : partner_at) != g.frames || power == 0 || (i != 0 && !alive(rdram, i))) continue;
+            const float hp = health(rdram, i);
+            ks_set(rdram, i, kDamage, 4, 0x01000000u | (power & 0xFF) << 16);
+            ks_set(rdram, i, kHpAfter, 4, (static_cast<uint32_t>(hp) << 16) | (ks_get(rdram, i, kHpAfter, 4) & 0xFFFF));
+            ks_set(rdram, i, kAbility, 4, 0);
+        }
+    }
+    if (g_trace) {  // stars coming and going
+        static uint32_t seen[kSlots] = {};
+        for (uint32_t s = 1; s < kSlots; s++) {
+            const uint32_t now = power_star(rdram, s) ? 0x80000000u | (word(rdram, kParentOf + 4 * s) & 0xFF) << 16 | half(rdram, kItemId + 2 * s) : 0;
+            if (now == seen[s]) continue;
+            seen[s] = now;
+            if (now != 0) {
+                fprintf(stdout, "[halberd] co-op trace: power star %u: power %u, parent %d, frame %d\n", s, now & 0xFFFF,
+                        static_cast<int32_t>(word(rdram, kParentOf + 4 * s)), g.frames);
+            } else {
+                fprintf(stdout, "[halberd] co-op trace: power star %u: gone, frame %d\n", s, g.frames);
+            }
+            fflush(stdout);
+        }
+    }
+}
+
+// Once a level frame with a partner in the game: a thrown star near another
+// Kirby gives it its power (or the two combined) and bursts there. A power
+// that would make no change flies on.
+void pass_powers(uint8_t* rdram, const recomp_context* ctx) {
+    if (g_combine == nullptr) return;
+    for (uint32_t star = 1; star < kSlots; star++) {
+        if (!power_star(rdram, star) || word(rdram, kHitEvent + 4 * star) != 0) continue;
+        const uint32_t update = word(rdram, kUpdateOf + 4 * star);
+        if (update != kThrownUpdates[0] && update != kThrownUpdates[1]) continue;
+        const uint32_t thrower = word(rdram, kParentOf + 4 * star);
+        const uint32_t power = half(rdram, kItemId + 2 * star);
+        if (!kirby_slot(thrower) || power > kLastPower) continue;
+        for (int i = 0; i < kPlayers; i++) {
+            const uint32_t kirby = kSlotOf[i];
+            if (kirby == thrower || !takes_power(rdram, i)) continue;
+            const float dx = word_float(rdram, kPosX + 4 * star) - word_float(rdram, kPosX + 4 * kirby);
+            const float dz = word_float(rdram, kPosZ + 4 * star) - word_float(rdram, kPosZ + 4 * kirby);
+            const float dy = word_float(rdram, kPosY + 4 * star) - word_float(rdram, kPosY + 4 * kirby);
+            if (!(dx * dx + dz * dz <= kReach * kReach && dy > -kReach && dy < 2.0f * kReach)) continue;
+            const uint32_t own = ks_get(rdram, i, kAbility, 4);
+            const uint32_t now = own == 0 ? power : static_cast<uint32_t>(call(rdram, ctx, g_combine, own, power));
+            if (now == own || now == 0 || now > kLastPower) continue;
+            word(rdram, kHitEvent + 4 * star) = kStarBursts;
+            give_power(rdram, ctx, i, now, own != 0);
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: power star %u (power %u) reaches slot %u: power %u -> %u, frame %d\n", star,
+                        power, kirby, own, now, g.frames);
+                fflush(stdout);
+            }
+            break;
+        }
+    }
+}
+
+// An object's hit tests against the players' lists, for a power star: in
+// a partner's place against the lists as that partner sees them; and any
+// Kirby's hit but a catch is Kirby's (slot 0), which knocks the star about.
+// (coop_around_contact)
+bool star_hit_test(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (!halberd::settings().coop || !any_active() || !power_star(rdram, running_slot(rdram))) return false;
+    const uint32_t info = static_cast<uint32_t>(ctx->r4);
+    const int i = g.swapped ? g.in : 0;
+    if (i != 0) trade_hit_owners(rdram, i);
+    original(rdram, ctx);
+    if (i != 0) trade_hit_owners(rdram, i);
+    constexpr uint32_t kCaught = 3;  // info->unk2: inhaled
+    if (ctx->r2 != 0 && byte_at(rdram, info + 2) != kCaught && kirby_slot(word(rdram, info + 0xC))) word(rdram, info + 0xC) = 0;
+    return true;
+}
+
+}  // namespace
+
+void halberd::coop_bind_stars(recomp_func_t* combine) {
+    g_combine = combine;
+}
+
+// func_800AA888(model) / func_800AA8E4(slot, model): whether a slot's model
+// (gSegment4StartArray) is that one, asked of a colour copy's source.
+void halberd::coop_around_model_is(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    model_is(rdram, ctx, original, running_slot(rdram));
+}
+void halberd::coop_around_slot_model_is(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    model_is(rdram, ctx, original, static_cast<uint32_t>(ctx->r4));
+}
+
+// func_801C0588_ovl7 / func_801C05E0_ovl7: whether a star is no longer the
+// newest (the first also bursts it): not while it is another Kirby's newest.
+void halberd::coop_around_star_old(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t slot = running_slot(rdram);
+    if (settings().coop && slot < kSlots && word(rdram, kTheStar) != slot && others_newest(slot)) {
+        ctx->r2 = 0;
+        return;
+    }
+    original(rdram, ctx);
+}
+
+// func_801C06C8_ovl7: a star going away is no one's newest.
+void halberd::coop_around_star_gone(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    original(rdram, ctx);
+    const uint32_t slot = running_slot(rdram);
+    if (slot >= kSlots) return;
+    for_partners([&](int i) {
+        if (g.k[i].active && !g.k[i].globals.empty() && get_word(i, kTheStar) == slot) set_word(i, kTheStar, 0xFFFFFFFF);
+    });
+}
+
+// func_801A0244_ovl7(slot): what a star or an enemy makes with the star
+// `slot` that hit it, if that is a star Kirby threw (its parent is slot 0):
+// any Kirby's.
+void halberd::coop_around_star_combine(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t other = static_cast<uint32_t>(ctx->r4);
+    const uint32_t parent = other < kSlots ? word(rdram, kParentOf + 4 * other) : 0;
+    const bool partner_threw = settings().coop && other < kSlots && parent != 0 && partner_of_slot(parent) != 0;
+    if (partner_threw) word(rdram, kParentOf + 4 * other) = 0;
+    original(rdram, ctx);
+    if (partner_threw && word(rdram, kParentOf + 4 * other) == 0) word(rdram, kParentOf + 4 * other) = parent;
 }

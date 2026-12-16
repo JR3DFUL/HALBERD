@@ -250,7 +250,7 @@ constexpr Wrap kWraps[] = {
     {"func_800BB468", nullptr, halberd::coop_around_down_skip},
     {"auSetBGMVolume", nullptr, halberd::coop_around_bgm_volume},
     {"curObjSleepForever", nullptr, halberd::coop_around_sleep_forever},
-    {"func_80110150", nullptr, halberd::coop_around_contact},  // an enemy's checks against the players' hit lists
+    {"func_80110150", nullptr, halberd::coop_around_contact},  // an object's checks against the players' hit lists (enemies, power stars)
     {"func_80110B00", nullptr, halberd::coop_around_contact},
     {"func_80110FD4", nullptr, halberd::coop_around_contact},
     {"request_job", nullptr, halberd::coop_around_request_job},
@@ -264,6 +264,13 @@ constexpr Wrap kWraps[] = {
     {"func_80152B9C_ovl6", nullptr, halberd::coop_around_scene_draw},
     {"func_80152C10_ovl6", nullptr, halberd::coop_around_scene_draw},
     {"func_80152C84_ovl6", nullptr, halberd::coop_around_scene_draw},
+    // (power stars; their hit tests are coop_around_contact's, above)
+    {"func_800AA888", nullptr, halberd::coop_around_model_is},       // Kirby's model is that one
+    {"func_800AA8E4", nullptr, halberd::coop_around_slot_model_is},  // a slot's model is that one
+    {"func_801C0588_ovl7", nullptr, halberd::coop_around_star_old},  // a power star no longer the newest bursts
+    {"func_801C05E0_ovl7", nullptr, halberd::coop_around_star_old},
+    {"func_801C06C8_ovl7", nullptr, halberd::coop_around_star_gone},
+    {"func_801A0244_ovl7", nullptr, halberd::coop_around_star_combine},  // what a thrown star makes with what it hits
 };
 
 // Game functions the hook functions call, resolved when the code is built.
@@ -1134,6 +1141,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
                        only_func_at(0x8000B6BC));
     halberd::coop_bind_friendly_fire(only_func_at(0x8010FC30), only_func_at(0x801105E8));
     halberd::coop_gulp_bind(only_func_at(0x801BBFE4), only_func_at(0x800B1EC8));  // the dump star, assign_new_process_entry
+    halberd::coop_bind_stars(only_func_at(0x8011E1E8));
     if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr ||
         g_func_HS64_PerspectiveF == nullptr) {
         why = "a function the hooks call is missing from the symbol file";

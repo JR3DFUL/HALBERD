@@ -318,6 +318,13 @@ namespace halberd {
     void coop_around_scene_model(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80152DB8_ovl6, func_80152EA8_ovl6
     void coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_8015170C_ovl6 and kin
     void coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80154D60_ovl6
+    // Power stars between the players (coop.cpp, "power stars").
+    void coop_bind_stars(recomp_func_t* combine);
+    void coop_around_model_is(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);       // func_800AA888
+    void coop_around_slot_model_is(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800AA8E4
+    void coop_around_star_old(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_801C0588_ovl7, func_801C05E0_ovl7
+    void coop_around_star_gone(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801C06C8_ovl7
+    void coop_around_star_combine(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801A0244_ovl7
 
     // Names a code address inside the recompiled code ("func+0x1C"), for
     // crash reports; false if the address is not in it. No allocation.
