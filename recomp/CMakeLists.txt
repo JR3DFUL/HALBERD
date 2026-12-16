@@ -72,6 +72,17 @@ if (WIN32)
     # Zelda64Recomp's CMakeLists.txt.
     add_compile_definitions(NOMINMAX _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
 endif()
+if (MSVC)
+    # C++ exceptions may leave extern "C" functions. CMake's default /EHsc
+    # tells the compiler they never do, but N64ModernRuntime ends a game
+    # thread by throwing ultramodern::thread_terminated out of extern "C"
+    # osDestroyThread: under /EHsc, clang-cl drops the catch for it in
+    # _thread_func as unreachable, and a thread destroyed before it ran (the
+    # game does this on scene changes) ended the program through
+    # std::terminate. /EHs /EHc- (C++ exceptions, extern "C" may throw) is
+    # what GCC and Clang do on Linux and macOS.
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/EHs> $<$<COMPILE_LANGUAGE:CXX>:/EHc->)
+endif()
 if (HALBERD_CLANG_CL)
     # Line tables and a halberd-recomp.pdb, for every target, so that the
     # crash report Play HALBERD.bat makes can name the functions on a
