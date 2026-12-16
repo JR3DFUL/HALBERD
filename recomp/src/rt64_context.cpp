@@ -455,8 +455,8 @@ public:
         }
         apply_user_config(app_.get(), new_config);
         user_settings::apply_user_settings(app_.get(), user_settings::Stage::ConfigUpdate);
-        app_->updateUserConfig(true);
-        margin_frames_ = kMarginFrames;  // the framebuffers were discarded (frame_margins.cpp)
+        app_->updateUserConfig(false);
+        discard_pending_ = true;
         if (new_config.msaa_option != old_config.msaa_option) {
             app_->updateMultisampling();
         }
@@ -468,7 +468,29 @@ public:
         app_->updateEnhancementConfig();
     }
 
+    // A configuration change that needs RT64 to discard its framebuffers
+    // (resolution, aspect, the black border): RT64 rebuilds its render
+    // targets on its workload thread while its present thread may still be
+    // showing one of them (the race rt64_present_queue.cpp notes in a TODO),
+    // which freed a texture under the D3D12 present and crashed. So the
+    // discard is held for the next task, and both queues are drained first
+    // (as RT64's own destroyShaderCache does); presents queued after the
+    // task wait for it, and with it the rebuild, to finish.
+    void apply_pending_discard() {
+        if (!discard_pending_) {
+            return;
+        }
+        discard_pending_ = false;
+        app_->workloadQueue->waitForWorkloadId(app_->state->workloadId);
+        app_->presentQueue->waitForPresentId(app_->state->presentId);
+        app_->workloadQueue->waitForIdle();
+        app_->presentQueue->waitForIdle();
+        app_->updateUserConfig(true);
+        margin_frames_ = kMarginFrames;  // the framebuffers are discarded (frame_margins.cpp)
+    }
+
     void send_dl(const OSTask* task) override {
+        apply_pending_discard();
         if (halberd::stats().gfx_tasks.fetch_add(1, std::memory_order_relaxed) == 0) {
             fprintf(stdout, "[halberd] boot: first graphics task\n");
             fflush(stdout);
@@ -510,6 +532,7 @@ public:
         if (ultramodern::is_game_started()) {
             return;
         }
+        apply_pending_discard();
         const uint32_t fb = fb_address & 0x3FFFFFF;
         const uint32_t w = 320;
         const uint32_t h = 240;
@@ -539,8 +562,8 @@ public:
         if (wide != widescreen_applied_) {
             widescreen_applied_ = wide;
             user_settings::apply_user_settings(app_.get(), user_settings::Stage::ConfigUpdate);
-            app_->updateUserConfig(true);
-            margin_frames_ = kMarginFrames;
+            app_->updateUserConfig(false);
+            discard_pending_ = true;
         }
         apply_menu_changes();
         update_vi_shadow();
@@ -582,9 +605,9 @@ public:
         }
         if (changes & (halberd::kMenuChangeGraphics | halberd::kMenuChangeMsaa)) {
             user_settings::apply_user_settings(app_.get(), user_settings::Stage::ConfigUpdate);
-            app_->updateUserConfig(true);
+            app_->updateUserConfig(false);
             app_->updateEnhancementConfig();
-            margin_frames_ = kMarginFrames;  // the framebuffers were discarded (frame_margins.cpp)
+            discard_pending_ = true;
         }
         if (changes & halberd::kMenuChangeMsaa) {
             app_->updateMultisampling();
@@ -636,6 +659,7 @@ private:
     std::vector<halberd::FilterUndo> filter_undo_;
     ultramodern::renderer::ViRegs vi_shadow_{};  // what RT64 reads (update_vi_shadow)
     bool widescreen_applied_ = false;  // texture_filter.cpp, one task at a time
+    bool discard_pending_ = false;     // apply_pending_discard
     uint32_t margins_swap_w_ = 0;
     uint32_t margins_swap_h_ = 0;
 };
