@@ -3,7 +3,12 @@
 //
 // halberd-recomp: co-op. A second Kirby for controller 2: START in a level
 // drops in, holding START for two seconds drops out, and each Kirby has
-// its own health ([enhancements] coop).
+// its own health ([enhancements] coop). As in Kirby's Return to Dream Land,
+// the camera stays with player 1 and a player 2 off screen for a second is
+// brought back to them; a pit costs player 2 one health and brings them
+// back. Player 2's health is shown in the game's own HUD: the row of point
+// star segments under player 1's health becomes player 2's health while
+// they play (the game's own pip pictures, in the HUD's theme).
 //
 // How. Kirby 64 has one player. Its player code keeps the player's state
 // in globals (gKirbyState and friends) and, in many places, means "the
@@ -27,9 +32,10 @@
 //     func_801105E8, which hurts "Kirby" (hard-wired to player 1), is run
 //     inside player 2's swap when the body hit is player 2's.
 //   - Losing. func_8011D40C (out of health, or a pit) would end the level
-//     for everyone; for player 2 it only knocks them out: they leave, and
-//     START brings them back.
-//   - Falling behind: a player 2 far from player 1 is moved to them.
+//     for everyone; for player 2 a pit costs one health and brings them to
+//     player 1, and no health left knocks them out (START brings them back).
+//   - Off screen (the game's own view x projection, D_800D6ED0) for a
+//     second, or very far: player 2 is moved to player 1.
 //   - The hit list has room for five bodies and 26 shapes, and the game
 //     stops (an endless loop) when it is full; player 2's body is left out
 //     of a full list instead (func_80111574 returns a spare empty entry).
@@ -103,7 +109,18 @@ constexpr uint32_t kSpareBodyEntry = 0x80EFFF00;
 // Where a new Kirby is put (plyInit: func_800F88C8(gobj, D_800BE50C, D_800BE510)):
 // the room's entry node and progress. Player 2's first runs see player 1's.
 constexpr uint32_t kEntryNode = 0x800BE50C, kEntryProgress = 0x800BE510;
-constexpr uint32_t kRailNode = 0x800E5F90, kRailProgress = 0x800E6BD0;  // above the game's 8 MB, below fix_bg_copy's scratch
+constexpr uint32_t kRailNode = 0x800E5F90, kRailProgress = 0x800E6BD0;
+constexpr uint32_t kViewProjection = 0x800D6ED0;  // f32[4][4], the game's own (see game_code.cpp)
+// The HUD (ovl1_13.c): a 320-pixel-wide 16-bit picture the game draws into.
+// Health pips: 20x26 pictures (draw_hp_segment, D_800D53DC[theme * 2 +
+// filled] through func_800A8BAC); the point-star row under them: 30
+// segments of 4x11 at x 90, y 31 (draw_kirby_stars), 120 pixels wide.
+constexpr uint32_t kHudImage = 0x800ED510;
+constexpr uint32_t kHudRowBytes = 640;
+constexpr uint32_t kHudStarRow = 0x271A;  // u16 index of the star row's first pixel
+constexpr uint32_t kHudTheme = 0x800D6BB0;
+constexpr uint32_t kHudPipIds = 0x800D53DC;
+constexpr uint32_t kKirbyStars = 0x800D6E60;  // above the game's 8 MB, below fix_bg_copy's scratch
 
 // ---------------------------------------------------------------- RDRAM
 // N64Recomp keeps RDRAM as native-endian 32-bit words (byte address ^ 3).
@@ -158,6 +175,9 @@ struct Coop {
     uint32_t body_count_before = 0;
     std::array<uint8_t, 10> saved_pad0{};
     bool knocked_out = false;
+    bool fell = false;
+    int hud_drawn = -1;  // health last drawn into the HUD (-1: not drawn)
+    int offscreen_frames = 0;
     int fresh_windows = 0;  // windows left in which player 2 starts at player 1's spot
     uint32_t saved_entry_node = 0, saved_entry_progress = 0;
     // frame bookkeeping
@@ -178,6 +198,8 @@ const bool g_trace = [] {
 recomp_func_t* g_request_track_general = nullptr;
 recomp_func_t* g_despawn = nullptr;       // func_800B1900(slot)
 recomp_func_t* g_kirby_guarded = nullptr; // func_801103C4(slot): nonzero while Kirby cannot be hurt
+recomp_func_t* g_hud_picture = nullptr;   // func_800A8BAC(id): a HUD picture (16-byte header)
+recomp_func_t* g_draw_stars = nullptr;    // draw_kirby_stars(count)
 
 size_t globals_size() {
     size_t n = 0;
@@ -366,10 +388,13 @@ void spawn(uint8_t* rdram, recomp_context* ctx) {
     fflush(stdout);
 }
 
+void restore_hud(uint8_t* rdram, const recomp_context* ctx);
+
 void despawn(uint8_t* rdram, recomp_context* ctx, const char* why) {
     if (p2_alive(rdram) && g_despawn != nullptr) {
         call(rdram, ctx, g_despawn, kP2Slot);
     }
+    restore_hud(rdram, ctx);
     g.active = false;
     g_hud_hp.store(-1);
     g.cooldown = 30;
@@ -381,18 +406,78 @@ void despawn(uint8_t* rdram, recomp_context* ctx, const char* why) {
 void catch_up(uint8_t* rdram) {
     for (uint32_t a : kRailArrays) copy_slot_word(rdram, a, 0, kP2Slot);
     for (uint32_t a : kVelocities) word(rdram, a + 4 * kP2Slot) = 0;
+    g.offscreen_frames = 0;
+    g.far_frames = 0;
+}
+
+// Whether a slot's position is in the picture, by the game's own view x
+// projection (widened with widescreen_objects; otherwise the picture is
+// widescreen_factor() times its width).
+bool on_screen(uint8_t* rdram, uint32_t slot) {
+    auto m = [&](int i, int j) { return word_float(rdram, kViewProjection + 4 * (4 * i + j)); };
+    const float x = word_float(rdram, kPosX + 4 * slot);
+    const float y = word_float(rdram, kPosY + 4 * slot) + 20.0f;  // Kirby's middle, not his feet
+    const float z = word_float(rdram, kPosZ + 4 * slot);
+    const float w = m(0, 3) * x + m(1, 3) * y + m(2, 3) * z + m(3, 3);
+    if (!(w > 0.0f)) {
+        return false;
+    }
+    const float sx = (m(0, 0) * x + m(1, 0) * y + m(2, 0) * z + m(3, 0)) / w;
+    const float sy = (m(0, 1) * x + m(1, 1) * y + m(2, 1) * z + m(3, 1)) / w;
+    const float limit_x = halberd::settings().widescreen_objects ? 1.0f : halberd::widescreen_factor();
+    return std::fabs(sx) <= limit_x * 1.05f && std::fabs(sy) <= 1.15f;
+}
+
+float p2_health() {
+    float hp;
+    const uint32_t bits = p2_word(kKirbyHp);
+    std::memcpy(&hp, &bits, sizeof(hp));
+    return hp;
+}
+
+// Player 2's health in the HUD's point-star row: six pips, each the game's
+// own 20x26 pip picture squeezed into the row's 11 lines.
+void draw_p2_health(uint8_t* rdram, const recomp_context* ctx, int hp) {
+    if (g_hud_picture == nullptr) {
+        return;
+    }
+    const uint32_t theme = word(rdram, kHudTheme);
+    uint32_t picture[2];
+    for (uint32_t filled = 0; filled < 2; filled++) {
+        const uint32_t id = word(rdram, kHudPipIds + 4 * (theme * 2 + filled));
+        picture[filled] = static_cast<uint32_t>(call(rdram, ctx, g_hud_picture, id)) + 0x10;
+    }
+    const uint32_t row0 = kHudImage + kHudStarRow * 2;
+    for (int i = 0; i < 6; i++) {
+        const uint32_t src = picture[i < hp ? 1 : 0];
+        const uint32_t dst = row0 + static_cast<uint32_t>(i) * 40;
+        for (uint32_t r = 0; r < 11; r++) {
+            const uint32_t sr = (r * 25 + 5) / 10;  // 11 of the 26 lines, spread out
+            for (uint32_t k = 0; k < 40; k += 4) {
+                word(rdram, dst + r * kHudRowBytes + k) = word(rdram, src + sr * 40 + k);
+            }
+        }
+    }
+    g.hud_drawn = hp;
+}
+
+// The star row back as the game draws it.
+void restore_hud(uint8_t* rdram, const recomp_context* ctx) {
+    if (g.hud_drawn >= 0 && g_draw_stars != nullptr) {
+        call(rdram, ctx, g_draw_stars, word(rdram, kKirbyStars));
+    }
+    g.hud_drawn = -1;
 }
 
 } // namespace
 
-void halberd::coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded) {
+void halberd::coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,
+                        recomp_func_t* hud_picture, recomp_func_t* draw_stars) {
     g_request_track_general = request_track_general;
     g_despawn = despawn;
     g_kirby_guarded = kirby_guarded;
-}
-
-int halberd::coop_hud_hp() {
-    return g_hud_hp.load();
+    g_hud_picture = hud_picture;
+    g_draw_stars = draw_stars;
 }
 
 // Once per level frame, before the objects update (entry of func_800F61A0).
@@ -404,6 +489,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     if (g.active && !p2_alive(rdram)) {
         g.active = false;  // the level went away with it
         g_hud_hp.store(-1);
+        g.hud_drawn = -1;
     }
     if (!settings().coop || !in_level || !p1) {
         if (g.active) despawn(rdram, ctx, settings().coop ? "not in a level" : "co-op turned off");
@@ -416,10 +502,29 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         }
         return;
     }
+    if (g.fell) {  // a pit: one health, and back to player 1
+        g.fell = false;
+        const float hp = p2_health() - 1.0f;
+        if (hp <= 0.0f) {
+            g.knocked_out = true;
+        } else {
+            float h = hp;
+            uint32_t bits;
+            std::memcpy(&bits, &h, sizeof(bits));
+            set_p2_word(kKirbyHp, bits);
+            catch_up(rdram);
+        }
+    }
     if (g.knocked_out) {
         despawn(rdram, ctx, "knocked out; START to come back");
         g.cooldown = 90;
         return;
+    }
+    {
+        const int hp = static_cast<int>(std::lround(std::clamp(p2_health(), 0.0f, 6.0f)));
+        if (hp != g.hud_drawn || g.frames % 15 == 0) {  // also redraws over the game's own star updates
+            draw_p2_health(rdram, ctx, hp);
+        }
     }
     g.start_held = (g.pad.held & 0x1000) ? g.start_held + 1 : 0;
     if (g.start_held >= 60) {  // two seconds
@@ -438,9 +543,10 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     const float dx = word_float(rdram, kPosX + 4 * kP2Slot) - word_float(rdram, kPosX);
     const float dy = word_float(rdram, kPosY + 4 * kP2Slot) - word_float(rdram, kPosY);
     const float dz = word_float(rdram, kPosZ + 4 * kP2Slot) - word_float(rdram, kPosZ);
-    const bool too_far = dx * dx + dy * dy + dz * dz > 700.0f * 700.0f || !std::isfinite(dx + dy + dz);
+    const bool too_far = dx * dx + dy * dy + dz * dz > 2500.0f * 2500.0f || !std::isfinite(dx + dy + dz);
     g.far_frames = too_far ? g.far_frames + 1 : 0;
-    if (g.far_frames > 45) {  // left behind
+    g.offscreen_frames = on_screen(rdram, kP2Slot) ? 0 : g.offscreen_frames + 1;
+    if (g.far_frames > 10 || g.offscreen_frames > 30) {  // off screen for a second, or lost
         catch_up(rdram);
         g.far_frames = 0;
         if (g_trace) {
@@ -523,7 +629,11 @@ void halberd::coop_around_body(uint8_t* rdram, recomp_context* ctx, recomp_func_
 // player 2: knocked out, they leave (coop_frame), the level goes on.
 void halberd::coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (g.swapped) {
-        g.knocked_out = true;
+        if (word_float(rdram, kKirbyHp) > 0.0f) {
+            g.fell = true;  // a pit, with health left
+        } else {
+            g.knocked_out = true;
+        }
         return;
     }
     original(rdram, ctx);

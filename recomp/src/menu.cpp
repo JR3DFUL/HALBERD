@@ -654,31 +654,6 @@ void count_presented_frame(std::chrono::steady_clock::time_point now) {
     }
 }
 
-// Player 2's health while they play (coop.cpp): six pips, top right.
-void draw_coop_hud(float font, const ImVec2& display) {
-    const int hp = halberd::coop_hud_hp();
-    if (hp < 0) {
-        return;
-    }
-    ImDrawList* dl = ImGui::GetForegroundDrawList();
-    const float r = font * 0.42f;
-    const float pad = font * 0.35f;
-    ImFont* f = ImGui::GetFont();
-    const ImVec2 label = f->CalcTextSizeA(font * 0.9f, FLT_MAX, 0.0f, "P2");
-    const float width = pad * 3.0f + label.x + 6.0f * (2.0f * r + pad * 0.5f);
-    const ImVec2 p0(display.x - width - font * 0.5f, font * 0.5f);
-    const ImVec2 p1(display.x - font * 0.5f, p0.y + std::max(label.y, 2.0f * r) + pad * 2.0f);
-    dl->AddRectFilled(p0, p1, ImGui::GetColorU32(alpha(kPlum, 0.75f)), font * 0.3f);
-    dl->AddText(f, font * 0.9f, ImVec2(p0.x + pad, p0.y + pad), ImGui::GetColorU32(kPinkLight), "P2");
-    const float cy = (p0.y + p1.y) * 0.5f;
-    float x = p0.x + pad * 2.0f + label.x + r;
-    for (int i = 0; i < 6; i++) {
-        const ImU32 fill = ImGui::GetColorU32(i < hp ? kStar : alpha(kPlumHigh, 0.9f));
-        dl->AddCircleFilled(ImVec2(x, cy), r, fill);
-        x += 2.0f * r + pad * 0.5f;
-    }
-}
-
 void draw_fps(float font) {
     char main_text[32];
     char game_text[32];
@@ -870,8 +845,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         save_if_changed();
     }
     const bool show_fps = settings().show_fps;
-    const bool coop_hud = halberd::coop_hud_hp() >= 0;
-    if (!open && !show_fps && !coop_hud) {
+    if (!open && !show_fps) {
         return nullptr;
     }
     ImGuiIO& io = ImGui::GetIO();
@@ -920,9 +894,6 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
     ImGui::NewFrame();
     if (show_fps) {
         draw_fps(font);
-    }
-    if (coop_hud) {
-        draw_coop_hud(font, io.DisplaySize);
     }
     if (!open) {
         ImGui::Render();

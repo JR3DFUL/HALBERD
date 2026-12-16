@@ -223,7 +223,8 @@ namespace halberd {
 
     // ------------------------------------------------------------ coop.cpp
     // [enhancements] coop: a second Kirby on controller 2 (see coop.cpp).
-    void coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded);
+    void coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,
+                   recomp_func_t* hud_picture, recomp_func_t* draw_stars);
     void coop_frame(uint8_t* rdram, recomp_context* ctx);  // entry of func_800F61A0
     // "Around" wraps: run with the wrapped function's original body.
     void coop_around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // omGUpdateObj
@@ -231,8 +232,7 @@ namespace halberd {
     void coop_around_hurt(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_801105E8
     void coop_around_body(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80111574
     void coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_8011D40C
-    // Player 2's health for the HUD (0-6), -1 when nobody is player 2.
-    int coop_hud_hp();
+
     // Names a code address inside the recompiled code ("func+0x1C"), for
     // crash reports; false if the address is not in it. No allocation.
     bool game_code_describe(const void* address, char* out, size_t out_size);
