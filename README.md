@@ -35,7 +35,9 @@ graphics, sound or text, and no code generated from the ROM.
    Ctrl+Q = quit. **Escape** (or a controller's Back button) opens the
    settings menu: graphics, widescreen, higher frame rates, an FPS
    counter, enhancements (Kirby's speed, enemies that wake across the whole
-   widescreen view), audio and controls, changed while you play. Controllers (Xbox, PlayStation, Switch Pro, ...) work
+   widescreen view, co-op), audio and controls, changed while you play.
+   **Co-op:** in a level, press START on a second controller to drop in a
+   second Kirby (hold START to drop out). Controllers (Xbox, PlayStation, Switch Pro, ...) work
    too, up to four players.
 
 Saves and `settings.toml` (window, graphics, audio, key and controller

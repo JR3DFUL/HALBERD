@@ -196,17 +196,27 @@ struct EntryHook {
 constexpr EntryHook kEntryHooks[] = {
     {"dma_overlay_load", hook_dma_overlay_load},
     {"game_tick", hook_test_attach},  // HALBERD_TEST_* aids (test_aids.cpp)
+    {"func_800F61A0", halberd::coop_frame},  // a level frame, before its objects update (coop.cpp)
 };
 
-// Run a host function instead of a game function; when it returns false the
-// game function runs as usual.
+// Run a host function instead of a game function: `hook` (when it returns
+// false the game function runs as usual), or `around`, which gets the
+// registers and the game function's body to run when it wants.
+using AroundFunc = void(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 struct Wrap {
     const char* func;
     int (*hook)(uint8_t* rdram);
+    AroundFunc* around;
 };
 constexpr Wrap kWraps[] = {
-    {"func_80159A54_ovl4", halberd_test_warp_world},  // HALBERD_WARP
-    {"func_8015531C_ovl4", halberd_test_warp_level},
+    {"func_80159A54_ovl4", halberd_test_warp_world, nullptr},  // HALBERD_WARP
+    {"func_8015531C_ovl4", halberd_test_warp_level, nullptr},
+    // co-op (coop.cpp)
+    {"omGUpdateObj", nullptr, halberd::coop_around_update},
+    {"omGDispatchProc", nullptr, halberd::coop_around_process},
+    {"func_801105E8", nullptr, halberd::coop_around_hurt},
+    {"func_80111574", nullptr, halberd::coop_around_body},
+    {"func_8011D40C", nullptr, halberd::coop_around_lost},
 };
 
 // Game functions the hook functions call, resolved when the code is built.
@@ -437,6 +447,7 @@ void hook_osCreateThread(uint8_t* rdram, recomp_context* ctx) {
 std::vector<HookFunc*> g_hooks;               // slot -> what the slot runs
 std::vector<recomp_func_t*> g_wrap_original;  // slot -> the wrapped function's body (filled after the build)
 std::vector<int (*)(uint8_t*)> g_wrap_hook;   // slot -> the wrap's host function
+std::vector<AroundFunc*> g_wrap_around;       // slot -> the wrap's "around" host function
 std::vector<std::string> g_hook_func;         // slot -> the game function it hooks
 // slot -> a libultra function the runtime does not have. A flag, not a
 // comparison with a marker function: Windows' linker folds identical
@@ -485,6 +496,10 @@ void run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
     check_stack_depth();
     if (g_hook_missing[slot]) {
         fatal("the game called " + g_hook_func[slot] + ", a libultra function the runtime does not provide");
+    }
+    if (g_wrap_around[slot] != nullptr) {
+        g_wrap_around[slot](rdram, ctx, g_wrap_original[slot]);
+        return;
     }
     if (g_wrap_hook[slot] != nullptr) {
         if (!g_wrap_hook[slot](rdram)) {
@@ -799,15 +814,18 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     N64Recomp::LiveGeneratorInputs inputs{};
     g_hooks.clear();
     g_wrap_hook.clear();
+    g_wrap_around.clear();
     g_wrap_original.clear();
     g_hook_func.clear();
     g_hook_missing.clear();
-    auto add_slot = [&](size_t func_index, HookFunc* hook, int (*wrap)(uint8_t*), bool missing = false) {
+    auto add_slot = [&](size_t func_index, HookFunc* hook, int (*wrap)(uint8_t*), bool missing = false,
+                        AroundFunc* around = nullptr) {
         inputs.entry_func_hooks[func_index] = g_hooks.size();
         g_hook_func.push_back(context.functions[func_index].name);
         g_hook_missing.push_back(missing);
         g_hooks.push_back(hook);
         g_wrap_hook.push_back(wrap);
+        g_wrap_around.push_back(around);
         g_wrap_original.push_back(nullptr);
     };
     size_t entry_index = SIZE_MAX;
@@ -896,7 +914,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
         N64Recomp::Function copy = *f;
         copy.name = std::string(w.func) + "_halberd_body";
         make_stub(*f);
-        add_slot(context.functions_by_name.at(w.func), nullptr, w.hook);
+        add_slot(context.functions_by_name.at(w.func), nullptr, w.hook, false, w.around);
         wrap_copies.push_back(context.functions.size());
         context.functions.push_back(std::move(copy));
     }
@@ -988,6 +1006,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_func_80020BB8 = only_func_at(0x80020BB8);
     g_func_800A2C80 = only_func_at(0x800A2C80);
     g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
+    halberd::coop_bind(only_func_at(0x800AEC08), only_func_at(0x800B1900), only_func_at(0x801103C4));
     if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr ||
         g_func_HS64_PerspectiveF == nullptr) {
         why = "a function the hooks call is missing from the symbol file";
