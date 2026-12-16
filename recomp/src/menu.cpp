@@ -583,6 +583,10 @@ void page_enhancements(halberd::Settings& s) {
             mark(halberd::kMenuChangeGraphics);  // RT64's border option and the margins' repaint
         }
         entry("Co-op (experimental)", s.coop);
+        if (s.coop) {
+            sub_row("Boss health for two");
+            ImGui::Checkbox("##coopboss", &s.coop_boss_health);
+        }
 
         for (size_t i = 0; i < halberd::patch_count(); i++) {
             const halberd::PatchInfo& p = halberd::patch_info(i);

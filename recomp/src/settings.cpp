@@ -128,7 +128,9 @@ kirby_speed = 1.5
 menus_4_3 = true
 # Co-op (experimental): in a level, START on controller 2 drops in a
 # second Kirby; holding START for two seconds drops out.
+# coop_boss_health: a boss starts with its health times the players.
 coop = false
+coop_boss_health = true
 # Zoom the picture slightly so the game's black frame is out of view.
 remove_black_border = false
 
@@ -688,6 +690,7 @@ private:
         known_.insert("enhancements.widescreen_objects");  // older files: now always on
         get_bool(e, "menus_4_3", s_.menus_4_3);
         get_bool(e, "coop", s_.coop);
+        get_bool(e, "coop_boss_health", s_.coop_boss_health);
         get_bool(e, "remove_black_border", s_.remove_black_border);
     }
 
@@ -1001,6 +1004,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
         boolean(b.remove_black_border));
     add(a.menus_4_3 != b.menus_4_3, "enhancements", "menus_4_3", boolean(b.menus_4_3));
     add(a.coop != b.coop, "enhancements", "coop", boolean(b.coop));
+    add(a.coop_boss_health != b.coop_boss_health, "enhancements", "coop_boss_health", boolean(b.coop_boss_health));
     add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
     add(a.connected_ports != b.connected_ports, "input", "connected_ports",
         b.connected_ports == 0 ? quoted("auto") : std::to_string(b.connected_ports));
