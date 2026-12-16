@@ -438,8 +438,8 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     const float dx = word_float(rdram, kPosX + 4 * kP2Slot) - word_float(rdram, kPosX);
     const float dy = word_float(rdram, kPosY + 4 * kP2Slot) - word_float(rdram, kPosY);
     const float dz = word_float(rdram, kPosZ + 4 * kP2Slot) - word_float(rdram, kPosZ);
-    const bool far = dx * dx + dy * dy + dz * dz > 700.0f * 700.0f || !std::isfinite(dx + dy + dz);
-    g.far_frames = far ? g.far_frames + 1 : 0;
+    const bool too_far = dx * dx + dy * dy + dz * dz > 700.0f * 700.0f || !std::isfinite(dx + dy + dz);
+    g.far_frames = too_far ? g.far_frames + 1 : 0;
     if (g.far_frames > 45) {  // left behind
         catch_up(rdram);
         g.far_frames = 0;
