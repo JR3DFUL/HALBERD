@@ -669,7 +669,16 @@ entry in `page_enhancements` (`src/menu.cpp`).
   fire"): a Kirby's copy-ability shots and effects hurt the other Kirby as
   an enemy's touch would (the game's own `func_8010FC30` test and
   `func_801105E8` hurt, once a frame); not the inhale, the air puff, the
-  jump's hit or a spat star. The partner flies back
+  jump's hit or a spat star. `coop_cutscenes` (default true, "P2 in
+  cutscenes"): in Kirby's scripted moves in a level (his actions 0x46 to
+  0x55, `plydemo.c`: a door, the warp star) the partner is hidden and
+  Kirby is drawn once more beside himself as the partner, behind him and
+  to his left in the picture, in the partner's colours (its matrices made
+  anew for the second draw, as a second draw in a frame would otherwise
+  share them); a partner on the lead's spot (a room's start, a boss's
+  arena) is drawn at that place too, and the story cutscenes (ovl6,
+  Kirby's own models there: bank 4's 2-5 and 0x58) show Keeby beside
+  Kirby once player 2 has played and not dropped out. The partner flies back
   when far apart (450 units) as well as off screen, and the camera never
   leans more than 120 units from the lead; in a boss fight (the boss bar
   up, the boss standing) the camera is at the plain midpoint and nobody

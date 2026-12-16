@@ -48,6 +48,9 @@
 //   - Drawing. Kirby's light (with its hurt blink) is a global the draw
 //     reads: player 2 is drawn with its own. Its model is drawn from a copy
 //     with Keeby's colours.
+//   - Cutscenes ([enhancements] coop_cutscenes, see "scenes"): in Kirby's
+//     scripted moves and the story cutscenes he is drawn again beside
+//     himself as player 2.
 //
 // Known limits: helpers, and bosses but Whispy Woods, are untested with two
 // players.
@@ -357,6 +360,12 @@ recomp_func_t* g_play_sound = nullptr;    // play_sound(id)
 recomp_func_t* g_sleep = nullptr;         // ohSleep(frames), in a process
 
 void keeby_slot(uint8_t* rdram, uint32_t slot, bool own);  // Keeby, below
+void scene_frame(uint8_t* rdram);  // scenes, below
+bool scene_holds(uint8_t* rdram, uint32_t gobj);
+bool scene_hides(uint8_t* rdram, uint32_t gobj);
+void scene_stack_shift(uint8_t* rdram, uint32_t dobj);
+void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj);
+void scene_partner_left();
 
 size_t globals_size() {
     size_t n = 0;
@@ -2263,6 +2272,7 @@ void update_camera_shift(uint8_t* rdram);
 void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     update_pad();
     update_targets(rdram);
+    scene_frame(rdram);
     if (g_trace) {  // the lead's actions and the game state, as they change
         static uint32_t seen = ~0u;
         const uint32_t now = (word(rdram, 0x800BE508) << 24) | (word(rdram, kGameState) << 16) |
@@ -2445,6 +2455,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     draw_split_hud(rdram, ctx);
     g.start_held = (g.pad.held & 0x1000) ? g.start_held + 1 : 0;
     if (g.start_held >= 60) {  // two seconds
+        scene_partner_left();
         despawn(rdram, ctx, "dropped out");
         return;
     }
@@ -2502,7 +2513,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
         skip();
         return;
     }
-    if (g.ret.active && gobj != 0 && gobj == g.p2_gobj && !g.swapped) {  // flying back as a star: held
+    if ((g.ret.active && gobj != 0 && gobj == g.p2_gobj && !g.swapped) || scene_holds(rdram, gobj)) {  // flying back as a star, or a scene: held
         skip();
         return;
     }
@@ -2570,6 +2581,7 @@ void halberd::coop_around_process(uint8_t* rdram, recomp_context* ctx, recomp_fu
 // (its own hurt blink), which its update wrote into its copy.
 void halberd::coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
+    if (scene_hides(rdram, gobj)) return;
     const bool p2 = g.active && !g.swapped && gobj == g.p2_gobj && !g.globals.empty();
     if (!g.swapped && gobj != 0) {  // Keeby is player B, wherever it is
         if (g.lead_is_b && gobj == word(rdram, kGObjOf)) keeby_slot(rdram, 0, true);
@@ -2599,6 +2611,7 @@ void halberd::coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_
             word(rdram, dobj + kDObjPosX) = float_bits(word_float(rdram, dobj + kDObjPosX) - kWinSide * rx / rlen);
             word(rdram, dobj + kDObjPosZ) = float_bits(word_float(rdram, dobj + kDObjPosZ) - kWinSide * rz / rlen);
         }
+        scene_stack_shift(rdram, dobj);  // on the lead's spot: where a scene's copy stands
     }
     // A model linked at absolute addresses (the goal room's) is drawn from
     // its parts' display lists, not through segment 4: those that are in the
@@ -2636,6 +2649,7 @@ void halberd::coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_
         word(rdram, dobj + kDObjPosZ) = saved_z;
     }
     if (p2) swap_region(rdram, kLight, kLightSize);
+    scene_draw(rdram, ctx, original, gobj);
 }
 
 // func_801105E8(attacker, body, contact): a hit on a player body. Run in
@@ -3025,4 +3039,354 @@ void halberd::coop_around_request_job(uint8_t* rdram, recomp_context* ctx, recom
     original(rdram, ctx);
     const int32_t slot = static_cast<int32_t>(ctx->r2);
     if (slot > 0 && static_cast<uint32_t>(slot) < kSlots) g_targets[slot] = {};
+}
+
+// ---------------------------------------------------------------- scenes
+//
+// [enhancements] coop_cutscenes: player 2 is in Kirby's cutscenes too. In a
+// level, Kirby's scripted moves (D_80196990_ovl3 actions 0x46 to 0x55,
+// plydemo.c: a door, the warp star at a level's end and the like) hide
+// the real partner, held where it is unless it is in such a move of its
+// own (a new room's door, made with the lead), and the lead is drawn once
+// more beside itself as the partner: the same model and pose, in the
+// partner's colours, behind it and to its left in the picture. After the
+// move the partner is set down by the lead, and a partner on the lead's
+// spot (a room's start) is drawn at that place too. The story cutscenes
+// (ovl6, with Kirby models of their own) do the same for a player 2 who
+// has played and not dropped out. The places are per partner
+// (kScenePlaces), each drawn by draw_copy.
+
+namespace {
+
+constexpr uint32_t kActionOf = 0x800DDC50;     // gEntityFuncListIDArray: an object's action (Kirby: D_80196990_ovl3)
+constexpr uint32_t kSceneFirst = 0x46, kSceneLast = 0x55;  // Kirby's scripted moves (plydemo.c)
+constexpr uint32_t kPoseScene = 0x48;          // the crystal pose (for two: coop_around_crystal_pose)
+constexpr uint32_t kSceneCommand = 0x8015A560;  // D_8015A560_ovl6: the cutscene script's step (slot at +3, model at +4)
+constexpr uint32_t kSceneCamera = 0x800D799C;   // D_800D799C: the cutscene's camera GObj (Camera at +0x3C)
+constexpr uint32_t kCameraEye = 0x3C, kCameraAt = 0x48;
+constexpr uint32_t kDObjScaleX = 0x40;
+constexpr uint32_t kDObjMatrixCount = 0x56, kDObjMatrices = 0x58;  // u8, OMMtx*[5]
+constexpr uint32_t kMtxKeep = 0x05;            // OMMtx.unk05: how its matrix is kept (render.c)
+constexpr uint32_t kGObjLastDrawn = 0x0E;      // GObj.lastDrawFrame (u8)
+constexpr uint32_t kDrawnFrame = 0x8003DCA8;   // gtlDrawnFrameCounter
+
+// Where partners stand in a scene, in Kirby's widths: to the left in the
+// picture (negative: the right) and away from the camera.
+struct ScenePlace {
+    float side, back;
+};
+constexpr ScenePlace kScenePlaces[3] = {{1.0f, 0.9f}, {-1.0f, 0.9f}, {0.0f, 1.7f}};
+constexpr float kSceneWidth = 30.0f;     // Kirby's width in a level
+constexpr float kStackNear = 8.0f, kStackFar = 48.0f;  // the partner on the lead's spot: fully, not at all
+constexpr float kCutsceneWidth = 160.0f; // and in the cutscenes (their models are bigger)
+
+struct Scene {
+    bool partner_seen = false;  // player 2 played and did not drop out: in the story cutscenes too
+    bool hidden = false;        // the partner hidden for the lead's scene
+    bool held = false;          // and held where it was (it plays on after)
+    bool was_held = false;
+    uint32_t lead_action = ~0u, partner_action = ~0u;  // (trace)
+    std::array<uint32_t, 0x70> model{};  // the model each cutscene actor was given (0: none)
+    std::array<uint8_t, 0x70> drawn{};   // (trace)
+};
+Scene g_scene;
+// Test aid: HALBERD_COOP_TEST_SCENE_PARTNER=1: player 2 counts as having
+// played (the story cutscenes show it without a level first).
+const bool g_scene_test_partner = [] {
+    const char* t = std::getenv("HALBERD_COOP_TEST_SCENE_PARTNER");
+    return t != nullptr && t[0] == '1';
+}();
+
+bool is_scene_action(uint32_t action) {
+    return action >= kSceneFirst && action <= kSceneLast;
+}
+
+// The lead in a scripted move, the partner beside it in the game's own
+// way (the crystal pose for two) aside.
+bool lead_in_scene(uint8_t* rdram) {
+    const uint32_t action = word(rdram, kActionOf);
+    return is_scene_action(action) && !(action == kPoseScene && g.pose);
+}
+
+bool scenes_on() {
+    return halberd::settings().coop && halberd::settings().coop_cutscenes;
+}
+
+// Kirby's models in the cutscenes: bank 4's that are drawn with his
+// palette (bank 4 image 4): 2 to 5 and 0x58; and his level ones (bank 2:
+// 7 to 9) should a cutscene load them.
+bool is_kirby_model(uint32_t spec) {
+    return (spec >= 0x40002 && spec <= 0x40005) || spec == 0x40058 || (spec >= 0x20007 && spec <= 0x20009);
+}
+
+// A second draw of an object in the same frame would compute its matrices
+// into the same place as the first (OMMtx.unk05 0: its own; 4: a new one
+// unless already drawn this frame), and the display list only points at
+// them: both would show the second. For the copy they are all made anew
+// (3, with the object counted as drawn this frame); the root's kept ones
+// (1, 2) too, as it is the one moved.
+struct FreshMatrices {
+    std::vector<std::pair<uint32_t, uint8_t>> saved;
+    uint32_t gobj = 0;
+    uint8_t last_drawn = 0;
+    FreshMatrices(uint8_t* rdram, uint32_t g, uint32_t root) : gobj(g) {
+        last_drawn = byte_at(rdram, gobj + kGObjLastDrawn);
+        byte_at(rdram, gobj + kGObjLastDrawn) = static_cast<uint8_t>(word(rdram, kDrawnFrame));
+        uint32_t stack[64];
+        int depth = 0;
+        stack[depth++] = root;
+        while (depth > 0) {
+            const uint32_t d = stack[--depth];
+            const uint32_t n = std::min<uint32_t>(byte_at(rdram, d + kDObjMatrixCount), 5);
+            for (uint32_t i = 0; i < n; i++) {
+                const uint32_t m = word(rdram, d + kDObjMatrices + 4 * i);
+                if (m == 0 || (m & 0x00FFFFFF) >= 0x00800000) continue;
+                const uint8_t keep = byte_at(rdram, m + kMtxKeep);
+                if (keep == 0 || keep == 4 || (d == root && (keep == 1 || keep == 2))) {
+                    saved.emplace_back(m, keep);
+                    byte_at(rdram, m + kMtxKeep) = 3;
+                }
+            }
+            const uint32_t child = word(rdram, d + kDObjFirstChild), next = word(rdram, d + kDObjNext);
+            if (next != 0 && depth < 64 && d != root) stack[depth++] = next;
+            if (child != 0 && depth < 64) stack[depth++] = child;
+        }
+    }
+    void restore(uint8_t* rdram) {
+        for (const auto& [m, keep] : saved) byte_at(rdram, m + kMtxKeep) = keep;
+        byte_at(rdram, gobj + kGObjLastDrawn) = last_drawn;
+    }
+};
+
+// Draws `gobj` once more, as a partner: the model `slot` is drawn with
+// (segment 4), in Keeby's colours or Kirby's own, the root moved by
+// (dx, dz) for the draw. `draw` is the object's draw.
+void draw_copy(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_t gobj, uint32_t slot, bool keeby_colours,
+               float dx, float dz) {
+    const uint32_t dobj = word(rdram, gobj + kGObjDObj);
+    if (dobj == 0 || slot >= kSlots || !std::isfinite(dx + dz)) return;
+    const uint32_t current = word(rdram, kModelOf + 4 * slot);
+    const bool is_copy = current >= kKeebyModels && current < kKeebyModels + kKeebyModelBytes * kKeebyModelCopies;
+    const uint32_t src = is_copy ? g.slot_model[slot] : current;  // (player B leads: player A's own colours)
+    if (src == 0 || (src & 0x00FFFFFF) >= 0x00800000) return;
+    uint32_t model = src;
+    if (keeby_colours) {
+        const auto body = g.body_palettes;  // (not player 2's own: its palettes stay as they were)
+        model = keeby_copy(rdram, src, true);
+        g.body_palettes = body;
+        if (model == 0) return;
+    }
+    const uint32_t saved_x = word(rdram, dobj + kDObjPosX), saved_z = word(rdram, dobj + kDObjPosZ);
+    word(rdram, kModelOf + 4 * slot) = model;
+    word(rdram, dobj + kDObjPosX) = float_bits(word_float(rdram, dobj + kDObjPosX) + dx);
+    word(rdram, dobj + kDObjPosZ) = float_bits(word_float(rdram, dobj + kDObjPosZ) + dz);
+    // A model linked at absolute addresses: its parts' lists into the copy.
+    uint32_t redirected[64][2];
+    int n_redirected = 0;
+    if (model != src) {
+        uint32_t stack[64];
+        int depth = 0;
+        stack[depth++] = dobj;
+        while (depth > 0 && n_redirected < 64) {
+            const uint32_t d = stack[--depth];
+            const uint32_t dl = word(rdram, d + kDObjDisplayList);
+            if ((dl >> 24) == 0x80 && in_model(dl, src)) {
+                redirected[n_redirected][0] = d;
+                redirected[n_redirected][1] = dl;
+                n_redirected++;
+                word(rdram, d + kDObjDisplayList) = model + ((dl - src) & 0x00FFFFFF);
+            }
+            const uint32_t child = word(rdram, d + kDObjFirstChild), next = word(rdram, d + kDObjNext);
+            if (next != 0 && depth < 64) stack[depth++] = next;
+            if (child != 0 && depth < 64) stack[depth++] = child;
+        }
+    }
+    const uint32_t from = word(rdram, kDisplayListHead);
+    FreshMatrices fresh(rdram, gobj, dobj);
+    call(rdram, ctx, draw, gobj);
+    fresh.restore(rdram);
+    if (model != src) keeby_emitted(rdram, from, word(rdram, kDisplayListHead), 0);
+    for (int i = 0; i < n_redirected; i++) word(rdram, redirected[i][0] + kDObjDisplayList) = redirected[i][1];
+    word(rdram, dobj + kDObjPosX) = saved_x;
+    word(rdram, dobj + kDObjPosZ) = saved_z;
+    word(rdram, kModelOf + 4 * slot) = current;
+}
+
+// The partners drawn beside `gobj` (slot `slot`): `right` and `away` are
+// the picture's right and depth on the ground (unit x, z), `width` Kirby's.
+// `lead_keeby`: the one drawn is Keeby (player B leads).
+void draw_partners(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_t gobj, uint32_t slot,
+                   const float right[2], const float away[2], float width, bool lead_keeby) {
+    // Player 2 is the one partner for now: Keeby, or player A in Kirby's
+    // own colours while player B leads.
+    constexpr int kPartners = 1;
+    for (int i = 0; i < kPartners; i++) {
+        const ScenePlace& p = kScenePlaces[i];
+        const float dx = (-p.side * right[0] + p.back * away[0]) * width;
+        const float dz = (-p.side * right[1] + p.back * away[1]) * width;
+        draw_copy(rdram, ctx, draw, gobj, slot, !lead_keeby, dx, dz);
+    }
+}
+
+bool unit(float& x, float& z) {
+    const float len = std::sqrt(x * x + z * z);
+    if (!(len > 1e-6f) || !std::isfinite(len)) return false;
+    x /= len;
+    z /= len;
+    return true;
+}
+
+// Once a level frame (the top of coop_frame): the partner hidden while the
+// lead is in a scene, held unless it is in one too (or still starting:
+// a new room's), and set down by the lead after.
+void scene_frame(uint8_t* rdram) {
+    const bool in_level = word(rdram, kGameState) == kStateInLevel;
+    if (in_level && g.active) g_scene.partner_seen = true;
+    if (g_trace) {
+        const uint32_t lead = word(rdram, kActionOf), partner = g.active ? word(rdram, kActionOf + 4 * kP2Slot) : ~0u;
+        if (lead != g_scene.lead_action || partner != g_scene.partner_action) {
+            g_scene.lead_action = lead;
+            g_scene.partner_action = partner;
+            fprintf(stdout, "[halberd] co-op trace: scene: lead action 0x%X, partner 0x%X, frame %d\n", lead, partner, g.frames);
+            fflush(stdout);
+        }
+    }
+    const bool scene = in_level && scenes_on() && g.active && p2_alive(rdram) && word(rdram, kJobKind) == kKirbyJob &&
+                       !going_down() && !g.ret.active && lead_in_scene(rdram);
+    if (scene) {
+        show_partner(rdram, false);  // (every frame: a new room's partner too)
+        g_scene.held = g.fresh_windows == 0 && !is_scene_action(word(rdram, kActionOf + 4 * kP2Slot));
+        g_scene.was_held = g_scene.was_held || g_scene.held;
+        if (g_scene.held) catch_up(rdram);  // with the lead: the camera does not lean to it, nor does it fly back
+        g.far_frames = g.offscreen_frames = 0;
+        if (!g_scene.hidden && g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: scene: partner hidden (%s)\n", g_scene.held ? "held" : "in its own");
+            fflush(stdout);
+        }
+        g_scene.hidden = true;
+        return;
+    }
+    if (g_scene.hidden) {
+        if (g.active && p2_alive(rdram)) {
+            if (g_scene.was_held) catch_up(rdram);
+            if (!g.ret.active) show_partner(rdram, true);
+        }
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: scene over: partner shown%s\n", g_scene.was_held ? " by the lead" : "");
+            fflush(stdout);
+        }
+    }
+    g_scene.hidden = g_scene.held = g_scene.was_held = false;
+}
+
+// The partner on the lead's spot (as a room starts, a level or a boss's
+// arena; after a scene, or a flight back) is drawn where a scene's copy
+// stands, fading to its own place as the two part: never inside the lead.
+// Adds to the root of its model while it is drawn (coop_around_draw).
+void scene_stack_shift(uint8_t* rdram, uint32_t dobj) {
+    if (!scenes_on() || g.pose || dobj == 0) return;
+    float d2 = 0.0f;
+    for (uint32_t k = 0; k < 3; k++) {
+        const float d = word_float(rdram, kPosOf[k] + 4 * kP2Slot) - word_float(rdram, kPosOf[k]);
+        d2 += d * d;
+    }
+    const float d = std::sqrt(d2);
+    if (!std::isfinite(d) || d >= kStackFar) return;
+    const float w = std::clamp((kStackFar - d) / (kStackFar - kStackNear), 0.0f, 1.0f);
+    float right[2] = {word_float(rdram, kViewProjection), word_float(rdram, kViewProjection + 4 * 8)};
+    float away[2] = {word_float(rdram, kViewProjection + 4 * 3), word_float(rdram, kViewProjection + 4 * 11)};
+    if (!unit(right[0], right[1]) || !unit(away[0], away[1])) return;
+    const ScenePlace& p = kScenePlaces[0];
+    word(rdram, dobj + kDObjPosX) = float_bits(word_float(rdram, dobj + kDObjPosX) + w * (-p.side * right[0] + p.back * away[0]) * kSceneWidth);
+    word(rdram, dobj + kDObjPosZ) = float_bits(word_float(rdram, dobj + kDObjPosZ) + w * (-p.side * right[1] + p.back * away[1]) * kSceneWidth);
+}
+
+// Whether the object manager leaves `gobj` out (the partner held in a
+// scene), and whether it is not drawn (hidden: a new room's partner is made
+// after scene_frame, visible).
+bool scene_holds(uint8_t* rdram, uint32_t gobj) {
+    return g_scene.held && !g.swapped && gobj != 0 && gobj == g.p2_gobj && p2_alive(rdram);
+}
+bool scene_hides(uint8_t* rdram, uint32_t gobj) {
+    return g_scene.hidden && !g.swapped && gobj != 0 && gobj == g.p2_gobj && p2_alive(rdram);
+}
+
+// After Kirby's draw (coop_around_draw): in a scene, the partners beside
+// the lead.
+void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj) {
+    if (!g_scene.hidden || g.swapped || gobj == 0 || gobj != word(rdram, kGObjOf) || word(rdram, kJobKind) != kKirbyJob) return;
+    float right[2] = {word_float(rdram, kViewProjection), word_float(rdram, kViewProjection + 4 * 8)};
+    float away[2] = {word_float(rdram, kViewProjection + 4 * 3), word_float(rdram, kViewProjection + 4 * 11)};
+    if (!unit(right[0], right[1]) || !unit(away[0], away[1])) return;
+    draw_partners(rdram, ctx, original, gobj, 0, right, away, kSceneWidth, g.lead_is_b);
+}
+
+// Player 2 dropped out (holding START): not in the story cutscenes either.
+void scene_partner_left() {
+    g_scene.partner_seen = false;
+}
+
+} // namespace
+
+// func_80152DB8_ovl6 (an actor made with a model) and func_80152EA8_ovl6
+// (an actor's model set): which model each cutscene actor has.
+void halberd::coop_around_scene_model(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t step = word(rdram, kSceneCommand);
+    uint32_t slot = 0, spec = 0;
+    if (step != 0 && (step & 0x00FFFFFF) < 0x00800000) {
+        slot = byte_at(rdram, step + 3);
+        spec = word(rdram, step + 4);
+    }
+    original(rdram, ctx);
+    if (slot < kSlots && step != 0) {
+        g_scene.model[slot] = spec;
+        g_scene.drawn[slot] = 0;
+    }
+}
+
+// func_80154D60_ovl6(cutscene, mode): a story cutscene runs. Its models are
+// loaded anew: the Keeby copies and palettes made before may be stale.
+void halberd::coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    auto forget = [] {
+        std::fill(std::begin(g.palette_src), std::end(g.palette_src), 0u);
+        for (auto& m : g.models) m = {};
+        g_scene.model.fill(0);
+        g_scene.drawn.fill(0);
+    };
+    forget();
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: cutscene %d (player 2 %s)\n", static_cast<int32_t>(ctx->r4),
+                g_scene.partner_seen ? "beside Kirby" : "not in it");
+        fflush(stdout);
+    }
+    original(rdram, ctx);
+    forget();
+}
+
+// The cutscene actors' draws (func_8015170C_ovl6 and its kin): Kirby with
+// the partners beside him.
+void halberd::coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
+    original(rdram, ctx);
+    if (gobj == 0 || (gobj & 0x00FFFFFF) >= 0x00800000) return;
+    const uint32_t slot = word(rdram, gobj + kGObjObjId);
+    if (slot >= kSlots || !scenes_on() || !(g_scene.partner_seen || g_scene_test_partner) || !is_kirby_model(g_scene.model[slot])) return;
+    if (g_trace && g_scene.drawn[slot] == 0) {
+        g_scene.drawn[slot] = 1;
+        fprintf(stdout, "[halberd] co-op trace: cutscene: Kirby (actor %u, model 0x%X), the partner beside him\n", slot, g_scene.model[slot]);
+        fflush(stdout);
+    }
+    // The picture's depth and right on the ground, from the cutscene's camera.
+    const uint32_t camera = word(rdram, kSceneCamera);
+    const uint32_t cam = camera != 0 ? word(rdram, camera + kGObjDObj) : 0;
+    if (cam == 0 || (cam & 0x00FFFFFF) >= 0x00800000) return;
+    float away[2] = {word_float(rdram, cam + kCameraAt) - word_float(rdram, cam + kCameraEye),
+                     word_float(rdram, cam + kCameraAt + 8) - word_float(rdram, cam + kCameraEye + 8)};
+    if (!unit(away[0], away[1])) return;
+    const float right[2] = {-away[1], away[0]};
+    const uint32_t dobj = word(rdram, gobj + kGObjDObj);
+    float scale = dobj != 0 ? word_float(rdram, dobj + kDObjScaleX) : 1.0f;
+    if (!(scale > 0.01f && scale < 100.0f)) scale = 1.0f;
+    const float width = (g_scene.model[slot] >> 16) == 4 ? kCutsceneWidth : kSceneWidth;
+    draw_partners(rdram, ctx, original, gobj, slot, right, away, width * scale, false);
 }

@@ -133,9 +133,11 @@ menus_4_3 = true
 # give it twice the health; 50: one and a half times; 0: as for one).
 # coop_friendly_fire: a Kirby's copy-ability attacks hurt the other Kirby
 # (not the inhale, the air puff or a spat star).
+# coop_cutscenes: player 2 is in Kirby's cutscenes too, beside him.
 coop = false
 coop_boss_scale = 100
 coop_friendly_fire = false
+coop_cutscenes = true
 # Zoom the picture slightly so the game's black frame is out of view.
 remove_black_border = false
 
@@ -702,6 +704,7 @@ private:
         }
         get_int(e, "coop_boss_scale", s_.coop_boss_scale, 0, 400);
         get_bool(e, "coop_friendly_fire", s_.coop_friendly_fire);
+        get_bool(e, "coop_cutscenes", s_.coop_cutscenes);
         get_bool(e, "remove_black_border", s_.remove_black_border);
     }
 
@@ -1018,6 +1021,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.coop_boss_scale != b.coop_boss_scale, "enhancements", "coop_boss_scale", std::to_string(b.coop_boss_scale));
     add(a.coop_friendly_fire != b.coop_friendly_fire, "enhancements", "coop_friendly_fire",
         boolean(b.coop_friendly_fire));
+    add(a.coop_cutscenes != b.coop_cutscenes, "enhancements", "coop_cutscenes", boolean(b.coop_cutscenes));
     add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
     add(a.connected_ports != b.connected_ports, "input", "connected_ports",
         b.connected_ports == 0 ? quoted("auto") : std::to_string(b.connected_ports));
