@@ -531,7 +531,7 @@ one-line summary of the settings in effect.
 | section | settings |
 |---|---|
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
-| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second and the game's own frames per second) |
+| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second and the game's own frames per second, and a log line every ten seconds, below) |
 | `[audio]` | `volume` (0-100, default 100) |
 | `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false) with `kirby_speed` (1.0-3.0, default 1.5); `menus_4_3` (true: widescreen only while a level is played); `remove_black_border` (false); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
 | `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
@@ -542,7 +542,8 @@ one-line summary of the settings in effect.
 
 Not exposed: RT64's extended-display-list aspect setting (`extAspectRatio`;
 Kirby 64 does not use RT64's extended GBI, so it would do nothing), present
-wait and hardware resolve (driver workarounds), developer mode
+wait and hardware resolve (driver workarounds; `HALBERD_RT64_PRESENT_WAIT=on`
+or `off` overrides RT64's choice of present wait, for frame pacing tests), developer mode
 (`HALBERD_RT64_DEVELOPER=1`). With `aspect_ratio = "expand"` RT64 widens the
 3D view, but the game's full-screen 2D images (title screen, menus) are
 stretched to the window (`original` keeps them 4:3). After the window
@@ -550,6 +551,22 @@ changes shape, the host repaints the margins for a few frames
 (`src/frame_margins.cpp`), so no leftover pixels remain beside the picture;
 a storybook cutscene border that is on screen during the resize is not
 redrawn until the next cutscene.
+
+RT64 presents each frame as soon as its display list is drawn (its early
+present, which ultramodern turned on for every game until the runtime
+pinned here), and each task first tells RT64 the game's frame rate (its
+extended GBI's `G_EX_SETREFRESHRATE`, 60 over the median number of VIs the
+last seven pictures were shown; `send_dl`). Before, RT64 presented from
+the VI updates, which reach the renderer thread unordered with the game's
+tasks, and found the game's rate itself only while the last three frames
+had the same length: whenever the renderer thread ran behind (RT64 holds
+it while its queues are full), a frame came a VI late or was counted
+twice, and for several frames RT64 generated fewer in-between frames than
+the frame rate setting asks for, or none. The frame rate cannot pass the
+display's refresh rate (RT64 caps its target there). With `show_fps` on,
+the log gets a line every ten seconds: pictures presented per second, the
+game's frames per second and the share shown the usual number of VIs,
+and RT64's game rate, target and display rate.
 
 ### Enhancements
 

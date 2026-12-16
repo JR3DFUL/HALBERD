@@ -15,10 +15,12 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <string>
 
 #ifndef HLSL_CPU
 #define HLSL_CPU
@@ -283,6 +285,15 @@ void apply_user_settings(RT64::Application* app, Stage stage) {
             u.graphicsAPI = RT64::UserConfiguration::GraphicsAPI::Automatic;
         }
         u.antialiasing = msaa(s.msaa);
+        // HALBERD_RT64_PRESENT_WAIT=on/off overrides RT64's choice (on,
+        // except NVIDIA on Linux), to tell its frame pacing apart in tests.
+        if (const char* w = std::getenv("HALBERD_RT64_PRESENT_WAIT"); w != nullptr) {
+            const std::string v = w;
+            u.presentWait = v == "on"    ? RT64::UserConfiguration::PresentWait::Enabled
+                            : v == "off" ? RT64::UserConfiguration::PresentWait::Disabled
+                                         : RT64::UserConfiguration::PresentWait::Automatic;
+            fprintf(stdout, "[halberd] RT64 present wait: %s (HALBERD_RT64_PRESENT_WAIT)\n", w);
+        }
     } else {
         u.antialiasing = g_effective_msaa;
     }
@@ -340,6 +351,17 @@ constexpr uint32_t kRdpSetColorImage = 0x3F;
 // RDRAM. Only used while the game has not started (ultramodern only sends
 // dummy workloads then), when nothing else owns that memory.
 constexpr uint32_t kDummyDlAddr = 0x007FFF00;
+
+// The list that gives RT64 the game's frame rate before a task's own
+// (send_dl): physical RDRAM between interp_guard.cpp's list and
+// frame_margins.cpp's, above the game's 8 MB. RT64's extended GBI, as
+// rt64_extended_gbi.h encodes it.
+constexpr uint32_t kRateListAddr = 0x00EFE000;
+constexpr uint32_t kExHook = 0xE0525464;        // G_SPNOOP, "RT" 0x64: RT64's hook
+constexpr uint32_t kExEnable = 0x10000064;      // RT64_HOOK_OP_ENABLE, extended opcode 0x64
+constexpr uint32_t kExDisable = 0x20000000;     // RT64_HOOK_OP_DISABLE
+constexpr uint32_t kExSetRefreshRate = 0x64000009;  // G_EX_SETREFRESHRATE_V1
+constexpr uint32_t kBranchList = 0xDE010000;    // G_DL, no push (F3DEX2 and S2DEX2)
 
 class RT64Context final : public ultramodern::renderer::RendererContext {
 public:
@@ -501,6 +523,22 @@ public:
     }
 
     void send_dl(const OSTask* task) override {
+        // RT64 shows each frame as soon as its list is drawn (early present),
+        // as ultramodern had it do for every game until the runtime pinned
+        // here, which leaves the call to the program. RT64's default presents
+        // from the VI updates instead, which come from another thread than
+        // the tasks; ultramodern's action queue keeps no order between the
+        // two, so whenever this thread runs behind, a task drawing into the
+        // framebuffer RT64 shows can be handled before a VI update queued
+        // ahead of it. RT64 then sees that picture change under the same VI,
+        // presents it again and counts a game frame one VI long: its game
+        // rate (from the last three frames' lengths) reads 60 or none, and
+        // above the game's rate it generates fewer in-between frames or none.
+        if (!early_present_) {
+            early_present_ = true;
+            enable_instant_present();
+            std::fill(frame_lengths_, frame_lengths_ + kFrameLengths, 0);  // the pre-boot pictures' (send_dummy_workload)
+        }
         // The border remover's lists change the picture's size from this
         // task on (border_zoom.cpp), whenever the menu's change gets here.
         if (halberd::settings().remove_black_border != border_seen_) {
@@ -536,10 +574,55 @@ public:
         const uint32_t zoomed = halberd::border_zoom(rdram_, dl, task->t.ucode_data & 0x3FFFFFF);
         app_->state->rsp->reset();
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
-        const uint32_t start = zoomed != 0 ? zoomed : dl;
+        uint32_t start = zoomed != 0 ? zoomed : dl;
         const uint32_t guarded = halberd::interp_guard(rdram_, start);  // (interp_guard.cpp)
-        app_->processDisplayLists(app_->core.RDRAM, guarded != 0 ? guarded : start, 0, true);
+        // RT64 generates in-between frames (a refresh rate above the game's)
+        // only while it knows the game's frame rate. Left to itself it takes
+        // it from the VI updates, and only while the last three frames were
+        // shown for the same number of VIs: a frame that missed its VI by
+        // one (this thread, which RT64 holds up while its queues are full,
+        // finished it late) and the next one short stopped them for several
+        // frames. So each task first tells RT64 the rate (its extended GBI),
+        // from the usual length of the last frames (frame_rate_hint); a
+        // cutscene's list (interp_guard) says no rate instead.
+        if (guarded != 0) {
+            start = guarded;
+        } else if (const uint32_t rate = frame_rate_hint(); rate != 0) {
+            const uint32_t words[] = {
+                kExHook, kExEnable, kExSetRefreshRate, rate, kExHook, kExDisable, kBranchList, start,
+            };
+            std::memcpy(rdram_ + kRateListAddr, words, sizeof(words));
+            start = kRateListAddr;
+        }
+        rates_.tasks++;
+        app_->processDisplayLists(app_->core.RDRAM, start, 0, true);
         halberd::texture_filter_restore(rdram_, filter_undo_);  // RT64 has read the list (texture_filter.cpp)
+    }
+
+    // The game's frame rate for RT64: 60 over the median length, in VIs, of
+    // the last kFrameLengths frames (60, 30, 20 or 15), 0 while unknown.
+    uint32_t frame_rate_hint() const {
+        uint8_t sorted[kFrameLengths];
+        std::copy(frame_lengths_, frame_lengths_ + kFrameLengths, sorted);
+        std::sort(sorted, sorted + kFrameLengths);
+        const uint32_t median = sorted[kFrameLengths / 2];
+        return sorted[0] != 0 && median >= 1 && median <= 4 ? 60 / median : 0;
+    }
+
+    // update_screen: how many VIs each picture of the game is shown.
+    void note_frame_length() {
+        frame_vis_++;
+        const uint32_t origin = vi_shadow_.VI_ORIGIN_REG;
+        if (origin == frame_origin_) {
+            return;
+        }
+        frame_origin_ = origin;
+        const uint32_t usual = frame_rate_hint();
+        rates_.game_frames++;
+        rates_.usual_frames += (usual != 0 && frame_vis_ == 60 / usual) ? 1 : 0;
+        frame_lengths_[frame_length_next_] = static_cast<uint8_t>(std::min<uint32_t>(frame_vis_, 255));
+        frame_length_next_ = (frame_length_next_ + 1) % kFrameLengths;
+        frame_vis_ = 0;
     }
 
     // Before the game starts ultramodern points the VI at a dummy 320x240
@@ -586,7 +669,45 @@ public:
         }
         apply_menu_changes();
         update_vi_shadow();
+        note_frame_length();
         app_->updateScreen();
+        log_frame_rates();
+    }
+
+    // [graphics] show_fps: a log line every ten seconds with what sets the
+    // frame rate: pictures presented, the game's frames (and how many were
+    // shown the usual number of VIs), the game rate RT64 is given, its
+    // target and the display's refresh rate.
+    void log_frame_rates() {
+        const auto now = std::chrono::steady_clock::now();
+        if (!halberd::settings().show_fps || !early_present_ || rates_.since == std::chrono::steady_clock::time_point{}) {
+            rates_ = {};
+            rates_.since = now;
+            rates_.presented = halberd::stats().presented_frames.load(std::memory_order_relaxed);
+            return;
+        }
+        const double seconds = std::chrono::duration<double>(now - rates_.since).count();
+        if (seconds < 10.0) {
+            return;
+        }
+        const uint64_t presented = halberd::stats().presented_frames.load(std::memory_order_relaxed);
+        uint32_t target = 0;
+        uint32_t display = 0;
+        {
+            std::scoped_lock lock(app_->sharedQueueResources->configurationMutex);
+            target = app_->sharedQueueResources->targetRate;
+            display = app_->sharedQueueResources->swapChainRate;
+        }
+        fprintf(stdout,
+                "[halberd] frame rate: %.0f pictures/s, game %.0f frames/s (%.0f tasks/s, %.0f%% of frames the usual "
+                "length); RT64: game rate %u, target %u, display %u Hz\n",
+                (presented - rates_.presented) / seconds, rates_.game_frames / seconds, rates_.tasks / seconds,
+                rates_.game_frames > 0 ? 100.0 * rates_.usual_frames / rates_.game_frames : 0.0, frame_rate_hint(),
+                target, display);
+        fflush(stdout);
+        rates_ = {};
+        rates_.since = now;
+        rates_.presented = presented;
     }
 
     // The VI registers RT64 reads: the game's, except that with
@@ -679,6 +800,19 @@ private:
     ultramodern::renderer::ViRegs vi_shadow_{};  // what RT64 reads (update_vi_shadow)
     bool widescreen_applied_ = false;  // texture_filter.cpp, one task at a time
     bool discard_pending_ = false;     // apply_pending_discard
+    bool early_present_ = false;       // send_dl
+    static constexpr int kFrameLengths = 7;
+    uint8_t frame_lengths_[kFrameLengths] = {};  // note_frame_length, a ring
+    int frame_length_next_ = 0;
+    uint32_t frame_origin_ = 0;
+    uint32_t frame_vis_ = 0;
+    struct {
+        std::chrono::steady_clock::time_point since;
+        uint64_t presented = 0;
+        uint32_t game_frames = 0;
+        uint32_t usual_frames = 0;
+        uint32_t tasks = 0;
+    } rates_;                          // log_frame_rates
     int settle_tasks_ = 0;             // tasks still to drain before (apply_pending_discard)
     bool border_seen_ = halberd::settings().remove_black_border;
     uint32_t margins_swap_w_ = 0;

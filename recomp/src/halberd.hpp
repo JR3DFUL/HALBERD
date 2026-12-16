@@ -107,6 +107,7 @@ namespace halberd {
         std::atomic<uint64_t> audio_tasks{0};
         std::atomic<uint64_t> input_polls{0};
         std::atomic<uint64_t> screen_updates{0};
+        std::atomic<uint64_t> presented_frames{0};  // RT64's present thread (menu_render.cpp)
         std::atomic<uint32_t> last_ucode{0};
     };
     Stats& stats();
