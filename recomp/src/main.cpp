@@ -106,18 +106,18 @@ void print_usage(FILE* out) {
 "      arrows=D-pad (moves Kirby)  WASD=stick  I/J/K/L=C up/left/down/right\n"
 "      A/S=L/R   F11 or Alt+Enter=fullscreen   Ctrl+Q=quit\n"
 "\n"
-"exit codes: 0 ok, 1 renderer failed, 2 usage/ROM error, 3 no game code (stub build)\n",
+"exit codes: 0 ok, 1 renderer failed, 2 usage/ROM error, 3 no game code (module not built)\n",
         halberd::kExpectedRomSha1);
 }
 
 void print_version() {
     fprintf(stdout, "halberd-recomp %s\n", halberd::kVersion);
-    fprintf(stdout, "  game code : %s\n",
-            halberd::recompiled_funcs_are_stub()
-                ? "STUB (no N64Recomp output linked; host only)"
-                : "N64Recomp output from " HALBERD_RECOMPILED_FUNCS_DIR);
+    std::string why;
+    halberd::game_module_load(why);
+    fprintf(stdout, "  game code : %s\n", halberd::game_module_description().c_str());
+    fprintf(stdout, "  game-code id: %s\n", HALBERD_GAMECODE_ID);
     fprintf(stdout, "  audio ucode: %s\n",
-            halberd::have_audio_microcode() ? "recompiled n_aspMain" : "none (audio tasks complete silently)");
+            halberd::have_audio_microcode() ? "recompiled n_aspMain (in the module)" : "none yet");
 }
 
 bool parse_args(int argc, char** argv, int& exit_now) {
@@ -593,9 +593,6 @@ int main(int argc, char** argv) {
     }
 
     fprintf(stdout, "[halberd] halberd-recomp %s\n", halberd::kVersion);
-    if (halberd::recompiled_funcs_are_stub()) {
-        fprintf(stdout, "[halberd] game code: STUB function table (host-only build)\n");
-    }
 
     std::error_code ec;
     std::filesystem::create_directories(opt.data_dir, ec);
@@ -635,6 +632,12 @@ int main(int argc, char** argv) {
                 rom->path.string().c_str(), rom->byte_order.c_str(), rom->sha1.c_str(),
                 rom->internal_name.c_str());
 
+        std::string module_why;
+        if (!halberd::game_module_load(module_why)) {
+            fprintf(stderr, "halberd-recomp: no game code: %s\n", module_why.c_str());
+            halberd::show_error("The game code has not been built yet.\n\n" + module_why);
+            return 3;
+        }
         halberd::register_game_code();
         recomp::register_game(halberd::make_game_entry(*rom));
         recomp::RomValidationError err = recomp::select_rom(rom->path, halberd::kGameId);

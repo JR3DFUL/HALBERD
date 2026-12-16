@@ -3,10 +3,12 @@
 # Copyright (C) 2026 HALBERD contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# The target layout (RecompiledFuncs static library + runtime + RT64 linked
-# into one executable) follows Zelda64Recomp's CMakeLists.txt (GPL-3.0,
-# Copyright (C) Zelda64Recomp contributors), cut down to what a game with no
-# launcher UI needs.
+# Two targets: halberd-recomp, the program (runtime + RT64 + HALBERD's own
+# code, no game code), and halberd-game, the game-code module it loads
+# (N64Recomp's and RSPRecomp's output for a ROM, built only when that output
+# is present; players get it built by the installer instead, see
+# src/game_builder.cpp). The program's layout follows Zelda64Recomp's
+# CMakeLists.txt (GPL-3.0, Copyright (C) Zelda64Recomp contributors).
 #
 # Dependencies are NOT vendored. They are pinned clones under
 # HALBERD_DEPS_DIR (default: ../third_party), fetched by recomp/deps.sh:
@@ -79,12 +81,13 @@ set(HALBERD_RECOMPILED_FUNCS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/RecompiledFuncs" C
     "N64Recomp output directory for the game code (funcs.h, funcs_*.c, lookup.cpp, recomp_overlays.inl)")
 set(HALBERD_RSP_GENERATED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/rsp/generated" CACHE PATH
     "RSPRecomp output directory (aspMain.cpp)")
-option(HALBERD_ALLOW_STUB_FUNCS
-    "Build against a generated stub function table when RecompiledFuncs/ is empty" ON)
 option(HALBERD_WINDOWS_CONSOLE
        "Windows: build a console program (log in the console) instead of a windowed one" OFF)
-option(HALBERD_FORCE_STUB_FUNCS
-    "Always build against the stub function table (host-only build), even if RecompiledFuncs/ is populated" OFF)
+option(HALBERD_HOST_ONLY
+    "Build only the program, not the game-code module, even if RecompiledFuncs/ is populated" OFF)
+if (HALBERD_FORCE_STUB_FUNCS)  # the option's old name
+    set(HALBERD_HOST_ONLY ON)
+endif()
 
 get_filename_component(HALBERD_DEPS_DIR "${HALBERD_DEPS_DIR}" ABSOLUTE)
 set(N64MODERNRUNTIME_DIR "${HALBERD_DEPS_DIR}/N64ModernRuntime")
@@ -128,81 +131,87 @@ add_subdirectory(${N64MODERNRUNTIME_DIR} ${CMAKE_BINARY_DIR}/N64ModernRuntime EX
 
 # ---------------------------------------------------------------- game code
 
-# The slot for N64Recomp's output. A real build needs at least these three
-# files in HALBERD_RECOMPILED_FUNCS_DIR; funcs_*.c (or one .c per function)
-# alongside them. See README.md, "The RecompiledFuncs slot".
-set(HALBERD_RECOMPILED_REQUIRED funcs.h lookup.cpp recomp_overlays.inl)
+# What the game-code module is generated from. The program carries a
+# fingerprint of these files (HALBERD_GAMECODE_ID) and loads only a module
+# built with the same one; the installer passes it to the compiler, so after
+# an update that changes any of them the module is rebuilt from the ROM.
+set(HALBERD_GAMECODE_INPUTS
+    kirby64.toml symbols/kirby.us.syms.toml rsp/aspMain.toml
+    module/halberd_module.h module/module_glue.cpp)
+set(_halberd_gamecode_hashes "")
+foreach(f ${HALBERD_GAMECODE_INPUTS})
+    file(SHA1 "${CMAKE_CURRENT_SOURCE_DIR}/${f}" _h)
+    string(APPEND _halberd_gamecode_hashes "${_h}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${f}")
+endforeach()
+string(SHA1 _halberd_gamecode_sha "${_halberd_gamecode_hashes}")
+string(SUBSTRING "${_halberd_gamecode_sha}" 0 16 HALBERD_GAMECODE_ID)
+message(STATUS "halberd-recomp: game-code id ${HALBERD_GAMECODE_ID}")
 
-set(HALBERD_FUNCS_DIR "${HALBERD_RECOMPILED_FUNCS_DIR}")
-set(HALBERD_USING_STUB ${HALBERD_FORCE_STUB_FUNCS})
+# Developer builds: when tools/generate.py has filled RecompiledFuncs/, the
+# module is built here too, next to the program, from the same sources the
+# installer compiles on a player's machine. See README.md, "Game code".
+set(HALBERD_RECOMPILED_REQUIRED funcs.h lookup.cpp recomp_overlays.inl)
+set(HALBERD_BUILD_MODULE ON)
+if (HALBERD_HOST_ONLY)
+    set(HALBERD_BUILD_MODULE OFF)
+endif()
 foreach(f ${HALBERD_RECOMPILED_REQUIRED})
     if (NOT EXISTS "${HALBERD_RECOMPILED_FUNCS_DIR}/${f}")
-        set(HALBERD_USING_STUB ON)
+        set(HALBERD_BUILD_MODULE OFF)
     endif()
 endforeach()
 
-if (HALBERD_USING_STUB)
-    if (NOT HALBERD_ALLOW_STUB_FUNCS)
-        message(FATAL_ERROR
-            "${HALBERD_RECOMPILED_FUNCS_DIR} does not hold N64Recomp output "
-            "(${HALBERD_RECOMPILED_REQUIRED}). Run the generator, or configure "
-            "with -DHALBERD_ALLOW_STUB_FUNCS=ON for a host-only build.")
-    endif()
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    set(HALBERD_FUNCS_DIR "${CMAKE_BINARY_DIR}/RecompiledFuncsStub")
-    execute_process(
-        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_stub_funcs.py"
-                "${HALBERD_FUNCS_DIR}"
-        RESULT_VARIABLE stub_rc)
-    if (NOT stub_rc EQUAL 0)
-        message(FATAL_ERROR "tools/gen_stub_funcs.py failed (${stub_rc})")
-    endif()
-    message(WARNING
-        "No recompiled game code in ${HALBERD_RECOMPILED_FUNCS_DIR}: building the "
-        "HOST ONLY against a stub function table (${HALBERD_FUNCS_DIR}). The binary "
-        "opens its window and renderer and stops at the game entrypoint with a "
-        "'no game code' message.")
-else()
-    message(STATUS "halberd-recomp: game code from ${HALBERD_RECOMPILED_FUNCS_DIR}")
-endif()
-
-file(GLOB HALBERD_FUNC_SOURCES CONFIGURE_DEPENDS
-    "${HALBERD_FUNCS_DIR}/*.c"
-    "${HALBERD_FUNCS_DIR}/*.cpp")
-
-add_library(RecompiledFuncs STATIC ${HALBERD_FUNC_SOURCES})
-
-# N64Recomp's C relies on type punning through RDRAM. clang-cl takes these
-# GCC-style spellings as well (and, like MSVC, does no type-based alias
-# analysis by default anyway).
-if (MSVC AND NOT HALBERD_CLANG_CL)
-    target_compile_options(RecompiledFuncs PRIVATE /wd4101 /wd4189 /wd4013)
-else()
-    target_compile_options(RecompiledFuncs PRIVATE
-        -fno-strict-aliasing
-        -Wno-unused-variable
-        -Wno-unused-but-set-variable
-        -Wno-implicit-function-declaration
-    )
-endif()
-
-target_include_directories(RecompiledFuncs PRIVATE
-    "${HALBERD_FUNCS_DIR}"
-    "${N64MODERNRUNTIME_DIR}/N64Recomp/include"
-    "${N64MODERNRUNTIME_DIR}/ultramodern/include"
-    "${N64MODERNRUNTIME_DIR}/librecomp/include"
-)
-
-# ---------------------------------------------------------------- RSP
-
 set(HALBERD_ASPMAIN_CPP "${HALBERD_RSP_GENERATED_DIR}/aspMain.cpp")
-if (EXISTS "${HALBERD_ASPMAIN_CPP}")
-    set(HALBERD_HAVE_ASPMAIN ON)
-    message(STATUS "halberd-recomp: recompiled audio microcode ${HALBERD_ASPMAIN_CPP}")
+
+if (HALBERD_BUILD_MODULE)
+    file(GLOB HALBERD_FUNC_SOURCES CONFIGURE_DEPENDS
+        "${HALBERD_RECOMPILED_FUNCS_DIR}/*.c"
+        "${HALBERD_RECOMPILED_FUNCS_DIR}/*.cpp")
+    add_library(halberd-game SHARED ${HALBERD_FUNC_SOURCES} module/module_glue.cpp)
+    set_target_properties(halberd-game PROPERTIES
+        PREFIX ""
+        C_VISIBILITY_PRESET hidden
+        CXX_VISIBILITY_PRESET hidden
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    if (EXISTS "${HALBERD_ASPMAIN_CPP}")
+        target_sources(halberd-game PRIVATE "${HALBERD_ASPMAIN_CPP}")
+        message(STATUS "halberd-recomp: module with game code from ${HALBERD_RECOMPILED_FUNCS_DIR} "
+                       "and audio microcode ${HALBERD_ASPMAIN_CPP}")
+    else()
+        target_compile_definitions(halberd-game PRIVATE HALBERD_MODULE_NO_ASPMAIN=1)
+        message(STATUS "halberd-recomp: module with game code from ${HALBERD_RECOMPILED_FUNCS_DIR}; "
+                       "no audio microcode (audio tasks complete silently)")
+    endif()
+    target_compile_definitions(halberd-game PRIVATE HALBERD_GAMECODE_ID="${HALBERD_GAMECODE_ID}")
+    target_include_directories(halberd-game PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/module"
+        "${HALBERD_RECOMPILED_FUNCS_DIR}"
+        "${N64MODERNRUNTIME_DIR}/N64Recomp/include"
+        "${N64MODERNRUNTIME_DIR}/ultramodern/include"
+        "${N64MODERNRUNTIME_DIR}/librecomp/include"
+        "${N64MODERNRUNTIME_DIR}/thirdparty")
+    # N64Recomp's C relies on type punning through RDRAM. clang-cl takes
+    # these GCC-style spellings as well.
+    if (MSVC AND NOT HALBERD_CLANG_CL)
+        target_compile_options(halberd-game PRIVATE /wd4101 /wd4189 /wd4013)
+    else()
+        target_compile_options(halberd-game PRIVATE
+            -fno-strict-aliasing -Wno-unused-variable -Wno-unused-but-set-variable
+            -Wno-implicit-function-declaration)
+    endif()
+    # The audio microcode's vector unit needs SSSE3/SSE4.1 (see the program).
+    if (CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
+        if (HALBERD_CLANG_CL)
+            target_compile_options(halberd-game PRIVATE /clang:-march=nehalem)
+        elseif (NOT MSVC)
+            target_compile_options(halberd-game PRIVATE -march=nehalem)
+        endif()
+    endif()
 else()
-    set(HALBERD_HAVE_ASPMAIN OFF)
-    message(STATUS "halberd-recomp: no ${HALBERD_ASPMAIN_CPP}; audio tasks complete "
-                   "silently (run tools/generate.py with the ROM)")
+    message(STATUS "halberd-recomp: program only (no game-code module: "
+                   "the installer builds it from the player's ROM)")
 endif()
 
 # ---------------------------------------------------------------- app
@@ -273,20 +282,13 @@ add_executable(halberd-recomp
     src/audio.cpp
     src/rsp_ucode.cpp
     src/game_registration.cpp
+    src/game_module.cpp
 )
 
-if (HALBERD_HAVE_ASPMAIN)
-    target_sources(halberd-recomp PRIVATE "${HALBERD_ASPMAIN_CPP}")
-    target_compile_definitions(halberd-recomp PRIVATE HALBERD_HAVE_ASPMAIN=1)
+target_compile_definitions(halberd-recomp PRIVATE HALBERD_GAMECODE_ID="${HALBERD_GAMECODE_ID}")
+if (HALBERD_BUILD_MODULE)
+    add_dependencies(halberd-recomp halberd-game)
 endif()
-
-if (HALBERD_USING_STUB)
-    target_compile_definitions(halberd-recomp PRIVATE HALBERD_STUB_FUNCS=1)
-endif()
-
-target_compile_definitions(halberd-recomp PRIVATE
-    HALBERD_RECOMPILED_FUNCS_DIR="${HALBERD_FUNCS_DIR}"
-)
 if (CMAKE_SYSTEM_NAME MATCHES "Linux")
     # Must match how RT64 was built (its headers depend on it).
     target_compile_definitions(halberd-recomp PRIVATE RT64_SDL_WINDOW_VULKAN)
@@ -298,7 +300,7 @@ endif()
 
 target_include_directories(halberd-recomp PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${HALBERD_FUNCS_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/module"
     "${N64MODERNRUNTIME_DIR}/N64Recomp/include"
     "${N64MODERNRUNTIME_DIR}/thirdparty"
     "${RT64_DIR}/src"
@@ -336,7 +338,6 @@ if (CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64
 endif()
 
 target_link_libraries(halberd-recomp PRIVATE
-    RecompiledFuncs
     librecomp
     ultramodern
     rt64

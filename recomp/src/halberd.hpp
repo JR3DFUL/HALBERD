@@ -172,9 +172,22 @@ namespace halberd {
     bool have_audio_microcode();
     RspUcodeFunc* get_rsp_microcode(const OSTask* task);
 
-    // ------------------------------------------------------------ game_registration.cpp
-    bool recompiled_funcs_are_stub();
+    // ------------------------------------------------------------ game_module.cpp
+    // The game code is a module built from the player's ROM (see
+    // module/halberd_module.h): next to the program in developer builds,
+    // else <data dir>/gamecode/.
+    const char* game_module_file_name();
+    std::filesystem::path game_module_install_path();
+    bool game_module_load(std::string& why);
+    bool game_module_loaded();
+    std::string game_module_description();
     void register_game_code();
+    recomp_func_t* game_module_entrypoint();
+    int32_t game_module_entrypoint_address();
+    bool game_module_has_audio();
+    int game_module_run_audio(uint8_t* rdram, uint32_t ucode_addr);
+
+    // ------------------------------------------------------------ game_registration.cpp
     recomp::GameEntry make_game_entry(const RomInfo& rom);
     std::string game_thread_name(const OSThread* t);
 }

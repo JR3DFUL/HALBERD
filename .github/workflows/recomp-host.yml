@@ -1,8 +1,8 @@
 # halberd-recomp: host-only build and smoke test on Linux, Windows and macOS.
 #
-# Builds recomp/ against the stub function table (HALBERD_FORCE_STUB_FUNCS),
-# so it needs neither the ROM nor the decomp: no game code is generated,
-# nothing derived from the ROM is involved. Then runs `--version`, checks the
+# Builds the program without the game-code module (HALBERD_HOST_ONLY), so it
+# needs neither the ROM nor the decomp: no game code is generated, nothing
+# derived from the ROM is involved. Then runs `--version`, checks the
 # settings file handling and `cmake --install`, and runs `--renderer-test`
 # on what the GPU-less runners offer: Vulkan on Mesa lavapipe on Linux (under
 # Xvfb) and on Windows, where D3D12 on WARP is only checked to come up; on

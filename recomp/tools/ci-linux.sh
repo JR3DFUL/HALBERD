@@ -6,10 +6,10 @@
 #   recomp/tools/ci-linux.sh [DEPS_DIR] [BUILD_DIR]
 #
 #   DEPS_DIR   the pinned clones from recomp/deps.sh (default <repo>/third_party)
-#   BUILD_DIR  default recomp/build-ci (a separate tree: the stub build must
+#   BUILD_DIR  default recomp/build-ci (a separate tree: the host-only build must
 #              not overwrite a full build in recomp/build)
 #
-# Steps: configure with HALBERD_FORCE_STUB_FUNCS=ON, build, check --version,
+# Steps: configure with HALBERD_HOST_ONLY=ON, build, check --version,
 # run --renderer-test on Mesa lavapipe (under xvfb-run unless DISPLAY is
 # set), check that a fresh data directory gets a settings.toml and that a
 # broken one is reported and survived, then `cmake --install` into a scratch
@@ -43,13 +43,13 @@ fi
 step "generator inputs (tools/generate.py --check: symbol file and config, no ROM)"
 python3 "$RECOMP/tools/generate.py" --check
 
-step "configure (host only: HALBERD_FORCE_STUB_FUNCS=ON)"
+step "configure (host only: HALBERD_HOST_ONLY=ON)"
 cmake -S "$RECOMP" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER="${CC:-clang}" -DCMAKE_CXX_COMPILER="${CXX:-clang++}" \
   "${launcher[@]}" \
   -DHALBERD_DEPS_DIR="$DEPS" \
-  -DHALBERD_FORCE_STUB_FUNCS=ON
+  -DHALBERD_HOST_ONLY=ON
 
 step "build"
 ninja -C "$BUILD" halberd-recomp
@@ -57,7 +57,7 @@ BIN=$BUILD/halberd-recomp
 
 step "--version"
 "$BIN" --version | tee "$WORK/version.txt"
-grep -q "game code : STUB" "$WORK/version.txt" || fail "--version does not report the stub build"
+grep -q "game code : not built" "$WORK/version.txt" || fail "--version does not report the missing game code"
 
 # Mesa's software Vulkan driver; the file name differs between releases.
 if [ -z "${VK_ICD_FILENAMES:-}" ]; then
@@ -107,7 +107,7 @@ done
 "$WORK/prefix/bin/halberd-recomp" --version >/dev/null || fail "installed binary does not run"
 
 step "portable package (tools/package.py on the host-only build)"
-python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg" --allow-stub
+python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg"
 pkg=$(ls "$WORK"/pkg/HALBERD-v*-Linux-*.tar.xz)
 mkdir "$WORK/pkgx" && tar -xJf "$pkg" -C "$WORK/pkgx"
 for f in halberd-recomp lib/libSDL2-2.0.so.0 recomplauncher.json README.txt COPYING licenses/rt64.txt; do
@@ -123,7 +123,7 @@ ldd "$WORK/pkgx/halberd-recomp" > "$WORK/pkgldd.txt"
 grep -q "$WORK/pkgx/lib/libSDL2-2.0.so.0" "$WORK/pkgldd.txt" \
   || fail "the packaged program does not load its bundled SDL2"
 "$WORK/pkgx/halberd-recomp" --version > "$WORK/pkgver.txt" || fail "packaged binary does not run"
-grep -q "game code : STUB" "$WORK/pkgver.txt" || fail "packaged binary does not report the stub build"
+grep -q "game code : not built" "$WORK/pkgver.txt" || fail "packaged binary does not report the missing game code"
 
 echo
 echo "ci-linux: all checks passed"
