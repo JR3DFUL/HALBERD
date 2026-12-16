@@ -584,8 +584,11 @@ void page_enhancements(halberd::Settings& s) {
         }
         entry("Co-op (experimental)", s.coop);
         if (s.coop) {
-            sub_row("Boss health for two");
-            ImGui::Checkbox("##coopboss", &s.coop_boss_health);
+            sub_row("Boss health");
+            float scale = static_cast<float>(s.coop_boss_scale);
+            if (ImGui::SliderFloat("##coopboss", &scale, 0.0f, 200.0f, "+%.0f%% per extra player")) {
+                s.coop_boss_scale = static_cast<int>(std::clamp(std::round(scale / 25.0f) * 25.0f, 0.0f, 200.0f));
+            }
         }
 
         for (size_t i = 0; i < halberd::patch_count(); i++) {
