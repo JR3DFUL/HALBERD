@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "imgui/imgui.h"
+#include "imgui/imgui_internal.h"  // ImGui::FocusItem
 
 #include "halberd.hpp"
 #include "settings.hpp"
@@ -23,6 +24,7 @@
 namespace {
 
 std::atomic<bool> g_open{false};
+std::atomic<bool> g_popup_open{false};  // a drop-down list is open (present thread -> main thread)
 std::atomic<uint32_t> g_changes{0};
 std::atomic<int> g_fullscreen_request{-1};  // -1 none, 0 windowed, 1 fullscreen
 std::atomic<bool> g_raytracing{false};
@@ -75,6 +77,7 @@ ImGuiKey key_for(SDL_Scancode sc) {
         case SDL_SCANCODE_RSHIFT: return ImGuiKey_RightShift;
         case SDL_SCANCODE_LALT: return ImGuiKey_LeftAlt;
         case SDL_SCANCODE_RALT: return ImGuiKey_RightAlt;
+        case SDL_SCANCODE_ESCAPE: return ImGuiKey_Escape;  // reaches ImGui only to close a drop-down list
         // The game's keys mean the same in the menu: X (A) chooses, C (B)
         // goes back, A and S (L and R) switch pages.
         case SDL_SCANCODE_X: return ImGuiKey_Space;
@@ -98,6 +101,7 @@ ImGuiKey pad_key_for(Uint8 button) {
         case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return ImGuiKey_GamepadL1;
         case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return ImGuiKey_GamepadR1;
         case SDL_CONTROLLER_BUTTON_START: return ImGuiKey_GamepadStart;
+        case SDL_CONTROLLER_BUTTON_BACK: return ImGuiKey_GamepadFaceRight;  // as above
         default: return ImGuiKey_None;
     }
 }
@@ -218,19 +222,34 @@ void draw_star(ImDrawList* dl, ImVec2 center, float radius, ImU32 color) {
 
 // ------------------------------------------------------------ widgets
 
-// Each section is a two-column table: what it is on the left, the control
-// on the right, rows lightly striped.
+// Set when the menu opens or the page changes: the first control of the
+// page takes the keyboard / controller focus (FocusItem: without starting
+// to edit it, which SetKeyboardFocusHere does to a slider).
+bool g_focus_first = false;
+bool g_focus_now = false;  // the item just drawn is that control
+
+void focus_if_first() {
+    if (g_focus_now) {
+        ImGui::FocusItem();
+        ImGui::SetNavCursorVisible(true);
+        g_focus_now = false;
+    }
+}
+
+// Each section is a two-column table: the label (fixed width) and its
+// control, rows lightly striped.
 class Rows {
 public:
     explicit Rows(const char* id) {
         open_ = ImGui::BeginTable(id, 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX);
         if (open_) {
-            ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthStretch, 0.52f);
-            ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.48f);
+            ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 16.0f);
+            ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
         }
     }
     ~Rows() {
         if (open_) {
+            focus_if_first();
             ImGui::EndTable();
         }
     }
@@ -240,32 +259,39 @@ private:
     bool open_ = false;
 };
 
-// Set when the menu opens or the page changes: the first control of the
-// page takes the keyboard / controller focus.
-bool g_focus_first = false;
-
-void row(const char* label) {
+// `restart`: the setting takes effect the next time HALBERD starts.
+void row(const char* label, bool restart = false) {
+    focus_if_first();  // the previous row's control
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label);
+    if (restart) {
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+        ImGui::PushFont(nullptr, ImGui::GetFontSize() * 0.75f);
+        ImGui::TextUnformatted("restart");
+        ImGui::PopFont();
+        ImGui::PopStyleColor();
+    }
     ImGui::TableSetColumnIndex(1);
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (g_focus_first) {
-        ImGui::SetKeyboardFocusHere();
-        ImGui::SetNavCursorVisible(true);
         g_focus_first = false;
+        g_focus_now = true;
     }
 }
 
-bool combo(const char* id, int& index, const char* const* items, int count) {
+// A drop-down list. `current` is the item matching the setting, or -1 to
+// show `other` (the setting's own value, not one of the items).
+bool pick(const char* id, int& chosen, const char* const* items, int count, int current, const char* other = "Custom") {
     bool changed = false;
-    if (ImGui::BeginCombo(id, items[std::clamp(index, 0, count - 1)])) {
+    if (ImGui::BeginCombo(id, current >= 0 && current < count ? items[current] : other)) {
         for (int i = 0; i < count; i++) {
-            bool selected = i == index;
+            const bool selected = i == current;
             if (ImGui::Selectable(items[i], selected)) {
-                changed = index != i;
-                index = i;
+                changed = i != current;
+                chosen = i;
             }
             if (selected) {
                 ImGui::SetItemDefaultFocus();
@@ -278,9 +304,9 @@ bool combo(const char* id, int& index, const char* const* items, int count) {
 
 template <typename E>
 bool enum_combo(const char* id, E& value, const char* const* items, int count) {
-    int i = static_cast<int>(value);
-    if (combo(id, i, items, count)) {
-        value = static_cast<E>(i);
+    int chosen = static_cast<int>(value);
+    if (pick(id, chosen, items, count, static_cast<int>(value))) {
+        value = static_cast<E>(chosen);
         return true;
     }
     return false;
@@ -303,121 +329,186 @@ void mark(uint32_t change) {
     g_changes.fetch_or(change, std::memory_order_relaxed);
 }
 
+std::atomic<int> g_window_size_request{0};  // (width << 16) | height, 0 for none
+
+bool same_value(double a, double b) {
+    return std::fabs(a - b) < 1e-3;
+}
+
 // ------------------------------------------------------------ pages
+
+void display_rows(halberd::Settings& s) {
+    SDL_Window* w = halberd::window();
+    const bool fullscreen = w != nullptr && (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
+    bool fs = fullscreen;
+    row("Fullscreen");
+    if (ImGui::Checkbox("##fullscreen", &fs)) {
+        s.fullscreen = fs;
+        g_fullscreen_request.store(fs ? 1 : 0);
+    }
+
+    static const int kSizes[][2] = {{960, 720}, {1280, 720}, {1280, 960}, {1600, 900}, {1920, 1080}, {2560, 1440}};
+    static const char* const kSizeNames[] = {"960 x 720", "1280 x 720", "1280 x 960", "1600 x 900", "1920 x 1080",
+                                             "2560 x 1440"};
+    int ww = 0;
+    int wh = 0;
+    halberd::window_size(ww, wh);
+    if (fullscreen || ww <= 0) {
+        ww = s.window_width;
+        wh = s.window_height;
+    }
+    int current = -1;
+    for (int i = 0; i < 6; i++) {
+        if (kSizes[i][0] == ww && kSizes[i][1] == wh) current = i;
+    }
+    char other[32];
+    snprintf(other, sizeof(other), "%d x %d", ww, wh);
+    row("Window size");
+    if (int chosen = 0; pick("##winsize", chosen, kSizeNames, 6, current, other)) {
+        s.window_width = kSizes[chosen][0];
+        s.window_height = kSizes[chosen][1];
+        g_window_size_request.store((s.window_width << 16) | s.window_height);
+    }
+
+    row("Vertical sync");
+    if (ImGui::Checkbox("##vsync", &s.vsync)) {
+        mark(halberd::kMenuChangeVsync);
+    }
+
+    static const char* const kRates[] = {"Original", "Match the display", "60 fps", "90 fps", "120 fps",
+                                         "144 fps", "165 fps", "240 fps"};
+    static const int kRateValues[] = {0, 0, 60, 90, 120, 144, 165, 240};
+    current = s.refresh_rate == halberd::RefreshMode::Original  ? 0
+              : s.refresh_rate == halberd::RefreshMode::Display ? 1
+                                                                : -1;
+    for (int i = 2; i < 8 && current < 0; i++) {
+        if (s.refresh_rate_target == kRateValues[i]) current = i;
+    }
+    snprintf(other, sizeof(other), "%d fps", s.refresh_rate_target);
+    row("Frame rate");
+    if (int chosen = 0; pick("##rate", chosen, kRates, 8, current, other)) {
+        s.refresh_rate = chosen == 0   ? halberd::RefreshMode::Original
+                         : chosen == 1 ? halberd::RefreshMode::Display
+                                       : halberd::RefreshMode::Manual;
+        if (chosen >= 2) s.refresh_rate_target = kRateValues[chosen];
+        mark(halberd::kMenuChangeGraphics);
+    }
+
+    row("Show FPS");
+    ImGui::Checkbox("##showfps", &s.show_fps);
+    row("Remove black border");
+    if (ImGui::Checkbox("##border", &s.remove_black_border)) {
+        mark(halberd::kMenuChangeGraphics);
+    }
+}
+
+void picture_rows(halberd::Settings& s) {
+    static const char* const kRes[] = {"Match the window", "240p (original)", "480p", "720p", "960p",
+                                       "1080p", "1440p", "4K (2160p)"};
+    static const double kScales[] = {0, 1, 2, 3, 4, 4.5, 6, 9};
+    int current = s.resolution == halberd::ResolutionMode::Window     ? 0
+                  : s.resolution == halberd::ResolutionMode::Original ? 1
+                                                                      : -1;
+    for (int i = 2; i < 8 && current < 0; i++) {
+        if (same_value(s.resolution_scale, kScales[i])) current = i;
+    }
+    char other[32];
+    snprintf(other, sizeof(other), "%.0fp", 240.0 * s.resolution_scale);
+    row("Resolution");
+    if (int chosen = 0; pick("##res", chosen, kRes, 8, current, other)) {
+        s.resolution = chosen == 0   ? halberd::ResolutionMode::Window
+                       : chosen == 1 ? halberd::ResolutionMode::Original
+                                     : halberd::ResolutionMode::Manual;
+        if (chosen >= 2) s.resolution_scale = kScales[chosen];
+        mark(halberd::kMenuChangeGraphics);
+    }
+
+    static const char* const kAspects[] = {"Original (4:3)", "Match the window", "16:9", "16:10", "21:9", "32:9"};
+    static const double kRatios[] = {0, 0, 16.0 / 9.0, 16.0 / 10.0, 21.0 / 9.0, 32.0 / 9.0};
+    current = s.aspect_ratio == halberd::AspectMode::Original ? 0 : s.aspect_ratio == halberd::AspectMode::Expand ? 1 : -1;
+    for (int i = 2; i < 6 && current < 0; i++) {
+        if (same_value(s.aspect_ratio_target, kRatios[i])) current = i;
+    }
+    snprintf(other, sizeof(other), "%.2f:1", s.aspect_ratio_target);
+    row("Aspect ratio");
+    if (int chosen = 0; pick("##aspect", chosen, kAspects, 6, current, other)) {
+        s.aspect_ratio = chosen == 0   ? halberd::AspectMode::Original
+                         : chosen == 1 ? halberd::AspectMode::Expand
+                                       : halberd::AspectMode::Manual;
+        if (chosen >= 2) s.aspect_ratio_target = kRatios[chosen];
+        mark(halberd::kMenuChangeGraphics);
+    }
+
+    if (s.resolution != halberd::ResolutionMode::Window) {
+        static const char* const kSs[] = {"Off", "2x", "3x", "4x"};
+        row("Supersampling");
+        if (int chosen = 0; pick("##ssaa", chosen, kSs, 4, std::clamp(s.supersampling, 1, 4) - 1)) {
+            s.supersampling = chosen + 1;
+            mark(halberd::kMenuChangeGraphics);
+        }
+    }
+    static const char* const kMsaa[] = {"Off", "2x", "4x", "8x"};
+    row("Anti-aliasing (MSAA)");
+    if (enum_combo("##msaa", s.msaa, kMsaa, 4)) {
+        mark(halberd::kMenuChangeMsaa | halberd::kMenuChangeGraphics);
+    }
+}
+
+void texture_rows(halberd::Settings& s) {
+    static const char* const kFilter3d[] = {"N64 three-point", "Bilinear", "Nearest (sharp)"};
+    row("3D textures");
+    if (enum_combo("##tex3d", s.texture_filter, kFilter3d, 3)) {
+        mark(halberd::kMenuChangeGraphics);
+    }
+    static const char* const kFilter2d[] = {"Same as 3D", "Nearest (sharp)", "As the game sets"};
+    row("2D images");
+    enum_combo("##tex2d", s.texture_filter_2d, kFilter2d, 3);
+    row("Sharp distant textures");
+    if (ImGui::Checkbox("##lod", &s.sharp_distant_textures)) {
+        mark(halberd::kMenuChangeGraphics);
+    }
+    static const char* const kUpscale[] = {"Original", "Scaled images", "All"};
+    row("Upscale 2D images");
+    if (enum_combo("##up2d", s.upscale_2d, kUpscale, 3)) {
+        mark(halberd::kMenuChangeGraphics);
+    }
+    static const char* const kScreen[] = {"Nearest", "Linear", "Pixel scaling"};
+    row("Screen scaling");
+    if (enum_combo("##filter", s.filtering, kScreen, 3)) {
+        mark(halberd::kMenuChangeGraphics);
+    }
+}
 
 void page_graphics(halberd::Settings& s) {
     section("Display");
     if (Rows rows{"##display"}) {
-        SDL_Window* w = halberd::window();
-        bool fullscreen = w != nullptr && (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
-        row("Fullscreen");
-        if (ImGui::Checkbox("##fullscreen", &fullscreen)) {
-            s.fullscreen = fullscreen;
-            g_fullscreen_request.store(fullscreen ? 1 : 0);
-        }
-        row("Vertical sync");
-        if (ImGui::Checkbox("##vsync", &s.vsync)) {
-            mark(halberd::kMenuChangeVsync);
-        }
-        row("Show FPS");
-        ImGui::Checkbox("##showfps", &s.show_fps);
+        display_rows(s);
     }
-
-    section("Resolution");
-    if (Rows rows{"##resolution"}) {
-        static const char* const kRes[] = {"Match the window (sharp)", "Original (240p)", "Custom scale"};
-        row("Resolution");
-        if (enum_combo("##res", s.resolution, kRes, 3)) {
-            mark(halberd::kMenuChangeGraphics);
-        }
-        if (s.resolution == halberd::ResolutionMode::Manual) {
-            float scale = static_cast<float>(s.resolution_scale);
-            row("Scale");
-            if (ImGui::SliderFloat("##scale", &scale, 1.0f, 8.0f, "%.1fx")) {
-                s.resolution_scale = std::round(scale * 2.0f) / 2.0f;
-                mark(halberd::kMenuChangeGraphics);
-            }
-        }
-        if (s.resolution != halberd::ResolutionMode::Window) {
-            row("Supersampling");
-            if (ImGui::SliderInt("##ssaa", &s.supersampling, 1, 4, "%dx")) {
-                mark(halberd::kMenuChangeGraphics);
-            }
-        }
-        static const char* const kMsaa[] = {"Off", "2x", "4x", "8x"};
-        row("Anti-aliasing (MSAA)");
-        if (enum_combo("##msaa", s.msaa, kMsaa, 4)) {
-            mark(halberd::kMenuChangeMsaa | halberd::kMenuChangeGraphics);
-        }
+    section("Picture");
+    if (Rows rows{"##picture"}) {
+        picture_rows(s);
     }
-
-    section("Look");
-    if (Rows rows{"##look"}) {
-        static const char* const kFilter[] = {"Nearest (blocky)", "Linear (smooth)", "Pixel scaling (sharp)"};
-        row("Texture filtering");
-        if (enum_combo("##filter", s.filtering, kFilter, 3)) {
-            mark(halberd::kMenuChangeGraphics);
-        }
-        row("N64 three-point filtering");
-        if (ImGui::Checkbox("##3point", &s.three_point_filtering)) {
-            mark(halberd::kMenuChangeGraphics);
-        }
-        static const char* const kUpscale[] = {"Original", "Scaled images only", "All"};
-        row("Upscale 2D images");
-        if (enum_combo("##up2d", s.upscale_2d, kUpscale, 3)) {
-            mark(halberd::kMenuChangeGraphics);
-        }
-        static const char* const kColor[] = {"Automatic", "Standard", "High precision"};
-        row("Color precision");
-        if (enum_combo("##color", s.color_format, kColor, 3)) {
-            mark(halberd::kMenuChangeGraphics);
-        }
+    section("Textures");
+    if (Rows rows{"##textures"}) {
+        texture_rows(s);
     }
-
-    section("After a restart");
-    if (Rows rows{"##restart"}) {
+    section("Renderer");
+    if (Rows rows{"##renderer"}) {
         static const char* const kApi[] = {"Automatic", "Vulkan", "Direct3D 12", "Metal"};
-        row("Graphics API");
+        row("Graphics API", true);
         enum_combo("##api", s.api, kApi, 4);
         static const char* const kBuf[] = {"Double", "Triple"};
-        row("Buffering");
+        row("Buffering", true);
         enum_combo("##buffering", s.display_buffering, kBuf, 2);
+        static const char* const kColor[] = {"Automatic", "Standard", "High precision"};
+        row("Color precision", true);
+        enum_combo("##color", s.color_format, kColor, 3);
     }
     std::lock_guard lock{g_info_mutex};
-    hint(("Now using " + g_api_name + " on " + g_device_name + ".").c_str());
+    hint((g_api_name + ", " + g_device_name).c_str());
 }
 
 void page_enhancements(halberd::Settings& s) {
-    section("Widescreen");
-    if (Rows rows{"##wide"}) {
-        static const char* const kAspect[] = {"Original 4:3", "Fill the window", "Fixed ratio"};
-        row("Aspect ratio");
-        if (enum_combo("##aspect", s.aspect_ratio, kAspect, 3)) {
-            mark(halberd::kMenuChangeGraphics);
-        }
-        if (s.aspect_ratio == halberd::AspectMode::Manual) {
-            static const char* const kRatios[] = {"16:9", "16:10", "21:9", "32:9"};
-            static const double kValues[] = {16.0 / 9.0, 16.0 / 10.0, 21.0 / 9.0, 32.0 / 9.0};
-            int i = 0;
-            for (int k = 0; k < 4; k++) {
-                if (std::fabs(s.aspect_ratio_target - kValues[k]) < 1e-3) {
-                    i = k;
-                }
-            }
-            row("Ratio");
-            if (combo("##ratio", i, kRatios, 4)) {
-                s.aspect_ratio_target = kValues[i];
-                mark(halberd::kMenuChangeGraphics);
-            }
-        }
-        row("Enemies wake in the extra width");
-        ImGui::BeginDisabled(s.aspect_ratio == halberd::AspectMode::Original);
-        ImGui::Checkbox("##wideobjects", &s.widescreen_objects);
-        ImGui::EndDisabled();
-    }
-    hint("The 3D world widens; menus and full-screen pictures keep their shape. Enemies and objects in the "
-         "extra width act as on screen, instead of standing still until they reach the 4:3 area.");
-
     section("Gameplay");
     if (Rows rows{"##gameplay"}) {
         float speed = static_cast<float>(s.kirby_speed);
@@ -426,24 +517,17 @@ void page_enhancements(halberd::Settings& s) {
             s.kirby_speed = std::clamp(std::round(speed * 4.0) / 4.0, 1.0, 3.0);
         }
     }
-    hint("How fast Kirby moves along the path: walking, running, flying. 1.00x is the original; "
-         "2.00x is the classic double-speed code. Only Kirby speeds up.");
 
-    section("Frame rate");
-    if (Rows rows{"##fps"}) {
-        static const char* const kRefresh[] = {"Original (30 fps)", "Match the display", "Custom"};
-        row("Frame rate");
-        if (enum_combo("##refresh", s.refresh_rate, kRefresh, 3)) {
-            mark(halberd::kMenuChangeGraphics);
-        }
-        if (s.refresh_rate == halberd::RefreshMode::Manual) {
-            row("Target");
-            if (ImGui::SliderInt("##target", &s.refresh_rate_target, 30, 240, "%d fps")) {
-                mark(halberd::kMenuChangeGraphics);
-            }
-        }
+    section("Widescreen");
+    if (Rows rows{"##wide"}) {
+        const bool wide = s.aspect_ratio != halberd::AspectMode::Original;
+        ImGui::BeginDisabled(!wide);
+        row("Active enemies at edges");
+        ImGui::Checkbox("##wideobjects", &s.widescreen_objects);
+        row("4:3 menus & cutscenes");
+        ImGui::Checkbox("##menus43", &s.menus_4_3);
+        ImGui::EndDisabled();
     }
-    hint("Above 30 fps, RT64 draws in-between frames; the game itself still runs at its own speed.");
 
     section("Lighting");
     bool can_rt = false;
@@ -453,7 +537,7 @@ void page_enhancements(halberd::Settings& s) {
     }
     if (Rows rows{"##light"}) {
         bool rt = g_raytracing.load();
-        row("Path tracing (experimental)");
+        row("Path tracing (beta)");
         ImGui::BeginDisabled(!can_rt);
         if (ImGui::Checkbox("##rt", &rt)) {
             g_raytracing.store(rt);
@@ -461,8 +545,6 @@ void page_enhancements(halberd::Settings& s) {
         }
         ImGui::EndDisabled();
     }
-    hint(can_rt ? "RT64's path tracer is still in development: expect odd lighting. Not saved."
-                : "Needs a graphics card with hardware ray tracing.");
 }
 
 void page_audio(halberd::Settings& s) {
@@ -481,7 +563,7 @@ void page_controls(halberd::Settings& s) {
     section("Controllers");
     if (Rows rows{"##pads"}) {
         static const char* const kStick[] = {"Left stick", "Right stick", "None"};
-        row("Moves the N64 stick");
+        row("N64 stick");
         enum_combo("##stick", s.stick, kStick, 3);
         float dz = static_cast<float>(s.deadzone);
         row("Stick deadzone");
@@ -499,18 +581,17 @@ void page_controls(halberd::Settings& s) {
     if (Rows rows{"##keyboard"}) {
         static const char* const kPorts[] = {"Off", "Player 1", "Player 2", "Player 3", "Player 4"};
         row("Keyboard plays as");
-        combo("##kbport", s.keyboard_port, kPorts, 5);
-        row("Controllers share its player");
-        ImGui::Checkbox("##share", &s.controllers_share_keyboard_port);
-    }
-
-    section("After a restart");
-    if (Rows rows{"##ports"}) {
+        if (pick("##kbport", s.keyboard_port, kPorts, 5, s.keyboard_port)) {
+            halberd::input_reassign_ports();
+        }
+        row("1st controller shares it");
+        if (ImGui::Checkbox("##share", &s.controllers_share_keyboard_port)) {
+            halberd::input_reassign_ports();
+        }
         static const char* const kConnected[] = {"Automatic", "1", "2", "3", "4"};
-        row("Ports the game sees");
-        combo("##connected", s.connected_ports, kConnected, 5);
+        row("Ports the game sees", true);
+        pick("##connected", s.connected_ports, kConnected, 5, s.connected_ports);
     }
-    hint("Keys and buttons are remapped in settings.toml ([keyboard], [controller]); General opens its folder.");
 }
 
 void save_if_changed();
@@ -528,16 +609,13 @@ void page_general() {
         std::string url = "file://" + data;
         SDL_OpenURL(url.c_str());
     }
-    hint("Saves, settings.toml (every option, with comments) and halberd.log live there.");
-
-    section("Leave");
+    ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Button, kPinkDeep);
     if (ImGui::Button("Quit HALBERD")) {
         save_if_changed();  // the menu does not get to close normally
         halberd::request_quit(0, "quit from the menu");
     }
     ImGui::PopStyleColor();
-    hint("The game saves at its own save points; quitting elsewhere loses progress since then.");
 }
 
 // ------------------------------------------------------------ fps
@@ -624,15 +702,17 @@ void halberd::menu_set_open(bool open) {
 bool halberd::menu_handle_event(const SDL_Event& event) {
     const bool open = g_open.load();
     switch (event.type) {
+        // With a drop-down list open, the toggle closes only the list
+        // (ImGui gets the key below).
         case SDL_KEYDOWN:
-            if (!event.key.repeat &&
+            if (!event.key.repeat && !(open && g_popup_open.load()) &&
                 hotkey_matches(settings().hotkey_menu, event.key.keysym.scancode, event.key.keysym.mod)) {
                 menu_set_open(!open);
                 return true;
             }
             break;
         case SDL_CONTROLLERBUTTONDOWN:
-            if (event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK) {
+            if (event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK && !(open && g_popup_open.load())) {
                 menu_set_open(!open);
                 return true;
             }
@@ -711,6 +791,16 @@ bool halberd::menu_handle_event(const SDL_Event& event) {
             break;
     }
     return false;
+}
+
+bool halberd::menu_take_window_size_request(int& width, int& height) {
+    const int r = g_window_size_request.exchange(0);
+    if (r == 0) {
+        return false;
+    }
+    width = r >> 16;
+    height = r & 0xFFFF;
+    return true;
 }
 
 bool halberd::menu_take_fullscreen_request(bool& fullscreen) {
@@ -823,9 +913,6 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         ImGui::TextUnformatted("HALBERD");
         ImGui::PopStyleColor();
         ImGui::PopFont();
-        ImGui::SameLine();
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + title * 0.45f);
-        hint("Kirby 64 settings - changes apply right away");
         ImGui::Spacing();
 
         // L / R switch pages: the shoulder buttons, or the A / S keys (the
@@ -871,16 +958,20 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         ImGui::SameLine();
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().FramePadding.y);
         ImGui::PushFont(nullptr, font * 0.8f);
-        hint("Close: Esc / Back    Page: A S / L R    Choose: Enter / A");
+        hint("Esc: close    L / R: page");
         ImGui::PopFont();
 
         // B (or the keyboard's B key) closes when nothing is being edited.
+        // (A popup open last frame was just closed by that same key.)
+        static bool popup_was_open = false;
+        const bool popup_open = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
         const bool back = ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
                           ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-        if (back && !ImGui::IsAnyItemActive() &&
-            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId)) {
+        if (back && !ImGui::IsAnyItemActive() && !popup_open && !popup_was_open) {
             menu_set_open(false);
         }
+        popup_was_open = popup_open;
+        g_popup_open.store(popup_open);
     }
     ImGui::End();
     ImGui::Render();

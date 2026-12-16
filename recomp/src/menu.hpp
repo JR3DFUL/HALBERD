@@ -38,6 +38,8 @@ void menu_set_open(bool open);
 bool menu_handle_event(const SDL_Event& event);
 // A fullscreen change made in the menu: true once, with the wanted state.
 bool menu_take_fullscreen_request(bool& fullscreen);
+// A window size picked in the menu: true once, with the size.
+bool menu_take_window_size_request(int& width, int& height);
 
 // ------------------------------------------------------------ graphics thread
 enum MenuChange : uint32_t {

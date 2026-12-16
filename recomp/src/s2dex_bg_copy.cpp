@@ -259,6 +259,10 @@ bool disabled() {
 
 } // namespace
 
+bool halberd::ucode_is_s2dex(const uint8_t* rdram, uint32_t ucode_data) {
+    return is_s2dex(rdram, ucode_data);
+}
+
 void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
     if (disabled()) return;  // HALBERD_RT64_BGCOPY=1: leave every G_BG_COPY to RT64 (for comparisons)
 

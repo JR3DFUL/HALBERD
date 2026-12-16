@@ -305,11 +305,13 @@ void apply_user_settings(RT64::Application* app, Stage stage) {
             u.downsampleMultiplier = ss;
             break;
     }
-    u.aspectRatio = aspect(s.aspect_ratio);
+    u.aspectRatio = halberd::widescreen_now() ? aspect(s.aspect_ratio) : RT64::UserConfiguration::AspectRatio::Original;
     u.aspectTarget = s.aspect_ratio_target;
     u.filtering = filtering(s.filtering);
     u.upscale2D = upscale_2d(s.upscale_2d);
-    u.threePointFiltering = s.three_point_filtering;
+    u.threePointFiltering = s.texture_filter != halberd::TextureFilter::Bilinear;
+    app->enhancementConfig.textureLOD.scale = s.sharp_distant_textures;
+    app->enhancementConfig.presentation.removeBlackBorders = s.remove_black_border;
     u.refreshRate = refresh(s.refresh_rate);
     u.refreshRateTarget = s.refresh_rate_target;
     u.internalColorFormat = color_format(s.color_format);
@@ -340,6 +342,7 @@ public:
     RT64Context(uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool developer_mode) {
         static unsigned char dummy_rom_header[0x40];
         rdram_ = rdram;
+        halberd::note_rdram(rdram);
 
         RT64::Application::Core core{};
 #if defined(_WIN32)
@@ -391,7 +394,6 @@ public:
         app_->userConfig.developerMode = developer_mode;
         // Force GBI depth branches so LODs never kick in at high resolution.
         app_->enhancementConfig.f3dex.forceBranch = true;
-        app_->enhancementConfig.textureLOD.scale = true;
 
         switch (cur_config.api_option) {
             case ultramodern::renderer::GraphicsApi::D3D12:
@@ -468,6 +470,11 @@ public:
         }
         halberd::stats().last_ucode.store(task->t.ucode, std::memory_order_relaxed);
         halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
+        filter_undo_.clear();
+        if (halberd::texture_filter_active()) {
+            halberd::texture_filter_apply(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF,
+                                          filter_undo_);
+        }
         // RT64 recreates its render targets (contents undefined) when the swap
         // chain changes size; repaint the margins the game never redraws for a
         // few frames afterwards (frame_margins.cpp).
@@ -484,6 +491,7 @@ public:
         app_->state->rsp->reset();
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         app_->processDisplayLists(app_->core.RDRAM, task->t.data_ptr & 0x3FFFFFF, 0, true);
+        halberd::texture_filter_restore(rdram_, filter_undo_);  // RT64 has read the list (texture_filter.cpp)
     }
 
     // Before the game starts ultramodern points the VI at a dummy 320x240
@@ -518,6 +526,15 @@ public:
 
     void update_screen() override {
         halberd::stats().screen_updates.fetch_add(1, std::memory_order_relaxed);
+        // [enhancements] menus_4_3: the picture widens only while a level is
+        // played; RT64 is told when that changes.
+        const bool wide = halberd::widescreen_now();
+        if (wide != widescreen_applied_) {
+            widescreen_applied_ = wide;
+            user_settings::apply_user_settings(app_.get(), user_settings::Stage::ConfigUpdate);
+            app_->updateUserConfig(true);
+            margin_frames_ = kMarginFrames;
+        }
         apply_menu_changes();
         app_->updateScreen();
     }
@@ -535,6 +552,7 @@ public:
         if (changes & (halberd::kMenuChangeGraphics | halberd::kMenuChangeMsaa)) {
             user_settings::apply_user_settings(app_.get(), user_settings::Stage::ConfigUpdate);
             app_->updateUserConfig(true);
+            app_->updateEnhancementConfig();
             margin_frames_ = kMarginFrames;  // the framebuffers were discarded (frame_margins.cpp)
         }
         if (changes & halberd::kMenuChangeMsaa) {
@@ -584,6 +602,8 @@ private:
     // the game's three framebuffers with room for RT64 noticing late.
     static constexpr int kMarginFrames = 8;
     int margin_frames_ = kMarginFrames;
+    std::vector<halberd::FilterUndo> filter_undo_;
+    bool widescreen_applied_ = false;  // texture_filter.cpp, one task at a time
     uint32_t margins_swap_w_ = 0;
     uint32_t margins_swap_h_ = 0;
 };
