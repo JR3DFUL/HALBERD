@@ -140,6 +140,16 @@ namespace {
 
 using HookFunc = void(uint8_t* rdram, recomp_context* ctx);
 
+// A fatal problem in the game code: log it, tell the player, stop.
+[[noreturn]] void fatal(const std::string& message) {
+    fprintf(stderr, "halberd-recomp: %s\n", message.c_str());
+    fflush(stderr);
+    fflush(stdout);
+    halberd::show_error("HALBERD has to stop:\n\n" + message + "\n\nThe details are in halberd.log in " +
+                        halberd::options().data_dir.string());
+    std::_Exit(70);
+}
+
 // ------------------------------------------------------------ host hooks
 
 // dma_overlay_load(): register every overlay with librecomp the first time,
@@ -278,7 +288,9 @@ std::unordered_map<uint32_t, uint32_t> g_thread_entries;  // OSThread address ->
     throw ultramodern::thread_terminated{};
 }
 
-extern "C" void halberd_thread_entry(uint8_t* rdram, recomp_context* ctx) {
+// C++ linkage on purpose, as halberd_run_hook: clang-cl's /EHsc assumes
+// extern "C" functions never throw, and thread_terminated passes through.
+void halberd_thread_entry(uint8_t* rdram, recomp_context* ctx) {
     uint32_t entry = 0;
     {
         std::lock_guard lock{g_thread_entries_mutex};
@@ -288,9 +300,7 @@ extern "C" void halberd_thread_entry(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     if (entry == 0) {
-        fprintf(stderr, "halberd-recomp: a game thread started with no entry function\n");
-        fflush(stderr);
-        std::abort();
+        fatal("a game thread started with no entry function");
     }
     recomp_func_t* func = get_function(static_cast<int32_t>(entry));
     JumpPoint base;
@@ -328,12 +338,14 @@ std::vector<HookFunc*> g_hooks;               // slot -> what the slot runs
 std::vector<recomp_func_t*> g_wrap_original;  // slot -> the wrapped function's body (filled after the build)
 std::vector<int (*)(uint8_t*)> g_wrap_hook;   // slot -> the wrap's host function
 std::vector<std::string> g_hook_func;         // slot -> the game function it hooks
-
-void missing_libultra(uint8_t*, recomp_context*);
+// slot -> a libultra function the runtime does not have. A flag, not a
+// comparison with a marker function: Windows' linker folds identical
+// functions (an empty marker and an empty runtime function become one).
+std::vector<bool> g_hook_missing;
 
 void run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot);
 
-extern "C" void halberd_run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
+void halberd_run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
     bool terminated = false;
     try {
         run_hook(rdram, ctx, slot);
@@ -349,11 +361,8 @@ extern "C" void halberd_run_hook(uint8_t* rdram, recomp_context* ctx, size_t slo
 }
 
 void run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
-    if (g_hooks[slot] == missing_libultra) {
-        fprintf(stderr, "halberd-recomp: the game called %s, a libultra function the runtime does not provide\n",
-                g_hook_func[slot].c_str());
-        fflush(stderr);
-        std::abort();
+    if (g_hook_missing[slot]) {
+        fatal("the game called " + g_hook_func[slot] + ", a libultra function the runtime does not provide");
     }
     if (g_wrap_hook[slot] != nullptr) {
         if (!g_wrap_hook[slot](rdram)) {
@@ -364,7 +373,7 @@ void run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
     g_hooks[slot](rdram, ctx);
 }
 
-void missing_libultra(uint8_t*, recomp_context*) {}
+void missing_libultra(uint8_t*, recomp_context*) {}  // never runs: g_hook_missing
 
 // ------------------------------------------------------------ state
 
@@ -488,9 +497,11 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_wrap_hook.clear();
     g_wrap_original.clear();
     g_hook_func.clear();
-    auto add_slot = [&](size_t func_index, HookFunc* hook, int (*wrap)(uint8_t*)) {
+    g_hook_missing.clear();
+    auto add_slot = [&](size_t func_index, HookFunc* hook, int (*wrap)(uint8_t*), bool missing = false) {
         inputs.entry_func_hooks[func_index] = g_hooks.size();
         g_hook_func.push_back(context.functions[func_index].name);
+        g_hook_missing.push_back(missing);
         g_hooks.push_back(hook);
         g_wrap_hook.push_back(wrap);
         g_wrap_original.push_back(nullptr);
@@ -507,11 +518,12 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
             f.reimplemented = true;
             f.ignored = false;
             make_stub(f);
-            HookFunc* impl = it != libultra.end() ? it->second : missing_libultra;
-            if (impl == osCreateThread_recomp) {
+            const bool missing = it == libultra.end();
+            HookFunc* impl = missing ? missing_libultra : it->second;
+            if (f.name == "osCreateThread") {
                 impl = hook_osCreateThread;  // see "Threads" above
             }
-            add_slot(i, impl, nullptr);
+            add_slot(i, impl, nullptr, missing);
         }
         if (static_cast<int32_t>(f.vram) == config.entrypoint && f.rom == 0x1000) {
             entry_index = i;
