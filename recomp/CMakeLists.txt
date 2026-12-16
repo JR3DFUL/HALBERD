@@ -72,6 +72,15 @@ if (WIN32)
     # Zelda64Recomp's CMakeLists.txt.
     add_compile_definitions(NOMINMAX _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
 endif()
+if (HALBERD_CLANG_CL)
+    # Line tables and a halberd-recomp.pdb, for every target, so that the
+    # crash report Play HALBERD.bat makes can name the functions on a
+    # crashed thread's stack (it runs llvm-symbolizer). The generated code
+    # stays as it was: /DEBUG alone would turn off unreferenced-code removal
+    # and identical-code folding, so both are asked for again.
+    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-gline-tables-only>)
+    add_link_options(/DEBUG /OPT:REF /OPT:ICF)
+endif()
 
 # ---------------------------------------------------------------- options
 
