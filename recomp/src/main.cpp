@@ -374,6 +374,56 @@ void arm_teardown_guard() {
     }).detach();
 }
 
+// Before quit is requested, a crash is reported to the player instead of
+// the window just vanishing: a message box saying where the log is (the
+// teardown guard above replaces this once quit has been requested).
+char g_crash_text[1024] = "HALBERD stopped unexpectedly.";
+
+void report_crash(const char* what) {
+    if (halberd::quit_requested()) {
+        exit_after_teardown_failure();  // shutting down: no message, see above
+    }
+    char line[256];
+    snprintf(line, sizeof(line), "[halberd] crash: %s\n", what);
+#if defined(_WIN32)
+    (void)!_write(2, line, static_cast<unsigned>(strlen(line)));
+#else
+    (void)!write(2, line, strlen(line));
+#endif
+    if (halberd::dialogs_allowed()) {
+        char text[1400];
+        snprintf(text, sizeof(text), "%s\n\n%s", g_crash_text, what);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Kirby 64 (HALBERD recomp)", text, nullptr);
+    }
+}
+
+[[noreturn]] void on_unexpected_terminate() {
+    report_crash("An unexpected C++ exception reached the top of a thread.");
+    _exit(70);
+}
+
+#if defined(_WIN32)
+LONG WINAPI on_unhandled_exception(EXCEPTION_POINTERS* info) {
+    char what[160];
+    snprintf(what, sizeof(what), "Windows exception 0x%08lX at address %p.",
+             static_cast<unsigned long>(info->ExceptionRecord->ExceptionCode),
+             info->ExceptionRecord->ExceptionAddress);
+    report_crash(what);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+#endif
+
+void arm_crash_reporter(const std::filesystem::path& data_dir) {
+    snprintf(g_crash_text, sizeof(g_crash_text),
+             "HALBERD stopped unexpectedly. The details are in halberd.log in %s -- "
+             "please send that file with a bug report.",
+             data_dir.string().c_str());
+    std::set_terminate(on_unexpected_terminate);
+#if defined(_WIN32)
+    SetUnhandledExceptionFilter(on_unhandled_exception);
+#endif
+}
+
 // With nowhere for output to go -- a windowed Windows build started from
 // Explorer or a launcher (no console, no redirection), or a macOS app
 // started from Finder (stdout is /dev/null) -- the log goes to halberd.log
@@ -589,6 +639,7 @@ int main(int argc, char** argv) {
     }
     halberd::Options& opt = halberd::options();
     log_to_file_without_output(opt.data_dir);
+    arm_crash_reporter(opt.data_dir);
     // Test aid (CI): open the in-game menu from the start.
     if (const char* m = std::getenv("HALBERD_TEST_MENU"); m != nullptr && m[0] == '1') {
         halberd::menu_set_open(true);
