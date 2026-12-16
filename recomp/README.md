@@ -650,7 +650,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   health. In the goal room's game each player dives; the first to land
   waits for the other before the prizes go, and the level ends once.
   Taking a boss's crystal, both hold it up and dance, side by side
-  (`func_8011E438`, run again as player 2 at the lead's place).
+  (`func_8011E438`, run again for the other at the lead's place; the
+  crystal runs as player 2's once player 2 touches it, so then the lead
+  follows a frame later).
   `coop_boss_health` (default true, "Boss health for two"): a boss starts
   with twice its health while a partner plays (`func_800BC1FC`, the boss
   bar's start, and the health it was read from; Whispy Woods keeps its
