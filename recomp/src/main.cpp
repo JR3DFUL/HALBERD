@@ -12,6 +12,7 @@
 // Zelda64Recomp contributors), against the newer N64ModernRuntime API; so
 // does the per-platform window handle in native_window_handle().
 
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -334,14 +335,19 @@ namespace {
 // failure into a direct exit with the requested code. The short sleep lets
 // librecomp's saving thread (10 ms cadence) finish a pending EEPROM write.
 // Async-signal-safe only.
+// Where crash and teardown messages go, set once the log is in place. Not
+// simply 2: a windowed Windows program starts without standard handles, so
+// the reopened stderr can be on another descriptor.
+int g_log_fd = 2;
+
 [[noreturn]] void exit_after_teardown_failure() {
     static const char msg[] =
         "[halberd] runtime teardown failed after quit was requested; exiting with the requested code\n";
 #if defined(_WIN32)
-    (void)!_write(2, msg, static_cast<unsigned>(sizeof(msg) - 1));
+    (void)!_write(g_log_fd, msg, static_cast<unsigned>(sizeof(msg) - 1));
     Sleep(100);
 #else
-    (void)!write(2, msg, sizeof(msg) - 1);
+    (void)!write(g_log_fd, msg, sizeof(msg) - 1);
     struct timespec ts{0, 100 * 1000 * 1000};
     nanosleep(&ts, nullptr);
 #endif
@@ -460,12 +466,20 @@ void report_crash(const char* what) {
     if (halberd::quit_requested()) {
         exit_after_teardown_failure();  // shutting down: no message, see above
     }
+    // One report: a second thread crashing meanwhile waits for the first to
+    // finish it and end the program.
+    static std::atomic<bool> reporting{false};
+    if (reporting.exchange(true)) {
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+        }
+    }
     char line[700];
     snprintf(line, sizeof(line), "[halberd] crash: %s\n", what);
 #if defined(_WIN32)
-    (void)!_write(2, line, static_cast<unsigned>(strlen(line)));
+    (void)!_write(g_log_fd, line, static_cast<unsigned>(strlen(line)));
 #else
-    (void)!write(2, line, strlen(line));
+    (void)!write(g_log_fd, line, strlen(line));
 #endif
     if (halberd::dialogs_allowed() && !write_and_open_crash_report(what)) {
         char text[1400];
@@ -547,7 +561,7 @@ LONG CALLBACK on_vectored_exception(EXCEPTION_POINTERS* info) {
                 char line[400];
                 snprintf(line, sizeof(line), "[halberd] note: exception 0x%08lX in %s (left to that module)\n",
                          static_cast<unsigned long>(code), where);
-                (void)!_write(2, line, static_cast<unsigned>(strlen(line)));
+                (void)!_write(g_log_fd, line, static_cast<unsigned>(strlen(line)));
             }
             return EXCEPTION_CONTINUE_SEARCH;
         }
@@ -570,6 +584,12 @@ LONG CALLBACK on_vectored_exception(EXCEPTION_POINTERS* info) {
 
 void arm_crash_reporter(const std::filesystem::path& data_dir) {
     g_crash_data_dir = data_dir;
+    fflush(stderr);
+#if defined(_WIN32)
+    g_log_fd = _fileno(stderr) >= 0 ? _fileno(stderr) : 2;
+#else
+    g_log_fd = fileno(stderr) >= 0 ? fileno(stderr) : 2;
+#endif
     snprintf(g_crash_text, sizeof(g_crash_text),
              "HALBERD stopped unexpectedly. The details are in halberd.log in %s -- "
              "please send that file with a bug report.",
@@ -599,6 +619,11 @@ void halberd::install_thread_crash_handlers() {
     if (!quit_requested()) {
         std::set_terminate(on_unexpected_terminate);
     }
+#if defined(_WIN32)
+    // Room for the crash handler if this thread's stack ever runs out.
+    ULONG guarantee = 64 * 1024;
+    SetThreadStackGuarantee(&guarantee);
+#endif
 }
 
 namespace {
