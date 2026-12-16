@@ -208,9 +208,11 @@ struct Wrap {
     int (*hook)(uint8_t* rdram);
     AroundFunc* around;
 };
+void around_sky_layers(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // below
 constexpr Wrap kWraps[] = {
     {"func_80159A54_ovl4", halberd_test_warp_world, nullptr},  // HALBERD_WARP
     {"func_8015531C_ovl4", halberd_test_warp_level, nullptr},
+    {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
     // co-op (coop.cpp)
     {"omGUpdateObj", nullptr, halberd::coop_around_update},
     {"omGDispatchProc", nullptr, halberd::coop_around_process},
@@ -223,8 +225,7 @@ constexpr Wrap kWraps[] = {
     {"func_800BDAA8", nullptr, halberd::coop_around_hud_power},
     {"func_8011D40C", nullptr, halberd::coop_around_lost},
     {"func_80176490_ovl3", nullptr, halberd::coop_around_death},   // Kirby's death in a level
-    {"func_80223200_ovl19", nullptr, halberd::coop_around_death},  // (and in D_800D6FB2 == 2 mode)
-    {"func_802248C0_ovl19", nullptr, halberd::coop_around_death},
+    {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},
     {"func_8011DA34", nullptr, halberd::coop_around_down_skip},
     {"func_800A7EB4", nullptr, halberd::coop_around_down_skip},
     {"auFunc80020C88", nullptr, halberd::coop_around_down_skip},
@@ -326,6 +327,58 @@ void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
         ctx->r7 = bits_of(aspect * widen);
     }
     g_func_HS64_PerspectiveF(rdram, ctx);
+}
+
+// Widescreen sky. A level's sky (func_80100790, ovl2: its layers, SPObjs
+// from GObj+0x4C) is drawn as rows of texture rectangles across the 4:3
+// screen, and RT64 stretches a rectangle that spans the whole scissor
+// width to the widened picture: the sky came out wider than the world and,
+// as the camera turns, slid faster than it. So while it is drawn, each
+// layer that spans the screen is squeezed by the widening around the
+// screen's middle (its x scale and position; one that repeats to the right
+// edge is moved back by whole periods to start off screen again), and
+// RT64's stretch brings it back to its own size, now reaching the sides.
+// The layers are put back afterwards; the game's own sky logic never sees
+// the change.
+void around_sky_layers(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const float widen = halberd::widescreen_factor();
+    const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
+    if (!(widen > 1.001f) || gobj == 0) {
+        original(rdram, ctx);
+        return;
+    }
+    auto w32 = [&](uint32_t a) -> uint32_t& { return *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC)); };
+    auto f32 = [&](uint32_t a) { return float_of(static_cast<int32_t>(w32(a))); };
+    auto u16 = [&](uint32_t a) { return *reinterpret_cast<uint16_t*>(rdram + ((a & 0x00FFFFFE) ^ 2)); };
+    const uint32_t rect = 0x8012BB98 + 0x18 * w32(gobj);  // D_8012BB98[objId]: x0 y0 x1 y1 at +8
+    const float left = f32(rect + 8), right = f32(rect + 0x10), middle = (left + right) * 0.5f;
+    struct Saved {
+        uint32_t layer, x, scale;
+    };
+    Saved saved[16];
+    int n = 0;
+    for (uint32_t layer = w32(gobj + 0x4C); layer != 0 && n < 16; layer = w32(layer + 8)) {
+        const uint32_t slot = w32(layer + 0x3C);
+        const bool to_edge = slot != 0 && (u16(slot + 0xE) & 4) != 0;
+        const float x = f32(layer + 0x20), scale = f32(layer + 0x28), width = static_cast<float>(u16(layer + 0x1C));
+        float nx = middle + (x - middle) / widen;
+        const float nscale = scale / widen;
+        if (to_edge) {
+            const float period = width * nscale;
+            if (!(period > 1.0f)) continue;
+            while (nx > left) nx -= period;
+        } else if (!(nx <= left && nx + width * nscale >= right)) {
+            continue;  // not across the screen: RT64 does not stretch it
+        }
+        saved[n++] = {layer, w32(layer + 0x20), w32(layer + 0x28)};
+        w32(layer + 0x20) = static_cast<uint32_t>(bits_of(nx));
+        w32(layer + 0x28) = static_cast<uint32_t>(bits_of(nscale));
+    }
+    original(rdram, ctx);
+    for (int i = 0; i < n; i++) {
+        w32(saved[i].layer + 0x20) = saved[i].x;
+        w32(saved[i].layer + 0x28) = saved[i].scale;
+    }
 }
 
 constexpr uint32_t kHookBase = 0x80F00000;  // nothing of the game is there
@@ -1046,7 +1099,8 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     halberd::coop_bind(only_func_at(0x800AEC08), only_func_at(0x800B1900), only_func_at(0x801103C4),
                        only_func_at(0x800A8BAC), only_func_at(0x800BD0E8), only_func_at(0x800BBFE0),
                        only_func_at(0x800A5744), only_func_at(0x800A5A14), only_func_at(0x800FF1CC),
-                       only_func_at(0x800A75B0), only_func_at(0x80020998), only_func_at(0x800FD754));
+                       only_func_at(0x800A75B0), only_func_at(0x80020998), only_func_at(0x800FD754),
+                       only_func_at(0x800A8234), only_func_at(0x800A22D4));
     if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr ||
         g_func_HS64_PerspectiveF == nullptr) {
         why = "a function the hooks call is missing from the symbol file";
