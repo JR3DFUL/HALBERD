@@ -370,9 +370,36 @@ void display_rows(halberd::Settings& s) {
         g_window_size_request.store((s.window_width << 16) | s.window_height);
     }
 
-    row("Vertical sync");
-    if (ImGui::Checkbox("##vsync", &s.vsync)) {
-        mark(halberd::kMenuChangeVsync);
+    static const char* const kRes[] = {"Match the window", "240p (original)", "480p", "720p", "960p",
+                                       "1080p", "1440p", "4K (2160p)"};
+    static const double kScales[] = {0, 1, 2, 3, 4, 4.5, 6, 9};
+    current = s.resolution == halberd::ResolutionMode::Window     ? 0
+              : s.resolution == halberd::ResolutionMode::Original ? 1
+                                                                  : -1;
+    for (int i = 2; i < 8 && current < 0; i++) {
+        if (same_value(s.resolution_scale, kScales[i])) current = i;
+    }
+    snprintf(other, sizeof(other), "%.0fp", 240.0 * s.resolution_scale);
+    row("Resolution");
+    if (int chosen = 0; pick("##res", chosen, kRes, 8, current, other)) {
+        s.resolution = chosen == 0   ? halberd::ResolutionMode::Window
+                       : chosen == 1 ? halberd::ResolutionMode::Original
+                                     : halberd::ResolutionMode::Manual;
+        if (chosen >= 2) s.resolution_scale = kScales[chosen];
+        mark(halberd::kMenuChangeGraphics);
+    }
+    if (s.resolution != halberd::ResolutionMode::Window) {
+        static const char* const kSs[] = {"Off", "2x", "3x", "4x"};
+        row("Supersampling");
+        if (int chosen = 0; pick("##ssaa", chosen, kSs, 4, std::clamp(s.supersampling, 1, 4) - 1)) {
+            s.supersampling = chosen + 1;
+            mark(halberd::kMenuChangeGraphics);
+        }
+    }
+    static const char* const kMsaa[] = {"Off", "2x", "4x", "8x"};
+    row("Anti-aliasing (MSAA)");
+    if (enum_combo("##msaa", s.msaa, kMsaa, 4)) {
+        mark(halberd::kMenuChangeMsaa | halberd::kMenuChangeGraphics);
     }
 
     static const char* const kRates[] = {"Original", "Match the display", "60 fps", "90 fps", "120 fps",
@@ -393,65 +420,12 @@ void display_rows(halberd::Settings& s) {
         if (chosen >= 2) s.refresh_rate_target = kRateValues[chosen];
         mark(halberd::kMenuChangeGraphics);
     }
-
+    row("Vertical sync");
+    if (ImGui::Checkbox("##vsync", &s.vsync)) {
+        mark(halberd::kMenuChangeVsync);
+    }
     row("Show FPS");
     ImGui::Checkbox("##showfps", &s.show_fps);
-    row("Remove black border");
-    if (ImGui::Checkbox("##border", &s.remove_black_border)) {
-        mark(halberd::kMenuChangeGraphics);
-    }
-}
-
-void picture_rows(halberd::Settings& s) {
-    static const char* const kRes[] = {"Match the window", "240p (original)", "480p", "720p", "960p",
-                                       "1080p", "1440p", "4K (2160p)"};
-    static const double kScales[] = {0, 1, 2, 3, 4, 4.5, 6, 9};
-    int current = s.resolution == halberd::ResolutionMode::Window     ? 0
-                  : s.resolution == halberd::ResolutionMode::Original ? 1
-                                                                      : -1;
-    for (int i = 2; i < 8 && current < 0; i++) {
-        if (same_value(s.resolution_scale, kScales[i])) current = i;
-    }
-    char other[32];
-    snprintf(other, sizeof(other), "%.0fp", 240.0 * s.resolution_scale);
-    row("Resolution");
-    if (int chosen = 0; pick("##res", chosen, kRes, 8, current, other)) {
-        s.resolution = chosen == 0   ? halberd::ResolutionMode::Window
-                       : chosen == 1 ? halberd::ResolutionMode::Original
-                                     : halberd::ResolutionMode::Manual;
-        if (chosen >= 2) s.resolution_scale = kScales[chosen];
-        mark(halberd::kMenuChangeGraphics);
-    }
-
-    static const char* const kAspects[] = {"Original (4:3)", "Match the window", "16:9", "16:10", "21:9", "32:9"};
-    static const double kRatios[] = {0, 0, 16.0 / 9.0, 16.0 / 10.0, 21.0 / 9.0, 32.0 / 9.0};
-    current = s.aspect_ratio == halberd::AspectMode::Original ? 0 : s.aspect_ratio == halberd::AspectMode::Expand ? 1 : -1;
-    for (int i = 2; i < 6 && current < 0; i++) {
-        if (same_value(s.aspect_ratio_target, kRatios[i])) current = i;
-    }
-    snprintf(other, sizeof(other), "%.2f:1", s.aspect_ratio_target);
-    row("Aspect ratio");
-    if (int chosen = 0; pick("##aspect", chosen, kAspects, 6, current, other)) {
-        s.aspect_ratio = chosen == 0   ? halberd::AspectMode::Original
-                         : chosen == 1 ? halberd::AspectMode::Expand
-                                       : halberd::AspectMode::Manual;
-        if (chosen >= 2) s.aspect_ratio_target = kRatios[chosen];
-        mark(halberd::kMenuChangeGraphics);
-    }
-
-    if (s.resolution != halberd::ResolutionMode::Window) {
-        static const char* const kSs[] = {"Off", "2x", "3x", "4x"};
-        row("Supersampling");
-        if (int chosen = 0; pick("##ssaa", chosen, kSs, 4, std::clamp(s.supersampling, 1, 4) - 1)) {
-            s.supersampling = chosen + 1;
-            mark(halberd::kMenuChangeGraphics);
-        }
-    }
-    static const char* const kMsaa[] = {"Off", "2x", "4x", "8x"};
-    row("Anti-aliasing (MSAA)");
-    if (enum_combo("##msaa", s.msaa, kMsaa, 4)) {
-        mark(halberd::kMenuChangeMsaa | halberd::kMenuChangeGraphics);
-    }
 }
 
 void texture_rows(halberd::Settings& s) {
@@ -484,15 +458,18 @@ void page_graphics(halberd::Settings& s) {
     if (Rows rows{"##display"}) {
         display_rows(s);
     }
-    section("Picture");
-    if (Rows rows{"##picture"}) {
-        picture_rows(s);
-    }
     section("Textures");
     if (Rows rows{"##textures"}) {
         texture_rows(s);
     }
     section("Renderer");
+    bool can_rt = false;
+    std::string info;
+    {
+        std::lock_guard lock{g_info_mutex};
+        can_rt = g_can_raytrace;
+        info = g_api_name + ", " + g_device_name;
+    }
     if (Rows rows{"##renderer"}) {
         static const char* const kApi[] = {"Automatic", "Vulkan", "Direct3D 12", "Metal"};
         row("Graphics API", true);
@@ -503,46 +480,6 @@ void page_graphics(halberd::Settings& s) {
         static const char* const kColor[] = {"Automatic", "Standard", "High precision"};
         row("Color precision", true);
         enum_combo("##color", s.color_format, kColor, 3);
-    }
-    std::lock_guard lock{g_info_mutex};
-    hint((g_api_name + ", " + g_device_name).c_str());
-}
-
-void page_enhancements(halberd::Settings& s) {
-    section("Gameplay");
-    if (Rows rows{"##gameplay"}) {
-        float speed = static_cast<float>(s.kirby_speed);
-        row("Kirby's speed");
-        if (ImGui::SliderFloat("##kirbyspeed", &speed, 1.0f, 3.0f, "%.2fx")) {
-            s.kirby_speed = std::clamp(std::round(speed * 4.0) / 4.0, 1.0, 3.0);
-        }
-    }
-
-    section("Co-op");
-    if (Rows rows{"##coop"}) {
-        row("Player 2 drops in");
-        ImGui::Checkbox("##coop", &s.coop);
-    }
-    hint("Controller 2: START joins, hold START leaves.");
-
-    section("Widescreen");
-    if (Rows rows{"##wide"}) {
-        const bool wide = s.aspect_ratio != halberd::AspectMode::Original;
-        ImGui::BeginDisabled(!wide);
-        row("Active enemies at edges");
-        ImGui::Checkbox("##wideobjects", &s.widescreen_objects);
-        row("4:3 menus & cutscenes");
-        ImGui::Checkbox("##menus43", &s.menus_4_3);
-        ImGui::EndDisabled();
-    }
-
-    section("Lighting");
-    bool can_rt = false;
-    {
-        std::lock_guard lock{g_info_mutex};
-        can_rt = g_can_raytrace;
-    }
-    if (Rows rows{"##light"}) {
         bool rt = g_raytracing.load();
         row("Path tracing (beta)");
         ImGui::BeginDisabled(!can_rt);
@@ -551,6 +488,118 @@ void page_enhancements(halberd::Settings& s) {
             mark(halberd::kMenuChangeRaytracing);
         }
         ImGui::EndDisabled();
+    }
+    hint(info.c_str());
+}
+
+// ------------------------------------------------------------ enhancements
+//
+// One list: the built-in enhancements, then the patches in the patches
+// folder (patches.cpp). Each is switched on or off by itself; an
+// enhancement's own settings show under it while it is on.
+
+// A list entry: its switch (the name is the checkbox's label) and a tag.
+bool entry(const char* name, bool& on, const char* tag = nullptr, bool usable = true) {
+    focus_if_first();
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    if (g_focus_first) {
+        g_focus_first = false;
+        g_focus_now = true;
+    }
+    ImGui::BeginDisabled(!usable);
+    const bool changed = ImGui::Checkbox(name, &on);
+    ImGui::EndDisabled();
+    if (tag != nullptr) {
+        ImGui::TableSetColumnIndex(1);
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+        ImGui::TextUnformatted(tag);
+        ImGui::PopStyleColor();
+    }
+    return changed;
+}
+
+// A setting of the entry above, indented under it.
+void sub_row(const char* label) {
+    focus_if_first();
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::Indent(ImGui::GetFontSize() * 1.6f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    ImGui::Unindent(ImGui::GetFontSize() * 1.6f);
+    ImGui::TableSetColumnIndex(1);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+}
+
+// The widescreen shape last chosen, for switching widescreen back on.
+halberd::AspectMode g_wide_mode = halberd::AspectMode::Expand;
+double g_wide_target = 16.0 / 9.0;
+
+void page_enhancements(halberd::Settings& s) {
+    if (Rows rows{"##enhancements"}) {
+        entry("Kirby's speed", s.kirby_speed_enabled);
+        if (s.kirby_speed_enabled) {
+            float speed = static_cast<float>(s.kirby_speed);
+            sub_row("Speed");
+            if (ImGui::SliderFloat("##kirbyspeed", &speed, 1.0f, 3.0f, "%.2fx")) {
+                s.kirby_speed = std::clamp(std::round(speed * 4.0) / 4.0, 1.0, 3.0);
+            }
+        }
+
+        bool wide = s.aspect_ratio != halberd::AspectMode::Original;
+        if (entry("Widescreen", wide)) {
+            if (wide) {
+                s.aspect_ratio = g_wide_mode;
+                s.aspect_ratio_target = g_wide_target;
+            } else {
+                g_wide_mode = s.aspect_ratio;
+                g_wide_target = s.aspect_ratio_target;
+                s.aspect_ratio = halberd::AspectMode::Original;
+            }
+            mark(halberd::kMenuChangeGraphics);
+        }
+        if (wide) {
+            static const char* const kShapes[] = {"Match the window", "16:9", "16:10", "21:9", "32:9"};
+            static const double kRatios[] = {0, 16.0 / 9.0, 16.0 / 10.0, 21.0 / 9.0, 32.0 / 9.0};
+            int current = s.aspect_ratio == halberd::AspectMode::Expand ? 0 : -1;
+            for (int i = 1; i < 5 && current < 0; i++) {
+                if (same_value(s.aspect_ratio_target, kRatios[i])) current = i;
+            }
+            char other[32];
+            snprintf(other, sizeof(other), "%.2f:1", s.aspect_ratio_target);
+            sub_row("Shape");
+            if (int chosen = 0; pick("##aspect", chosen, kShapes, 5, current, other)) {
+                s.aspect_ratio = chosen == 0 ? halberd::AspectMode::Expand : halberd::AspectMode::Manual;
+                if (chosen >= 1) s.aspect_ratio_target = kRatios[chosen];
+                mark(halberd::kMenuChangeGraphics);
+            }
+            sub_row("4:3 menus & cutscenes");
+            ImGui::Checkbox("##menus43", &s.menus_4_3);
+        }
+
+        entry("Remove black border", s.remove_black_border);
+        entry("Co-op (experimental)", s.coop);
+
+        for (size_t i = 0; i < halberd::patch_count(); i++) {
+            const halberd::PatchInfo& p = halberd::patch_info(i);
+            bool on = halberd::patch_enabled(i);
+            ImGui::PushID(static_cast<int>(i));
+            const char* tag = !p.problem.empty() ? "can't load" : p.changes_code ? "restart" : nullptr;
+            if (entry(p.name.c_str(), on, tag, p.problem.empty())) {
+                halberd::patch_set_enabled(i, on);
+            }
+            if (!p.problem.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                ImGui::SetTooltip("%s", p.problem.c_str());
+            }
+            ImGui::PopID();
+        }
+    }
+    ImGui::Spacing();
+    if (ImGui::Button("Patches folder")) {
+        const std::string url = "file://" + (halberd::options().data_dir / "patches").string();
+        SDL_OpenURL(url.c_str());
     }
 }
 
@@ -603,8 +652,6 @@ void page_controls(halberd::Settings& s) {
     }
 }
 
-void save_if_changed();
-
 void page_general() {
     section("HALBERD");
     const std::string data = halberd::options().data_dir.string();
@@ -618,13 +665,6 @@ void page_general() {
         std::string url = "file://" + data;
         SDL_OpenURL(url.c_str());
     }
-    ImGui::SameLine();
-    ImGui::PushStyleColor(ImGuiCol_Button, kPinkDeep);
-    if (ImGui::Button("Quit HALBERD")) {
-        save_if_changed();  // the menu does not get to close normally
-        halberd::request_quit(0, "quit from the menu");
-    }
-    ImGui::PopStyleColor();
 }
 
 // ------------------------------------------------------------ fps
@@ -693,6 +733,22 @@ void save_if_changed() {
     if (!halberd::save_settings_changes(halberd::options().settings_path, g_frame.before, halberd::settings(), why)) {
         fprintf(stderr, "[halberd] menu: could not save settings: %s\n", why.c_str());
     }
+}
+
+// Settings that take effect at the next start differ from those it started with.
+bool restart_needed(const halberd::Settings& s) {
+    static const halberd::Settings started = halberd::settings();  // first asked before any change
+    if (s.api != started.api || s.display_buffering != started.display_buffering ||
+        s.color_format != started.color_format || s.connected_ports != started.connected_ports) {
+        return true;
+    }
+    for (size_t i = 0; i < halberd::patch_count(); i++) {
+        const halberd::PatchInfo& p = halberd::patch_info(i);
+        if (p.changes_code && halberd::patch_enabled(i) != p.enabled_at_start) {
+            return true;
+        }
+    }
+    return false;
 }
 
 } // namespace
@@ -837,6 +893,7 @@ void halberd::menu_set_renderer_info(const std::string& api, const std::string& 
 }
 
 ImDrawData* halberd::menu_build_frame(int width, int height) {
+    (void)restart_needed(settings());  // keeps the settings HALBERD started with
     const bool open = g_open.load();
     auto now = std::chrono::steady_clock::now();
     count_presented_frame(now);
@@ -959,16 +1016,35 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         }
         g_frame.requested_tab = -1;
 
-        // Footer.
+        // Footer: Resume, Restart (lit when a change waits for it), Quit.
         ImGui::Separator();
-        if (ImGui::Button("  Resume  ")) {
+        if (ImGui::Button("Resume")) {
             menu_set_open(false);
         }
         ImGui::SameLine();
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + ImGui::GetStyle().FramePadding.y);
-        ImGui::PushFont(nullptr, font * 0.8f);
-        hint("Esc: close    L / R: page");
-        ImGui::PopFont();
+        const bool restart_due = restart_needed(s);
+        if (restart_due) {
+            ImGui::PushStyleColor(ImGuiCol_Button, kStar);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kStarLight);
+            ImGui::PushStyleColor(ImGuiCol_Text, kPlum);
+        }
+        if (ImGui::Button("Restart")) {
+            save_if_changed();  // the menu does not get to close normally
+            halberd::request_restart();
+        }
+        if (restart_due) {
+            ImGui::PopStyleColor(3);
+        }
+        // Quit on its own at the right.
+        const float quit_w = ImGui::CalcTextSize("Quit").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - quit_w));
+        ImGui::PushStyleColor(ImGuiCol_Button, kPinkDeep);
+        if (ImGui::Button("Quit")) {
+            save_if_changed();
+            halberd::request_quit(0, "quit from the menu");
+        }
+        ImGui::PopStyleColor();
 
         // B (or the keyboard's B key) closes when nothing is being edited.
         // (A popup open last frame was just closed by that same key.)

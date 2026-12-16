@@ -4,6 +4,7 @@
 // Process-wide state shared between the main thread, the gfx thread and the
 // game threads.
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -151,6 +152,10 @@ void halberd::note_rdram(uint8_t* rdram) {
     g_rdram.store(rdram);
 }
 
+uint8_t* halberd::rdram_now() {
+    return g_rdram.load();
+}
+
 uint32_t halberd::game_state() {
     const uint8_t* rdram = g_rdram.load();
     if (rdram == nullptr) {
@@ -167,19 +172,29 @@ bool halberd::widescreen_now() {
     return !s.menus_4_3 || game_state() == kStateInLevel;
 }
 
+double halberd::widescreen_target() {
+    constexpr double kGameAspect = 4.0 / 3.0;
+    const Settings& s = settings();
+    double target = kGameAspect;
+    switch (s.aspect_ratio) {
+        case AspectMode::Expand: target = g_window_aspect.load(std::memory_order_relaxed); break;
+        case AspectMode::Manual: target = s.aspect_ratio_target; break;
+        case AspectMode::Original: break;
+    }
+    return std::max(target, kGameAspect);
+}
+
 float halberd::widescreen_factor() {
-    constexpr float kGameAspect = 4.0f / 3.0f;  // 320x240, RT64's source ratio
+    constexpr double kGameAspect = 4.0 / 3.0;  // 320x240, RT64's source ratio
     if (!widescreen_now()) {
         return 1.0f;
     }
-    const Settings& s = settings();
-    float target = kGameAspect;
-    switch (s.aspect_ratio) {
-        case AspectMode::Expand: target = g_window_aspect.load(std::memory_order_relaxed); break;
-        case AspectMode::Manual: target = static_cast<float>(s.aspect_ratio_target); break;
-        case AspectMode::Original: break;
+    double target = widescreen_target();
+    if (settings().remove_black_border) {
+        // RT64 widens from the 320 x 228 shown (rt64_context.cpp, border_zoom.cpp).
+        target = target * kBorderCropRows / 240.0;
     }
-    return target > kGameAspect ? target / kGameAspect : 1.0f;
+    return target > kGameAspect ? static_cast<float>(target / kGameAspect) : 1.0f;
 }
 
 void halberd::note_renderer_ready(const std::string& api, const std::string& device_name) {

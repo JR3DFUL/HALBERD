@@ -45,6 +45,7 @@
 #include <unordered_map>
 
 #include "halberd.hpp"
+#include "settings.hpp"
 
 namespace {
 
@@ -316,7 +317,10 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
                 const BgCopy b = read_bg(rdram, resolve(w1));
                 const bool small_texels = (b.imageSiz == kSiz4b || b.imageSiz == kSiz8b);
                 const bool scrolled16 = (b.imageSiz == kSiz16b) && ((b.imageX >> 5) != 0 || (b.imageY >> 5) != 0);
-                if (!small_texels && !scrolled16) break;
+                // With remove_black_border every copy is done here, as texture
+                // rectangles border_zoom.cpp can scale.
+                const bool zoom16 = (b.imageSiz == kSiz16b) && halberd::settings().remove_black_border;
+                if (!small_texels && !scrolled16 && !zoom16) break;
                 if (!slot_taken) {
                     const uint32_t base = kScratchBase + (g_slot++ % kSlotCount) * kSlotBytes;
                     e = Emitter{rdram, base, base, base + kSlotBytes};

@@ -216,6 +216,11 @@ constexpr Wrap kWraps[] = {
     {"omGDispatchProc", nullptr, halberd::coop_around_process},
     {"func_801105E8", nullptr, halberd::coop_around_hurt},
     {"func_80111574", nullptr, halberd::coop_around_body},
+    {"func_801117BC", nullptr, halberd::coop_around_shot},
+    {"func_80111A04", nullptr, halberd::coop_around_effect},
+    {"func_80123354", nullptr, halberd::coop_around_draw},
+    {"draw_hp_segment", nullptr, halberd::coop_around_hud_pip},
+    {"func_800BDAA8", nullptr, halberd::coop_around_hud_power},
     {"func_8011D40C", nullptr, halberd::coop_around_lost},
 };
 
@@ -286,7 +291,7 @@ inline gpr bits_of(float f) {
 // double-speed GameShark code (810B54C8 ...), any multiple.
 void hook_kirby_speed(uint8_t* rdram, recomp_context* ctx) {
     float speed = ctx->f8.fl;
-    const double k = halberd::settings().kirby_speed;
+    const double k = halberd::kirby_speed_now();
     if (k > 1.0 && k <= 3.0) {
         speed = static_cast<float>(speed * k);
     }
@@ -304,12 +309,10 @@ void hook_kirby_speed(uint8_t* rdram, recomp_context* ctx) {
 // the screen covers everything shown. Only that matrix: what is drawn comes
 // from the camera's own, untouched.
 void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
-    if (halberd::settings().widescreen_objects) {
-        const float widen = halberd::widescreen_factor();
-        const float aspect = float_of(ctx->r7);
-        if (widen > 1.0f && aspect > 0.0f) {
-            ctx->r7 = bits_of(aspect * widen);
-        }
+    const float widen = halberd::widescreen_factor();
+    const float aspect = float_of(ctx->r7);
+    if (widen > 1.0f && aspect > 0.0f) {
+        ctx->r7 = bits_of(aspect * widen);
     }
     g_func_HS64_PerspectiveF(rdram, ctx);
 }
@@ -875,6 +878,29 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
         }
         f->words[index] = byteswap(patch.value);
     }
+    // User patches that write game code (patches.cpp): the instruction words
+    // themselves, so they are compiled in.
+    halberd::patches_apply_code(
+        [&](uint32_t vram) {
+            int n = 0;
+            for (const N64Recomp::Function& f : context.functions) {
+                if (f.ignored || f.reimplemented || f.words.empty()) continue;
+                if (vram >= f.vram && vram < f.vram + 4 * f.words.size()) n++;
+            }
+            return n;
+        },
+        [&](uint32_t vram, uint32_t value, int bytes) {
+            for (N64Recomp::Function& f : context.functions) {
+                if (f.ignored || f.reimplemented || f.words.empty()) continue;
+                if (vram < f.vram || vram >= f.vram + 4 * f.words.size()) continue;
+                uint32_t& w = f.words[(vram - f.vram) / 4];
+                uint32_t be = byteswap(w);  // as in the ROM
+                const uint32_t shift = bytes == 1 ? (3 - (vram & 3)) * 8 : (2 - (vram & 2)) * 8;
+                const uint32_t mask = (bytes == 1 ? 0xFFu : 0xFFFFu) << shift;
+                be = (be & ~mask) | ((value << shift) & mask);
+                w = byteswap(be);
+            }
+        });
     if (!config.function_hooks.empty()) {
         why = "kirby64.toml has C text hooks, which the live recompiler cannot run";
         return false;
@@ -1007,7 +1033,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_func_800A2C80 = only_func_at(0x800A2C80);
     g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
     halberd::coop_bind(only_func_at(0x800AEC08), only_func_at(0x800B1900), only_func_at(0x801103C4),
-                       only_func_at(0x800A8BAC), only_func_at(0x800BD2F4));
+                       only_func_at(0x800A8BAC), only_func_at(0x800BD0E8));
     if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr ||
         g_func_HS64_PerspectiveF == nullptr) {
         why = "a function the hooks call is missing from the symbol file";

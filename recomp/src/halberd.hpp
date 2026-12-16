@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -59,6 +60,13 @@ namespace halberd {
     bool quit_requested();
     int exit_code();
 
+    // ------------------------------------------------------------ restart.cpp
+    // The command line to start HALBERD again with (main, at startup), then
+    // quit and start it again (menu), done as the process ends.
+    void restart_prepare(int argc, char** argv);
+    void request_restart();
+    void restart_if_requested();  // just before the process exits
+
     void set_window(SDL_Window* window);
     SDL_Window* window();
 
@@ -70,9 +78,13 @@ namespace halberd {
     // aspect handling: the window's ratio for "expand", the target for
     // "manual", never narrower than 4:3); 1 for "original".
     float widescreen_factor();
+    // The shape a widened picture is asked to have (the window's for
+    // "expand", the target for "manual"), at least 4:3.
+    double widescreen_target();
     // RDRAM, for reading game state from host threads (set once by the
     // renderer context); gGameState (0x800BE4F0), 15 while a level is played.
     void note_rdram(uint8_t* rdram);
+    uint8_t* rdram_now();  // null before the renderer is up
     uint32_t game_state();
     // Whether the picture is widened right now: a wide aspect ratio, and
     // with [enhancements] menus_4_3 only while a level is played.
@@ -119,6 +131,39 @@ namespace halberd {
     void texture_filter_apply(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address,
                               std::vector<FilterUndo>& undo);
     void texture_filter_restore(uint8_t* rdram, const std::vector<FilterUndo>& undo);
+
+    // ------------------------------------------------------------ patches.cpp
+    // User patches (<data>/patches/*.toml, GameShark-style codes); see the file.
+    struct PatchInfo {
+        std::string id;       // the file name without .toml; its key in [patches]
+        std::string name;
+        std::string author;
+        std::string problem;  // why it cannot be used, empty if it can
+        bool enabled_at_start = false;
+        bool changes_code = false;  // writes game code: takes effect at the next start
+    };
+    void patches_load(const std::filesystem::path& dir);  // main thread, after load_settings
+    // Called by the game code build with the functions containing an address
+    // and a way to change their code: compiles in the code writes of the
+    // patches that are on.
+    void patches_apply_code(const std::function<int(uint32_t)>& functions_at,
+                            const std::function<void(uint32_t, uint32_t, int)>& poke);
+    void patches_apply_ram(uint8_t* rdram);  // each VI
+    size_t patch_count();
+    const PatchInfo& patch_info(size_t i);
+    bool patch_enabled(size_t i);
+    void patch_set_enabled(size_t i, bool on);  // the menu: also its [patches] entry
+
+    // ------------------------------------------------------------ border_zoom.cpp
+    // [enhancements] remove_black_border: the game leaves a 10-pixel black
+    // frame around the picture inside its framebuffer, which no RT64 option
+    // can crop, so the task's drawing is scaled about the centre until the
+    // frame is just outside the picture. Returns a copy of the task's list
+    // made for that (game memory is not changed), or 0 to use the list as it is.
+    uint32_t border_zoom(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
+    // Rows of the game's frame shown with it on (the VI registers RT64 is
+    // given say so, which also makes 320 x 228 RT64's source shape).
+    inline constexpr int kBorderCropRows = 228;
 
     // ------------------------------------------------------------ frame_margins.cpp
     // Makes the task about to be drawn first repaint the frame's 10-pixel black
@@ -224,13 +269,18 @@ namespace halberd {
     // ------------------------------------------------------------ coop.cpp
     // [enhancements] coop: a second Kirby on controller 2 (see coop.cpp).
     void coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,
-                   recomp_func_t* hud_picture, recomp_func_t* draw_stars);
+                   recomp_func_t* hud_picture, recomp_func_t* draw_pip);
     void coop_frame(uint8_t* rdram, recomp_context* ctx);  // entry of func_800F61A0
     // "Around" wraps: run with the wrapped function's original body.
     void coop_around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // omGUpdateObj
     void coop_around_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // omGDispatchProc
     void coop_around_hurt(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_801105E8
     void coop_around_body(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80111574
+    void coop_around_shot(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_801117BC
+    void coop_around_effect(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_80111A04
+    void coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80123354
+    void coop_around_hud_pip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // draw_hp_segment
+    void coop_around_hud_power(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BDAA8
     void coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_8011D40C
 
     // Names a code address inside the recompiled code ("func+0x1C"), for

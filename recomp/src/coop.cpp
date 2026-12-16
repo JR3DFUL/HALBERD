@@ -1,14 +1,14 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: co-op. A second Kirby for controller 2: START in a level
-// drops in, holding START for two seconds drops out, and each Kirby has
-// its own health ([enhancements] coop). As in Kirby's Return to Dream Land,
-// the camera stays with player 1 and a player 2 off screen for a second is
-// brought back to them; a pit costs player 2 one health and brings them
-// back. Player 2's health is shown in the game's own HUD: the row of point
-// star segments under player 1's health becomes player 2's health while
-// they play (the game's own pip pictures, in the HUD's theme).
+// halberd-recomp: co-op (experimental). A second Kirby for controller 2,
+// drawn as Keeby (yellow): START in a level drops in, holding START for two
+// seconds drops out, and each Kirby has its own health ([enhancements]
+// coop). As in Kirby's Return to Dream Land, the camera stays with player 1
+// and a player 2 off screen for a second is brought back to them; a pit
+// costs player 2 one health and brings them back; a new room brings them
+// along. The game's own HUD is split between the two players (health pips
+// in each player's colour, an ability panel each).
 //
 // How. Kirby 64 has one player. Its player code keeps the player's state
 // in globals (gKirbyState and friends) and, in many places, means "the
@@ -23,26 +23,32 @@
 //   - the player globals (kPlayerGlobals) trade places with player 2's copy;
 //   - the player's controller reads controller 2.
 // Afterwards everything is traded back. The rest of the game sees player 1
-// in slot 0 as always; enemies follow player 1, the camera too.
+// in slot 0 as always; enemies follow player 1, the camera too. What player
+// 2 makes in its turn (its inhale, its shots: parent slot 0 then) is
+// relabelled as player 2's (parent kP2Slot) and runs in player 2's place
+// too, and so do the enemies it catches (the catch makes player 2 their
+// parent); a catch counted on player 1 is moved to player 2.
 //
 // Around that:
-//   - Hits. A Kirby registers its body in the player hit list
-//     (D_8012D590, owner = its slot) during its own update: player 2's
-//     entries come out as slot 0 and are relabelled kP2Slot afterwards.
-//     func_801105E8, which hurts "Kirby" (hard-wired to player 1), is run
-//     inside player 2's swap when the body hit is player 2's.
+//   - Hits. A Kirby registers its body, shots and effects in the player hit
+//     lists (owner = its slot) during its own turn: player 2's entries come
+//     out as slot 0 and are relabelled kP2Slot afterwards. func_801105E8,
+//     which hurts "Kirby" (hard-wired to player 1), is run inside player
+//     2's swap when the body hit is player 2's.
 //   - Losing. func_8011D40C (out of health, or a pit) would end the level
 //     for everyone; for player 2 a pit costs one health and brings them to
 //     player 1, and no health left knocks them out (START brings them back).
 //   - Off screen (the game's own view x projection, D_800D6ED0) for a
 //     second, or very far: player 2 is moved to player 1.
-//   - The hit list has room for five bodies and 26 shapes, and the game
-//     stops (an endless loop) when it is full; player 2's body is left out
-//     of a full list instead (func_80111574 returns a spare empty entry).
+//   - The hit lists have room for 5 bodies, 10 shots and 10 effects and 26
+//     shapes, and the game stops (an endless loop) when one is full; player
+//     2's entry is left out of a full list instead (a spare empty entry).
+//   - Drawing. Kirby's light (with its hurt blink) is a global the draw
+//     reads: player 2 is drawn with its own. Its model is drawn from a copy
+//     with Keeby's colours.
 //
-// Known limits (first version): enemies only chase player 1; an enemy
-// player 2 inhales is pulled towards player 1; abilities, helpers and
-// bosses are untested with two players.
+// Known limits: enemies only chase player 1; helpers and bosses are
+// untested with two players.
 
 #include <algorithm>
 #include <array>
@@ -79,6 +85,8 @@ constexpr Region kPlayerGlobals[] = {
     {0x800D6FB0, 0x4},    // D_800D6FB0, D_800D6FB2
     {0x800D6FE8, 0xA},    // gKirbyController
     {0x8012D930, 0x4},    // platform flags
+    {0x800D7010, 0x18},   // Kirby's light: colour and the hurt blink tint (func_80120E74), read when drawn
+    {0x800D7090, 0x4},    // the enemy in Kirby's mouth (ovl7)
 };
 
 constexpr uint32_t kP2Slot = 0x6F;  // the last object slot: effects take the high ones, and skip a taken one
@@ -93,10 +101,24 @@ constexpr uint32_t kGObjObjId = 0x00;
 constexpr uint32_t kGObjOnAnimate = 0x48;
 constexpr uint32_t kKirbyOnAnimate = 0x8011D0FC;
 constexpr uint32_t kProcGObj = 0x18;
-constexpr uint32_t kBodyList = 0x8012D590;  // PlySlot[5], 0x24 bytes each, owner slot at +0
-constexpr uint32_t kBodyCount = 0x8012D584;
-constexpr uint32_t kBodyStride = 0x24;
+// The player hit lists (ovl2_9.c): bodies (func_80111574), shots
+// (func_801117BC) and effects such as the inhale vortex (func_80111A04).
+// PlySlot entries of 0x24 bytes, owner slot at +0; all share 26 shapes.
+struct HitList {
+    uint32_t entries;
+    uint32_t count;
+    uint32_t capacity;
+};
+constexpr HitList kBodies{0x8012D590, 0x8012D584, 5};
+constexpr HitList kShots{0x8012D648, 0x8012D588, 10};
+constexpr HitList kEffects{0x8012D7B0, 0x8012D58C, 10};
+constexpr uint32_t kHitStride = 0x24;
 constexpr uint32_t kShapeCount = 0x8012D190;
+constexpr uint32_t kShapeCapacity = 0x1A;
+constexpr uint32_t kParentOf = 0x800E0D50;  // per slot: the slot of the object that made it
+constexpr uint32_t kSlots = 0x70;
+constexpr uint32_t kNumberInhaling = 0x8012E872;  // gKirbyState.numberInhaling (s16)
+constexpr uint32_t kLight = 0x800D7010, kLightSize = 0x18;
 constexpr uint32_t kKirbyHp = 0x800D6E50;
 constexpr uint32_t kKirbyAction = 0x8012E7C5;  // gKirbyState.action (byte)
 constexpr uint32_t kKirbyController = 0x800D6FE8;
@@ -111,16 +133,36 @@ constexpr uint32_t kSpareBodyEntry = 0x80EFFF00;
 constexpr uint32_t kEntryNode = 0x800BE50C, kEntryProgress = 0x800BE510;
 constexpr uint32_t kRailNode = 0x800E5F90, kRailProgress = 0x800E6BD0;
 constexpr uint32_t kViewProjection = 0x800D6ED0;  // f32[4][4], the game's own (see game_code.cpp)
-// The HUD (ovl1_13.c): a 320-pixel-wide 16-bit picture the game draws into.
-// Health pips: 20x26 pictures (draw_hp_segment, D_800D53DC[theme * 2 +
-// filled] through func_800A8BAC); the point-star row under them: 30
-// segments of 4x11 at x 90, y 31 (draw_kirby_stars), 120 pixels wide.
+// The HUD (ovl1_13.c): a 320 x 48 16-bit (RGBA5551) picture the game draws
+// into. Health: six 20x26 pips at x 90 + 20 i, y 4 (draw_hp_segment,
+// pictures D_800D53DC[theme * 2 + filled] through func_800A8BAC); under
+// them the point-star row, which is the boss's health in a boss fight; on
+// the right two 24x32 ability panels at x 228 and 264, y 7 (func_800BDAA8:
+// power D_800D6E90, icons D_800D55F8[power * 2 + 0/1], pictures
+// D_800D5310[theme * 10 + icon]).
 constexpr uint32_t kHudImage = 0x800ED510;
 constexpr uint32_t kHudRowBytes = 640;
-constexpr uint32_t kHudStarRow = 0x271A;  // u16 index of the star row's first pixel
 constexpr uint32_t kHudTheme = 0x800D6BB0;
 constexpr uint32_t kHudPipIds = 0x800D53DC;
-constexpr uint32_t kKirbyStars = 0x800D6E60;  // above the game's 8 MB, below fix_bg_copy's scratch
+constexpr uint32_t kHudIconIds = 0x800D5310;
+constexpr uint32_t kPowerIcons = 0x800D55F8;
+constexpr uint32_t kHudPower = 0x800D6E90;
+constexpr uint32_t kHudHpShown = 0x800D6EA4;
+constexpr uint32_t kHudPowerDrawn = 0x800D6EA8;
+constexpr uint32_t kPanelX[2] = {228, 264};
+// Health colours: player 1 Kirby's pink, player 2 Keeby's yellow.
+struct Rgb {
+    float r, g, b;
+};
+constexpr Rgb kPlayerColour[2] = {{1.00f, 0.55f, 0.74f}, {1.00f, 0.86f, 0.20f}};
+// Keeby: player 2's model (gSegment4StartArray[slot], which the draw sets
+// as segment 4: every list and vertex of the model is reached through it)
+// is drawn from a copy whose skin is yellow, above the game's 8 MB.
+constexpr uint32_t kModelOf = 0x800DF4D0;
+constexpr uint32_t kKeebyPalettes = 0x80A40000;  // 32 bytes each
+constexpr uint32_t kKeebyPaletteSlots = 8;
+constexpr uint32_t kKeebyModels = 0x80A40400;    // two copies, used in turn
+constexpr uint32_t kKeebyModelBytes = 0x10000;
 
 // ---------------------------------------------------------------- RDRAM
 // N64Recomp keeps RDRAM as native-endian 32-bit words (byte address ^ 3).
@@ -172,11 +214,15 @@ struct Coop {
     // inside player 2's window
     bool swapped = false;
     uint32_t p1_gobj = 0;
-    uint32_t body_count_before = 0;
+    uint32_t counts_before[3] = {};
+    std::array<bool, 0x70> free_before{};
     std::array<uint8_t, 10> saved_pad0{};
     bool knocked_out = false;
     bool fell = false;
-    int hud_drawn = -1;  // health last drawn into the HUD (-1: not drawn)
+    bool hud_split = false;  // the HUD shows both players (draw_split_hud)
+    uint32_t model_src = 0, model_copy = 0;  // player 2's model and its Keeby copy
+    int model_turn = 0;
+    uint32_t palette_src[kKeebyPaletteSlots] = {};
     int offscreen_frames = 0;
     int fresh_windows = 0;  // windows left in which player 2 starts at player 1's spot
     uint32_t saved_entry_node = 0, saved_entry_progress = 0;
@@ -199,7 +245,7 @@ recomp_func_t* g_request_track_general = nullptr;
 recomp_func_t* g_despawn = nullptr;       // func_800B1900(slot)
 recomp_func_t* g_kirby_guarded = nullptr; // func_801103C4(slot): nonzero while Kirby cannot be hurt
 recomp_func_t* g_hud_picture = nullptr;   // func_800A8BAC(id): a HUD picture (16-byte header)
-recomp_func_t* g_draw_stars = nullptr;    // draw_kirby_stars(count)
+recomp_func_t* g_draw_pip = nullptr;      // draw_hp_segment(i, filled)
 
 size_t globals_size() {
     size_t n = 0;
@@ -266,8 +312,31 @@ bool p2_alive(uint8_t* rdram) {
     return word(rdram, kJobKind + 4 * kP2Slot) == kKirbyJob && word(rdram, kGObjOf + 4 * kP2Slot) == g.p2_gobj;
 }
 
+// One region of the player globals traded with player 2's copy.
+void swap_region(uint8_t* rdram, uint32_t address, uint32_t size) {
+    size_t at = 0;
+    for (const Region& r : kPlayerGlobals) {
+        if (address >= r.address && address + size <= r.address + r.size) {
+            at += address - r.address;
+            for (uint32_t i = 0; i < size; i++) std::swap(byte_at(rdram, address + i), g.globals[at + i]);
+            return;
+        }
+        at += r.size;
+    }
+}
+
+// An object player 2 made (its inhale, its shots, enemies it caught):
+// parent kP2Slot. Runs as player 2's, in player 2's place.
+bool owned_by_p2(uint8_t* rdram, uint32_t gobj) {
+    if (!g.active || g.swapped || gobj == 0 || !p2_alive(rdram)) return false;
+    const uint32_t slot = word(rdram, gobj + kGObjObjId);
+    return slot != 0 && slot != kP2Slot && slot < kSlots && word(rdram, kParentOf + 4 * slot) == kP2Slot &&
+           word(rdram, kGObjOf + 4 * slot) == gobj;
+}
+
 // Player 2 becomes player 1 for one call (see the top of the file).
-void enter(uint8_t* rdram) {
+// `itself`: player 2's own object runs (not one of its belongings).
+void enter(uint8_t* rdram, bool itself = true) {
     g.p1_gobj = word(rdram, kJobKind) == kKirbyJob ? word(rdram, kGObjOf) : 0;
     swap_slots(rdram, 0, kP2Slot);
     swap_globals(rdram);
@@ -280,8 +349,11 @@ void enter(uint8_t* rdram) {
     }
     write_pad(rdram, kPlayerController0, g.pad);
     write_pad(rdram, kKirbyController, g.pad);
-    g.body_count_before = word(rdram, kBodyCount);
-    if (g.fresh_windows > 0) {
+    g.counts_before[0] = word(rdram, kBodies.count);
+    g.counts_before[1] = word(rdram, kShots.count);
+    g.counts_before[2] = word(rdram, kEffects.count);
+    for (uint32_t i = 0; i < kSlots; i++) g.free_before[i] = word(rdram, kJobKind + 4 * i) == 0xFFFFFFFF;
+    if (itself && g.fresh_windows > 0) {
         g.fresh_windows--;
         g.saved_entry_node = word(rdram, kEntryNode);
         g.saved_entry_progress = word(rdram, kEntryProgress);
@@ -295,11 +367,14 @@ void enter(uint8_t* rdram) {
 }
 
 void leave(uint8_t* rdram) {
-    // Bodies player 2 registered just now carry slot 0: they are player 2's.
-    const uint32_t count = std::min<uint32_t>(word(rdram, kBodyCount), 5);
-    for (uint32_t i = g.body_count_before; i < count; i++) {
-        uint32_t& owner = word(rdram, kBodyList + kBodyStride * i);
-        if (owner == 0) owner = kP2Slot;
+    // Hit list entries made just now carry slot 0: they are player 2's.
+    const HitList* lists[] = {&kBodies, &kShots, &kEffects};
+    for (int l = 0; l < 3; l++) {
+        const uint32_t count = std::min<uint32_t>(word(rdram, lists[l]->count), lists[l]->capacity);
+        for (uint32_t i = g.counts_before[l]; i < count; i++) {
+            uint32_t& owner = word(rdram, lists[l]->entries + kHitStride * i);
+            if (owner == 0) owner = kP2Slot;
+        }
     }
     for (int i = 0; i < 10; i++) {
         byte_at(rdram, kPlayerController0 + i) = g.saved_pad0[i];
@@ -312,6 +387,13 @@ void leave(uint8_t* rdram) {
     swap_slots(rdram, 0, kP2Slot);
     if (g.p1_gobj != 0) {
         word(rdram, g.p1_gobj + kGObjObjId) = 0;
+    }
+    // Objects made just now with parent slot 0 were made by player 2.
+    for (uint32_t i = 1; i < kSlots; i++) {
+        if (i != kP2Slot && g.free_before[i] && word(rdram, kJobKind + 4 * i) != 0xFFFFFFFF &&
+            word(rdram, kParentOf + 4 * i) == 0) {
+            word(rdram, kParentOf + 4 * i) = kP2Slot;
+        }
     }
     if (p2_alive(rdram)) {
         word(rdram, g.p2_gobj + kGObjObjId) = kP2Slot;
@@ -380,6 +462,8 @@ void spawn(uint8_t* rdram, recomp_context* ctx) {
     set_p2_word(kKirbyHp + 4, 0);         // no ability
     g.active = true;
     g.knocked_out = false;
+    g.model_copy = 0;  // a new object: its model is copied again when drawn
+    std::fill(std::begin(g.palette_src), std::end(g.palette_src), 0u);
     g.fresh_windows = 30;  // its first frames: update and processes, plyInit among them
     g.frames = 0;
     g.far_frames = 0;
@@ -393,6 +477,13 @@ void restore_hud(uint8_t* rdram, const recomp_context* ctx);
 void despawn(uint8_t* rdram, recomp_context* ctx, const char* why) {
     if (p2_alive(rdram) && g_despawn != nullptr) {
         call(rdram, ctx, g_despawn, kP2Slot);
+    }
+    // What player 2 made goes with them (an enemy they were holding would
+    // otherwise be pulled to an empty slot).
+    for (uint32_t i = 1; i < kSlots && g_despawn != nullptr && p2_alive(rdram); i++) {
+        if (i != kP2Slot && word(rdram, kJobKind + 4 * i) != 0xFFFFFFFF && word(rdram, kParentOf + 4 * i) == kP2Slot) {
+            call(rdram, ctx, g_despawn, i);
+        }
     }
     restore_hud(rdram, ctx);
     g.active = false;
@@ -411,8 +502,7 @@ void catch_up(uint8_t* rdram) {
 }
 
 // Whether a slot's position is in the picture, by the game's own view x
-// projection (widened with widescreen_objects; otherwise the picture is
-// widescreen_factor() times its width).
+// projection (widened as the picture is, game_code.cpp).
 bool on_screen(uint8_t* rdram, uint32_t slot) {
     auto m = [&](int i, int j) { return word_float(rdram, kViewProjection + 4 * (4 * i + j)); };
     const float x = word_float(rdram, kPosX + 4 * slot);
@@ -424,8 +514,7 @@ bool on_screen(uint8_t* rdram, uint32_t slot) {
     }
     const float sx = (m(0, 0) * x + m(1, 0) * y + m(2, 0) * z + m(3, 0)) / w;
     const float sy = (m(0, 1) * x + m(1, 1) * y + m(2, 1) * z + m(3, 1)) / w;
-    const float limit_x = halberd::settings().widescreen_objects ? 1.0f : halberd::widescreen_factor();
-    return std::fabs(sx) <= limit_x * 1.05f && std::fabs(sy) <= 1.15f;
+    return std::fabs(sx) <= 1.05f && std::fabs(sy) <= 1.15f;
 }
 
 float p2_health() {
@@ -435,49 +524,213 @@ float p2_health() {
     return hp;
 }
 
-// Player 2's health in the HUD's point-star row: six pips, each the game's
-// own 20x26 pip picture squeezed into the row's 11 lines.
-void draw_p2_health(uint8_t* rdram, const recomp_context* ctx, int hp) {
-    if (g_hud_picture == nullptr) {
-        return;
+// ---------------------------------------------------------------- Keeby
+
+uint16_t rgba(float r, float g, float b, uint16_t alpha);
+
+// Kirby's skin colours (pink: a red hue, green at least 0.45 of red, not
+// near black or white) made Keeby's yellow at the same brightness; the
+// cheeks (redder), eyes and outlines stay.
+bool is_skin(float r, float g, float b) {
+    const float hi = std::max({r, g, b}), lo = std::min({r, g, b});
+    const float light = (hi + lo) * 0.5f;
+    return r >= g && r >= b && r > 0.0f && g >= 0.45f * r && hi - lo > 0.05f && light > 0.1f && light < 0.95f;
+}
+void keeby(float& r, float& g, float& b) {
+    g = (r + g) * 0.5f;
+    b = b * 0.5f;
+}
+uint16_t keeby_5551(uint16_t px) {
+    float r = ((px >> 11) & 31) / 31.0f, g = ((px >> 6) & 31) / 31.0f, b = ((px >> 1) & 31) / 31.0f;
+    if (!is_skin(r, g, b)) return px;
+    keeby(r, g, b);
+    return rgba(r, g, b, px);
+}
+
+// A Keeby copy of a 16-colour palette (the body texture's TLUT), if it
+// holds skin colours; 0 if it does not.
+uint32_t keeby_palette(uint8_t* rdram, uint32_t src) {
+    src &= 0x00FFFFFF;
+    if (src + 32 > 0x00800000 || (src & 1) != 0) return 0;
+    for (uint32_t i = 0; i < kKeebyPaletteSlots; i++) {
+        if (g.palette_src[i] == src) return kKeebyPalettes + 32 * i;
     }
-    const uint32_t theme = word(rdram, kHudTheme);
-    uint32_t picture[2];
-    for (uint32_t filled = 0; filled < 2; filled++) {
-        const uint32_t id = word(rdram, kHudPipIds + 4 * (theme * 2 + filled));
-        picture[filled] = static_cast<uint32_t>(call(rdram, ctx, g_hud_picture, id)) + 0x10;
+    int skin = 0;
+    for (uint32_t i = 0; i < 16; i++) {
+        const uint16_t px = half(rdram, 0x80000000u | (src + 2 * i));
+        if (keeby_5551(px) != px) skin++;
     }
-    const uint32_t row0 = kHudImage + kHudStarRow * 2;
-    for (int i = 0; i < 6; i++) {
-        const uint32_t src = picture[i < hp ? 1 : 0];
-        const uint32_t dst = row0 + static_cast<uint32_t>(i) * 40;
-        for (uint32_t r = 0; r < 11; r++) {
-            const uint32_t sr = (r * 25 + 5) / 10;  // 11 of the 26 lines, spread out
-            for (uint32_t k = 0; k < 40; k += 4) {
-                word(rdram, dst + r * kHudRowBytes + k) = word(rdram, src + sr * 40 + k);
+    if (skin < 3) return 0;
+    uint32_t slot = 0;
+    while (slot < kKeebyPaletteSlots && g.palette_src[slot] != 0) slot++;
+    if (slot == kKeebyPaletteSlots) slot = 0;
+    g.palette_src[slot] = src;
+    const uint32_t dst = kKeebyPalettes + 32 * slot;
+    for (uint32_t i = 0; i < 16; i++) half(rdram, dst + 2 * i) = keeby_5551(half(rdram, 0x80000000u | (src + 2 * i)));
+    return dst;
+}
+
+// Player 2's model as Keeby: a copy, with the body palette loads
+// (G_SETTIMG of a 16-colour TLUT) pointed at a yellow palette and the skin
+// coloured primitive colours (the arms) made yellow.
+void keeby_model(uint8_t* rdram) {
+    const uint32_t cur = word(rdram, kModelOf + 4 * kP2Slot);
+    if (cur == g.model_copy || cur == 0) return;
+    if ((cur & 0x00FFFFFF) >= 0x00800000 || (cur & 7) != 0) return;
+    const uint32_t dst = kKeebyModels + kKeebyModelBytes * static_cast<uint32_t>(g.model_turn);
+    g.model_turn ^= 1;
+    std::memcpy(rdram + (dst & 0x00FFFFFF), rdram + (cur & 0x00FFFFFF), kKeebyModelBytes);
+    for (uint32_t o = 0; o + 8 <= kKeebyModelBytes; o += 8) {
+        const uint32_t w0 = word(rdram, dst + o), w1 = word(rdram, dst + o + 4);
+        if (w0 == 0xFD100000) {  // G_SETTIMG RGBA 16-bit, width 1: a TLUT load
+            const uint32_t pal = keeby_palette(rdram, w1);
+            if (pal != 0) word(rdram, dst + o + 4) = (w1 & 0xFF000000) == 0x80000000 ? pal : (pal & 0x00FFFFFF);
+        } else if (w0 == 0xFA000000) {  // G_SETPRIMCOLOR
+            float r = (w1 >> 24) / 255.0f, gg = ((w1 >> 16) & 0xFF) / 255.0f, b = ((w1 >> 8) & 0xFF) / 255.0f;
+            if (is_skin(r, gg, b)) {
+                keeby(r, gg, b);
+                auto c = [](float v) { return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+                word(rdram, dst + o + 4) = (c(r) << 24) | (c(gg) << 16) | (c(b) << 8) | (w1 & 0xFF);
             }
         }
     }
-    g.hud_drawn = hp;
+    g.model_src = cur;
+    g.model_copy = dst;
+    word(rdram, kModelOf + 4 * kP2Slot) = dst;
 }
 
-// The star row back as the game draws it.
-void restore_hud(uint8_t* rdram, const recomp_context* ctx) {
-    if (g.hud_drawn >= 0 && g_draw_stars != nullptr) {
-        call(rdram, ctx, g_draw_stars, word(rdram, kKirbyStars));
+// ---------------------------------------------------------------- HUD
+//
+// While player 2 plays, the HUD is split: the health row holds both
+// players' pips, each half height (every other line of the game's own pip
+// pictures), player 1 on top in pink and player 2 under it in yellow; the
+// left ability panel shows player 1's power and the right one player 2's
+// (a two-power combo as two half-size icons). The point-star / boss row
+// and the lives stay the game's. Drawn every frame over what the game
+// draws; draw_hp_segment and func_800BDAA8 draw nothing of their own then.
+
+uint32_t hud_picture(uint8_t* rdram, const recomp_context* ctx, uint32_t ids, uint32_t index) {
+    return static_cast<uint32_t>(call(rdram, ctx, g_hud_picture, word(rdram, ids + 4 * index))) + 0x10;
+}
+
+uint16_t rgba(float r, float g, float b, uint16_t alpha) {
+    auto c = [](float v) { return static_cast<uint16_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 31.0f)); };
+    return static_cast<uint16_t>((c(r) << 11) | (c(g) << 6) | (c(b) << 1) | (alpha & 1));
+}
+float luminance(uint16_t px) {
+    return (0.30f * ((px >> 11) & 31) + 0.59f * ((px >> 6) & 31) + 0.11f * ((px >> 1) & 31)) / 31.0f;
+}
+
+// Pip i of a player, half height, at HUD line `top`. A filled pip is
+// recoloured where it differs from the empty one (the theme's frame and
+// background stay), by brightness.
+void draw_half_pip(uint8_t* rdram, const recomp_context* ctx, int player, int i, bool filled, uint32_t top) {
+    const uint32_t theme = word(rdram, kHudTheme);
+    const uint32_t empty = hud_picture(rdram, ctx, kHudPipIds, theme * 2);
+    const uint32_t src = filled ? hud_picture(rdram, ctx, kHudPipIds, theme * 2 + 1) : empty;
+    const uint16_t corner = half(rdram, src);
+    float brightest = 0.0f;
+    if (filled) {
+        for (uint32_t k = 0; k < 20 * 26; k++) {
+            const uint16_t px = half(rdram, src + 2 * k);
+            if (px != half(rdram, empty + 2 * k) && px != corner) brightest = std::max(brightest, luminance(px));
+        }
     }
-    g.hud_drawn = -1;
+    const Rgb& tint = kPlayerColour[player];
+    const uint32_t dst = kHudImage + (top * 320 + 90 + 20 * static_cast<uint32_t>(i)) * 2;
+    for (uint32_t r = 0; r < 13; r++) {
+        const uint32_t sr = 2 * r;
+        for (uint32_t c = 0; c < 20; c++) {
+            uint16_t px = half(rdram, src + (sr * 20 + c) * 2);
+            if (filled && brightest > 0.0f && px != half(rdram, empty + (sr * 20 + c) * 2) && px != corner) {
+                const float l = std::min(1.0f, luminance(px) / brightest * 1.05f);
+                px = rgba(tint.r * l, tint.g * l, tint.b * l, px);
+            }
+            half(rdram, dst + r * kHudRowBytes + c * 2) = px;
+        }
+    }
+}
+
+// An ability icon (24x32) at panel x, whole or halved into (x + dx, 15).
+void draw_icon(uint8_t* rdram, const recomp_context* ctx, uint32_t icon, uint32_t x, bool halved, uint32_t dx) {
+    const uint32_t theme = word(rdram, kHudTheme);
+    const uint32_t src = hud_picture(rdram, ctx, kHudIconIds, theme * 10 + icon);
+    if (!halved) {
+        const uint32_t dst = kHudImage + (7 * 320 + x) * 2;
+        for (uint32_t r = 0; r < 32; r++) {
+            for (uint32_t k = 0; k < 48; k += 4) word(rdram, dst + r * kHudRowBytes + k) = word(rdram, src + r * 48 + k);
+        }
+        return;
+    }
+    const uint32_t dst = kHudImage + (15 * 320 + x + dx) * 2;
+    for (uint32_t r = 0; r < 16; r++) {
+        for (uint32_t c = 0; c < 12; c++) half(rdram, dst + r * kHudRowBytes + c * 2) = half(rdram, src + (2 * r * 24 + 2 * c) * 2);
+    }
+}
+
+// A player's power in their panel: one icon, or a combo's two halved.
+void draw_power(uint8_t* rdram, const recomp_context* ctx, uint32_t power, uint32_t x) {
+    if (power > 37) power = 0;
+    const uint32_t first = byte_at(rdram, kPowerIcons + power * 2);
+    const uint32_t second = byte_at(rdram, kPowerIcons + power * 2 + 1);
+    if (first > 9 || second > 9) return;
+    if (second == 0) {
+        draw_icon(rdram, ctx, first, x, false, 0);
+    } else {
+        draw_icon(rdram, ctx, 0, x, false, 0);
+        draw_icon(rdram, ctx, first, x, true, 0);
+        draw_icon(rdram, ctx, second, x, true, 12);
+    }
+}
+
+void draw_split_hud(uint8_t* rdram, const recomp_context* ctx) {
+    if (g_hud_picture == nullptr) return;
+    g.hud_split = true;
+    const int p1 = static_cast<int>(std::clamp<int32_t>(static_cast<int32_t>(word(rdram, kHudHpShown)), 0, 6));
+    const int p2 = static_cast<int>(std::lround(std::clamp(p2_health(), 0.0f, 6.0f)));
+    for (int i = 0; i < 6; i++) {
+        draw_half_pip(rdram, ctx, 0, i, i < p1, 4);
+        draw_half_pip(rdram, ctx, 1, i, i < p2, 17);
+    }
+    draw_power(rdram, ctx, word(rdram, kHudPower), kPanelX[0]);
+    draw_power(rdram, ctx, p2_word(kHudPower), kPanelX[1]);
+    word(rdram, kHudPowerDrawn) = word(rdram, kHudPower);
+}
+
+// The HUD back as the game draws it for one player.
+void restore_hud(uint8_t* rdram, const recomp_context* ctx) {
+    if (!g.hud_split) return;
+    g.hud_split = false;
+    const int shown = static_cast<int>(word(rdram, kHudHpShown));
+    for (int i = 0; i < 6 && g_draw_pip != nullptr; i++) {
+        call(rdram, ctx, g_draw_pip, static_cast<uint32_t>(i), i < shown ? 1 : 0);
+    }
+    word(rdram, kHudPowerDrawn) = 0xFFFFFFFF;  // the game redraws the ability panels
 }
 
 } // namespace
 
 void halberd::coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,
-                        recomp_func_t* hud_picture, recomp_func_t* draw_stars) {
+                        recomp_func_t* hud_picture, recomp_func_t* draw_pip) {
     g_request_track_general = request_track_general;
     g_despawn = despawn;
     g_kirby_guarded = kirby_guarded;
     g_hud_picture = hud_picture;
-    g_draw_stars = draw_stars;
+    g_draw_pip = draw_pip;
+}
+
+// draw_hp_segment(i, filled) and func_800BDAA8 (the ability panels): the
+// game's own HUD drawing, which the split HUD replaces while it is up.
+void halberd::coop_around_hud_pip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (g.hud_split && !g.swapped) return;
+    original(rdram, ctx);
+}
+void halberd::coop_around_hud_power(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (g.hud_split && !g.swapped) {
+        word(rdram, kHudPowerDrawn) = word(rdram, kHudPower);
+        return;
+    }
+    original(rdram, ctx);
 }
 
 // Once per level frame, before the objects update (entry of func_800F61A0).
@@ -486,13 +739,21 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     if (g.cooldown > 0) g.cooldown--;
     const bool in_level = word(rdram, kGameState) == kStateInLevel;
     const bool p1 = word(rdram, kJobKind) == kKirbyJob;
-    if (g.active && !p2_alive(rdram)) {
-        g.active = false;  // the level went away with it
-        g_hud_hp.store(-1);
-        g.hud_drawn = -1;
-    }
     if (!settings().coop || !in_level || !p1) {
         if (g.active) despawn(rdram, ctx, settings().coop ? "not in a level" : "co-op turned off");
+        return;
+    }
+    if (g.active && !p2_alive(rdram)) {
+        // A new room (or the level again): the game made its objects anew,
+        // player 1 included. Player 2 comes back at player 1's entry, with
+        // the health and ability they had.
+        const uint32_t hp = p2_word(kKirbyHp), ability = p2_word(kKirbyHp + 4);
+        g.hud_split = false;  // the room's HUD picture is new
+        spawn(rdram, ctx);
+        if (g.active) {
+            set_p2_word(kKirbyHp, hp);
+            set_p2_word(kKirbyHp + 4, ability);
+        }
         return;
     }
     if (!g.active) {
@@ -520,12 +781,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         g.cooldown = 90;
         return;
     }
-    {
-        const int hp = static_cast<int>(std::lround(std::clamp(p2_health(), 0.0f, 6.0f)));
-        if (hp != g.hud_drawn || g.frames % 15 == 0) {  // also redraws over the game's own star updates
-            draw_p2_health(rdram, ctx, hp);
-        }
-    }
+    draw_split_hud(rdram, ctx);
     g.start_held = (g.pad.held & 0x1000) ? g.start_held + 1 : 0;
     if (g.start_held >= 60) {  // two seconds
         despawn(rdram, ctx, "dropped out");
@@ -533,10 +789,11 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     g.frames++;
     if (g_trace && g.frames % 30 == 0) {
-        fprintf(stdout, "[halberd] co-op trace: frame %d, %d windows, P2 action %u, P2 x %.1f y %.1f, P1 x %.1f, pad %04X %+d %+d, hp %d\n",
+        const uint32_t inhale = p2_word(kNumberInhaling & ~3u), power = p2_word(kHudPower);
+        fprintf(stdout, "[halberd] co-op trace: frame %d, %d windows, P2 action %u, P2 x %.1f y %.1f, P1 x %.1f, pad %04X %+d %+d, hp %d, inhaling %u inhaled %u power %u\n",
                 g.frames, g_windows, (p2_word(kKirbyAction & ~3u) >> 16) & 0xFF, word_float(rdram, kPosX + 4 * kP2Slot),
                 word_float(rdram, kPosY + 4 * kP2Slot), word_float(rdram, kPosX), g.pad.held, g.pad.x, g.pad.y,
-                g_hud_hp.load());
+                g_hud_hp.load(), inhale & 0xFFFF, p2_word(kNumberInhaling + 2 & ~3u) >> 16, power);
         fflush(stdout);
         g_windows = 0;
     }
@@ -566,25 +823,63 @@ bool runs_player2(uint32_t gobj) {
 
 // omGUpdateObj(GObj*) and omGDispatchProc(GObjProcess*): the object
 // manager running an object's update or one of its processes.
-void halberd::coop_around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    if (!runs_player2(static_cast<uint32_t>(ctx->r4))) {
+namespace {
+
+// Runs an object's update or process: player 2 and what it made in player
+// 2's place; anything else as it is, except that an enemy it catches with
+// player 2's inhale counts on player 2 (the catch, in the enemy's own run,
+// adds to gKirbyState.numberInhaling and makes kP2Slot its parent).
+void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj) {
+    if (runs_player2(gobj)) {
+        enter(rdram);
+        original(rdram, ctx);
+        leave(rdram);
+        return;
+    }
+    if (owned_by_p2(rdram, gobj)) {
+        const uint32_t slot = word(rdram, gobj + kGObjObjId);
+        enter(rdram, false);
+        word(rdram, kParentOf + 4 * slot) = 0;  // its parent is "the player" for the call
+        original(rdram, ctx);
+        if (word(rdram, kParentOf + 4 * slot) == 0) word(rdram, kParentOf + 4 * slot) = kP2Slot;
+        leave(rdram);
+        return;
+    }
+    if (!g.active || g.swapped || gobj == 0) {
         original(rdram, ctx);
         return;
     }
-    enter(rdram);
+    const uint16_t inhaling = half(rdram, kNumberInhaling);
     original(rdram, ctx);
-    leave(rdram);
+    const uint16_t now = half(rdram, kNumberInhaling);
+    const uint32_t slot = word(rdram, gobj + kGObjObjId);
+    if (now != inhaling && slot < kSlots && word(rdram, kParentOf + 4 * slot) == kP2Slot) {
+        half(rdram, kNumberInhaling) = inhaling;
+        swap_region(rdram, kNumberInhaling & ~3u, 4);
+        half(rdram, kNumberInhaling) = static_cast<uint16_t>(half(rdram, kNumberInhaling) + (now - inhaling));
+        swap_region(rdram, kNumberInhaling & ~3u, 4);
+    }
+}
+
+} // namespace
+
+void halberd::coop_around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    run_object(rdram, ctx, original, static_cast<uint32_t>(ctx->r4));
 }
 
 void halberd::coop_around_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t proc = static_cast<uint32_t>(ctx->r4);
-    if (!g.active || g.swapped || proc == 0 || !runs_player2(word(rdram, proc + kProcGObj))) {
-        original(rdram, ctx);
-        return;
-    }
-    enter(rdram);
+    run_object(rdram, ctx, original, proc != 0 ? word(rdram, proc + kProcGObj) : 0);
+}
+
+// func_80123354(GObj*): Kirby's draw. Player 2 is drawn in its own light
+// (its own hurt blink), which its update wrote into its copy.
+void halberd::coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const bool p2 = g.active && !g.swapped && static_cast<uint32_t>(ctx->r4) == g.p2_gobj && !g.globals.empty();
+    if (p2) keeby_model(rdram);
+    if (p2) swap_region(rdram, kLight, kLightSize);
     original(rdram, ctx);
-    leave(rdram);
+    if (p2) swap_region(rdram, kLight, kLightSize);
 }
 
 // func_801105E8(attacker, body, contact): a hit on a player body. Run in
@@ -608,13 +903,17 @@ void halberd::coop_around_hurt(uint8_t* rdram, recomp_context* ctx, recomp_func_
     leave(rdram);
 }
 
-// func_80111574(entry, owner): a body into the player hit list. A full
-// list stops the game; player 2's body is left out of it instead.
-void halberd::coop_around_body(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+namespace {
+
+// A hit list entry for player 2 (or what it made), when the list or the
+// shapes are full: the game would stop (an endless loop), so the entry is
+// left out instead -- the caller gets a spare empty one.
+void add_hit_entry(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, const HitList& list) {
     if (g.swapped) {
         const uint32_t entry = static_cast<uint32_t>(ctx->r4);
         const uint32_t n = word(rdram, entry) != 0 ? 1 : 0;
-        if (n + word(rdram, kShapeCount) + word(rdram, entry + 4) >= 0x1A || word(rdram, kBodyCount) >= 5) {
+        if (n + word(rdram, kShapeCount) + word(rdram, entry + 4) >= kShapeCapacity ||
+            word(rdram, list.count) >= list.capacity) {
             for (uint32_t i = 0; i < 0x40; i += 4) word(rdram, kSpareBodyEntry + i) = 0;
             word(rdram, kSpareBodyEntry + 0x1C) = 0;                     // no shapes
             word(rdram, kSpareBodyEntry + 0x20) = kSpareBodyEntry + 0x24;  // (pointer the caller may read)
@@ -623,6 +922,20 @@ void halberd::coop_around_body(uint8_t* rdram, recomp_context* ctx, recomp_func_
         }
     }
     original(rdram, ctx);
+}
+
+} // namespace
+
+// func_80111574 / func_801117BC / func_80111A04 (entry, owner): a body, a
+// shot, an effect into the player hit lists.
+void halberd::coop_around_body(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    add_hit_entry(rdram, ctx, original, kBodies);
+}
+void halberd::coop_around_shot(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    add_hit_entry(rdram, ctx, original, kShots);
+}
+void halberd::coop_around_effect(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    add_hit_entry(rdram, ctx, original, kEffects);
 }
 
 // func_8011D40C: Kirby is out (no health, or a pit) -- the level ends. For

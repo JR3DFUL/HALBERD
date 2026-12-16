@@ -96,8 +96,6 @@ texture_filter_2d = "same"
 # Keep distant textures detailed at high resolutions (false: they blur as
 # on the console).
 sharp_distant_textures = true
-# Hide the game's black frame around the picture.
-remove_black_border = false
 # Frame rate: "original" (the game's own, 30 or 60), "display" (the
 # monitor's refresh rate, with generated in-between frames), "manual"
 # (refresh_rate_target, capped at the monitor's rate).
@@ -116,22 +114,28 @@ show_fps = false
 volume = 100
 
 [enhancements]
-# Changes to how the game plays. The menu (Esc) changes them while playing.
+# Each enhancement is off or on by itself; the menu (Esc) lists them with
+# the patches from the patches folder, and changes them while playing.
 #
 # Kirby's speed along the path (walking, running, flying, sliding), as a
-# multiple of the original: 1.0 (original) to 3.0. Only Kirby: enemies,
-# platforms and the rest of the game keep their pace.
-kirby_speed = 1.0
-# With a widened picture (aspect_ratio = "expand" or "manual"), enemies and
-# objects in the extra width wake up and act as they would on screen,
-# instead of standing still until they reach the original 4:3 area.
-widescreen_objects = true
-# With a widened picture, show menus, the level select and cutscenes at the
-# game's 4:3 (their pictures are made for it) and widen only the levels.
+# multiple of the original: 1.0 to 3.0. Only Kirby: enemies, platforms and
+# the rest of the game keep their pace.
+kirby_speed_enabled = false
+kirby_speed = 1.5
+# Widescreen is aspect_ratio in [graphics]; enemies and objects in the extra
+# width act as they would on screen. menus_4_3: menus, the level select and
+# cutscenes stay at the game's 4:3 (their pictures are made for it).
 menus_4_3 = true
-# Co-op: in a level, START on controller 2 drops in a second Kirby (its
-# own health); holding START for two seconds drops out.
-coop = true
+# Co-op (experimental): in a level, START on controller 2 drops in a
+# second Kirby; holding START for two seconds drops out.
+coop = false
+# Zoom the picture slightly so the game's black frame is out of view.
+remove_black_border = false
+
+[patches]
+# Patches from the "patches" folder next to this file: one .toml file per
+# patch, listed here by file name as it is turned on (true) or off (false).
+# The format is in README.md, "Patches".
 
 [input]
 # N64 controller port (1-4) the keyboard plays on; 0 turns the keyboard off.
@@ -431,6 +435,7 @@ public:
         graphics();
         audio();
         enhancements();
+        patches();
         input();
         keyboard();
         controller();
@@ -614,7 +619,7 @@ private:
         get_enum(g, "texture_filter", s_.texture_filter, kTextureFilterNames);
         get_enum(g, "texture_filter_2d", s_.texture_filter_2d, kTextureFilter2DNames);
         get_bool(g, "sharp_distant_textures", s_.sharp_distant_textures);
-        get_bool(g, "remove_black_border", s_.remove_black_border);
+        get_bool(g, "remove_black_border", s_.remove_black_border);  // older files; now [enhancements]
         // Older files: three_point_filtering = true/false, when texture_filter is not there.
         if (find(g, "three_point_filtering") != nullptr && find(g, "texture_filter") == nullptr) {
             bool three_point = s_.texture_filter != TextureFilter::Bilinear;
@@ -677,10 +682,36 @@ private:
     }
 
     void enhancements() {
-        get_double("enhancements", "kirby_speed", s_.kirby_speed, 1.0, 3.0);
-        get_bool("enhancements", "widescreen_objects", s_.widescreen_objects);
-        get_bool("enhancements", "menus_4_3", s_.menus_4_3);
-        get_bool("enhancements", "coop", s_.coop);
+        const char* e = "enhancements";
+        get_double(e, "kirby_speed", s_.kirby_speed, 1.0, 3.0);
+        // Older files have only kirby_speed: a speed other than 1 meant on.
+        if (find(e, "kirby_speed_enabled") == nullptr && find(e, "kirby_speed") != nullptr) {
+            s_.kirby_speed_enabled = s_.kirby_speed != 1.0;
+        }
+        get_bool(e, "kirby_speed_enabled", s_.kirby_speed_enabled);
+        known_.insert("enhancements.widescreen_objects");  // older files: now always on
+        get_bool(e, "menus_4_3", s_.menus_4_3);
+        get_bool(e, "coop", s_.coop);
+        get_bool(e, "remove_black_border", s_.remove_black_border);
+    }
+
+    // Any key: a patch file's name. Patch files that are not there are
+    // kept (and saved back) as they are.
+    void patches() {
+        known_.insert("patches.*");  // the section is known even when empty
+        const toml::node* sec = root_.get("patches");
+        if (sec == nullptr || !sec->is_table()) {
+            return;
+        }
+        for (const auto& [key, node] : *sec->as_table()) {
+            const std::string name(key.str());
+            known_.insert("patches." + name);
+            if (!node.is_boolean()) {
+                problem(&node, "[patches] " + name + ": expected true or false; ignored");
+                continue;
+            }
+            s_.patches.emplace_back(name, node.as_boolean()->get());
+        }
     }
 
     void input() {
@@ -888,9 +919,26 @@ namespace {
 
 struct Change {
     const char* section;
-    const char* key;
+    std::string key;  // as written in the file (quoted if it is not a bare TOML key)
     std::string value;
 };
+
+// A patch name as a TOML key: bare if it can be, else quoted.
+std::string key_text(const std::string& name) {
+    bool bare = !name.empty();
+    for (char c : name) {
+        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-')) bare = false;
+    }
+    if (bare) {
+        return name;
+    }
+    std::string q = "\"";
+    for (char c : name) {
+        if (c == '"' || c == '\\') q += '\\';
+        q += c;
+    }
+    return q + "\"";
+}
 
 std::string quoted(const char* s) {
     return std::string("\"") + s + "\"";
@@ -940,8 +988,6 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
         quoted(enum_name(kTextureFilter2DNames, b.texture_filter_2d)));
     add(a.sharp_distant_textures != b.sharp_distant_textures, "graphics", "sharp_distant_textures",
         boolean(b.sharp_distant_textures));
-    add(a.remove_black_border != b.remove_black_border, "graphics", "remove_black_border",
-        boolean(b.remove_black_border));
     add(a.window_width != b.window_width, "window", "width", std::to_string(b.window_width));
     add(a.window_height != b.window_height, "window", "height", std::to_string(b.window_height));
     add(a.refresh_rate != b.refresh_rate, "graphics", "refresh_rate", quoted(enum_name(kRefreshNames, b.refresh_rate)));
@@ -952,9 +998,11 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
         quoted(enum_name(kBufferingNames, b.display_buffering)));
     add(a.show_fps != b.show_fps, "graphics", "show_fps", boolean(b.show_fps));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
+    add(a.kirby_speed_enabled != b.kirby_speed_enabled, "enhancements", "kirby_speed_enabled",
+        boolean(b.kirby_speed_enabled));
     add(a.kirby_speed != b.kirby_speed, "enhancements", "kirby_speed", float_text(b.kirby_speed));
-    add(a.widescreen_objects != b.widescreen_objects, "enhancements", "widescreen_objects",
-        boolean(b.widescreen_objects));
+    add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
+        boolean(b.remove_black_border));
     add(a.menus_4_3 != b.menus_4_3, "enhancements", "menus_4_3", boolean(b.menus_4_3));
     add(a.coop != b.coop, "enhancements", "coop", boolean(b.coop));
     add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
@@ -967,6 +1015,19 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.axis_threshold != b.axis_threshold, "controller", "axis_threshold", fmt_double(b.axis_threshold));
     add(a.rumble != b.rumble, "controller", "rumble", fmt_double(b.rumble));
     add(a.stick_as_dpad != b.stick_as_dpad, "controller", "stick_as_dpad", boolean(b.stick_as_dpad));
+    for (const auto& [name, on] : b.patches) {
+        bool was = false;
+        bool listed = false;
+        for (const auto& [n, o] : a.patches) {
+            if (n == name) {
+                was = o;
+                listed = true;
+            }
+        }
+        if (!listed || was != on) {
+            out.push_back({"patches", key_text(name), boolean(on)});
+        }
+    }
     return out;
 }
 
@@ -974,7 +1035,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
 // else in the file is kept as it is.
 void apply_change(std::vector<std::string>& lines, const Change& c) {
     const std::string header = std::string("[") + c.section + "]";
-    const std::string line = std::string(c.key) + " = " + c.value;
+    const std::string line = c.key + " = " + c.value;
     size_t start = lines.size();
     for (size_t i = 0; i < lines.size(); i++) {
         if (trim(lines[i]) == header) {
@@ -1082,6 +1143,10 @@ std::string hotkey_list(const std::vector<Hotkey>& keys) {
     return s.empty() ? "none" : s;
 }
 
+double kirby_speed_now() {
+    return g_settings.kirby_speed_enabled ? g_settings.kirby_speed : 1.0;
+}
+
 std::string settings_summary() {
     const Settings& s = g_settings;
     char buf[1024];
@@ -1099,12 +1164,12 @@ std::string settings_summary() {
     std::string ports = s.connected_ports == 0 ? "auto" : std::to_string(s.connected_ports);
     snprintf(buf, sizeof(buf),
              "window %dx%d %s, vsync %s | api %s, resolution %s, msaa %s, aspect %s, filtering %s, "
-             "refresh %s | volume %s%% | kirby speed %sx, widescreen objects %s | keyboard port %d, "
+             "refresh %s | volume %s%% | kirby speed %sx | keyboard port %d, "
              "connected ports %s, stick %s, deadzone %s, rumble %s%%",
              s.window_width, s.window_height, s.fullscreen ? "fullscreen" : "windowed", s.vsync ? "on" : "off",
              enum_name(kApiNames, s.api), res.c_str(), enum_name(kMsaaNames, s.msaa), aspect.c_str(),
              enum_name(kFilteringNames, s.filtering), enum_name(kRefreshNames, s.refresh_rate),
-             fmt_double(s.volume).c_str(), fmt_double(s.kirby_speed).c_str(), s.widescreen_objects ? "on" : "off",
+             fmt_double(s.volume).c_str(), fmt_double(kirby_speed_now()).c_str(),
              s.keyboard_port, ports.c_str(), enum_name(kStickNames, s.stick),
              fmt_double(s.deadzone).c_str(), fmt_double(s.rumble).c_str());
     return buf;

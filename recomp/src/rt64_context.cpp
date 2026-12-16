@@ -307,10 +307,14 @@ void apply_user_settings(RT64::Application* app, Stage stage) {
     }
     u.aspectRatio = halberd::widescreen_now() ? aspect(s.aspect_ratio) : RT64::UserConfiguration::AspectRatio::Original;
     u.aspectTarget = s.aspect_ratio_target;
+    // (With remove_black_border RT64's source shape is the 320 x 228 shown,
+    // so "original" is that, and a widened picture still fills its target.)
     u.filtering = filtering(s.filtering);
     u.upscale2D = upscale_2d(s.upscale_2d);
     u.threePointFiltering = s.texture_filter != halberd::TextureFilter::Bilinear;
     app->enhancementConfig.textureLOD.scale = s.sharp_distant_textures;
+    // Shows only the rows the VI registers given to RT64 cover (update_screen):
+    // with remove_black_border those leave out the bottom of the frame.
     app->enhancementConfig.presentation.removeBlackBorders = s.remove_black_border;
     u.refreshRate = refresh(s.refresh_rate);
     u.refreshRateTarget = s.refresh_rate_target;
@@ -368,7 +372,8 @@ public:
         core.DPC_PIPEBUSY_REG = &DPC_PIPEBUSY_REG;
         core.DPC_TMEM_REG = &DPC_TMEM_REG;
 
-        ultramodern::renderer::ViRegs* vi = ultramodern::renderer::get_vi_regs();
+        // RT64 reads the VI registers from HALBERD's copy (update_screen).
+        ultramodern::renderer::ViRegs* vi = &vi_shadow_;
         core.VI_STATUS_REG = &vi->VI_STATUS_REG;
         core.VI_ORIGIN_REG = &vi->VI_ORIGIN_REG;
         core.VI_WIDTH_REG = &vi->VI_WIDTH_REG;
@@ -488,9 +493,11 @@ public:
         if (margin_frames_ > 0 && halberd::fix_frame_margins(rdram_, task->t.data_ptr & 0x3FFFFFF)) {
             margin_frames_--;
         }
+        const uint32_t dl = task->t.data_ptr & 0x3FFFFFF;
+        const uint32_t zoomed = halberd::border_zoom(rdram_, dl, task->t.ucode_data & 0x3FFFFFF);
         app_->state->rsp->reset();
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
-        app_->processDisplayLists(app_->core.RDRAM, task->t.data_ptr & 0x3FFFFFF, 0, true);
+        app_->processDisplayLists(app_->core.RDRAM, zoomed != 0 ? zoomed : dl, 0, true);
         halberd::texture_filter_restore(rdram_, filter_undo_);  // RT64 has read the list (texture_filter.cpp)
     }
 
@@ -536,7 +543,31 @@ public:
             margin_frames_ = kMarginFrames;
         }
         apply_menu_changes();
+        update_vi_shadow();
         app_->updateScreen();
+    }
+
+    // The VI registers RT64 reads: the game's, except that with
+    // remove_black_border the vertical range covers only kBorderCropRows of
+    // its 320-wide, 240-line picture. RT64 estimates the framebuffer height
+    // from it (VI::fbSize: lines / (2 * y scale) + 2, to a multiple of 4)
+    // and, with its removeBlackBorders, shows just that many rows.
+    void update_vi_shadow() {
+        const ultramodern::renderer::ViRegs& game = *ultramodern::renderer::get_vi_regs();
+        vi_shadow_ = game;
+        if (!halberd::settings().remove_black_border) {
+            return;
+        }
+        const uint32_t v_start = (game.VI_V_START_REG >> 16) & 0x3FF;
+        const uint32_t v_end = game.VI_V_START_REG & 0x3FF;
+        const uint32_t y_scale = game.VI_Y_SCALE_REG & 0xFFF;
+        const uint32_t width = game.VI_WIDTH_REG & 0xFFF;
+        // Only the game's own 320 x 240 mode (474 half-lines at y scale 1.0).
+        if (width != 320 || y_scale != 0x400 || v_end <= v_start || v_end - v_start < 470 || v_end - v_start > 478) {
+            return;
+        }
+        const uint32_t lines = 2 * (halberd::kBorderCropRows - 2);
+        vi_shadow_.VI_V_START_REG = (game.VI_V_START_REG & ~0x3FFu) | ((v_start + lines) & 0x3FF);
     }
 
     // Settings changed in the in-game menu (menu.cpp), applied here on the
@@ -603,6 +634,7 @@ private:
     static constexpr int kMarginFrames = 8;
     int margin_frames_ = kMarginFrames;
     std::vector<halberd::FilterUndo> filter_undo_;
+    ultramodern::renderer::ViRegs vi_shadow_{};  // what RT64 reads (update_vi_shadow)
     bool widescreen_applied_ = false;  // texture_filter.cpp, one task at a time
     uint32_t margins_swap_w_ = 0;
     uint32_t margins_swap_h_ = 0;

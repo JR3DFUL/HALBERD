@@ -80,7 +80,6 @@ struct Settings {
     TextureFilter texture_filter = TextureFilter::N64;
     TextureFilter2D texture_filter_2d = TextureFilter2D::Same;
     bool sharp_distant_textures = true;  // RT64's texture LOD scaling
-    bool remove_black_border = false;    // RT64's removeBlackBorders
     RefreshMode refresh_rate = RefreshMode::Original;
     int refresh_rate_target = 60;
     ColorFormat color_format = ColorFormat::Auto;
@@ -90,11 +89,15 @@ struct Settings {
     // [audio]
     double volume = 100.0;  // percent
 
-    // [enhancements]  (changes to how the game plays; game_code.cpp's hooks)
-    double kirby_speed = 1.0;        // multiple of Kirby's own speed, 1 to 3
-    bool widescreen_objects = true;  // objects in the widened view act as on screen
-    bool menus_4_3 = true;           // widescreen only in levels; menus and cutscenes at 4:3
-    bool coop = true;                // a second Kirby on controller 2 (coop.cpp)
+    // [enhancements]  (each on its own; the menu lists them with the user's patches)
+    bool kirby_speed_enabled = false;
+    double kirby_speed = 1.5;           // multiple of Kirby's own speed, 1 to 3 (game_code.cpp)
+    bool menus_4_3 = true;              // widescreen only in levels; menus and cutscenes at 4:3
+    bool coop = false;                  // a second Kirby on controller 2 (coop.cpp)
+    bool remove_black_border = false;   // zoom the black frame out of view (border_zoom.cpp)
+
+    // [patches]  file name (without .toml) in <data>/patches -> enabled (patches.cpp)
+    std::vector<std::pair<std::string, bool>> patches;
 
     // [input]
     int keyboard_port = 1;                       // 1-4, 0 = keyboard off
@@ -142,6 +145,9 @@ int load_settings(const std::filesystem::path& file);
 
 // The default settings file, comments included.
 const char* default_settings_text();
+
+// Kirby's speed multiple in effect: 1 unless the enhancement is on.
+double kirby_speed_now();
 
 // One line describing the settings in effect, for the startup log.
 std::string settings_summary();
