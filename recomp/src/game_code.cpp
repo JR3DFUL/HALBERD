@@ -31,7 +31,8 @@
 // inside a libultra call (osDestroyThread, or a wait the thread is destroyed
 // in), caught where the thread started. Recompiled code has no unwind
 // tables, so the exception must not travel through it: every libultra call
-// from the game goes through halberd_run_hook(), which catches it, and every
+// from the game goes through halberd_run_hook(), and the idle loops' calls
+// to pause_self through halberd_pause_self(), which catch it, and every
 // game thread starts in halberd_thread_entry() (osCreateThread is handed that
 // instead of the game's entry function), which marks a jump point; the hook
 // jumps back there over the recompiled frames and the exception is thrown
@@ -71,12 +72,7 @@
 #include "librecomp/sections.h"
 #include "ultramodern/ultramodern.hpp"
 
-#if defined(_MSC_VER) && !defined(__clang__)
-#error "game_code.cpp needs clang (clang-cl on Windows) for __builtin_setjmp"
-#endif
-#if !defined(_WIN32)
 #include <setjmp.h>
-#endif
 
 #include "halberd.hpp"
 
@@ -271,20 +267,24 @@ constexpr HookFuncDef kHookFuncs[] = {
 
 // ------------------------------------------------------------ threads
 
-#if defined(_WIN32)
-// MSVC's longjmp unwinds (and so needs unwind tables); clang's builtin does not.
-struct JumpPoint {
-    void* buf[5];
-};
-#define HALBERD_SETJMP(jp) __builtin_setjmp((jp).buf)
-#define HALBERD_LONGJMP(jp) __builtin_longjmp((jp).buf, 1)
-#else
+// The C library's setjmp/longjmp: they save and restore every register the
+// platform's calling convention preserves (on Windows that includes rsi,
+// rdi and xmm6-xmm15; clang's __builtin_setjmp restores only the frame,
+// stack and instruction pointers, which broke Windows). Windows' longjmp
+// also unwinds the stack when the buffer names a frame, which cannot get
+// through recompiled code; with that field cleared (jump_point_ready) it
+// only restores the registers.
 struct JumpPoint {
     jmp_buf buf;
 };
-#define HALBERD_SETJMP(jp) setjmp((jp).buf)
 #define HALBERD_LONGJMP(jp) longjmp((jp).buf, 1)
+inline void jump_point_ready(JumpPoint& jp) {
+#if defined(_WIN32) && defined(_M_X64)
+    reinterpret_cast<_JUMP_BUFFER*>(jp.buf)->Frame = 0;
+#else
+    (void)jp;
 #endif
+}
 
 thread_local JumpPoint* t_thread_base = nullptr;
 
@@ -320,7 +320,8 @@ void halberd_thread_entry(uint8_t* rdram, recomp_context* ctx) {
     JumpPoint base;
     JumpPoint* const outer = t_thread_base;
     t_thread_base = &base;
-    if (HALBERD_SETJMP(base) == 0) {
+    if (setjmp(base.buf) == 0) {
+        jump_point_ready(base);
         func(rdram, ctx);
         t_thread_base = outer;
         return;
@@ -363,6 +364,27 @@ void halberd_run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
     bool terminated = false;
     try {
         run_hook(rdram, ctx, slot);
+    } catch (const ultramodern::thread_terminated&) {
+        terminated = true;
+    }
+    if (terminated) {
+        if (t_thread_base != nullptr) {
+            HALBERD_LONGJMP(*t_thread_base);
+        }
+        throw_terminated();
+    }
+}
+
+// pause_self (the game's `j .` idle loops) is called by recompiled code
+// directly, and a thread waiting in it can be ended too: catch that here as
+// well. Called through a pointer: clang-cl's /EHsc assumes a direct call to
+// an extern "C" function cannot throw.
+void (*volatile g_runtime_pause_self)(uint8_t*) = pause_self;
+
+void halberd_pause_self(uint8_t* rdram) {
+    bool terminated = false;
+    try {
+        g_runtime_pause_self(rdram);
     } catch (const ultramodern::thread_terminated&) {
         terminated = true;
     }
@@ -662,7 +684,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     inputs.do_break = do_break;
     inputs.get_function = get_function;
     inputs.syscall_handler = nullptr;  // the game has no syscall
-    inputs.pause_self = pause_self;
+    inputs.pause_self = halberd_pause_self;
     inputs.trigger_event = nullptr;
     inputs.reference_section_addresses = nullptr;
     inputs.local_section_addresses = nullptr;
