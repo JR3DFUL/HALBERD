@@ -273,7 +273,8 @@ namespace halberd {
                    recomp_func_t* hud_picture, recomp_func_t* draw_pip, recomp_func_t* change_hp,
                    recomp_func_t* rect_colour, recomp_func_t* spawn_rect, recomp_func_t* free_shadow,
                    recomp_func_t* play_music, recomp_func_t* bgm_volume, recomp_func_t* puff,
-                   recomp_func_t* effect, recomp_func_t* effect_end);
+                   recomp_func_t* effect, recomp_func_t* effect_end, recomp_func_t* sound,
+                   recomp_func_t* sleep);
     void coop_frame(uint8_t* rdram, recomp_context* ctx);  // entry of func_800F61A0
     // "Around" wraps: run with the wrapped function's original body.
     void coop_around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // omGUpdateObj
@@ -288,6 +289,11 @@ namespace halberd {
     void coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_8011D40C
     void coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // Kirby's death
     void coop_around_camera_focus(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800FA5C0
+    void coop_around_door(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80156050_ovl3
+    void coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BC1FC
+    void coop_around_goal_game(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_801F0050_ovl10
+    void coop_around_anim_wait(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_800AF27C
+    void coop_around_request_track(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // request_track_general
     void coop_around_down_skip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // (see coop.cpp)
     void coop_around_bgm_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // auSetBGMVolume
     void coop_around_sleep_forever(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // curObjSleepForever

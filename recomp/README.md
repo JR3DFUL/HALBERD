@@ -533,7 +533,7 @@ one-line summary of the settings in effect.
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
 | `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second and the game's own frames per second) |
 | `[audio]` | `volume` (0-100, default 100) |
-| `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false) with `kirby_speed` (1.0-3.0, default 1.5); `menus_4_3` (true: widescreen only while a level is played); `remove_black_border` (false); `coop` (false, experimental: controller 2 drops in a second Kirby) |
+| `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false) with `kirby_speed` (1.0-3.0, default 1.5); `menus_4_3` (true: widescreen only while a level is played); `remove_black_border` (false); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_health` (true) |
 | `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
 | `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `connected_ports` (`"auto"` or 1-4; see Controllers) |
 | `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
@@ -637,8 +637,21 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the wraps after it), then goes in the game's usual enemy death puff
   (`func_800FD754` kind 0) and the level's song comes back; START brings
   it back. If it was player 1's Kirby, player 2's takes its place as the
-  game's player, controllers swapped, until the level ends. Only both
-  going down costs a life (the game's own death, whole). The game's own HUD is split while they
+  game's player, controllers swapped, until player A comes back (then A
+  leads again) or the level ends. Only both going down costs a life (the
+  game's own death, whole). A partner that goes into a door leads through
+  it (its door state is in its copy of the player globals). For five
+  seconds after one player eats, touching the other gives them as much
+  health. In the goal room's game each player dives; the first to land
+  waits for the other before the prizes go, and the level ends once.
+  `coop_boss_health` (default true, "Boss health for two"): a boss starts
+  with twice its health while a partner plays (`func_800BC1FC`, the boss
+  bar's start, and the health it was read from). The partner flies back
+  when far apart (450 units) as well as off screen, and the camera never
+  leans more than 120 units from the lead; in a boss fight (the boss bar
+  up, the boss standing) the camera is at the plain midpoint and nobody
+  flies back. The stone form's rock is tinted, not made yellow (only
+  colours with as much blue as green, Kirby's pink, are). The game's own HUD is split while they
   play: the health row holds both players' pips at half height, player 1's
   pink and player 2's yellow (the HUD theme's pictures, recoloured), and
   the ability box is split into rows the same way (player 1's power on

@@ -227,6 +227,11 @@ constexpr Wrap kWraps[] = {
     {"func_8011D40C", nullptr, halberd::coop_around_lost},
     {"func_80176490_ovl3", nullptr, halberd::coop_around_death},   // Kirby's death in a level
     {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},
+    {"func_80156050_ovl3", nullptr, halberd::coop_around_door},  // Kirby going into a door
+    {"func_800BC1FC", nullptr, halberd::coop_around_boss_health},  // a boss's health bar starts
+    {"func_801F0050_ovl10", nullptr, halberd::coop_around_goal_game},  // the goal room's game
+    {"func_800AF27C", nullptr, halberd::coop_around_anim_wait},
+    {"request_track_general", nullptr, halberd::coop_around_request_track},
     {"func_8011DA34", nullptr, halberd::coop_around_down_skip},
     {"func_800A7EB4", nullptr, halberd::coop_around_down_skip},
     {"auFunc80020C88", nullptr, halberd::coop_around_down_skip},
@@ -1101,7 +1106,8 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
                        only_func_at(0x800A8BAC), only_func_at(0x800BD0E8), only_func_at(0x800BBFE0),
                        only_func_at(0x800A5744), only_func_at(0x800A5A14), only_func_at(0x800FF1CC),
                        only_func_at(0x800A75B0), only_func_at(0x80020998), only_func_at(0x800FD754),
-                       only_func_at(0x800A8234), only_func_at(0x800A22D4));
+                       only_func_at(0x800A8234), only_func_at(0x800A22D4), only_func_at(0x800A7678),
+                       only_func_at(0x8000B6BC));
     if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr ||
         g_func_HS64_PerspectiveF == nullptr) {
         why = "a function the hooks call is missing from the symbol file";

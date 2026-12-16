@@ -104,6 +104,9 @@ constexpr uint32_t kGObjDObj = 0x3C;       // the model's root DObj
 constexpr uint32_t kDObjPosX = 0x1C, kDObjPosZ = 0x24;
 constexpr uint32_t kDObjNext = 0x08, kDObjFirstChild = 0x10, kDObjDisplayList = 0x50;
 constexpr uint32_t kDisplayListHead = 0x8004A3D0;  // gDisplayListHeads[0]
+constexpr uint32_t kGoalPrizes = 0x801F4D68;  // D_801F4D68_ovl10[7]: the goal game's prizes (ovl10)
+constexpr uint32_t kGoalState = 0x800E9C60;   // D_800E9C60, per object: the goal game's step for a Kirby
+constexpr int kGoalWait = 300;                // frames the first to land waits for the other
 constexpr float kPartnerSide = 6.0f;       // how far to Kirby's left the partner is drawn
 constexpr uint32_t kGObjFlags = 0x44;      // bit 0: not drawn
 constexpr uint32_t kShadowFlags = 0x20;    // (byte) bit 0: not drawn
@@ -262,6 +265,24 @@ struct Coop {
         uint32_t level_end[3] = {};  // D_800D6B54, D_800D6B58, D_800BE4F8 before
     } down;
     bool final_down = false;  // both down: the game's own death, a life lost
+    bool partner_door = false;  // the partner went into a door: it leads through it
+    bool lead_back = false;     // player A came back as the partner: it leads again once it is set up
+    uint32_t boss_gobj = 0;      // the boss whose health was made more (coop_around_boss_health)
+    // Health sharing (see "share"): a while after one eats, touching the
+    // other gives them as much.
+    struct Share {
+        int frames = 0;      // left of the while
+        int giver = 0;       // 0 the lead, 1 the partner
+        float amount = 0.0f;
+        uint32_t sparkle = 0;
+        int sparkle_frames = 0;
+    } share;
+    float hp_seen[2] = {-1.0f, -1.0f};  // the players' health last frame (-1: not yet)
+    // The goal room's game for two (see "goal").
+    uint32_t goal_end = 0xFFFFFFFF;      // the level-end object the first to finish made
+    uint32_t goal_prizes[7] = {};
+    bool goal_prizes_restore = false;
+    uint32_t boss_hp_bits = 0;   // and what it was made
     // The partner too far away flies back to the lead as a star (see "return").
     struct Return {
         bool active = false;
@@ -312,6 +333,8 @@ recomp_func_t* g_bgm_volume = nullptr;    // auSetBGMVolume(player, volume)
 recomp_func_t* g_puff = nullptr;          // func_800FD754(kind, x, y, z): an enemy's death effect
 recomp_func_t* g_effect = nullptr;        // func_800A8234(bank, layer, kind): an effect generator
 recomp_func_t* g_effect_end = nullptr;    // func_800A22D4(generator)
+recomp_func_t* g_play_sound = nullptr;    // play_sound(id)
+recomp_func_t* g_sleep = nullptr;         // ohSleep(frames), in a process
 
 void keeby_slot(uint8_t* rdram, uint32_t slot, bool own);  // Keeby, below
 
@@ -571,6 +594,8 @@ void spawn(uint8_t* rdram, recomp_context* ctx) {
     g.active = true;
     g.knocked_out = false;
     g.final_down = false;
+    g.hp_seen[0] = g.hp_seen[1] = -1.0f;  // (its health is set just after)
+    g.share.frames = 0;
     std::fill(std::begin(g.palette_src), std::end(g.palette_src), 0u);  // model caches may have moved
     for (auto& m : g.models) m = {};
     g.body_palettes.fill(0);
@@ -588,6 +613,9 @@ void despawn(uint8_t* rdram, recomp_context* ctx, const char* why) {
     const bool was_alive = p2_alive(rdram);
     if (g.ret.active && was_alive && g.ret.sparkle != 0 && g_effect_end != nullptr) call(rdram, ctx, g_effect_end, g.ret.sparkle);
     g.ret = {};
+    if (g.share.sparkle != 0 && was_alive && g_effect_end != nullptr) call(rdram, ctx, g_effect_end, g.share.sparkle);
+    g.share = {};
+    g.lead_back = false;
     if (was_alive && g_despawn != nullptr) {
         call(rdram, ctx, g_despawn, kP2Slot);
     }
@@ -658,9 +686,12 @@ bool is_skin(float r, float g, float b) {
     const float light = (hi + lo) * 0.5f;
     return r >= g && r >= b && r > 0.0f && g >= 0.45f * r && hi - lo > 0.05f && light > 0.1f && light < 0.95f;
 }
+// Kirby's pink (blue at least green) made Keeby's yellow; other reddish
+// colours a model shares with it (the stone form's rock) only tinted.
 void keeby(float& r, float& g, float& b) {
-    g = (r + g) * 0.5f;
-    b = b * 0.5f;
+    const float k = b >= g ? 1.0f : 0.35f;
+    g += ((r + g) * 0.5f - g) * k;
+    b -= b * 0.5f * k;
 }
 uint16_t keeby_5551(uint16_t px) {
     float r = ((px >> 11) & 31) / 31.0f, g = ((px >> 6) & 31) / 31.0f, b = ((px >> 1) & 31) / 31.0f;
@@ -987,6 +1018,16 @@ void restore_hud(uint8_t* rdram, const recomp_context* ctx) {
 
 constexpr uint32_t kPosOf[3] = {kPosX, kPosY, kPosZ};
 constexpr float kCameraPartnerWeight = 0.3f;
+constexpr float kCameraShiftMost = 120.0f;  // the camera never strays further from the lead
+constexpr uint32_t kBossHp = 0x800D6E58, kBossHpMost = 0x800D6E5C;  // the boss bar's health and its start
+
+// A boss fight: the boss bar is up with the boss still standing. The camera
+// is then at the plain midpoint and nobody flies back (an arena such as
+// Whispy Woods' keeps both players in it).
+bool boss_fight(uint8_t* rdram) {
+    return word_float(rdram, kBossHpMost) > 0.0f && word_float(rdram, kBossHp) > 0.0f;
+}
+constexpr float kFarApart = 450.0f;         // the partner flies back past this, seen or not
 constexpr float kStarHeight = 20.0f;  // the sparkles at Kirby's middle, as the candy's
 constexpr float kStarFarthest = 700.0f;  // a longer way starts this far from the lead
 
@@ -1064,6 +1105,71 @@ void update_return(uint8_t* rdram, const recomp_context* ctx) {
     }
     place_star(rdram, pos);
     if (r.frame >= r.frames) end_return(rdram, ctx, true);
+}
+
+// ---------------------------------------------------------------- share
+//
+// As in the series' co-op: for a while after a player eats something that
+// heals, touching the other player (a smooch) gives them as much health,
+// once. A sparkle where they meet and the health sound.
+
+constexpr int kShareFrames = 150;        // five seconds
+constexpr float kShareReach = 30.0f;     // how near the two must be
+constexpr int kShareSparkleFrames = 25;
+constexpr uint32_t kHealthSound = 0xD3;  // the HUD's health-up
+
+void update_share(uint8_t* rdram, const recomp_context* ctx, float (*lead_hp)(uint8_t*), void (*set_partner)(float)) {
+    Coop::Share& s = g.share;
+    if (s.sparkle_frames > 0 && --s.sparkle_frames == 0 && s.sparkle != 0) {
+        if (g_effect_end != nullptr) call(rdram, ctx, g_effect_end, s.sparkle);
+        s.sparkle = 0;
+    }
+    const float hp[2] = {lead_hp(rdram), p2_health()};
+    if (g.hp_seen[0] >= 0.0f) {
+        for (int i = 0; i < 2; i++) {
+            if (hp[i] > g.hp_seen[i] + 0.01f) {  // ate something
+                s.frames = kShareFrames;
+                s.giver = i;
+                s.amount = hp[i] - g.hp_seen[i];
+            }
+        }
+    }
+    if (s.frames > 0) {
+        s.frames--;
+        const int taker = 1 - s.giver;
+        float d2 = 0.0f, mid[3];
+        for (int k = 0; k < 3; k++) {
+            const float a = word_float(rdram, kPosOf[k]), b = word_float(rdram, kPosOf[k] + 4 * kP2Slot);
+            d2 += (a - b) * (a - b);
+            mid[k] = (a + b) * 0.5f;
+        }
+        if (hp[taker] < 6.0f && hp[taker] > 0.0f && d2 < kShareReach * kShareReach) {
+            const float gain = std::min(s.amount, 6.0f - hp[taker]);
+            if (taker == 0) {
+                if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, gain);  // (the HUD fills, with its sound)
+            } else {
+                set_partner(hp[1] + gain);
+                if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kHealthSound);
+            }
+            if (s.sparkle == 0 && g_effect != nullptr) {
+                s.sparkle = static_cast<uint32_t>(call(rdram, ctx, g_effect, 1, 1, 7));
+                const uint32_t place = s.sparkle != 0 ? word(rdram, s.sparkle + kEffectPlace) : 0;
+                if (place != 0) {
+                    word(rdram, place + 4) = float_bits(mid[0]);
+                    word(rdram, place + 8) = float_bits(mid[1] + kStarHeight);
+                    word(rdram, place + 12) = float_bits(mid[2]);
+                }
+                s.sparkle_frames = kShareSparkleFrames;
+            }
+            s.frames = 0;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: health shared, %.0f to the %s\n", gain, taker == 0 ? "lead" : "partner");
+                fflush(stdout);
+            }
+        }
+    }
+    g.hp_seen[0] = lead_hp(rdram);
+    g.hp_seen[1] = p2_health();
 }
 
 // ---------------------------------------------------------------- lives
@@ -1249,7 +1355,10 @@ void halberd::coop_bind(recomp_func_t* request_track_general, recomp_func_t* des
                         recomp_func_t* hud_picture, recomp_func_t* draw_pip, recomp_func_t* change_hp,
                         recomp_func_t* rect_colour, recomp_func_t* spawn_rect, recomp_func_t* free_shadow,
                         recomp_func_t* play_music, recomp_func_t* bgm_volume, recomp_func_t* puff,
-                        recomp_func_t* effect, recomp_func_t* effect_end) {
+                        recomp_func_t* effect, recomp_func_t* effect_end, recomp_func_t* sound,
+                        recomp_func_t* sleep) {
+    g_play_sound = sound;
+    g_sleep = sleep;
     g_effect = effect;
     g_effect_end = effect_end;
     g_play_music = play_music;
@@ -1297,6 +1406,32 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         }
         return;
     }
+    // The partner went into a door (its own turn: the door's state is in its
+    // copy of the player globals): it leads through it, as the game's player.
+    if (g.goal_prizes_restore) {  // the goal game's prizes, which the partner's start forgot
+        g.goal_prizes_restore = false;
+        for (uint32_t i = 0; i < 7; i++) {
+            if (g.goal_prizes[i] != 0 && word(rdram, kGoalPrizes + 4 * i) == 0) word(rdram, kGoalPrizes + 4 * i) = g.goal_prizes[i];
+        }
+    }
+    if (g.lead_back && g.fresh_windows == 0 && g.active && p2_alive(rdram) && !going_down() && !g.ret.active) {
+        g.lead_back = false;
+        if (g.lead_is_b) swap_roles(rdram);  // player A leads again (the camera, the enemies, its controller)
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: player A leads again\n");
+            fflush(stdout);
+        }
+    }
+    if (g.partner_door) {
+        g.partner_door = false;
+        if (g.active && p2_alive(rdram) && !going_down() && !g.ret.active) {
+            swap_roles(rdram);
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: the partner took a door and leads\n");
+                fflush(stdout);
+            }
+        }
+    }
     if (g.down.active) {
         update_down(rdram, ctx);
         if (going_down()) {
@@ -1319,6 +1454,8 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         g.hud_split = false;  // the room's HUD picture is new
         g.hud_box.clear();
         end_return(rdram, ctx, false);  // (its sparkles went with the room)
+        g.share = {};
+        g.goal_end = 0xFFFFFFFF;
         if (!(hpf > 0.0f)) {
             g.active = false;
             return;
@@ -1347,6 +1484,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
             }
             if (share >= 1.0f && g_change_hp != nullptr) {
                 spawn(rdram, ctx);
+                if (g.active && g.lead_is_b) g.lead_back = true;  // player A again: the lead, once set up
                 if (g.active) {
                     call_f(rdram, ctx, g_change_hp, -share);
                     set_partner_health(share);
@@ -1373,6 +1511,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         set_partner_health(hp);
         catch_up(rdram);
     }
+    update_share(rdram, ctx, lead_health, set_partner_health);
     draw_split_hud(rdram, ctx);
     g.start_held = (g.pad.held & 0x1000) ? g.start_held + 1 : 0;
     if (g.start_held >= 60) {  // two seconds
@@ -1380,6 +1519,10 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     g.frames++;
+    // Test aid: HALBERD_COOP_TEST_EAT=<frame>: the lead gains 2 health then, as food would.
+    if (const char* t = std::getenv("HALBERD_COOP_TEST_EAT"); t != nullptr && std::atoi(t) == g.frames && g_change_hp != nullptr) {
+        call_f(rdram, ctx, g_change_hp, 2.0f);
+    }
     if (g_trace && g.frames % 30 == 0) {
         const uint32_t inhale = p2_word(kNumberInhaling & ~3u), power = p2_word(kHudPower);
         fprintf(stdout, "[halberd] co-op trace: frame %d, %d windows, P2 action %u, P2 x %.1f y %.1f, P1 x %.1f, pad %04X %+d %+d, hp %d, inhaling %u inhaled %u power %u\n",
@@ -1392,10 +1535,13 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     const float dx = word_float(rdram, kPosX + 4 * kP2Slot) - word_float(rdram, kPosX);
     const float dy = word_float(rdram, kPosY + 4 * kP2Slot) - word_float(rdram, kPosY);
     const float dz = word_float(rdram, kPosZ + 4 * kP2Slot) - word_float(rdram, kPosZ);
-    const bool too_far = dx * dx + dy * dy + dz * dz > 2500.0f * 2500.0f || !std::isfinite(dx + dy + dz);
+    // Far apart, whether or not both are in the picture (a spiral stair
+    // shows the partner across it, far along the path).
+    const bool too_far = dx * dx + dy * dy + dz * dz > kFarApart * kFarApart || !std::isfinite(dx + dy + dz);
     g.far_frames = too_far ? g.far_frames + 1 : 0;
     g.offscreen_frames = (on_screen(rdram, kP2Slot) && on_screen(rdram, 0)) ? 0 : g.offscreen_frames + 1;
-    if (g.far_frames > 10 || g.offscreen_frames > 15) {  // either off screen for half a second, or lost
+    if (boss_fight(rdram)) g.far_frames = g.offscreen_frames = 0;
+    if (g.far_frames > 15 || g.offscreen_frames > 15) {  // either off screen, or far apart, for half a second
         g.far_frames = 0;
         g.offscreen_frames = 0;
         start_return(rdram, ctx);
@@ -1658,10 +1804,110 @@ void halberd::coop_around_camera_focus(uint8_t* rdram, recomp_context* ctx, reco
     const uint32_t slot = static_cast<uint32_t>(ctx->r4), out = static_cast<uint32_t>(ctx->r6);
     original(rdram, ctx);
     if (!settings().coop || g.swapped || slot != 0 || out == 0 || !partner_playing(rdram)) return;
+    const bool boss = boss_fight(rdram);
+    float shift[3], len2 = 0.0f;
     for (uint32_t k = 0; k < 3; k++) {
-        const float shift = (word_float(rdram, kPosOf[k] + 4 * kP2Slot) - word_float(rdram, kPosOf[k])) * kCameraPartnerWeight;
-        if (std::isfinite(shift)) word(rdram, out + 4 * k) = float_bits(word_float(rdram, out + 4 * k) + shift);
+        shift[k] = (word_float(rdram, kPosOf[k] + 4 * kP2Slot) - word_float(rdram, kPosOf[k])) * (boss ? 0.5f : kCameraPartnerWeight);
+        len2 += shift[k] * shift[k];
     }
+    if (!std::isfinite(len2)) return;
+    const float scale = !boss && len2 > kCameraShiftMost * kCameraShiftMost ? kCameraShiftMost / std::sqrt(len2) : 1.0f;
+    for (uint32_t k = 0; k < 3; k++) word(rdram, out + 4 * k) = float_bits(word_float(rdram, out + 4 * k) + shift[k] * scale);
+}
+
+// func_800BC1FC(health): a boss's health bar starts (the HUD's boss row),
+// with the boss's own health, which the boss read from the entity health
+// array (D_800E7B20) or, for some, D_800EA6E0 (its own slot's or its
+// parent's). With "boss health for two" and a partner playing, that
+// health and the bar's are times the players.
+void halberd::coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const int32_t hp = static_cast<int32_t>(ctx->r4);
+    const uint32_t cur = word(rdram, kOmCurrentObj);
+    if (settings().coop && settings().coop_boss_health && partner_playing(rdram) && hp > 0 && cur != 0 && !g.swapped) {
+        constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
+        constexpr int kPlayers = 2;
+        const uint32_t slot = word(rdram, cur + kGObjObjId);
+        if (slot < kSlots) {
+            const uint32_t link = word(rdram, kEntityLink + 4 * slot);
+            const uint32_t sources[3] = {kEntityHp + 4 * slot, kEntityHp2 + 4 * slot,
+                                         link < kSlots ? kEntityHp2 + 4 * link : kEntityHp + 4 * slot};
+            for (uint32_t a : sources) {
+                const float f = word_float(rdram, a);
+                if (!(f > 0.0f) || static_cast<int32_t>(f) != hp) continue;
+                if (!(cur == g.boss_gobj && word(rdram, a) == g.boss_hp_bits)) {  // not this boss's made-more health again
+                    word(rdram, a) = float_bits(f * kPlayers);
+                    g.boss_gobj = cur;
+                    g.boss_hp_bits = word(rdram, a);
+                    if (g_trace) {
+                        fprintf(stdout, "[halberd] co-op trace: boss health %d -> %d\n", hp, hp * kPlayers);
+                        fflush(stdout);
+                    }
+                }
+                ctx->r4 = static_cast<gpr>(static_cast<int32_t>(word_float(rdram, a)));
+                break;
+            }
+        }
+    }
+    original(rdram, ctx);
+}
+
+// ---- the goal room's game for two
+//
+// Each Kirby runs the game (func_801F0050_ovl10: glide in, aim, charge,
+// dive onto a prize, then the prizes go and the level ends). For two: the
+// first to land waits for the other to land too (up to kGoalWait frames)
+// before the prizes are given out and sent away, only one level-end object
+// is made, and the prize list the partner's start clears is put back.
+
+namespace {
+// Whether this area is the goal room's game (the area's kind,
+// func_800F8560: D_801290D8->unk16, 3 as func_8011C720 reads it).
+bool goal_room(uint8_t* rdram) {
+    const uint32_t area = word(rdram, 0x801290D8);
+    return area != 0 && (area & 0x00FFFFFF) < 0x00800000 && half(rdram, area + 0x16) == 3;
+}
+}  // namespace
+
+void halberd::coop_around_goal_game(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (settings().coop && g.active && g.swapped) {
+        for (uint32_t i = 0; i < 7; i++) g.goal_prizes[i] = word(rdram, kGoalPrizes + 4 * i);
+        g.goal_prizes_restore = true;
+    }
+    original(rdram, ctx);
+}
+
+// func_800AF27C: a process waits for its animation to end; the goal game
+// calls it as a Kirby lands (state 5).
+void halberd::coop_around_anim_wait(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    original(rdram, ctx);
+    if (!settings().coop || !g.active || g_sleep == nullptr || !goal_room(rdram)) return;
+    const uint32_t cur = word(rdram, kOmCurrentObj);
+    if (cur == 0 || word(rdram, cur + kGObjObjId) != 0 || word(rdram, kJobKind) != kKirbyJob) return;
+    if (word(rdram, kGoalState) != 5) return;  // (in its turn, a Kirby is slot 0; the other is kP2Slot)
+    for (int i = 0; i < kGoalWait; i++) {
+        if (word(rdram, kJobKind + 4 * kP2Slot) != kKirbyJob || word(rdram, kGoalState + 4 * kP2Slot) >= 5) break;
+        call(rdram, ctx, g_sleep, 1);
+    }
+}
+
+// request_track_general(job, from, to): the goal game's level end (job
+// 0x28) is made once; the second Kirby to finish gets the same one.
+void halberd::coop_around_request_track(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const bool level_end = settings().coop && g.active && ctx->r4 == 0x28 && ctx->r5 == 0x1E && ctx->r6 == 0x4F &&
+                           goal_room(rdram);
+    if (level_end && g.goal_end < kSlots && word(rdram, kJobKind + 4 * g.goal_end) == 0x28) {
+        ctx->r2 = static_cast<gpr>(static_cast<int32_t>(g.goal_end));
+        return;
+    }
+    original(rdram, ctx);
+    if (level_end) g.goal_end = static_cast<uint32_t>(ctx->r2);
+}
+
+// func_80156050_ovl3: Kirby's action 0x46, going into a door. In the
+// partner's turn it marks the partner to lead (coop_frame).
+void halberd::coop_around_door(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (settings().coop && g.active && g.swapped) g.partner_door = true;
+    original(rdram, ctx);
 }
 
 // During a down: func_8011DA34 (the world held), func_800A7EB4 (effects
