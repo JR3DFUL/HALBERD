@@ -102,6 +102,8 @@ constexpr uint32_t kGObjOnAnimate = 0x48;
 constexpr uint32_t kShadow = 0x8012E944;  // Kirby's ground shadow particle (in the player globals)
 constexpr uint32_t kGObjDObj = 0x3C;       // the model's root DObj
 constexpr uint32_t kDObjPosX = 0x1C, kDObjPosZ = 0x24;
+constexpr uint32_t kDObjNext = 0x08, kDObjFirstChild = 0x10, kDObjDisplayList = 0x50;
+constexpr uint32_t kDisplayListHead = 0x8004A3D0;  // gDisplayListHeads[0]
 constexpr float kPartnerSide = 6.0f;       // how far to Kirby's left the partner is drawn
 constexpr uint32_t kGObjFlags = 0x44;      // bit 0: not drawn
 constexpr uint32_t kShadowFlags = 0x20;    // (byte) bit 0: not drawn
@@ -696,6 +698,12 @@ uint32_t model_sum(uint8_t* rdram, uint32_t src) {
     return sum;
 }
 
+// Whether an address is in the kKeebyModelBytes of a model from `src`.
+bool in_model(uint32_t a, uint32_t src) {
+    const uint32_t off = (a & 0x00FFFFFF) - (src & 0x00FFFFFF);
+    return (a & 0x00FFFFFF) >= (src & 0x00FFFFFF) && off < kKeebyModelBytes;
+}
+
 bool is_body_palette(uint32_t pal) {
     for (uint32_t b : g.body_palettes) {
         if (b != 0 && b == (pal & 0x00FFFFFF)) return true;
@@ -705,8 +713,9 @@ bool is_body_palette(uint32_t pal) {
 
 // A Keeby copy of a model (whatever is drawn through segment 4): body
 // palette loads (G_SETTIMG of a 16-colour TLUT holding skin colours)
-// pointed at yellow palettes, skin coloured primitive colours (the arms)
-// made yellow. Copies are kept by source and reused.
+// pointed at yellow palettes, skin coloured primitive and environment
+// colours (the arms; the goal room's Kirby, greyscale textures tinted by
+// them) made yellow. Copies are kept by source and reused.
 uint32_t keeby_copy(uint8_t* rdram, uint32_t src, bool own) {
     const uint32_t sum = model_sum(rdram, src);
     for (uint32_t i = 0; i < kKeebyModelCopies; i++) {
@@ -744,7 +753,11 @@ uint32_t keeby_copy(uint8_t* rdram, uint32_t src, bool own) {
                     }
                 }
             }
-        } else if (w0 == 0xFA000000) {  // G_SETPRIMCOLOR
+        } else if ((w0 >> 24) == 0xDE && (w1 >> 24) == 0x80 && in_model(w1, src)) {
+            // G_DL to an absolute address in the model (the goal room's
+            // model is linked so): into the copy instead.
+            word(rdram, dst + o + 4) = dst + ((w1 - src) & 0x00FFFFFF);
+        } else if (w0 == 0xFA000000 || w0 == 0xFB000000) {  // G_SETPRIMCOLOR, G_SETENVCOLOR (the goal room's model)
             float r = (w1 >> 24) / 255.0f, gg = ((w1 >> 16) & 0xFF) / 255.0f, b = ((w1 >> 8) & 0xFF) / 255.0f;
             if (is_skin(r, gg, b)) {
                 keeby(r, gg, b);
@@ -777,6 +790,44 @@ void keeby_slot(uint8_t* rdram, uint32_t slot, bool own) {
     if (copy == 0) return;
     g.slot_model[slot] = cur;
     word(rdram, kModelOf + 4 * slot) = copy;
+}
+
+// What a Keeby draw just put in the display list (and the lists it points
+// at with absolute addresses or segment 0xE, a level down): the goal room's
+// Kirby has its textures set per frame (its materials) with palettes from
+// the original model, so skin palettes and colours there are made Keeby's.
+void keeby_emitted(uint8_t* rdram, uint32_t from, uint32_t to, int depth) {
+    if (from == 0 || to <= from || to - from > 0x4000 || depth > 1) return;
+    for (uint32_t a = from; a + 8 <= to; a += 8) {
+        const uint32_t w0 = word(rdram, a), w1 = word(rdram, a + 4);
+        const uint32_t op = w0 >> 24;
+        if (w0 == 0xFD100000) {
+            const uint32_t pal = keeby_palette(rdram, w1);
+            if (pal != 0) word(rdram, a + 4) = (w1 & 0xFF000000) == 0x80000000 ? pal : (pal & 0x00FFFFFF);
+        } else if (w0 == 0xFA000000 || w0 == 0xFB000000) {
+            float r = (w1 >> 24) / 255.0f, gg = ((w1 >> 16) & 0xFF) / 255.0f, b = ((w1 >> 8) & 0xFF) / 255.0f;
+            if (is_skin(r, gg, b)) {
+                keeby(r, gg, b);
+                auto c = [](float v) { return static_cast<uint32_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+                word(rdram, a + 4) = (c(r) << 24) | (c(gg) << 16) | (c(b) << 8) | (w1 & 0xFF);
+            }
+        } else if ((op == 0xDE || w0 == 0xDB060038) && (w1 >> 24) == 0x80 &&
+                   !(w1 >= kKeebyModels && w1 < kKeebyModels + kKeebyModelBytes * kKeebyModelCopies)) {
+            // a list built for this draw (G_DL, or segment 0xE's): up to its end
+            uint32_t end = w1;
+            while (end - w1 < 0x800 && (word(rdram, end) >> 24) != 0xDF) end += 8;
+            keeby_emitted(rdram, w1, end, depth + 1);
+        }
+        if (op == 0xDF && depth > 0) break;
+    }
+}
+
+// The slot drawn as Keeby when `gobj` is drawn: player B's Kirby, slot 0
+// or the partner's; none (0xFFFFFFFF) for anything else.
+uint32_t person_slot(uint8_t* rdram, uint32_t gobj) {
+    if (!g.active) return 0xFFFFFFFF;
+    if (g.lead_is_b) return gobj == word(rdram, kGObjOf) ? 0u : 0xFFFFFFFF;
+    return gobj == g.p2_gobj ? kP2Slot : 0xFFFFFFFF;
 }
 
 // ---------------------------------------------------------------- HUD
@@ -935,6 +986,7 @@ void restore_hud(uint8_t* rdram, const recomp_context* ctx) {
 // The camera (at the two players' midpoint) follows the star.
 
 constexpr uint32_t kPosOf[3] = {kPosX, kPosY, kPosZ};
+constexpr float kCameraPartnerWeight = 0.3f;
 constexpr float kStarHeight = 20.0f;  // the sparkles at Kirby's middle, as the candy's
 constexpr float kStarFarthest = 700.0f;  // a longer way starts this far from the lead
 
@@ -1343,7 +1395,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     const bool too_far = dx * dx + dy * dy + dz * dz > 2500.0f * 2500.0f || !std::isfinite(dx + dy + dz);
     g.far_frames = too_far ? g.far_frames + 1 : 0;
     g.offscreen_frames = (on_screen(rdram, kP2Slot) && on_screen(rdram, 0)) ? 0 : g.offscreen_frames + 1;
-    if (g.far_frames > 10 || g.offscreen_frames > 30) {  // either off screen for a second, or lost
+    if (g.far_frames > 10 || g.offscreen_frames > 15) {  // either off screen for half a second, or lost
         g.far_frames = 0;
         g.offscreen_frames = 0;
         start_return(rdram, ctx);
@@ -1460,7 +1512,37 @@ void halberd::coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_
             word(rdram, dobj + kDObjPosZ) = float_bits(word_float(rdram, dobj + kDObjPosZ) + kPartnerSide * wz / len);
         }
     }
+    // A model linked at absolute addresses (the goal room's) is drawn from
+    // its parts' display lists, not through segment 4: those that are in the
+    // model are pointed at the Keeby copy while it is drawn.
+    uint32_t redirected[64][2];
+    int n_redirected = 0;
+    const uint32_t keeby = (gobj != 0 && !g.swapped) ? person_slot(rdram, gobj) : 0xFFFFFFFF;
+    if (keeby != 0xFFFFFFFF) {
+        const uint32_t copy = word(rdram, kModelOf + 4 * keeby), src = g.slot_model[keeby];
+        if (src != 0 && copy >= kKeebyModels && copy < kKeebyModels + kKeebyModelBytes * kKeebyModelCopies) {
+            uint32_t stack[64];
+            int depth = 0;
+            if (word(rdram, gobj + kGObjDObj) != 0) stack[depth++] = word(rdram, gobj + kGObjDObj);
+            while (depth > 0 && n_redirected < 64) {
+                const uint32_t d = stack[--depth];
+                const uint32_t dl = word(rdram, d + kDObjDisplayList);
+                if ((dl >> 24) == 0x80 && in_model(dl, src)) {
+                    redirected[n_redirected][0] = d;
+                    redirected[n_redirected][1] = dl;
+                    n_redirected++;
+                    word(rdram, d + kDObjDisplayList) = copy + ((dl - src) & 0x00FFFFFF);
+                }
+                const uint32_t child = word(rdram, d + kDObjFirstChild), next = word(rdram, d + kDObjNext);
+                if (next != 0 && depth < 64) stack[depth++] = next;
+                if (child != 0 && depth < 64) stack[depth++] = child;
+            }
+        }
+    }
+    const uint32_t emitted_from = word(rdram, kDisplayListHead);
     original(rdram, ctx);
+    if (keeby != 0xFFFFFFFF) keeby_emitted(rdram, emitted_from, word(rdram, kDisplayListHead), 0);
+    for (int i = 0; i < n_redirected; i++) word(rdram, redirected[i][0] + kDObjDisplayList) = redirected[i][1];
     if (dobj != 0) {
         word(rdram, dobj + kDObjPosX) = saved_x;
         word(rdram, dobj + kDObjPosZ) = saved_z;
@@ -1569,14 +1651,16 @@ void halberd::coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func
 }
 
 // func_800FA5C0(slot, state, out): the camera's focus, the player's
-// position. With a partner playing it is the two players' midpoint.
+// position. With a partner playing it is between the two, nearer the lead
+// (kCameraPartnerWeight of the way), so the lead stays near the middle and
+// the partner reaches the edge first.
 void halberd::coop_around_camera_focus(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t slot = static_cast<uint32_t>(ctx->r4), out = static_cast<uint32_t>(ctx->r6);
     original(rdram, ctx);
     if (!settings().coop || g.swapped || slot != 0 || out == 0 || !partner_playing(rdram)) return;
     for (uint32_t k = 0; k < 3; k++) {
-        const float half_gap = (word_float(rdram, kPosOf[k] + 4 * kP2Slot) - word_float(rdram, kPosOf[k])) * 0.5f;
-        if (std::isfinite(half_gap)) word(rdram, out + 4 * k) = float_bits(word_float(rdram, out + 4 * k) + half_gap);
+        const float shift = (word_float(rdram, kPosOf[k] + 4 * kP2Slot) - word_float(rdram, kPosOf[k])) * kCameraPartnerWeight;
+        if (std::isfinite(shift)) word(rdram, out + 4 * k) = float_bits(word_float(rdram, out + 4 * k) + shift);
     }
 }
 
