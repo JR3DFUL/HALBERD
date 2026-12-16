@@ -273,6 +273,8 @@ struct Coop {
     bool final_down = false;  // both down: the game's own death, a life lost
     bool partner_door = false;  // the partner went into a door: it leads through it
     bool pose = false;          // both holding up a boss's crystal (coop_around_crystal_pose)
+    bool pose_by_partner = false;  // the partner took the crystal: its pickup byte leads
+    bool pose_lead_pending = false;  // the lead's pose still to start (coop_frame)
     float cam_shift[3] = {};    // where the camera leans from the lead now (eased, coop_frame)
     uint32_t partner_target[5] = {};  // where the door on the partner's piece of path leads (coop_around_door_target)
     bool partner_target_set = false;
@@ -333,6 +335,7 @@ const bool g_trace = [] {
 }();  // player 2's health for the HUD, -1 when not playing
 
 recomp_func_t* g_request_track_general = nullptr;
+recomp_func_t* g_crystal_pose = nullptr;  // func_8011E438, seen by coop_around_crystal_pose
 recomp_func_t* g_despawn = nullptr;       // func_800B1900(slot)
 recomp_func_t* g_kirby_guarded = nullptr; // func_801103C4(slot): nonzero while Kirby cannot be hurt
 recomp_func_t* g_hud_picture = nullptr;   // func_800A8BAC(id): a HUD picture (16-byte header)
@@ -630,7 +633,7 @@ void despawn(uint8_t* rdram, recomp_context* ctx, const char* why) {
     if (g.share.sparkle != 0 && was_alive && g_effect_end != nullptr) call(rdram, ctx, g_effect_end, g.share.sparkle);
     g.share = {};
     g.lead_back = false;
-    g.pose = false;
+    g.pose = g.pose_by_partner = g.pose_lead_pending = false;
     g.partner_target_set = g.partner_through = false;
     if (was_alive && g_despawn != nullptr) {
         call(rdram, ctx, g_despawn, kP2Slot);
@@ -1050,7 +1053,7 @@ bool boss_fight(uint8_t* rdram) {
     return word_float(rdram, kBossHpMost) > 0.0f && word_float(rdram, kBossHp) > 0.0f;
 }
 
-constexpr float kWinSide = 36.0f;  // the partner beside the lead in the crystal pose
+constexpr float kWinSide = 50.0f;  // the partner beside the lead in the crystal pose
 constexpr float kFarApart = 450.0f;         // the partner flies back past this, seen or not
 constexpr float kStarHeight = 20.0f;  // the sparkles at Kirby's middle, as the candy's
 constexpr float kStarFarthest = 700.0f;  // a longer way starts this far from the lead
@@ -1440,6 +1443,8 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     if (g.pose) {
         if (!g.active || byte_at(rdram, kKirbyAction) != kPoseAction) {
             g.pose = false;
+        } else if (g.pose_by_partner) {
+            word(rdram, kPickupByte) = (word(rdram, kPickupByte) & 0x00FFFFFFu) | (p2_word(kPickupByte) & 0xFF000000u);
         } else {
             set_p2_word(kPickupByte, (p2_word(kPickupByte) & 0x00FFFFFFu) | (word(rdram, kPickupByte) & 0xFF000000u));
         }
@@ -1471,6 +1476,21 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     update_camera_shift(rdram);
+    // The partner took a boss's crystal (it ran as the partner's then): the
+    // lead holds it up too, with the partner beside it.
+    if (g.pose_lead_pending) {
+        g.pose_lead_pending = false;
+        if (g_crystal_pose != nullptr && partner_playing(rdram) && !g.ret.active && !going_down()) {
+            catch_up(rdram);
+            call(rdram, ctx, g_crystal_pose, 0);
+            word(rdram, kPickupByte) = (word(rdram, kPickupByte) & 0x00FFFFFFu) | (p2_word(kPickupByte) & 0xFF000000u);
+            g.pose = g.pose_by_partner = true;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: crystal pose for two (the partner's)\n");
+                fflush(stdout);
+            }
+        }
+    }
     // The partner went into a door (its own turn: the door's state is in its
     // copy of the player globals): it leads through it, as the game's player.
     if (g.goal_prizes_restore) {  // the goal game's prizes, which the partner's start forgot
@@ -2009,7 +2029,12 @@ void halberd::coop_around_request_track(uint8_t* rdram, recomp_context* ctx, rec
 // does it too, beside the lead: the same call as player 2, at the lead's
 // place on the path (drawn to the side, coop_around_draw).
 void halberd::coop_around_crystal_pose(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    g_crystal_pose = original;
     original(rdram, ctx);
+    if (settings().coop && g.active && g.swapped) {  // the partner's: the lead follows (coop_frame)
+        g.pose_lead_pending = true;
+        return;
+    }
     if (!settings().coop || g.swapped || !partner_playing(rdram) || g.ret.active || going_down()) return;
     catch_up(rdram);
     set_p2_word(kPickupByte, (p2_word(kPickupByte) & 0x00FFFFFFu) | (word(rdram, kPickupByte) & 0xFF000000u));
@@ -2017,6 +2042,7 @@ void halberd::coop_around_crystal_pose(uint8_t* rdram, recomp_context* ctx, reco
     original(rdram, ctx);
     leave(rdram);
     g.pose = true;
+    g.pose_by_partner = false;
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: crystal pose for two\n");
         fflush(stdout);
