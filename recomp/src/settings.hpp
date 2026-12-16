@@ -67,7 +67,7 @@ struct Settings {
 
     // [graphics]
     GfxApi api = GfxApi::Auto;
-    ResolutionMode resolution = ResolutionMode::Window;
+    ResolutionMode resolution = ResolutionMode::Original;
     double resolution_scale = 2.0;
     int supersampling = 1;
     Msaa msaa = Msaa::None;
@@ -80,9 +80,14 @@ struct Settings {
     int refresh_rate_target = 60;
     ColorFormat color_format = ColorFormat::Auto;
     Buffering display_buffering = Buffering::Triple;
+    bool show_fps = false;
 
     // [audio]
     double volume = 100.0;  // percent
+
+    // [enhancements]  (changes to how the game plays; game_code.cpp's hooks)
+    double kirby_speed = 1.0;        // multiple of Kirby's own speed, 1 to 3
+    bool widescreen_objects = true;  // objects in the widened view act as on screen
 
     // [input]
     int keyboard_port = 1;                       // 1-4, 0 = keyboard off

@@ -319,11 +319,13 @@ void page_graphics(halberd::Settings& s) {
         if (ImGui::Checkbox("##vsync", &s.vsync)) {
             mark(halberd::kMenuChangeVsync);
         }
+        row("Show FPS");
+        ImGui::Checkbox("##showfps", &s.show_fps);
     }
 
     section("Resolution");
     if (Rows rows{"##resolution"}) {
-        static const char* const kRes[] = {"Match the window", "Original (240p)", "Custom scale"};
+        static const char* const kRes[] = {"Match the window (sharp)", "Original (240p)", "Custom scale"};
         row("Resolution");
         if (enum_combo("##res", s.resolution, kRes, 3)) {
             mark(halberd::kMenuChangeGraphics);
@@ -408,8 +410,24 @@ void page_enhancements(halberd::Settings& s) {
                 mark(halberd::kMenuChangeGraphics);
             }
         }
+        row("Enemies wake in the extra width");
+        ImGui::BeginDisabled(s.aspect_ratio == halberd::AspectMode::Original);
+        ImGui::Checkbox("##wideobjects", &s.widescreen_objects);
+        ImGui::EndDisabled();
     }
-    hint("The 3D world widens; menus and full-screen pictures keep their shape.");
+    hint("The 3D world widens; menus and full-screen pictures keep their shape. Enemies and objects in the "
+         "extra width act as on screen, instead of standing still until they reach the 4:3 area.");
+
+    section("Gameplay");
+    if (Rows rows{"##gameplay"}) {
+        float speed = static_cast<float>(s.kirby_speed);
+        row("Kirby's speed");
+        if (ImGui::SliderFloat("##kirbyspeed", &speed, 1.0f, 3.0f, "%.2fx")) {
+            s.kirby_speed = std::clamp(std::round(speed * 4.0) / 4.0, 1.0, 3.0);
+        }
+    }
+    hint("How fast Kirby moves along the path: walking, running, flying. 1.00x is the original; "
+         "2.00x is the classic double-speed code. Only Kirby speeds up.");
 
     section("Frame rate");
     if (Rows rows{"##fps"}) {
@@ -520,6 +538,53 @@ void page_general() {
     }
     ImGui::PopStyleColor();
     hint("The game saves at its own save points; quitting elsewhere loses progress since then.");
+}
+
+// ------------------------------------------------------------ fps
+
+// Pictures presented per second (this is called once per presented frame)
+// and the game's own frames per second (its graphics tasks), each measured
+// over half a second.
+struct FpsCounter {
+    std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
+    int presented = 0;
+    uint64_t game_since = 0;
+    int shown = 0;
+    int shown_game = 0;
+};
+FpsCounter g_fps;
+
+void count_presented_frame(std::chrono::steady_clock::time_point now) {
+    g_fps.presented++;
+    const float elapsed = std::chrono::duration<float>(now - g_fps.since).count();
+    if (elapsed >= 0.5f) {
+        const uint64_t game = halberd::stats().gfx_tasks.load(std::memory_order_relaxed);
+        g_fps.shown = static_cast<int>(std::lround(g_fps.presented / elapsed));
+        g_fps.shown_game = static_cast<int>(std::lround(static_cast<double>(game - g_fps.game_since) / elapsed));
+        g_fps.presented = 0;
+        g_fps.game_since = game;
+        g_fps.since = now;
+    }
+}
+
+void draw_fps(float font) {
+    char main_text[32];
+    char game_text[32];
+    snprintf(main_text, sizeof(main_text), "%d FPS", g_fps.shown);
+    snprintf(game_text, sizeof(game_text), "game %d", g_fps.shown_game);
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const float big = font * 0.9f;
+    const float small = font * 0.65f;
+    ImFont* f = ImGui::GetFont();
+    const ImVec2 a = f->CalcTextSizeA(big, FLT_MAX, 0.0f, main_text);
+    const ImVec2 b = f->CalcTextSizeA(small, FLT_MAX, 0.0f, game_text);
+    const float pad = font * 0.3f;
+    const ImVec2 p0(font * 0.5f, font * 0.5f);
+    const ImVec2 p1(p0.x + pad * 3.0f + a.x + b.x, p0.y + pad * 2.0f + a.y);
+    dl->AddRectFilled(p0, p1, ImGui::GetColorU32(alpha(kPlum, 0.75f)), font * 0.3f);
+    dl->AddText(f, big, ImVec2(p0.x + pad, p0.y + pad), ImGui::GetColorU32(kStarLight), main_text);
+    dl->AddText(f, small, ImVec2(p0.x + pad * 2.0f + a.x, p0.y + pad + (a.y - b.y) * 0.8f), ImGui::GetColorU32(kMuted),
+                game_text);
 }
 
 // ------------------------------------------------------------ frame
@@ -674,16 +739,18 @@ void halberd::menu_set_renderer_info(const std::string& api, const std::string& 
 
 ImDrawData* halberd::menu_build_frame(int width, int height) {
     const bool open = g_open.load();
-    if (!open) {
-        if (g_frame.was_open) {
-            g_frame.was_open = false;
-            save_if_changed();
-        }
+    auto now = std::chrono::steady_clock::now();
+    count_presented_frame(now);
+    if (!open && g_frame.was_open) {
+        g_frame.was_open = false;
+        save_if_changed();
+    }
+    const bool show_fps = settings().show_fps;
+    if (!open && !show_fps) {
         return nullptr;
     }
     ImGuiIO& io = ImGui::GetIO();
-    auto now = std::chrono::steady_clock::now();
-    if (!g_frame.was_open) {
+    if (open && !g_frame.was_open) {
         g_frame.was_open = true;
         g_frame.before = settings();
         g_frame.last = now;
@@ -697,7 +764,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
     g_frame.last = now;
     io.DeltaTime = dt > 0.0f ? std::min(dt, 0.25f) : 1.0f / 60.0f;
 
-    {
+    if (open) {
         std::lock_guard lock{g_input_mutex};
         const float sx = static_cast<float>(width) / static_cast<float>(g_window_w.load());
         const float sy = static_cast<float>(height) / static_cast<float>(g_window_h.load());
@@ -726,6 +793,13 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
     ImGui::GetStyle().FontSizeBase = font;
 
     ImGui::NewFrame();
+    if (show_fps) {
+        draw_fps(font);
+    }
+    if (!open) {
+        ImGui::Render();
+        return ImGui::GetDrawData();
+    }
 
     // The game stays visible, dimmed, behind the menu.
     ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(18, 6, 22, 150));

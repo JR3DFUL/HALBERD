@@ -60,11 +60,11 @@ vsync = true
 # only). "auto" picks the platform's preferred one.
 api = "auto"
 # Internal rendering resolution:
+#   "original" - the console's 240 lines, scaled up to the window
 #   "window"   - the smallest whole multiple of the game's 240 lines that
 #                covers the window height (sharp at any window size)
-#   "original" - the console's 240 lines, scaled up to the window
 #   "manual"   - 240 lines times resolution_scale
-resolution = "window"
+resolution = "original"
 # Used with resolution = "manual": 1.0 to 32.0 (2.0 = 480 lines).
 resolution_scale = 2.0
 # Supersampling with resolution = "original" or "manual": render this many
@@ -99,10 +99,25 @@ refresh_rate_target = 60
 color_format = "auto"
 # Swap chain buffers: "triple" (smoother) or "double" (less latency).
 display_buffering = "triple"
+# Show the frame rate in the top left corner: pictures shown per second,
+# and the game's own frames per second.
+show_fps = false
 
 [audio]
 # Volume in percent: 0 (mute) to 100 (full).
 volume = 100
+
+[enhancements]
+# Changes to how the game plays. The menu (Esc) changes them while playing.
+#
+# Kirby's speed along the path (walking, running, flying, sliding), as a
+# multiple of the original: 1.0 (original) to 3.0. Only Kirby: enemies,
+# platforms and the rest of the game keep their pace.
+kirby_speed = 1.0
+# With a widened picture (aspect_ratio = "expand" or "manual"), enemies and
+# objects in the extra width wake up and act as they would on screen,
+# instead of standing still until they reach the original 4:3 area.
+widescreen_objects = true
 
 [input]
 # N64 controller port (1-4) the keyboard plays on; 0 turns the keyboard off.
@@ -394,6 +409,7 @@ public:
         window();
         graphics();
         audio();
+        enhancements();
         input();
         keyboard();
         controller();
@@ -579,6 +595,7 @@ private:
         get_int(g, "refresh_rate_target", s_.refresh_rate_target, 10, 1000);
         get_enum(g, "color_format", s_.color_format, kColorNames);
         get_enum(g, "display_buffering", s_.display_buffering, kBufferingNames);
+        get_bool(g, "show_fps", s_.show_fps);
 
         if (s_.supersampling > 1 && s_.resolution == ResolutionMode::Window) {
             problem(find(g, "supersampling"),
@@ -627,6 +644,11 @@ private:
 
     void audio() {
         get_double("audio", "volume", s_.volume, 0.0, 100.0);
+    }
+
+    void enhancements() {
+        get_double("enhancements", "kirby_speed", s_.kirby_speed, 1.0, 3.0);
+        get_bool("enhancements", "widescreen_objects", s_.widescreen_objects);
     }
 
     void input() {
@@ -887,7 +909,11 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.color_format != b.color_format, "graphics", "color_format", quoted(enum_name(kColorNames, b.color_format)));
     add(a.display_buffering != b.display_buffering, "graphics", "display_buffering",
         quoted(enum_name(kBufferingNames, b.display_buffering)));
+    add(a.show_fps != b.show_fps, "graphics", "show_fps", boolean(b.show_fps));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
+    add(a.kirby_speed != b.kirby_speed, "enhancements", "kirby_speed", float_text(b.kirby_speed));
+    add(a.widescreen_objects != b.widescreen_objects, "enhancements", "widescreen_objects",
+        boolean(b.widescreen_objects));
     add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
     add(a.controllers_share_keyboard_port != b.controllers_share_keyboard_port, "input",
         "controllers_share_keyboard_port", boolean(b.controllers_share_keyboard_port));
@@ -1029,11 +1055,13 @@ std::string settings_summary() {
     std::string ports = s.connected_ports == 0 ? "auto" : std::to_string(s.connected_ports);
     snprintf(buf, sizeof(buf),
              "window %dx%d %s, vsync %s | api %s, resolution %s, msaa %s, aspect %s, filtering %s, "
-             "refresh %s | volume %s%% | keyboard port %d, connected ports %s, stick %s, deadzone %s, rumble %s%%",
+             "refresh %s | volume %s%% | kirby speed %sx, widescreen objects %s | keyboard port %d, "
+             "connected ports %s, stick %s, deadzone %s, rumble %s%%",
              s.window_width, s.window_height, s.fullscreen ? "fullscreen" : "windowed", s.vsync ? "on" : "off",
              enum_name(kApiNames, s.api), res.c_str(), enum_name(kMsaaNames, s.msaa), aspect.c_str(),
              enum_name(kFilteringNames, s.filtering), enum_name(kRefreshNames, s.refresh_rate),
-             fmt_double(s.volume).c_str(), s.keyboard_port, ports.c_str(), enum_name(kStickNames, s.stick),
+             fmt_double(s.volume).c_str(), fmt_double(s.kirby_speed).c_str(), s.widescreen_objects ? "on" : "off",
+             s.keyboard_port, ports.c_str(), enum_name(kStickNames, s.stick),
              fmt_double(s.deadzone).c_str(), fmt_double(s.rumble).c_str());
     return buf;
 }

@@ -62,6 +62,14 @@ namespace halberd {
     void set_window(SDL_Window* window);
     SDL_Window* window();
 
+    // The window's width / height, kept current by the main thread
+    // (note_window_size, from update_gfx); any thread may read it.
+    void note_window_size(int width, int height);
+    // How much wider than the game's 4:3 the 3D picture is drawn (RT64's
+    // aspect handling: the window's ratio for "expand", the target for
+    // "manual", never narrower than 4:3); 1 for "original".
+    float widescreen_factor();
+
     // ------------------------------------------------------------ main.cpp
     // Flips between windowed and fullscreen. Main thread only.
     void toggle_fullscreen();

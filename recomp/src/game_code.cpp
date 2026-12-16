@@ -75,6 +75,7 @@
 #include <setjmp.h>
 
 #include "halberd.hpp"
+#include "settings.hpp"
 
 #if defined(__linux__)
 #include <unistd.h>
@@ -212,6 +213,7 @@ constexpr Wrap kWraps[] = {
 recomp_func_t* g_func_80020EB4 = nullptr;  // audio busy query
 recomp_func_t* g_func_80020BB8 = nullptr;  // BGM playing query
 recomp_func_t* g_func_800A2C80 = nullptr;  // game_tick's per-iteration call
+recomp_func_t* g_func_HS64_PerspectiveF = nullptr;
 
 // auThreadMain, 0x8002013C/0x80020140: `lui $t8, 0xA450; lw $t9, 0x4($t8)`
 // reads AI_LEN after a retrace; 0x80020804/0x80020808 (`lui $t9, 0xA450;
@@ -248,6 +250,60 @@ void hook_state_800A2C80(uint8_t* rdram, recomp_context* ctx) {
     halberd_test_state_hook(rdram);
 }
 
+// ---- Enhancements ([enhancements] in settings.toml, the menu's Enhancements
+// page). Read every time the game gets here, so a change applies at once.
+
+inline float float_of(gpr bits) {
+    const uint32_t u = static_cast<uint32_t>(bits);
+    float f;
+    std::memcpy(&f, &u, sizeof(f));
+    return f;
+}
+inline gpr bits_of(float f) {
+    uint32_t u;
+    std::memcpy(&u, &f, sizeof(u));
+    return static_cast<gpr>(static_cast<int32_t>(u));
+}
+
+// Kirby's speed. func_800B531C is Kirby's movement tick; at 0x800B54C8,
+// `swc1 $f8, %lo(D_800E64D0)($at)` stores this frame's speed along the
+// path (his own speed plus any push) into his slot of D_800E64D0, which the
+// track code then moves him by. The function puts his own speed back
+// afterwards, so scaling the stored value changes how far he moves each
+// frame and nothing else (acceleration, top speed and animations keep
+// theirs). The instruction becomes `jal <this>`; its delay slot (`lhu $t2,
+// 0x160($a3)`) runs first and is untouched. Same spot as Kaze Emanuar's
+// double-speed GameShark code (810B54C8 ...), any multiple.
+void hook_kirby_speed(uint8_t* rdram, recomp_context* ctx) {
+    float speed = ctx->f8.fl;
+    const double k = halberd::settings().kirby_speed;
+    if (k > 1.0 && k <= 3.0) {
+        speed = static_cast<float>(speed * k);
+    }
+    uint32_t bits;
+    std::memcpy(&bits, &speed, sizeof(bits));
+    MEM_W(0x64D0, ctx->r1) = static_cast<int32_t>(bits);
+}
+
+// Widescreen objects. func_800F6830 (ovl2, the level's per-frame update)
+// builds D_800D6ED0, the view x projection matrix the game tests positions
+// against -- which entities spawn (func_800F7578) and whether one is on
+// screen (func_800A4F48, func_800A509C) -- with `jal HS64_PerspectiveF` at
+// 0x800F68F0, aspect ratio in $a3. That is the camera's 4:3; RT64 widens
+// only the picture. Widened by the same factor here, the game's own idea of
+// the screen covers everything shown. Only that matrix: what is drawn comes
+// from the camera's own, untouched.
+void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
+    if (halberd::settings().widescreen_objects) {
+        const float widen = halberd::widescreen_factor();
+        const float aspect = float_of(ctx->r7);
+        if (widen > 1.0f && aspect > 0.0f) {
+            ctx->r7 = bits_of(aspect * widen);
+        }
+    }
+    g_func_HS64_PerspectiveF(rdram, ctx);
+}
+
 constexpr uint32_t kHookBase = 0x80F00000;  // nothing of the game is there
 struct HookFuncDef {
     const char* name;
@@ -261,6 +317,8 @@ constexpr HookFuncDef kHookFuncs[] = {
     {"halberd_hook_yield_80020BB8", hook_yield_80020BB8},    // 0x80F00018, jal = 0x0C3C0006
     {"halberd_hook_yield_osGetTime", hook_yield_osGetTime},  // 0x80F00020, jal = 0x0C3C0008
     {"halberd_hook_state_800A2C80", hook_state_800A2C80},    // 0x80F00028, jal = 0x0C3C000A
+    {"halberd_hook_kirby_speed", hook_kirby_speed},          // 0x80F00030, jal = 0x0C3C000C
+    {"halberd_hook_logic_perspective", hook_logic_perspective},  // 0x80F00038, jal = 0x0C3C000E
 };
 
 // ------------------------------------------------------------ threads
@@ -929,7 +987,9 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_func_80020EB4 = only_func_at(0x80020EB4);
     g_func_80020BB8 = only_func_at(0x80020BB8);
     g_func_800A2C80 = only_func_at(0x800A2C80);
-    if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr) {
+    g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
+    if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr ||
+        g_func_HS64_PerspectiveF == nullptr) {
         why = "a function the hooks call is missing from the symbol file";
         return false;
     }

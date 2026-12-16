@@ -531,8 +531,9 @@ one-line summary of the settings in effect.
 | section | settings |
 |---|---|
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
-| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`window`: smallest multiple of 240 lines covering the window, `original`: 240 lines, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `three_point_filtering` (true); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`) |
+| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `three_point_filtering` (true); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second and the game's own frames per second) |
 | `[audio]` | `volume` (0-100, default 100) |
+| `[enhancements]` | changes to how the game plays, see Enhancements: `kirby_speed` (1.0-3.0, default 1.0); `widescreen_objects` (true) |
 | `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `controllers_share_keyboard_port` (true); `connected_ports` (`"auto"` or 1-4; see Controllers) |
 | `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
 | `[controller]` | the same controls as SDL game-controller names (`"a"`, `"start"`, `"leftshoulder"`, `"lefttrigger"`, `"righty-"`, ...); `stick` (`left`/`right`/`none`); `deadzone` (0.12, radial, rescaled); `axis_threshold` (0.5, for triggers and stick directions bound to buttons); `rumble` (0-100) |
@@ -549,6 +550,40 @@ changes shape, the host repaints the margins for a few frames
 a storybook cutscene border that is on screen during the resize is not
 redrawn until the next cutscene.
 
+### Enhancements
+
+Changes to how the game plays (`[enhancements]`, and the menu's
+Enhancements page, which changes them while the game runs). Each is a hook
+in the live-recompiled code (`src/game_code.cpp`): an instruction patch in
+`kirby64.toml` turns one game instruction into a call to the hook, which
+does that instruction's work adjusted by its setting, read on every call.
+At their original values the game runs as on the console. Adding one: find
+the instruction in the decomp, add a hook function to `kHookFuncs` and the
+patch to `kirby64.toml`, and a setting.
+
+- `kirby_speed` (1.0-3.0): Kirby's movement tick (`func_800B531C`) stores
+  each frame's speed along the path (his own plus any push) at 0x800B54C8
+  and moves him by it, then puts his own speed back; the hook stores it
+  multiplied. So he covers that many times the ground per frame (walking,
+  running, flying), with his acceleration, top speed and animations as
+  they were, and nothing else in the game speeds up. The same spot as Kaze
+  Emanuar's double-speed GameShark code (`810B54C8 4608 / 810B54CA 4200 /
+  810B54D4 E428 / 810B54D6 64D0`), at any multiple. Measured in 1-1:
+  197.5 units in 90 VIs of holding right at 1x, 395.0 at 2x.
+- `widescreen_objects` (default true): the game decides what to spawn and
+  what is on screen from its own view x projection matrix (`D_800D6ED0`,
+  built in `func_800F6830`; used by the spawner `func_800F7578` and the
+  on-screen tests `func_800A4F48` / `func_800A509C`), with the camera's 4:3
+  aspect; RT64 widens only the picture, so enemies in the extra width stood
+  still and things behind Kirby were removed while still in view. The hook
+  at the `HS64_PerspectiveF` call (0x800F68F0) widens that matrix's aspect
+  by the same factor RT64 widens the picture (`halberd::widescreen_factor`:
+  the window's ratio with `expand`, the target with `manual`, over 4:3).
+  What is drawn still comes from the camera's own matrix. In a 16:9 window
+  its X scale is 0.75x the original (1.395 vs 1.860), and an entity that
+  without it was removed once it left the 4:3 area behind Kirby stays until
+  it leaves the picture.
+
 ### In-game menu
 
 Escape or a controller's Back button opens a settings menu over the game
@@ -556,8 +591,9 @@ Escape or a controller's Back button opens a settings menu over the game
 on the keyboard) and "Resume". Pages: **Graphics** (fullscreen, vsync,
 resolution, supersampling, MSAA, texture filtering, three-point filtering,
 2D upscaling, colour precision; graphics API and buffering apply after a
-restart), **Enhancements** (aspect ratio / widescreen, frame rate above 30
-fps through RT64's frame interpolation, RT64's experimental path tracer),
+restart; show FPS), **Enhancements** (aspect ratio / widescreen and
+enemies in the extra width, Kirby's speed, frame rate above 30 fps through
+RT64's frame interpolation, RT64's experimental path tracer),
 **Audio** (volume), **Controls** (stick, deadzone, rumble, keyboard player;
 controller ports after a restart), **General** (version, data folder, quit).
 Every other change takes effect while the game runs: RT64 options are
