@@ -13,8 +13,8 @@
 # (clang-cl, lld-link), plus CMake, Ninja and Python 3 on PATH; ccache is
 # used when present.
 #
-# Steps: configure with clang-cl and HALBERD_HOST_ONLY=ON, build,
-# check --version (which also proves SDL2.dll and RT64's dxcompiler.dll load),
+# Steps: configure with clang-cl, build, check --version (which also proves
+# SDL2.dll and RT64's dxcompiler.dll load) and --check-recompiler,
 # check that a fresh data directory gets a settings.toml and that a broken
 # one is reported and survived (no ROM: these runs end with exit code 2 at
 # the ROM lookup, after the settings are read), optionally --renderer-test
@@ -68,18 +68,13 @@ clang-cl --version | head -1
 cmake --version | head -1
 echo "ninja $(ninja --version)"
 
-step "generator inputs (tools/generate.py --check: symbol file and config, no ROM)"
-PY=$(command -v python3 || command -v python || command -v py) || fail "no Python on PATH"
-"$PY" "$(win "$RECOMP")/tools/generate.py" --check
-
-step "configure (host only: HALBERD_HOST_ONLY=ON, clang-cl)"
+step "configure (clang-cl)"
 cmake -S "$(win "$RECOMP")" -B "$(win "$BUILD")" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_LINKER=lld-link \
   -DCMAKE_EXE_LINKER_FLAGS="/machine:x64 /DEBUG" \
   "${launcher[@]}" \
-  -DHALBERD_DEPS_DIR="$(win "$DEPS")" \
-  -DHALBERD_HOST_ONLY=ON
+  -DHALBERD_DEPS_DIR="$(win "$DEPS")"
 
 step "build"
 ninja -C "$(win "$BUILD")" halberd-recomp
@@ -90,7 +85,13 @@ done
 
 step "--version"
 "$BIN" --version | tee "$WORK/version.txt"
-grep -q "game code : not built" "$WORK/version.txt" || fail "--version does not report the missing game code"
+grep -q "game code : recompiled from your ROM at start" "$WORK/version.txt" || fail "--version does not describe the game code"
+
+step "--check-recompiler (the live recompiler on a blank image: config, symbol file, native code generator)"
+"$BIN" --check-recompiler --data-dir "$(win "$WORK/recompiler-data")" > "$WORK/recompiler.txt" 2>&1 \
+  || { cat "$WORK/recompiler.txt"; fail "--check-recompiler failed"; }
+grep -q "recompiler check passed" "$WORK/recompiler.txt" || { cat "$WORK/recompiler.txt"; fail "the recompiler check did not pass"; }
+grep "game code:" "$WORK/recompiler.txt"
 
 # Without a ROM (none next to the binary, none in the working directory,
 # KIRBY_ROM unset, fresh data directory) the program stops with exit code 2
@@ -181,7 +182,7 @@ done
   || fail "dependency files leaked into the install"
 "$WORK/prefix/bin/halberd-recomp.exe" --version >/dev/null || fail "installed binary does not run"
 
-step "portable package (tools/package.py on the host-only build)"
+step "portable package (tools/package.py)"
 "$PY" "$(win "$RECOMP")/tools/package.py" --build-dir "$(win "$BUILD")" --out "$(win "$WORK/pkg")"
 pkg=$(ls "$WORK"/pkg/HALBERD-v*-Windows-*.zip)
 "$PY" -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$(win "$pkg")" "$(win "$WORK/pkgx")"
@@ -191,7 +192,7 @@ done
 grep -q '"halberd-recomp.exe"' "$WORK/pkgx/recomplauncher.json" || fail "recomplauncher.json does not start halberd-recomp.exe"
 # A windowed program (no console): its redirected output still arrives.
 "$WORK/pkgx/halberd-recomp.exe" --version > "$WORK/pkgver.txt" || fail "the packaged program does not run"
-grep -q "game code : not built" "$WORK/pkgver.txt" \
+grep -q "game code : recompiled from your ROM at start" "$WORK/pkgver.txt" \
   || fail "the packaged program does not run (or its output is lost)"
 
 echo

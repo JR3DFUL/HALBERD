@@ -52,9 +52,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RECOMP = os.path.normpath(os.path.join(HERE, "..", ".."))
 HALBERD = os.path.normpath(os.path.join(RECOMP, ".."))
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(RECOMP, "tools"))
+sys.path.insert(0, os.path.join(RECOMP, "tools"))  # make_save.py
 
-import generate  # noqa: E402
+import romfile  # noqa: E402
 import syms  # noqa: E402
 import make_save  # noqa: E402
 from targets import TARGETS, GROUPS, STAGES, add_area_targets  # noqa: E402
@@ -92,7 +92,7 @@ def area_counts():
     a row whose first word is 0)."""
     import struct
     names, sections = syms.load(os.path.join(RECOMP, "symbols"))
-    rom = generate.read_rom(rom_path())
+    rom = romfile.read_rom(rom_path())
 
     def word(addr):
         return struct.unpack(">I", syms.read_bytes(rom, sections, addr, 4))[0]

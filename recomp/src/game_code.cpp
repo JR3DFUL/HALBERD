@@ -1,0 +1,764 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The game code, recompiled from the player's ROM when the program starts.
+//
+// N64Recomp's library and its live recompiler (LiveRecomp, sljit), both of
+// which librecomp already links, turn the ROM's MIPS code into native code
+// in memory: the same recompiler and the same symbol file as N64Recomp's
+// C output, without a C compiler. The whole game takes well under a second,
+// so it is simply done at every start; nothing generated from the ROM is
+// ever written to disk or shipped.
+//
+// Inputs, both compiled into the program (cmake/embed.cmake):
+//   kirby64.toml                 N64Recomp's configuration for the game
+//   symbols/kirby.us.syms.toml   sections and functions (names, addresses)
+// N64Recomp reads both from files, so they are written to
+// <data dir>/cache/gamecode/ first.
+//
+// Where the generated code calls back into the program:
+//   - libultra functions the runtime implements (osContInit, ...) are
+//     compiled as stubs with an entry hook that calls the runtime's
+//     <name>_recomp;
+//   - entry hooks (kEntryHooks) run a host function when a game function
+//     starts; wraps (kWraps) can also skip the game function;
+//   - in the middle of a function, an instruction patch in kirby64.toml
+//     makes the game `jal` into one of HALBERD's hook functions
+//     (kHookFuncs, at 0x80F00000 + 8 * n): small functions added to the
+//     recompiled code whose entry hook does the host's work.
+//
+// Threads. ultramodern ends a game thread by throwing a C++ exception from
+// inside a libultra call (osDestroyThread, or a wait the thread is destroyed
+// in), caught where the thread started. Recompiled code has no unwind
+// tables, so the exception must not travel through it: every libultra call
+// from the game goes through halberd_run_hook(), which catches it, and every
+// game thread starts in halberd_thread_entry() (osCreateThread is handed that
+// instead of the game's entry function), which marks a jump point; the hook
+// jumps back there over the recompiled frames and the exception is thrown
+// again from the host frame, where ultramodern catches it as usual.
+//
+// Registering the section table with librecomp follows Zelda64Recomp's
+// src/main/register_overlays.cpp (GPL-3.0, Copyright (C) Zelda64Recomp
+// contributors).
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "rabbitizer.hpp"
+#include "config.h"                     // N64Recomp/src (compiled into the program)
+#include "recompiler/context.h"
+#include "recompiler/live_recompiler.h"
+
+#include "recomp.h"
+#include "librecomp/overlays.hpp"
+#include "librecomp/sections.h"
+#include "ultramodern/ultramodern.hpp"
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#error "game_code.cpp needs clang (clang-cl on Windows) for __builtin_setjmp"
+#endif
+#if !defined(_WIN32)
+#include <setjmp.h>
+#endif
+
+#include "halberd.hpp"
+
+#if defined(__linux__)
+#include <unistd.h>
+#endif
+
+extern "C" {
+// cmake/embed.cmake
+extern const unsigned char halberd_embedded_config[];
+extern const unsigned long long halberd_embedded_config_size;
+extern const unsigned char halberd_embedded_symbols[];
+extern const unsigned long long halberd_embedded_symbols_size;
+
+// librecomp / ultramodern
+void load_overlays(uint32_t rom, int32_t ram_addr, uint32_t size);
+void yield_self_1ms(uint8_t* rdram);
+void cop0_status_write(recomp_context* ctx, gpr value);
+gpr cop0_status_read(recomp_context* ctx);
+void switch_error(const char* func, uint32_t vram, uint32_t jtbl);
+void do_break(uint32_t vram);
+
+// HALBERD
+uint32_t halberd_ai_len_read(uint32_t retraces);
+void halberd_test_attach(uint8_t* rdram);
+int halberd_test_warp_world(uint8_t* rdram);
+int halberd_test_warp_level(uint8_t* rdram);
+void halberd_test_state_hook(uint8_t* rdram);
+
+// The libultra functions the runtime implements (N64ModernRuntime): those
+// the game calls, and those in its function tables (so that a call through a
+// function pointer reaches the runtime's version too).
+#define HALBERD_LIBULTRA_FUNCS(X) \
+    X(__osSetFpcCsr_recomp) X(osEPiRawStartDma_recomp) X(osJamMesg_recomp) X(osPfsFreeBlocks_recomp) \
+    X(osSetTimer_recomp) \
+    X(__ll_div_recomp) X(__ll_mul_recomp) X(__osDisableInt_recomp) X(__osMotorAccess_recomp) \
+    X(__osRestoreInt_recomp) X(__osSpSetPc_recomp) X(__ull_div_recomp) X(__ull_rem_recomp) \
+    X(osAiSetFrequency_recomp) X(osAiSetNextBuffer_recomp) X(osCartRomInit_recomp) \
+    X(osContGetQuery_recomp) X(osContGetReadData_recomp) X(osContInit_recomp) \
+    X(osContStartQuery_recomp) X(osContStartReadData_recomp) X(osCreateMesgQueue_recomp) \
+    X(osCreatePiManager_recomp) X(osCreateThread_recomp) X(osCreateViManager_recomp) \
+    X(osDestroyThread_recomp) X(osDpSetNextBuffer_recomp) X(osEPiStartDma_recomp) \
+    X(osEepromLongRead_recomp) X(osEepromLongWrite_recomp) X(osEepromProbe_recomp) \
+    X(osEepromRead_recomp) X(osEepromWrite_recomp) X(osGetCount_recomp) X(osGetThreadPri_recomp) \
+    X(osGetTime_recomp) X(osInitialize_recomp) X(osInvalDCache_recomp) X(osInvalICache_recomp) \
+    X(osMotorInit_recomp) X(osPfsAllocateFile_recomp) X(osPfsDeleteFile_recomp) \
+    X(osPfsFindFile_recomp) X(osPfsInitPak_recomp) X(osPfsReadWriteFile_recomp) \
+    X(osRecvMesg_recomp) X(osSendMesg_recomp) X(osSetEventMesg_recomp) X(osSetIntMask_recomp) \
+    X(osSetThreadPri_recomp) X(osSetTime_recomp) X(osSpTaskLoad_recomp) X(osSpTaskStartGo_recomp) \
+    X(osSpTaskYield_recomp) X(osSpTaskYielded_recomp) X(osStartThread_recomp) \
+    X(osStopThread_recomp) X(osViBlack_recomp) X(osViGetCurrentFramebuffer_recomp) \
+    X(osViGetNextFramebuffer_recomp) X(osViSetEvent_recomp) X(osViSetMode_recomp) \
+    X(osViSetYScale_recomp) X(osViSwapBuffer_recomp) X(osVirtualToPhysical_recomp) \
+    X(osWritebackDCacheAll_recomp) X(osWritebackDCache_recomp)
+
+#define HALBERD_X(name) void name(uint8_t* rdram, recomp_context* ctx);
+HALBERD_LIBULTRA_FUNCS(HALBERD_X)
+#undef HALBERD_X
+}
+
+namespace {
+
+using HookFunc = void(uint8_t* rdram, recomp_context* ctx);
+
+// ------------------------------------------------------------ host hooks
+
+// dma_overlay_load(): register every overlay with librecomp the first time,
+// then the one being loaded (its ROM start, ROM end and RAM address are the
+// first three words of the struct in a0). Overlays share RAM addresses, so
+// librecomp must know which one is in RAM for function lookups.
+void hook_dma_overlay_load(uint8_t* rdram, recomp_context* ctx) {
+    static bool all_registered = false;
+    static const uint32_t kOverlays[][3] = {
+        {0x043790, 0x07EC10, 0x8009B540}, {0x07EC10, 0x0B1B40, 0x800F61A0}, {0x0B1B40, 0x0F8630, 0x80151100},
+        {0x0F8630, 0x103BB0, 0x80151100}, {0x103BB0, 0x135490, 0x8015C740}, {0x135490, 0x13E8F0, 0x80151100},
+        {0x13E8F0, 0x174740, 0x80198880}, {0x174740, 0x17ECB0, 0x801D0C60}, {0x17ECB0, 0x1CBF50, 0x801D0C60},
+        {0x1CBF50, 0x1E5AA0, 0x801DB1E0}, {0x1E5AA0, 0x1EB520, 0x801DB1E0}, {0x1EB520, 0x1F3160, 0x801DB1E0},
+        {0x1F3160, 0x1FDDD0, 0x801DB1E0}, {0x1FDDD0, 0x205D40, 0x801DB1E0}, {0x205D40, 0x211490, 0x801DB1E0},
+        {0x211490, 0x2263D0, 0x801DB1E0}, {0x2263D0, 0x2308C0, 0x801DB1E0}, {0x2308C0, 0x23E630, 0x8021DF20},
+        {0x23E630, 0x2501C0, 0x8021DF20}, {0x2501C0, 0x250320, 0x80300000},
+    };
+    const uint32_t rom = static_cast<uint32_t>(MEM_W(0x0, ctx->r4));
+    const uint32_t rom_end = static_cast<uint32_t>(MEM_W(0x4, ctx->r4));
+    const int32_t ram = MEM_W(0x8, ctx->r4);
+    if (!all_registered) {
+        all_registered = true;
+        for (const auto& o : kOverlays) {
+            load_overlays(o[0], static_cast<int32_t>(o[2]), o[1] - o[0]);
+        }
+    }
+    if (rom_end > rom) {
+        load_overlays(rom, ram, rom_end - rom);
+    }
+}
+
+void hook_test_attach(uint8_t* rdram, recomp_context*) {
+    halberd_test_attach(rdram);
+}
+
+// Run a host function when a game function starts.
+struct EntryHook {
+    const char* func;
+    HookFunc* hook;
+};
+constexpr EntryHook kEntryHooks[] = {
+    {"dma_overlay_load", hook_dma_overlay_load},
+    {"game_tick", hook_test_attach},  // HALBERD_TEST_* aids (test_aids.cpp)
+};
+
+// Run a host function instead of a game function; when it returns false the
+// game function runs as usual.
+struct Wrap {
+    const char* func;
+    int (*hook)(uint8_t* rdram);
+};
+constexpr Wrap kWraps[] = {
+    {"func_80159A54_ovl4", halberd_test_warp_world},  // HALBERD_WARP
+    {"func_8015531C_ovl4", halberd_test_warp_level},
+};
+
+// Game functions the hook functions call, resolved when the code is built.
+recomp_func_t* g_func_80020EB4 = nullptr;  // audio busy query
+recomp_func_t* g_func_80020BB8 = nullptr;  // BGM playing query
+recomp_func_t* g_func_800A2C80 = nullptr;  // game_tick's per-iteration call
+
+// auThreadMain, 0x8002013C/0x80020140: `lui $t8, 0xA450; lw $t9, 0x4($t8)`
+// reads AI_LEN after a retrace; 0x80020804/0x80020808 (`lui $t9, 0xA450;
+// lw $t6, 0x4($t9)`) after an audio restart. Both pairs become `jal <hook>;
+// nop`: the hook does the lui and the read (src/audio.cpp's AI model).
+void hook_ai_len_retrace(uint8_t*, recomp_context* ctx) {
+    ctx->r24 = static_cast<gpr>(static_cast<int32_t>(0xA4500000u));
+    ctx->r25 = static_cast<gpr>(static_cast<int32_t>(halberd_ai_len_read(1)));
+}
+void hook_ai_len_restart(uint8_t*, recomp_context* ctx) {
+    ctx->r25 = static_cast<gpr>(static_cast<int32_t>(0xA4500000u));
+    ctx->r14 = static_cast<gpr>(static_cast<int32_t>(halberd_ai_len_read(0)));
+}
+
+// Busy-wait loops: the call each loop makes is redirected here, which yields
+// to the scheduler and then makes the call.
+void hook_yield_80020EB4(uint8_t* rdram, recomp_context* ctx) {
+    yield_self_1ms(rdram);
+    g_func_80020EB4(rdram, ctx);
+}
+void hook_yield_80020BB8(uint8_t* rdram, recomp_context* ctx) {
+    yield_self_1ms(rdram);
+    g_func_80020BB8(rdram, ctx);
+}
+void hook_yield_osGetTime(uint8_t* rdram, recomp_context* ctx) {
+    yield_self_1ms(rdram);
+    osGetTime_recomp(rdram, ctx);
+}
+
+// game_tick's loop head calls func_800A2C80 and then reads gGameState; the
+// HALBERD_WARP=state:<n> test aid runs in between.
+void hook_state_800A2C80(uint8_t* rdram, recomp_context* ctx) {
+    g_func_800A2C80(rdram, ctx);
+    halberd_test_state_hook(rdram);
+}
+
+constexpr uint32_t kHookBase = 0x80F00000;  // nothing of the game is there
+struct HookFuncDef {
+    const char* name;
+    HookFunc* hook;
+};
+// Index n is at kHookBase + 8 * n: kirby64.toml's `jal`s depend on the order.
+constexpr HookFuncDef kHookFuncs[] = {
+    {"halberd_hook_ai_len_retrace", hook_ai_len_retrace},    // 0x80F00000, jal = 0x0C3C0000
+    {"halberd_hook_ai_len_restart", hook_ai_len_restart},    // 0x80F00008, jal = 0x0C3C0002
+    {"halberd_hook_yield_80020EB4", hook_yield_80020EB4},    // 0x80F00010, jal = 0x0C3C0004
+    {"halberd_hook_yield_80020BB8", hook_yield_80020BB8},    // 0x80F00018, jal = 0x0C3C0006
+    {"halberd_hook_yield_osGetTime", hook_yield_osGetTime},  // 0x80F00020, jal = 0x0C3C0008
+    {"halberd_hook_state_800A2C80", hook_state_800A2C80},    // 0x80F00028, jal = 0x0C3C000A
+};
+
+// ------------------------------------------------------------ threads
+
+#if defined(_WIN32)
+// MSVC's longjmp unwinds (and so needs unwind tables); clang's builtin does not.
+struct JumpPoint {
+    void* buf[5];
+};
+#define HALBERD_SETJMP(jp) __builtin_setjmp((jp).buf)
+#define HALBERD_LONGJMP(jp) __builtin_longjmp((jp).buf, 1)
+#else
+struct JumpPoint {
+    jmp_buf buf;
+};
+#define HALBERD_SETJMP(jp) setjmp((jp).buf)
+#define HALBERD_LONGJMP(jp) longjmp((jp).buf, 1)
+#endif
+
+thread_local JumpPoint* t_thread_base = nullptr;
+
+constexpr uint32_t kThreadEntryVram = 0x80F00800;  // halberd_thread_entry in librecomp's function map
+std::mutex g_thread_entries_mutex;
+std::unordered_map<uint32_t, uint32_t> g_thread_entries;  // OSThread address -> the game's entry function
+
+[[noreturn]] void throw_terminated() {
+    throw ultramodern::thread_terminated{};
+}
+
+extern "C" void halberd_thread_entry(uint8_t* rdram, recomp_context* ctx) {
+    uint32_t entry = 0;
+    {
+        std::lock_guard lock{g_thread_entries_mutex};
+        auto it = g_thread_entries.find(static_cast<uint32_t>(ultramodern::this_thread()));
+        if (it != g_thread_entries.end()) {
+            entry = it->second;
+        }
+    }
+    if (entry == 0) {
+        fprintf(stderr, "halberd-recomp: a game thread started with no entry function\n");
+        fflush(stderr);
+        std::abort();
+    }
+    recomp_func_t* func = get_function(static_cast<int32_t>(entry));
+    JumpPoint base;
+    JumpPoint* const outer = t_thread_base;
+    t_thread_base = &base;
+    if (HALBERD_SETJMP(base) == 0) {
+        func(rdram, ctx);
+        t_thread_base = outer;
+        return;
+    }
+    // Back here from halberd_run_hook(): the thread was terminated.
+    t_thread_base = outer;
+    throw_terminated();
+}
+
+void hook_osCreateThread(uint8_t* rdram, recomp_context* ctx) {
+    // librecomp builds its function map when the game starts; the first
+    // thread is created at boot, before any other game thread runs.
+    static std::once_flag registered;
+    std::call_once(registered, [] {
+        recomp::overlays::add_loaded_function(static_cast<int32_t>(kThreadEntryVram), halberd_thread_entry);
+    });
+    // osCreateThread(OSThread* t, OSId id, void (*entry)(void*), void* arg, void* sp, OSPri pri)
+    {
+        std::lock_guard lock{g_thread_entries_mutex};
+        g_thread_entries[static_cast<uint32_t>(ctx->r4)] = static_cast<uint32_t>(ctx->r6);
+    }
+    ctx->r6 = static_cast<gpr>(static_cast<int32_t>(kThreadEntryVram));
+    osCreateThread_recomp(rdram, ctx);
+}
+
+// ------------------------------------------------------------ hook table
+
+std::vector<HookFunc*> g_hooks;               // slot -> what the slot runs
+std::vector<recomp_func_t*> g_wrap_original;  // slot -> the wrapped function's body (filled after the build)
+std::vector<int (*)(uint8_t*)> g_wrap_hook;   // slot -> the wrap's host function
+std::vector<std::string> g_hook_func;         // slot -> the game function it hooks
+
+void missing_libultra(uint8_t*, recomp_context*);
+
+void run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot);
+
+extern "C" void halberd_run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
+    bool terminated = false;
+    try {
+        run_hook(rdram, ctx, slot);
+    } catch (const ultramodern::thread_terminated&) {
+        terminated = true;
+    }
+    if (terminated) {
+        if (t_thread_base != nullptr) {
+            HALBERD_LONGJMP(*t_thread_base);
+        }
+        throw_terminated();
+    }
+}
+
+void run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
+    if (g_hooks[slot] == missing_libultra) {
+        fprintf(stderr, "halberd-recomp: the game called %s, a libultra function the runtime does not provide\n",
+                g_hook_func[slot].c_str());
+        fflush(stderr);
+        std::abort();
+    }
+    if (g_wrap_hook[slot] != nullptr) {
+        if (!g_wrap_hook[slot](rdram)) {
+            g_wrap_original[slot](rdram, ctx);
+        }
+        return;
+    }
+    g_hooks[slot](rdram, ctx);
+}
+
+void missing_libultra(uint8_t*, recomp_context*) {}
+
+// ------------------------------------------------------------ state
+
+struct Built {
+    bool ok = false;
+    std::string why;
+    std::unique_ptr<N64Recomp::LiveGeneratorOutput> code;
+    std::vector<std::vector<FuncEntry>> funcs;  // per section in `sections`
+    std::vector<SectionTableEntry> sections;
+    size_t total_sections = 0;
+    int overlays_by_index[1] = {-1};
+    recomp_func_t* entrypoint = nullptr;
+    int32_t entrypoint_address = 0;
+    size_t num_functions = 0;
+    size_t code_size = 0;
+    double ms = 0;
+};
+Built g_built;
+
+bool write_if_different(const std::filesystem::path& path, const unsigned char* data, size_t size, std::string& why) {
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    {
+        std::ifstream in{path, std::ios::binary};
+        if (in) {
+            std::string old((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            if (old.size() == size && std::memcmp(old.data(), data, size) == 0) {
+                return true;
+            }
+        }
+    }
+    std::ofstream out{path, std::ios::binary | std::ios::trunc};
+    out.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(size));
+    if (!out.good()) {
+        why = "cannot write " + path.string();
+        return false;
+    }
+    return true;
+}
+
+void write_perf_map(const N64Recomp::Context& context, const N64Recomp::LiveGeneratorOutput& code) {
+#if defined(__linux__)
+    std::vector<std::pair<uintptr_t, size_t>> order;
+    for (size_t i = 0; i < code.functions.size(); i++) {
+        if (code.functions[i] != nullptr) order.emplace_back(reinterpret_cast<uintptr_t>(code.functions[i]), i);
+    }
+    std::sort(order.begin(), order.end());
+    const uintptr_t code_end = reinterpret_cast<uintptr_t>(code.code) + code.code_size;
+    char path[64];
+    snprintf(path, sizeof(path), "/tmp/perf-%d.map", static_cast<int>(getpid()));
+    FILE* f = fopen(path, "w");
+    if (f == nullptr) return;
+    for (size_t k = 0; k < order.size(); k++) {
+        const uintptr_t start = order[k].first;
+        const uintptr_t end = k + 1 < order.size() ? order[k + 1].first : code_end;
+        fprintf(f, "%zx %zx %s\n", static_cast<size_t>(start), static_cast<size_t>(end - start),
+                context.functions[order[k].second].name.c_str());
+    }
+    fclose(f);
+    fprintf(stdout, "[halberd] wrote %s\n", path);
+#else
+    (void)context;
+    (void)code;
+#endif
+}
+
+// N64Recomp's `stubbed` makes the live recompiler emit a function with no
+// return (its C output simply ends the C function), so stubs here are
+// functions whose whole body is `jr $ra; nop` instead.
+void make_stub(N64Recomp::Function& f) {
+    f.words = {byteswap(0x03E00008u), 0u};
+    f.stubbed = false;
+}
+
+N64Recomp::Function* find_func(N64Recomp::Context& context, const std::string& name, std::string& why) {
+    auto it = context.functions_by_name.find(name);
+    if (it == context.functions_by_name.end()) {
+        why = "the symbol file has no function " + name;
+        return nullptr;
+    }
+    return &context.functions[it->second];
+}
+
+bool build(std::vector<uint8_t>&& rom, Built& out) {
+    std::string& why = out.why;
+    const auto t0 = std::chrono::steady_clock::now();
+
+    // How N64Recomp's command-line tool sets up the disassembler.
+    RabbitizerConfig_Cfg.pseudos.pseudoMove = false;
+    RabbitizerConfig_Cfg.pseudos.pseudoBeqz = false;
+    RabbitizerConfig_Cfg.pseudos.pseudoBnez = false;
+    RabbitizerConfig_Cfg.pseudos.pseudoNot = false;
+    RabbitizerConfig_Cfg.pseudos.pseudoBal = false;
+
+    const std::filesystem::path dir = halberd::options().data_dir / "cache" / "gamecode";
+    const std::filesystem::path config_path = dir / "kirby64.toml";
+    if (!write_if_different(config_path, halberd_embedded_config, halberd_embedded_config_size, why) ||
+        !write_if_different(dir / "symbols" / "kirby.us.syms.toml", halberd_embedded_symbols,
+                            halberd_embedded_symbols_size, why)) {
+        return false;
+    }
+    N64Recomp::Config config{config_path.string().c_str()};
+    if (!config.good()) {
+        why = "cannot read " + config_path.string();
+        return false;
+    }
+
+    N64Recomp::Context context;
+    if (!N64Recomp::Context::from_symbol_file(config.symbols_file_path, std::move(rom), context, true)) {
+        why = "cannot read the symbol file " + config.symbols_file_path.string();
+        return false;
+    }
+
+    // What N64Recomp's tool does with a symbol file, then the configuration.
+    std::unordered_map<std::string, HookFunc*> libultra;
+#define HALBERD_X(name) libultra.emplace(std::string(#name).substr(0, sizeof(#name) - 1 - 7), name);
+    HALBERD_LIBULTRA_FUNCS(HALBERD_X)
+#undef HALBERD_X
+    N64Recomp::LiveGeneratorInputs inputs{};
+    g_hooks.clear();
+    g_wrap_hook.clear();
+    g_wrap_original.clear();
+    g_hook_func.clear();
+    auto add_slot = [&](size_t func_index, HookFunc* hook, int (*wrap)(uint8_t*)) {
+        inputs.entry_func_hooks[func_index] = g_hooks.size();
+        g_hook_func.push_back(context.functions[func_index].name);
+        g_hooks.push_back(hook);
+        g_wrap_hook.push_back(wrap);
+        g_wrap_original.push_back(nullptr);
+    };
+    size_t entry_index = SIZE_MAX;
+    for (size_t i = 0; i < context.functions.size(); i++) {
+        N64Recomp::Function& f = context.functions[i];
+        // The runtime's libultra (N64Recomp's tool turns calls to these into
+        // calls to <name>_recomp): a stub whose entry hook is the runtime's
+        // implementation.
+        auto it = libultra.find(f.name);
+        if (it != libultra.end() || N64Recomp::reimplemented_funcs.contains(f.name) ||
+            N64Recomp::ignored_funcs.contains(f.name)) {
+            f.reimplemented = true;
+            f.ignored = false;
+            make_stub(f);
+            HookFunc* impl = it != libultra.end() ? it->second : missing_libultra;
+            if (impl == osCreateThread_recomp) {
+                impl = hook_osCreateThread;  // see "Threads" above
+            }
+            add_slot(i, impl, nullptr);
+        }
+        if (static_cast<int32_t>(f.vram) == config.entrypoint && f.rom == 0x1000) {
+            entry_index = i;
+        }
+    }
+    if (entry_index == SIZE_MAX) {
+        why = "the symbol file has no entrypoint";
+        return false;
+    }
+    for (const std::string& name : config.stubbed_funcs) {
+        N64Recomp::Function* f = find_func(context, name, why);
+        if (f == nullptr) return false;
+        make_stub(*f);
+    }
+    for (const std::string& name : config.ignored_funcs) {
+        N64Recomp::Function* f = find_func(context, name, why);
+        if (f == nullptr) return false;
+        f->ignored = true;
+    }
+    for (const N64Recomp::InstructionPatch& patch : config.instruction_patches) {
+        N64Recomp::Function* f = find_func(context, patch.func_name, why);
+        if (f == nullptr) return false;
+        const size_t index = static_cast<size_t>(patch.vram - static_cast<int32_t>(f->vram)) / 4;
+        if (patch.vram < static_cast<int32_t>(f->vram) || index >= f->words.size()) {
+            why = "an instruction patch is outside " + patch.func_name;
+            return false;
+        }
+        f->words[index] = byteswap(patch.value);
+    }
+    if (!config.function_hooks.empty()) {
+        why = "kirby64.toml has C text hooks, which the live recompiler cannot run";
+        return false;
+    }
+    for (const EntryHook& h : kEntryHooks) {
+        if (find_func(context, h.func, why) == nullptr) return false;
+        add_slot(context.functions_by_name.at(h.func), h.hook, nullptr);
+    }
+    // HALBERD's hook functions, in a section of their own at kHookBase. They
+    // are not registered with librecomp: only the patched jals reach them.
+    {
+        N64Recomp::Section hooks{};
+        hooks.ram_addr = kHookBase;
+        hooks.size = sizeof(kHookFuncs) / sizeof(kHookFuncs[0]) * 8;
+        hooks.name = ".halberd_hooks";
+        hooks.executable = true;
+        const uint16_t section_index = static_cast<uint16_t>(context.sections.size());
+        context.sections.push_back(std::move(hooks));
+        context.section_functions.emplace_back();
+        for (size_t n = 0; n < sizeof(kHookFuncs) / sizeof(kHookFuncs[0]); n++) {
+            const uint32_t vram = kHookBase + 8 * static_cast<uint32_t>(n);
+            const size_t index = context.functions.size();
+            context.functions.emplace_back(vram, 0, std::vector<uint32_t>{byteswap(0x03E00008u), 0u},
+                                           kHookFuncs[n].name, section_index, false);
+            context.functions_by_vram[vram].push_back(index);
+            context.functions_by_name[kHookFuncs[n].name] = index;
+            add_slot(index, kHookFuncs[n].hook, nullptr);
+        }
+    }
+
+    // A wrapped function becomes a stub that runs the wrap; its body is
+    // compiled again as a copy nothing else calls.
+    std::vector<size_t> wrap_copies;
+    for (const Wrap& w : kWraps) {
+        N64Recomp::Function* f = find_func(context, w.func, why);
+        if (f == nullptr) return false;
+        N64Recomp::Function copy = *f;
+        copy.name = std::string(w.func) + "_halberd_body";
+        make_stub(*f);
+        add_slot(context.functions_by_name.at(w.func), nullptr, w.hook);
+        wrap_copies.push_back(context.functions.size());
+        context.functions.push_back(std::move(copy));
+    }
+
+    // Functions only reached by a jal into a section's unnamed code (N64Recomp
+    // calls them statics): find them with the C generator, as the tool does,
+    // and add them as functions so the live pass can call them.
+    std::vector<std::vector<uint32_t>> statics(context.sections.size());
+    {
+        std::ostringstream discard;
+        for (size_t i = 0; i < context.functions.size(); i++) {
+            const N64Recomp::Function& f = context.functions[i];
+            if (f.ignored || f.reimplemented || f.words.empty()) continue;
+            discard.str("");
+            if (!N64Recomp::recompile_function(context, i, discard, statics, false)) {
+                why = "N64Recomp could not recompile " + f.name;
+                return false;
+            }
+        }
+    }
+    for (size_t s = 0; s < statics.size(); s++) {
+        std::unordered_set<uint32_t> seen;
+        const N64Recomp::Section& section = context.sections[s];
+        for (uint32_t addr : statics[s]) {
+            if (!seen.insert(addr).second) continue;
+            uint32_t end = section.ram_addr + section.size;
+            for (uint32_t a : section.function_addrs) {
+                if (a > addr && a < end) end = a;
+            }
+            for (uint32_t a : statics[s]) {
+                if (a > addr && a < end) end = a;
+            }
+            const uint32_t rom_addr = addr - section.ram_addr + section.rom_addr;
+            const auto* words = reinterpret_cast<const uint32_t*>(context.rom.data() + rom_addr);
+            const size_t index = context.functions.size();
+            char name[48];
+            snprintf(name, sizeof(name), "static_%zu_%08X", s, addr);
+            context.functions.emplace_back(addr, rom_addr, std::vector<uint32_t>(words, words + (end - addr) / 4),
+                                           name, static_cast<uint16_t>(s), false);
+            context.functions_by_vram[addr].push_back(index);
+        }
+    }
+
+    inputs.base_event_index = 0;
+    inputs.cop0_status_write = cop0_status_write;
+    inputs.cop0_status_read = cop0_status_read;
+    inputs.switch_error = switch_error;
+    inputs.do_break = do_break;
+    inputs.get_function = get_function;
+    inputs.syscall_handler = nullptr;  // the game has no syscall
+    inputs.pause_self = pause_self;
+    inputs.trigger_event = nullptr;
+    inputs.reference_section_addresses = nullptr;
+    inputs.local_section_addresses = nullptr;
+    inputs.run_hook = halberd_run_hook;
+
+    N64Recomp::LiveGenerator generator{context.functions.size(), inputs};
+    std::ostringstream discard;
+    std::vector<std::vector<uint32_t>> more_statics(context.sections.size());
+    size_t compiled = 0;
+    for (size_t i = 0; i < context.functions.size(); i++) {
+        const N64Recomp::Function& f = context.functions[i];
+        if (f.ignored || f.words.empty()) continue;
+        if (!N64Recomp::recompile_function_live(generator, context, i, discard, more_statics, false)) {
+            why = "the live recompiler failed on " + f.name;
+            return false;
+        }
+        compiled++;
+    }
+    for (const auto& v : more_statics) {
+        if (!v.empty()) {
+            why = "the live pass found calls the first pass did not";
+            return false;
+        }
+    }
+    auto code = std::make_unique<N64Recomp::LiveGeneratorOutput>(generator.finish());
+    if (!code->good) {
+        why = "the live recompiler could not finish (a call to a function that was not compiled)";
+        return false;
+    }
+
+    // What the hook functions call.
+    auto only_func_at = [&](uint32_t vram) -> recomp_func_t* {
+        auto it = context.functions_by_vram.find(vram);
+        return it != context.functions_by_vram.end() && it->second.size() == 1 ? code->functions[it->second[0]]
+                                                                                : nullptr;
+    };
+    g_func_80020EB4 = only_func_at(0x80020EB4);
+    g_func_80020BB8 = only_func_at(0x80020BB8);
+    g_func_800A2C80 = only_func_at(0x800A2C80);
+    if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr) {
+        why = "a function the hooks call is missing from the symbol file";
+        return false;
+    }
+
+    // Wrapped bodies, entrypoint, and librecomp's section table.
+    for (size_t k = 0; k < wrap_copies.size(); k++) {
+        const size_t slot = inputs.entry_func_hooks.at(context.functions_by_name.at(kWraps[k].func));
+        g_wrap_original[slot] = code->functions[wrap_copies[k]];
+    }
+    out.entrypoint = code->functions[entry_index];
+    out.entrypoint_address = config.entrypoint;
+    out.funcs.clear();
+    out.sections.clear();
+    out.funcs.reserve(context.sections.size());
+    for (size_t s = 0; s < context.sections.size(); s++) {
+        const N64Recomp::Section& section = context.sections[s];
+        std::vector<FuncEntry> entries;
+        for (size_t fi : context.section_functions[s]) {
+            const N64Recomp::Function& f = context.functions[fi];
+            if (f.reimplemented || (!f.name.empty() && !f.ignored && !f.words.empty())) {
+                FuncEntry e{};
+                e.func = code->functions[fi];
+                e.offset = f.rom - section.rom_addr;
+                e.rom_size = f.reimplemented ? 0 : static_cast<uint32_t>(f.words.size() * 4);
+                entries.push_back(e);
+            }
+        }
+        if (entries.empty()) continue;
+        out.funcs.push_back(std::move(entries));
+        SectionTableEntry t{};
+        t.rom_addr = section.rom_addr;
+        t.ram_addr = section.ram_addr;
+        t.size = section.size;
+        t.funcs = out.funcs.back().data();
+        t.num_funcs = out.funcs.back().size();
+        t.relocs = nullptr;
+        t.num_relocs = 0;
+        t.index = s;
+        out.sections.push_back(t);
+    }
+    // HALBERD_PERF_MAP=1: /tmp/perf-<pid>.map, so `perf` (and a debugger
+    // user) can name the recompiled functions.
+    if (const char* pm = std::getenv("HALBERD_PERF_MAP"); pm != nullptr && pm[0] == '1') {
+        write_perf_map(context, *code);
+    }
+    out.total_sections = context.sections.size();
+    out.num_functions = compiled;
+    out.code_size = code->code_size;
+    out.code = std::move(code);
+    out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    out.ok = true;
+    return true;
+}
+
+} // namespace
+
+bool halberd::game_code_build(std::vector<uint8_t>&& rom, std::string& why) {
+    if (g_built.ok) {
+        return true;
+    }
+    if (!build(std::move(rom), g_built)) {
+        why = g_built.why;
+        return false;
+    }
+    fprintf(stdout, "[halberd] game code: %zu functions recompiled from the ROM in %.0f ms (%.1f MB native code)\n",
+            g_built.num_functions, g_built.ms, g_built.code_size / (1024.0 * 1024.0));
+    fflush(stdout);
+    return true;
+}
+
+bool halberd::game_code_ready() {
+    return g_built.ok;
+}
+
+void halberd::register_game_code() {
+    recomp::overlays::overlay_section_table_data_t sections{
+        .code_sections = g_built.sections.data(),
+        .num_code_sections = g_built.sections.size(),
+        .total_num_sections = g_built.total_sections,
+    };
+    recomp::overlays::overlays_by_index_t overlays{
+        .table = g_built.overlays_by_index,
+        .len = 1,
+    };
+    recomp::overlays::register_overlays(sections, overlays);
+}
+
+recomp_func_t* halberd::game_code_entrypoint() {
+    return g_built.entrypoint;
+}
+
+int32_t halberd::game_code_entrypoint_address() {
+    return g_built.entrypoint_address;
+}

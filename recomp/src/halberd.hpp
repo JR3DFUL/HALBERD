@@ -34,6 +34,7 @@ namespace halberd {
         std::optional<std::filesystem::path> rom_path;  // --rom / positional argument
         std::filesystem::path data_dir;                 // --data-dir / see default_data_dir()
         bool renderer_test = false;                     // --renderer-test
+        bool check_recompiler = false;                  // --check-recompiler
         double renderer_test_seconds = 3.0;
         uint64_t quit_after_frames = 0;                 // --quit-after-frames / HALBERD_QUIT_AFTER_FRAMES
         std::optional<bool> fullscreen;                 // --fullscreen / --windowed (else settings.toml)
@@ -105,6 +106,7 @@ namespace halberd {
         std::string internal_name; // header bytes 0x20..0x33, trailing spaces trimmed
         std::string byte_order;    // "z64", "v64" or "n64" as found on disk
         bool unpacked = false;     // path is a temporary .z64 unpacked from a .zip
+        std::vector<uint8_t> image; // the ROM in big-endian (.z64) order
     };
 
     // Searches the command line, $KIRBY_ROM, the binary's directory, the
@@ -170,22 +172,20 @@ namespace halberd {
 
     // ------------------------------------------------------------ rsp_ucode.cpp
     bool have_audio_microcode();
+    const char* audio_microcode_description();
+    // rsp_interp.cpp: n_aspMain from the ROM, interpreted.
+    bool rsp_audio_load(const std::vector<uint8_t>& rom);
+    bool rsp_audio_loaded();
+    RspExitReason rsp_audio_run(uint8_t* rdram, uint32_t ucode_addr);
     RspUcodeFunc* get_rsp_microcode(const OSTask* task);
 
-    // ------------------------------------------------------------ game_module.cpp
-    // The game code is a module built from the player's ROM (see
-    // module/halberd_module.h): next to the program in developer builds,
-    // else <data dir>/gamecode/.
-    const char* game_module_file_name();
-    std::filesystem::path game_module_install_path();
-    bool game_module_load(std::string& why);
-    bool game_module_loaded();
-    std::string game_module_description();
+    // ------------------------------------------------------------ game_code.cpp
+    // Recompiles the game code from the ROM (N64Recomp's live recompiler).
+    bool game_code_build(std::vector<uint8_t>&& rom, std::string& why);
+    bool game_code_ready();
     void register_game_code();
-    recomp_func_t* game_module_entrypoint();
-    int32_t game_module_entrypoint_address();
-    bool game_module_has_audio();
-    int game_module_run_audio(uint8_t* rdram, uint32_t ucode_addr);
+    recomp_func_t* game_code_entrypoint();
+    int32_t game_code_entrypoint_address();
 
     // ------------------------------------------------------------ game_registration.cpp
     recomp::GameEntry make_game_entry(const RomInfo& rom);

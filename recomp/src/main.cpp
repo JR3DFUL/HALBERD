@@ -78,6 +78,10 @@ void print_usage(FILE* out) {
 "  --renderer-test[=SECONDS]  no ROM: open the window, bring up RT64, present\n"
 "                             frames for SECONDS (default 3), exit 0 if the\n"
 "                             renderer initialised\n"
+"  --check-recompiler         no ROM: run the live recompiler on a blank image\n"
+"                             (checks the built-in configuration and symbol\n"
+"                             file and the native code generator), exit 0 if\n"
+"                             it works\n"
 "  --quit-after-frames N      exit after N VIs of game time (also\n"
 "                             $HALBERD_QUIT_AFTER_FRAMES)\n"
 "  --rom ROM                  the ROM (same as the positional argument)\n"
@@ -106,18 +110,14 @@ void print_usage(FILE* out) {
 "      arrows=D-pad (moves Kirby)  WASD=stick  I/J/K/L=C up/left/down/right\n"
 "      A/S=L/R   F11 or Alt+Enter=fullscreen   Ctrl+Q=quit\n"
 "\n"
-"exit codes: 0 ok, 1 renderer failed, 2 usage/ROM error, 3 no game code (module not built)\n",
+"exit codes: 0 ok, 1 renderer failed, 2 usage/ROM error, 3 the game code could not be recompiled\n",
         halberd::kExpectedRomSha1);
 }
 
 void print_version() {
     fprintf(stdout, "halberd-recomp %s\n", halberd::kVersion);
-    std::string why;
-    halberd::game_module_load(why);
-    fprintf(stdout, "  game code : %s\n", halberd::game_module_description().c_str());
-    fprintf(stdout, "  game-code id: %s\n", HALBERD_GAMECODE_ID);
-    fprintf(stdout, "  audio ucode: %s\n",
-            halberd::have_audio_microcode() ? "recompiled n_aspMain (in the module)" : "none yet");
+    fprintf(stdout, "  game code : recompiled from your ROM at start (N64Recomp live recompiler)\n");
+    fprintf(stdout, "  audio ucode: %s\n", halberd::audio_microcode_description());
 }
 
 bool parse_args(int argc, char** argv, int& exit_now) {
@@ -149,6 +149,8 @@ bool parse_args(int argc, char** argv, int& exit_now) {
             if (opt.renderer_test_seconds <= 0) {
                 opt.renderer_test_seconds = 3.0;
             }
+        } else if (a == "--check-recompiler") {
+            opt.check_recompiler = true;
         } else if (a == "--quit-after-frames") {
             const char* v = need_value("--quit-after-frames");
             if (v == nullptr) return false;
@@ -602,6 +604,24 @@ int main(int argc, char** argv) {
         return 2;
     }
     fprintf(stdout, "[halberd] data directory: %s\n", opt.data_dir.string().c_str());
+
+    if (opt.check_recompiler) {
+        // Everything the game-code build does except reading real code: a
+        // blank image recompiles to functions of nops.
+        std::vector<uint8_t> blank(32u << 20, 0);
+        if (!halberd::rsp_audio_load(blank)) {
+            fprintf(stderr, "halberd-recomp: recompiler check failed: audio microcode\n");
+            return 3;
+        }
+        std::string why;
+        if (!halberd::game_code_build(std::move(blank), why)) {
+            fprintf(stderr, "halberd-recomp: recompiler check failed: %s\n", why.c_str());
+            return 3;
+        }
+        fprintf(stdout, "[halberd] recompiler check passed\n");
+        return 0;
+    }
+
     recomp::register_config_path(opt.data_dir);
 
     halberd::load_settings(opt.settings_path);
@@ -632,10 +652,11 @@ int main(int argc, char** argv) {
                 rom->path.string().c_str(), rom->byte_order.c_str(), rom->sha1.c_str(),
                 rom->internal_name.c_str());
 
-        std::string module_why;
-        if (!halberd::game_module_load(module_why)) {
-            fprintf(stderr, "halberd-recomp: no game code: %s\n", module_why.c_str());
-            halberd::show_error("The game code has not been built yet.\n\n" + module_why);
+        halberd::rsp_audio_load(rom->image);
+        std::string code_why;
+        if (!halberd::game_code_build(std::move(rom->image), code_why)) {
+            fprintf(stderr, "halberd-recomp: could not recompile the game code: %s\n", code_why.c_str());
+            halberd::show_error("The game code could not be recompiled from the ROM.\n\n" + code_why);
             return 3;
         }
         halberd::register_game_code();

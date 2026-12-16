@@ -5,11 +5,10 @@
 // hands M_GFXTASK display lists to RT64 directly.
 //
 // Kirby 64 sends exactly one other kind: M_AUDTASK, running n_aspMain (the
-// n_audio microcode; ROM 0x39E30, see rsp/aspMain.toml). When RSPRecomp's
-// output is present (rsp/generated/aspMain.cpp, HALBERD_HAVE_ASPMAIN) it
-// runs; otherwise the task is reported complete without running, which is
-// enough for the game: it only waits for the SP-done message, and
-// src/audio.cpp queues silence for the AI buffers it then plays.
+// n_audio microcode, ROM 0x39E30), which rsp_interp.cpp runs from the ROM.
+// Without it (no ROM loaded, e.g. --renderer-test) the task is reported
+// complete without running, which is enough for the game: it only waits for
+// the SP-done message, and src/audio.cpp queues silence for the AI buffers.
 
 #include <cinttypes>
 #include <cstdio>
@@ -18,10 +17,9 @@
 
 namespace {
 
-// n_aspMain, recompiled into the game-code module (game_module.cpp).
-RspExitReason counted_aspMain(uint8_t* rdram, uint32_t ucode_addr) {
+RspExitReason audio_ucode(uint8_t* rdram, uint32_t ucode_addr) {
     halberd::stats().audio_tasks.fetch_add(1, std::memory_order_relaxed);
-    return static_cast<RspExitReason>(halberd::game_module_run_audio(rdram, ucode_addr));
+    return halberd::rsp_audio_run(rdram, ucode_addr);
 }
 
 RspExitReason silent_audio_ucode(uint8_t* rdram, uint32_t ucode_addr) {
@@ -31,8 +29,7 @@ RspExitReason silent_audio_ucode(uint8_t* rdram, uint32_t ucode_addr) {
     static bool warned = false;
     if (!warned) {
         warned = true;
-        fprintf(stdout, "[halberd] audio task completed without running: no recompiled n_aspMain "
-                        "(audio is silent; see recomp/README.md, \"RSP\")\n");
+        fprintf(stdout, "[halberd] audio task completed without running (audio is silent)\n");
     }
     return RspExitReason::Broke;
 }
@@ -40,13 +37,17 @@ RspExitReason silent_audio_ucode(uint8_t* rdram, uint32_t ucode_addr) {
 } // namespace
 
 bool halberd::have_audio_microcode() {
-    return game_module_has_audio();
+    return rsp_audio_loaded();
+}
+
+const char* halberd::audio_microcode_description() {
+    return "n_aspMain from your ROM, interpreted";
 }
 
 RspUcodeFunc* halberd::get_rsp_microcode(const OSTask* task) {
     switch (task->t.type) {
         case M_AUDTASK:
-            return game_module_has_audio() ? counted_aspMain : silent_audio_ucode;
+            return rsp_audio_loaded() ? audio_ucode : silent_audio_ucode;
         default:
             fprintf(stderr, "[halberd] unhandled RSP task type %" PRIu32 "\n", task->t.type);
             return nullptr;
