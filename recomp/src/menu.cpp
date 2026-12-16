@@ -686,16 +686,16 @@ void draw_fps(float font) {
     snprintf(game_text, sizeof(game_text), "game %d", g_fps.shown_game);
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     const float big = font * 0.9f;
-    const float small = font * 0.65f;
+    const float small_size = font * 0.65f;
     ImFont* f = ImGui::GetFont();
     const ImVec2 a = f->CalcTextSizeA(big, FLT_MAX, 0.0f, main_text);
-    const ImVec2 b = f->CalcTextSizeA(small, FLT_MAX, 0.0f, game_text);
+    const ImVec2 b = f->CalcTextSizeA(small_size, FLT_MAX, 0.0f, game_text);
     const float pad = font * 0.3f;
     const ImVec2 p0(font * 0.5f, font * 0.5f);
     const ImVec2 p1(p0.x + pad * 3.0f + a.x + b.x, p0.y + pad * 2.0f + a.y);
     dl->AddRectFilled(p0, p1, ImGui::GetColorU32(alpha(kPlum, 0.75f)), font * 0.3f);
     dl->AddText(f, big, ImVec2(p0.x + pad, p0.y + pad), ImGui::GetColorU32(kStarLight), main_text);
-    dl->AddText(f, small, ImVec2(p0.x + pad * 2.0f + a.x, p0.y + pad + (a.y - b.y) * 0.8f), ImGui::GetColorU32(kMuted),
+    dl->AddText(f, small_size, ImVec2(p0.x + pad * 2.0f + a.x, p0.y + pad + (a.y - b.y) * 0.8f), ImGui::GetColorU32(kMuted),
                 game_text);
 }
 
