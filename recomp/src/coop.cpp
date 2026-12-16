@@ -8,7 +8,7 @@
 // and a player 2 off screen for a second is brought back to them; a pit
 // costs player 2 one health and brings them back; a new room brings them
 // along. The game's own HUD is split between the two players (health pips
-// in each player's colour, an ability panel each).
+// in each player's colour, the ability box in a row for each).
 //
 // How. Kirby 64 has one player. Its player code keeps the player's state
 // in globals (gKirbyState and friends) and, in many places, means "the
@@ -677,8 +677,8 @@ void keeby_slot(uint8_t* rdram, uint32_t slot, bool own) {
 // While player 2 plays, the HUD is split: the health row holds both
 // players' pips, each half height (every other line of the game's own pip
 // pictures), player 1 on top in pink and player 2 under it in yellow; the
-// left ability panel shows player 1's power and the right one player 2's
-// (a two-power combo as two half-size icons). The point-star / boss row
+// ability box is split the same way, player 1's power in its top half and
+// player 2's in the bottom half, at half size. The point-star / boss row
 // and the lives stay the game's. Drawn every frame over what the game
 // draws; draw_hp_segment and func_800BDAA8 draw nothing of their own then.
 
@@ -734,41 +734,36 @@ uint16_t panel_tint(uint16_t px, int player) {
     return rgba(r * (1.0f - k + k * t.r), g * (1.0f - k + k * t.g), b * (1.0f - k + k * t.b), px);
 }
 
-// An ability icon (24x32) at panel x, whole or halved into (x + dx, 15).
-void draw_icon(uint8_t* rdram, const recomp_context* ctx, uint32_t icon, uint32_t x, bool halved, uint32_t dx,
-               int player) {
+// The ability box (two 24x32 panels at x 228 and 264) split into rows as
+// the health is: player 1's power on the top half, player 2's on the
+// bottom half, each laid out as the game lays one player's out (first
+// icon in the left panel, a combo's second in the right), at half size.
+// The panels' white is tinted with the row's player colour.
+void draw_ability_rows(uint8_t* rdram, const recomp_context* ctx, const uint32_t power[2]) {
     const uint32_t theme = word(rdram, kHudTheme);
-    const uint32_t src = hud_picture(rdram, ctx, kHudIconIds, theme * 10 + icon);
-    if (!halved) {
-        const uint32_t dst = kHudImage + (7 * 320 + x) * 2;
+    const uint32_t blank = hud_picture(rdram, ctx, kHudIconIds, theme * 10);
+    for (uint32_t panel = 0; panel < 2; panel++) {
+        const uint32_t dst = kHudImage + (7 * 320 + kPanelX[panel]) * 2;
         for (uint32_t r = 0; r < 32; r++) {
             for (uint32_t c = 0; c < 24; c++) {
-                half(rdram, dst + r * kHudRowBytes + c * 2) = panel_tint(half(rdram, src + (r * 24 + c) * 2), player);
+                half(rdram, dst + r * kHudRowBytes + c * 2) = panel_tint(half(rdram, blank + (r * 24 + c) * 2), r < 16 ? 0 : 1);
             }
         }
-        return;
     }
-    const uint32_t dst = kHudImage + (15 * 320 + x + dx) * 2;
-    for (uint32_t r = 0; r < 16; r++) {
-        for (uint32_t c = 0; c < 12; c++) {
-            half(rdram, dst + r * kHudRowBytes + c * 2) = panel_tint(half(rdram, src + (2 * r * 24 + 2 * c) * 2), player);
+    for (int player = 0; player < 2; player++) {
+        uint32_t p = power[player] > 37 ? 0 : power[player];
+        const uint32_t icons[2] = {byte_at(rdram, kPowerIcons + p * 2), byte_at(rdram, kPowerIcons + p * 2 + 1)};
+        for (uint32_t panel = 0; panel < 2; panel++) {
+            if (icons[panel] == 0 || icons[panel] > 9) continue;
+            const uint32_t src = hud_picture(rdram, ctx, kHudIconIds, theme * 10 + icons[panel]);
+            const uint32_t dst = kHudImage + ((7 + 16 * static_cast<uint32_t>(player)) * 320 + kPanelX[panel] + 6) * 2;
+            for (uint32_t r = 0; r < 16; r++) {
+                for (uint32_t c = 0; c < 12; c++) {
+                    half(rdram, dst + r * kHudRowBytes + c * 2) =
+                        panel_tint(half(rdram, src + (2 * r * 24 + 2 * c) * 2), player);
+                }
+            }
         }
-    }
-}
-
-// A player's power in their panel: one icon, or a combo's two halved.
-void draw_power(uint8_t* rdram, const recomp_context* ctx, uint32_t power, int player) {
-    const uint32_t x = kPanelX[player];
-    if (power > 37) power = 0;
-    const uint32_t first = byte_at(rdram, kPowerIcons + power * 2);
-    const uint32_t second = byte_at(rdram, kPowerIcons + power * 2 + 1);
-    if (first > 9 || second > 9) return;
-    if (second == 0) {
-        draw_icon(rdram, ctx, first, x, false, 0, player);
-    } else {
-        draw_icon(rdram, ctx, 0, x, false, 0, player);
-        draw_icon(rdram, ctx, first, x, true, 0, player);
-        draw_icon(rdram, ctx, second, x, true, 12, player);
     }
 }
 
@@ -781,8 +776,8 @@ void draw_split_hud(uint8_t* rdram, const recomp_context* ctx) {
         draw_half_pip(rdram, ctx, 0, i, i < p1, 4);
         draw_half_pip(rdram, ctx, 1, i, i < p2, 17);
     }
-    draw_power(rdram, ctx, word(rdram, kHudPower), 0);
-    draw_power(rdram, ctx, p2_word(kHudPower), 1);
+    const uint32_t power[2] = {word(rdram, kHudPower), p2_word(kHudPower)};
+    draw_ability_rows(rdram, ctx, power);
     word(rdram, kHudPowerDrawn) = word(rdram, kHudPower);
 }
 

@@ -9,9 +9,9 @@
 // [controller], [hotkeys]; see settings.cpp for the defaults).
 //
 // Ports. The keyboard plays on [input] keyboard_port (default 1). Each
-// controller takes the lowest free port when it connects (the keyboard's
-// port included unless controllers_share_keyboard_port = false) and keeps
-// it until it disconnects; a fifth controller waits for a free port.
+// controller takes the lowest free port the keyboard does not play on when
+// it connects, and keeps it until it disconnects; a controller with no
+// free port waits for one.
 //
 // What the game sees. Kirby 64 calls osContInit once at boot and from then
 // on maps players to the ports that answered (gValidControllerCount and
@@ -103,9 +103,8 @@ int keyboard_port_index() {
 }
 
 int pick_port_locked() {
-    const halberd::Settings& s = halberd::settings();
     for (int p = 0; p < kPorts; p++) {
-        if (!s.controllers_share_keyboard_port && p == keyboard_port_index()) {
+        if (p == keyboard_port_index()) {
             continue;
         }
         bool taken = std::any_of(g_pads.begin(), g_pads.end(), [p](const Pad& pad) { return pad.port == p; });

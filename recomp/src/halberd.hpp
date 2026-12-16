@@ -206,8 +206,7 @@ namespace halberd {
     ultramodern::input::connected_device_info_t input_device_info(int controller_num);
     void input_on_vi();
     // Gives every connected controller its port again, in the order they
-    // connected (after the menu changed keyboard_port or
-    // controllers_share_keyboard_port). Any thread.
+    // connected (after the menu changed keyboard_port). Any thread.
     void input_reassign_ports();
     // VIs counted by input_on_vi (the clock of the scripted inputs).
     uint64_t input_game_frames();
