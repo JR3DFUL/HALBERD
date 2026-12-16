@@ -49,9 +49,48 @@ function Get-Head {
     return ''
 }
 
+function Minimize-Console {
+    try {
+        Add-Type -Name ConsoleWindow -Namespace Halberd -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+'@
+        [Halberd.ConsoleWindow]::ShowWindow([Halberd.ConsoleWindow]::GetConsoleWindow(), 6) | Out-Null
+    } catch { }
+}
+
+# Starts HALBERD and waits for it. If it ends abnormally without opening a
+# crash report itself (Windows can end a process before it can say
+# anything), the report is made here from halberd.log and opened in Notepad,
+# ready to copy.
 function Start-Halberd {
-    Say 'Starting HALBERD'
-    Start-Process -FilePath $Exe -WorkingDirectory $Build
+    Say 'Starting HALBERD (this window waits in the background, to catch a crash)'
+    $data = Join-Path $env:APPDATA 'halberd-recomp'
+    $report = Join-Path $data 'crash-report.txt'
+    $log = Join-Path $data 'halberd.log'
+    $started = Get-Date
+    $game = Start-Process -FilePath $Exe -WorkingDirectory $Build -PassThru
+    $null = $game.Handle  # keeps the exit code readable after it ends
+    Minimize-Console
+    $game.WaitForExit()
+    $code = $game.ExitCode
+    if ($code -ne 0) {
+        $fresh = (Test-Path $report) -and ((Get-Item $report).LastWriteTime -ge $started)
+        if (-not $fresh) {
+            $lines = @(
+                'HALBERD crash report -- copy all of this into a bug report.',
+                '',
+                ('halberd-recomp {0}: it ended with exit code {1} (0x{1:X8}) without reporting it.' -f (Get-Date), $code),
+                '',
+                '--- halberd.log ---'
+            )
+            if (Test-Path $log) { $lines += Get-Content -Path $log -Tail 3000 }
+            else { $lines += '(no halberd.log)' }
+            New-Item -ItemType Directory -Force -Path $data | Out-Null
+            Set-Content -Path $report -Value $lines -Encoding UTF8
+            Start-Process -FilePath 'notepad.exe' -ArgumentList "`"$report`""
+        }
+    }
     exit 0
 }
 

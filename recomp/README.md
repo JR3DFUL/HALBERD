@@ -492,6 +492,13 @@ for one run). Exit codes: 0 ok, 1 renderer failed, 2 usage or ROM error,
 3 the game code could not be recompiled, 4 a KIRBY_INPUT_SCRIPT wait step
 timed out.
 
+If HALBERD crashes, it writes `crash-report.txt` in the data directory (what
+happened, then the log) and opens it in a text window (Notepad, TextEdit,
+the desktop's editor) so it can be copied into a bug report; on Windows,
+`Play HALBERD.bat` also does this when the program is ended before it can
+report anything itself. `HALBERD_TEST_CRASH=1` crashes on purpose, to check
+this.
+
 The log goes to standard output. When there is nowhere for it to go (a
 windowed Windows build started from Explorer or a launcher, a macOS app
 started from Finder, any program whose output is `/dev/null`) it goes to

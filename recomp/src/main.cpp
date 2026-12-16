@@ -32,8 +32,10 @@
 #include <io.h>
 #include <process.h>
 #else
+#include <spawn.h>
 #include <sys/stat.h>
 #include <unistd.h>
+extern char** environ;
 #endif
 
 #define SDL_MAIN_HANDLED
@@ -379,18 +381,93 @@ void arm_teardown_guard() {
 // teardown guard above replaces this once quit has been requested).
 char g_crash_text[1024] = "HALBERD stopped unexpectedly.";
 
+std::filesystem::path g_crash_data_dir;
+
+// crash-report.txt in the data directory: what happened, then the log so
+// far. Opened in a text window (Notepad, TextEdit, the desktop's editor) so
+// the player can copy it; false if it could not be written or shown.
+bool write_and_open_crash_report(const char* what) {
+    if (g_crash_data_dir.empty()) {
+        return false;
+    }
+    const std::filesystem::path report = g_crash_data_dir / "crash-report.txt";
+    const std::filesystem::path log = g_crash_data_dir / "halberd.log";
+#if defined(_WIN32)
+    FILE* out = _wfopen(report.c_str(), L"wb");
+#else
+    FILE* out = fopen(report.c_str(), "wb");
+#endif
+    if (out == nullptr) {
+        return false;
+    }
+    std::time_t now = std::time(nullptr);
+    char when[64] = "?";
+    std::strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", std::localtime(&now));
+    fprintf(out, "HALBERD crash report -- copy all of this into a bug report.\r\n\r\n");
+    fprintf(out, "halberd-recomp %s, %s\r\n%s\r\n\r\n--- halberd.log ---\r\n", halberd::kVersion, when, what);
+#if defined(_WIN32)
+    FILE* in = _wfopen(log.c_str(), L"rb");
+#else
+    FILE* in = fopen(log.c_str(), "rb");
+#endif
+    if (in != nullptr) {
+        // The last 256 KiB is plenty and keeps the window quick to open.
+        if (fseek(in, 0, SEEK_END) == 0) {
+            const long size = ftell(in);
+            fseek(in, size > 262144 ? size - 262144 : 0, SEEK_SET);
+        }
+        char buf[8192];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+#if defined(_WIN32)
+            // Notepad wants CRLF line ends.
+            for (size_t i = 0; i < n; i++) {
+                if (buf[i] == '\n') fputc('\r', out);
+                fputc(buf[i], out);
+            }
+#else
+            fwrite(buf, 1, n, out);
+#endif
+        }
+        fclose(in);
+    } else {
+        fprintf(out, "(no halberd.log: the log went to the console)\r\n");
+    }
+    fclose(out);
+#if defined(_WIN32)
+    std::wstring cmd = L"notepad.exe \"" + report.wstring() + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+#else
+#if defined(__APPLE__)
+    const char* argv[] = {"open", "-t", report.c_str(), nullptr};
+#else
+    const char* argv[] = {"xdg-open", report.c_str(), nullptr};
+#endif
+    pid_t pid = 0;
+    return posix_spawnp(&pid, argv[0], nullptr, nullptr, const_cast<char* const*>(argv), environ) == 0;
+#endif
+}
+
 void report_crash(const char* what) {
     if (halberd::quit_requested()) {
         exit_after_teardown_failure();  // shutting down: no message, see above
     }
-    char line[256];
+    char line[700];
     snprintf(line, sizeof(line), "[halberd] crash: %s\n", what);
 #if defined(_WIN32)
     (void)!_write(2, line, static_cast<unsigned>(strlen(line)));
 #else
     (void)!write(2, line, strlen(line));
 #endif
-    if (halberd::dialogs_allowed()) {
+    if (halberd::dialogs_allowed() && !write_and_open_crash_report(what)) {
         char text[1400];
         snprintf(text, sizeof(text), "%s\n\n%s", g_crash_text, what);
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Kirby 64 (HALBERD recomp)", text, nullptr);
@@ -417,6 +494,17 @@ void on_abort_signal(int) {
     report_crash("abort() was called: the runtime hit a fatal error.");
     _exit(70);
 }
+
+#if !defined(_WIN32)
+void on_fault_signal(int sig) {
+    char what[96];
+    snprintf(what, sizeof(what), "Signal %d (%s).", sig,
+             sig == SIGSEGV ? "segmentation fault" : sig == SIGBUS ? "bus error" : sig == SIGILL ? "illegal instruction"
+                                                                      : "arithmetic error");
+    report_crash(what);
+    _exit(70);
+}
+#endif
 
 #if defined(_WIN32)
 // A vectored handler sees an exception before Windows walks the stack for a
@@ -481,12 +569,19 @@ LONG CALLBACK on_vectored_exception(EXCEPTION_POINTERS* info) {
 #endif
 
 void arm_crash_reporter(const std::filesystem::path& data_dir) {
+    g_crash_data_dir = data_dir;
     snprintf(g_crash_text, sizeof(g_crash_text),
              "HALBERD stopped unexpectedly. The details are in halberd.log in %s -- "
              "please send that file with a bug report.",
              data_dir.string().c_str());
     std::set_terminate(on_unexpected_terminate);
     std::signal(SIGABRT, on_abort_signal);
+#if !defined(_WIN32)
+    std::signal(SIGSEGV, on_fault_signal);
+    std::signal(SIGBUS, on_fault_signal);
+    std::signal(SIGILL, on_fault_signal);
+    std::signal(SIGFPE, on_fault_signal);
+#endif
 #if defined(_WIN32)
     SetUnhandledExceptionFilter(on_unhandled_exception);
     AddVectoredExceptionHandler(1, on_vectored_exception);
@@ -494,6 +589,11 @@ void arm_crash_reporter(const std::filesystem::path& data_dir) {
 }
 
 } // namespace
+
+void halberd::fatal_error(const std::string& message) {
+    report_crash(message.c_str());
+    _exit(70);
+}
 
 void halberd::install_thread_crash_handlers() {
     if (!quit_requested()) {
@@ -719,6 +819,13 @@ int main(int argc, char** argv) {
     halberd::Options& opt = halberd::options();
     log_to_file_without_output(opt.data_dir);
     arm_crash_reporter(opt.data_dir);
+    // Test aid: crash on purpose, to check the crash report window.
+    if (const char* c = std::getenv("HALBERD_TEST_CRASH"); c != nullptr && c[0] == '1') {
+        fprintf(stdout, "[halberd] HALBERD_TEST_CRASH: crashing on purpose\n");
+        fflush(stdout);
+        volatile int* volatile nowhere = nullptr;
+        *nowhere = 1;
+    }
     // Test aid (CI): open the in-game menu from the start.
     if (const char* m = std::getenv("HALBERD_TEST_MENU"); m != nullptr && m[0] == '1') {
         halberd::menu_set_open(true);
