@@ -21,6 +21,10 @@
 #include <vector>
 
 #include "rabbitizer.hpp"
+// rabbitizer's common/Utils.h defines CONST and UNUSED, which Windows.h
+// (pulled in by the runtime's headers below) defines differently.
+#undef CONST
+#undef UNUSED
 
 #include "librecomp/rsp.hpp"
 #include "librecomp/rsp_vu_impl.hpp"
