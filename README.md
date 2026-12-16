@@ -38,7 +38,8 @@ graphics, sound or text, and no code generated from the ROM.
    your own GameShark-style patches from the `patches` folder), audio and
    controls, changed while you play. **Co-op** (experimental, switch it on
    in Enhancements): in a level, press START on a second controller to drop
-   in a second Kirby (hold START to drop out). Controllers (Xbox,
+   in a second Kirby for half of player 1's health (hold START to drop
+   out). One Kirby going down doesn't end the level, only both. Controllers (Xbox,
    PlayStation, Switch Pro, ...) work too, up to four players.
 
 Saves and `settings.toml` (window, graphics, audio, key and controller

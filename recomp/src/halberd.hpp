@@ -208,6 +208,8 @@ namespace halberd {
     // Gives every connected controller its port again, in the order they
     // connected (after the menu changed keyboard_port). Any thread.
     void input_reassign_ports();
+    // Co-op: the first two players' controllers trade places (true) or not.
+    void input_swap_players(bool swapped);
     // VIs counted by input_on_vi (the clock of the scripted inputs).
     uint64_t input_game_frames();
 
@@ -268,7 +270,9 @@ namespace halberd {
     // ------------------------------------------------------------ coop.cpp
     // [enhancements] coop: a second Kirby on controller 2 (see coop.cpp).
     void coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,
-                   recomp_func_t* hud_picture, recomp_func_t* draw_pip);
+                   recomp_func_t* hud_picture, recomp_func_t* draw_pip, recomp_func_t* change_hp,
+                   recomp_func_t* rect_colour, recomp_func_t* spawn_rect, recomp_func_t* free_shadow,
+                   recomp_func_t* play_music, recomp_func_t* bgm_volume, recomp_func_t* puff);
     void coop_frame(uint8_t* rdram, recomp_context* ctx);  // entry of func_800F61A0
     // "Around" wraps: run with the wrapped function's original body.
     void coop_around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // omGUpdateObj
@@ -281,6 +285,10 @@ namespace halberd {
     void coop_around_hud_pip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // draw_hp_segment
     void coop_around_hud_power(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BDAA8
     void coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_8011D40C
+    void coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // Kirby's death
+    void coop_around_down_skip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // (see coop.cpp)
+    void coop_around_bgm_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // auSetBGMVolume
+    void coop_around_sleep_forever(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // curObjSleepForever
 
     // Names a code address inside the recompiled code ("func+0x1C"), for
     // crash reports; false if the address is not in it. No allocation.
