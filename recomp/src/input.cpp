@@ -468,7 +468,23 @@ void halberd::input_poll() {
     g_snapshot = snap;
 }
 
+namespace {
+// Co-op (coop.cpp): when player 2 carries on as the game's player, the
+// first two players' controllers trade places.
+std::atomic<bool> g_players_swapped{false};
+int player_port(int controller_num) {
+    return (g_players_swapped.load(std::memory_order_relaxed) && controller_num >= 0 && controller_num < 2)
+               ? controller_num ^ 1
+               : controller_num;
+}
+} // namespace
+
+void halberd::input_swap_players(bool swapped) {
+    g_players_swapped.store(swapped);
+}
+
 bool halberd::input_get(int controller_num, uint16_t* buttons, float* x, float* y) {
+    controller_num = player_port(controller_num);
     if (controller_num < 0 || controller_num >= kPorts || (connected_mask() & (1 << controller_num)) == 0) {
         return false;
     }
@@ -481,6 +497,7 @@ bool halberd::input_get(int controller_num, uint16_t* buttons, float* x, float* 
 }
 
 void halberd::input_set_rumble(int controller_num, bool on) {
+    controller_num = player_port(controller_num);
     const double strength = settings().rumble / 100.0;
     std::lock_guard lock{g_pads_mutex};
     for (Pad& pad : g_pads) {

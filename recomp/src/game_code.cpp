@@ -222,6 +222,17 @@ constexpr Wrap kWraps[] = {
     {"draw_hp_segment", nullptr, halberd::coop_around_hud_pip},
     {"func_800BDAA8", nullptr, halberd::coop_around_hud_power},
     {"func_8011D40C", nullptr, halberd::coop_around_lost},
+    {"func_80176490_ovl3", nullptr, halberd::coop_around_death},   // Kirby's death in a level
+    {"func_80223200_ovl19", nullptr, halberd::coop_around_death},  // (and in D_800D6FB2 == 2 mode)
+    {"func_802248C0_ovl19", nullptr, halberd::coop_around_death},
+    {"func_8011DA34", nullptr, halberd::coop_around_down_skip},
+    {"func_800A7EB4", nullptr, halberd::coop_around_down_skip},
+    {"auFunc80020C88", nullptr, halberd::coop_around_down_skip},
+    {"func_80176398_ovl3", nullptr, halberd::coop_around_down_skip},
+    {"func_800BB498", nullptr, halberd::coop_around_down_skip},
+    {"func_800BB468", nullptr, halberd::coop_around_down_skip},
+    {"auSetBGMVolume", nullptr, halberd::coop_around_bgm_volume},
+    {"curObjSleepForever", nullptr, halberd::coop_around_sleep_forever},
 };
 
 // Game functions the hook functions call, resolved when the code is built.
@@ -1033,7 +1044,9 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_func_800A2C80 = only_func_at(0x800A2C80);
     g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
     halberd::coop_bind(only_func_at(0x800AEC08), only_func_at(0x800B1900), only_func_at(0x801103C4),
-                       only_func_at(0x800A8BAC), only_func_at(0x800BD0E8));
+                       only_func_at(0x800A8BAC), only_func_at(0x800BD0E8), only_func_at(0x800BBFE0),
+                       only_func_at(0x800A5744), only_func_at(0x800A5A14), only_func_at(0x800FF1CC),
+                       only_func_at(0x800A75B0), only_func_at(0x80020998), only_func_at(0x800FD754));
     if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr ||
         g_func_HS64_PerspectiveF == nullptr) {
         why = "a function the hooks call is missing from the symbol file";

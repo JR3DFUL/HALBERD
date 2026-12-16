@@ -615,14 +615,22 @@ entry in `page_enhancements` (`src/menu.cpp`).
   (gKirbyState, the collision lists) in the rows it never draws, and RT64
   writes depth back to RDRAM.
 - Co-op (experimental; `coop`, default false): in a level, START on
-  controller 2 drops in a second Kirby, drawn as Keeby (yellow), with its
-  own health; holding START for two seconds drops out. As in Kirby's Return
-  to Dream Land the camera stays with player 1: a player 2 off screen for a
-  second (by the game's own view x projection) is brought back to player 1,
-  a pit costs player 2 one health and brings them back, running out of
-  health knocks player 2 out (START again to come back), and a new room (or
-  the level again after player 1 loses a life) brings player 2 along with
-  the health and ability they had. The game's own HUD is split while they
+  controller 2 drops in a second Kirby, drawn as Keeby (yellow), with half
+  of player 1's health (rounded down; at least one to give); holding START
+  for two seconds drops out. As in Kirby's Return to Dream Land the camera
+  stays with the lead: a partner off screen for a second (by the game's
+  own view x projection) is brought back to the lead, a pit costs one
+  health and brings that Kirby back by the other, and a new room (or the
+  level again after a lost life) brings the partner along with the health
+  and ability it had. A Kirby that runs out of health while the other
+  plays on goes through the game's own death (its animation and cry, the
+  death music a little quieter) without what would end the level (the
+  world held, the screen dark, the level's end; `coop_around_death` and
+  the wraps after it), then goes in the game's usual enemy death puff
+  (`func_800FD754` kind 0) and the level's song comes back; START brings
+  it back. If it was player 1's Kirby, player 2's takes its place as the
+  game's player, controllers swapped, until the level ends. Only both
+  going down costs a life (the game's own death, whole). The game's own HUD is split while they
   play: the health row holds both players' pips at half height, player 1's
   pink and player 2's yellow (the HUD theme's pictures, recoloured), and
   the ability box is split into rows the same way (player 1's power on
