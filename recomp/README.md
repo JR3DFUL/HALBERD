@@ -632,7 +632,8 @@ entry in `page_enhancements` (`src/menu.cpp`).
   level again after a lost life) brings the partner along with the health
   and ability it had. A Kirby that runs out of health while the other
   plays on goes through the game's own death (its animation and cry, the
-  death music a little quieter) without what would end the level (the
+  death music a little quieter, the dark flash fading out over a third of
+  a second, the camera gliding over to the one left) without what would end the level (the
   world held, the screen dark, the level's end; `coop_around_death` and
   the wraps after it), then goes in the game's usual enemy death puff
   (`func_800FD754` kind 0) and the level's song comes back; START brings
@@ -660,7 +661,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   flies back. The stone form's rock is tinted, not made yellow (only
   colours with as much blue as green, Kirby's pink, are). The game's own HUD is split while they
   play: the health row holds both players' pips at half height, player 1's
-  pink and player 2's yellow (the HUD theme's pictures, recoloured), and
+  pink and player 2's yellow (the HUD theme's pictures, recoloured; an
+  empty slot's bands are the full-size slot's at that screen row, so they
+  line up with the bar's frame), and
   the ability box is split into rows the same way (player 1's power on
   top, player 2's below, half size; the whole box, frame included, pink
   above and yellow below); the point-star / boss row and the

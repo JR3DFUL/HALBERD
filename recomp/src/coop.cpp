@@ -273,6 +273,7 @@ struct Coop {
     bool final_down = false;  // both down: the game's own death, a life lost
     bool partner_door = false;  // the partner went into a door: it leads through it
     bool pose = false;          // both holding up a boss's crystal (coop_around_crystal_pose)
+    float cam_shift[3] = {};    // where the camera leans from the lead now (eased, coop_frame)
     uint32_t partner_target[5] = {};  // where the door on the partner's piece of path leads (coop_around_door_target)
     bool partner_target_set = false;
     bool partner_through = false;     // the partner went into that door: its target stands
@@ -612,6 +613,7 @@ void spawn(uint8_t* rdram, recomp_context* ctx) {
     for (auto& m : g.models) m = {};
     g.body_palettes.fill(0);
     g.fresh_windows = 30;  // its first frames: update and processes, plyInit among them
+    g.cam_shift[0] = g.cam_shift[1] = g.cam_shift[2] = 0.0f;  // a new room: the camera starts on the lead
     g.frames = 0;
     g.far_frames = 0;
     g_hud_hp.store(6);
@@ -913,14 +915,25 @@ void draw_half_pip(uint8_t* rdram, const recomp_context* ctx, int player, int i,
         }
     }
     const Rgb& tint = kPlayerColour[player];
+    const uint32_t full = filled ? src : hud_picture(rdram, ctx, kHudPipIds, theme * 2 + 1);
     const uint32_t dst = kHudImage + (top * 320 + 90 + 20 * static_cast<uint32_t>(i)) * 2;
+    auto in_slot = [&](uint32_t row, uint32_t c) {  // the slot's oval (where a full pip covers it)
+        const uint16_t f = half(rdram, full + (row * 20 + c) * 2);
+        return f != half(rdram, empty + (row * 20 + c) * 2) && f != half(rdram, full);
+    };
     for (uint32_t r = 0; r < 13; r++) {
         const uint32_t sr = 2 * r;
+        // The screen row's place in the full-size picture: an empty slot's
+        // bands are taken from there, so they line up with the bar's frame
+        // as the game's own do (halved, they came out twice as narrow).
+        const uint32_t row = std::min<uint32_t>(25, top - 4 + r);
         for (uint32_t c = 0; c < 20; c++) {
             uint16_t px = half(rdram, src + (sr * 20 + c) * 2);
             if (filled && brightest > 0.0f && px != half(rdram, empty + (sr * 20 + c) * 2) && px != corner) {
                 const float l = std::min(1.0f, luminance(px) / brightest * 1.05f);
                 px = rgba(tint.r * l, tint.g * l, tint.b * l, px);
+            } else if (!filled && in_slot(sr, c)) {
+                px = half(rdram, empty + (row * 20 + (in_slot(row, c) ? c : 10)) * 2);
             }
             half(rdram, dst + r * kHudRowBytes + c * 2) = px;
         }
@@ -1033,6 +1046,7 @@ void restore_hud(uint8_t* rdram, const recomp_context* ctx) {
 constexpr uint32_t kPosOf[3] = {kPosX, kPosY, kPosZ};
 constexpr float kCameraPartnerWeight = 0.3f;
 constexpr float kCameraShiftMost = 120.0f;  // the camera never strays further from the lead
+constexpr float kCameraEase = 0.08f;        // of the way to its new lean each frame (about half a second)
 constexpr uint32_t kBossHp = 0x800D6E58, kBossHpMost = 0x800D6E5C;  // the boss bar's health and its start
 
 // A boss fight: the boss bar is up with the boss still standing. The camera
@@ -1252,7 +1266,7 @@ void begin_down(uint8_t* rdram, const recomp_context* ctx, bool lead, uint32_t g
     g.stutter = 6;  // a moment's freeze, and a dark flash
     if (g_rect_colour != nullptr && g_spawn_rect != nullptr) {
         call(rdram, ctx, g_rect_colour, 0, 0, 0);
-        call(rdram, ctx, g_spawn_rect, 0xA0, static_cast<uint32_t>(-0x14), 0);
+        call(rdram, ctx, g_spawn_rect, 0x80, static_cast<uint32_t>(-6), 0);  // fading out over ~20 frames
     }
     if (!anim && g_bgm_volume != nullptr && g_play_music != nullptr) {  // (the death plays it itself)
         call(rdram, ctx, g_bgm_volume, 0, kDownBgmVolume);
@@ -1277,6 +1291,10 @@ void undo_level_end(uint8_t* rdram) {
 // as the game's player, with its controller.
 void swap_roles(uint8_t* rdram) {
     const uint32_t lead_gobj = word(rdram, kGObjOf), partner_gobj = word(rdram, kGObjOf + 4 * kP2Slot);
+    for (uint32_t k = 0; k < 3; k++) {  // the camera stays put: from the new lead, it leans the difference
+        const float d = word_float(rdram, kPosOf[k]) - word_float(rdram, kPosOf[k] + 4 * kP2Slot);
+        if (std::isfinite(d)) g.cam_shift[k] += d;
+    }
     // The HUD's state stays with the screen (lives, what it shows); only
     // the players' health and power targets trade places.
     uint32_t screen[kHudScreen.size / 4];
@@ -1406,6 +1424,8 @@ void halberd::coop_around_hud_power(uint8_t* rdram, recomp_context* ctx, recomp_
 }
 
 // Once per level frame, before the objects update (entry of func_800F61A0).
+void update_camera_shift(uint8_t* rdram);
+
 void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     update_pad();
     if (g_trace) {  // the lead's actions and the game state, as they change
@@ -1447,6 +1467,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     if (g.stutter > 0) g.stutter--;
     if (!settings().coop || !in_level || !p1) {
         if (g.active) despawn(rdram, ctx, settings().coop ? "not in a level" : "co-op turned off");
+        g.cam_shift[0] = g.cam_shift[1] = g.cam_shift[2] = 0.0f;
         g.down = {};
         g.final_down = false;
         if (g.lead_is_b && (!settings().coop || !in_level)) {
@@ -1455,6 +1476,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         }
         return;
     }
+    update_camera_shift(rdram);
     // The partner went into a door (its own turn: the door's state is in its
     // copy of the player globals): it leads through it, as the game's player.
     if (g.goal_prizes_restore) {  // the goal game's prizes, which the partner's start forgot
@@ -1860,16 +1882,33 @@ void halberd::coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func
 void halberd::coop_around_camera_focus(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t slot = static_cast<uint32_t>(ctx->r4), out = static_cast<uint32_t>(ctx->r6);
     original(rdram, ctx);
-    if (!settings().coop || g.swapped || slot != 0 || out == 0 || !partner_playing(rdram)) return;
-    const bool boss = boss_fight(rdram);
-    float shift[3], len2 = 0.0f;
-    for (uint32_t k = 0; k < 3; k++) {
-        shift[k] = (word_float(rdram, kPosOf[k] + 4 * kP2Slot) - word_float(rdram, kPosOf[k])) * (boss ? 0.5f : kCameraPartnerWeight);
-        len2 += shift[k] * shift[k];
+    if (!settings().coop || g.swapped || slot != 0 || out == 0) return;
+    for (uint32_t k = 0; k < 3; k++) word(rdram, out + 4 * k) = float_bits(word_float(rdram, out + 4 * k) + g.cam_shift[k]);
+}
+
+// Once a frame: the camera's lean toward the partner eases to where it
+// should be (nothing while either Kirby is going down or the partner is
+// away), so it glides over to the one left instead of jumping.
+void update_camera_shift(uint8_t* rdram) {
+    float target[3] = {0.0f, 0.0f, 0.0f};
+    if (partner_playing(rdram) && !going_down()) {
+        const bool boss = boss_fight(rdram);
+        float len2 = 0.0f;
+        for (uint32_t k = 0; k < 3; k++) {
+            target[k] = (word_float(rdram, kPosOf[k] + 4 * kP2Slot) - word_float(rdram, kPosOf[k])) * (boss ? 0.5f : kCameraPartnerWeight);
+            len2 += target[k] * target[k];
+        }
+        if (!std::isfinite(len2)) {
+            target[0] = target[1] = target[2] = 0.0f;
+        } else if (!boss && len2 > kCameraShiftMost * kCameraShiftMost) {
+            const float scale = kCameraShiftMost / std::sqrt(len2);
+            for (float& t : target) t *= scale;
+        }
     }
-    if (!std::isfinite(len2)) return;
-    const float scale = !boss && len2 > kCameraShiftMost * kCameraShiftMost ? kCameraShiftMost / std::sqrt(len2) : 1.0f;
-    for (uint32_t k = 0; k < 3; k++) word(rdram, out + 4 * k) = float_bits(word_float(rdram, out + 4 * k) + shift[k] * scale);
+    for (uint32_t k = 0; k < 3; k++) {
+        g.cam_shift[k] += (target[k] - g.cam_shift[k]) * kCameraEase;
+        if (!std::isfinite(g.cam_shift[k])) g.cam_shift[k] = 0.0f;
+    }
 }
 
 // func_800BC1FC(health): a boss's health bar starts (the HUD's boss row),
