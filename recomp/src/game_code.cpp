@@ -60,6 +60,10 @@
 #include "config.h"                     // N64Recomp/src (compiled into the program)
 #include "recompiler/context.h"
 #include "recompiler/live_recompiler.h"
+// rabbitizer's common/Utils.h defines CONST and UNUSED, which Windows.h
+// (pulled in by the runtime's headers below) defines differently.
+#undef CONST
+#undef UNUSED
 
 #include "recomp.h"
 #include "librecomp/overlays.hpp"

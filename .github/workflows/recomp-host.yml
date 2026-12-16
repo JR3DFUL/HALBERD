@@ -34,7 +34,7 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux (host only, lavapipe)
+    name: Linux (lavapipe)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -71,7 +71,7 @@ jobs:
           restore-keys: |
             recomp-ccache-linux-${{ hashFiles('recomp/deps.sh') }}-
 
-      - name: Build and smoke-test (host only)
+      - name: Build and smoke-test
         run: recomp/tools/ci-linux.sh
 
       - name: ccache statistics
@@ -82,7 +82,7 @@ jobs:
   # built on Ubuntu 22.04 (glibc 2.35). This checks that HALBERD still
   # builds, runs and packages there.
   linux-2204:
-    name: Linux on Ubuntu 22.04 (host only, portable baseline)
+    name: Linux on Ubuntu 22.04 (portable baseline)
     runs-on: ubuntu-24.04
     container: ubuntu:22.04
     timeout-minutes: 120
@@ -114,13 +114,13 @@ jobs:
       - name: Fetch pinned dependencies
         run: recomp/deps.sh
 
-      - name: Build and smoke-test (host only)
+      - name: Build and smoke-test
         run: |
           ldd --version | head -1
           recomp/tools/ci-linux.sh
 
   windows:
-    name: Windows x64 (host only, clang-cl)
+    name: Windows x64 (clang-cl)
     runs-on: windows-2022
     timeout-minutes: 120
     defaults:
@@ -208,7 +208,7 @@ jobs:
           reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v "$env:LAVAPIPE_ICD" /t REG_DWORD /d 0 /f
           reg query 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers'
 
-      - name: Build and smoke-test (host only)
+      - name: Build and smoke-test
         run: recomp/tools/ci-windows.sh
         env:
           HALBERD_CI_RENDERER: "Vulkan D3D12:setup"
@@ -220,7 +220,7 @@ jobs:
         run: ccache --show-stats || true
 
   macos:
-    name: macOS arm64 (host only, Metal)
+    name: macOS arm64 (Metal)
     runs-on: macos-15
     timeout-minutes: 120
     env:
@@ -252,7 +252,7 @@ jobs:
           restore-keys: |
             recomp-ccache-macos-${{ hashFiles('recomp/deps.sh') }}-
 
-      - name: Build and smoke-test (host only)
+      - name: Build and smoke-test
         run: recomp/tools/ci-macos.sh
         env:
           HALBERD_CI_RENDERER: Metal:setup
