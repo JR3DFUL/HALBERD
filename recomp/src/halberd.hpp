@@ -279,6 +279,7 @@ namespace halberd {
                    recomp_func_t* play_music, recomp_func_t* bgm_volume, recomp_func_t* puff,
                    recomp_func_t* effect, recomp_func_t* effect_end, recomp_func_t* sound,
                    recomp_func_t* sleep);
+    void coop_gulp_bind(recomp_func_t* dump_star, recomp_func_t* assign_process);  // a Kirby inhaling the other
     void coop_frame(uint8_t* rdram, recomp_context* ctx);  // entry of func_800F61A0
     // [enhancements] coop_friendly_fire: func_8010FC30 (a player entry against
     // an enemy's) and func_801105E8 (a player body hurt).
