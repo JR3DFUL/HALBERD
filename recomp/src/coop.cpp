@@ -100,6 +100,9 @@ constexpr uint32_t kGObjOf = 0x800DE350;    // per slot, GObj*
 constexpr uint32_t kGObjObjId = 0x00;
 constexpr uint32_t kGObjOnAnimate = 0x48;
 constexpr uint32_t kShadow = 0x8012E944;  // Kirby's ground shadow particle (in the player globals)
+constexpr uint32_t kGObjDObj = 0x3C;       // the model's root DObj
+constexpr uint32_t kDObjPosX = 0x1C, kDObjPosZ = 0x24;
+constexpr float kPartnerSide = 6.0f;       // how far to Kirby's left the partner is drawn
 constexpr uint32_t kGObjFlags = 0x44;      // bit 0: not drawn
 constexpr uint32_t kShadowFlags = 0x20;    // (byte) bit 0: not drawn
 constexpr uint32_t kEffectPlace = 0x4C;    // an effect generator's placement; its position at +4
@@ -608,6 +611,7 @@ void despawn(uint8_t* rdram, recomp_context* ctx, const char* why) {
 }
 
 // Player 2 to where player 1 is on the level's path.
+
 void catch_up(uint8_t* rdram) {
     for (uint32_t a : kRailArrays) copy_slot_word(rdram, a, 0, kP2Slot);
     for (uint32_t a : kVelocities) word(rdram, a + 4 * kP2Slot) = 0;
@@ -1440,7 +1444,27 @@ void halberd::coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_
         if (!g.lead_is_b && p2) keeby_slot(rdram, kP2Slot, true);
     }
     if (p2) swap_region(rdram, kLight, kLightSize);
+    // The partner is drawn a little to Kirby's left, away from the camera on
+    // the ground plane (the view x projection's depth row), so where the two
+    // overlap one clips into the other instead of flickering. Only the
+    // model's root position while it is drawn: where it is stays the same.
+    const uint32_t dobj = p2 ? word(rdram, gobj + kGObjDObj) : 0;
+    uint32_t saved_x = 0, saved_z = 0;
+    if (dobj != 0) {
+        const float wx = word_float(rdram, kViewProjection + 4 * 3), wz = word_float(rdram, kViewProjection + 4 * 11);
+        const float len = std::sqrt(wx * wx + wz * wz);
+        saved_x = word(rdram, dobj + kDObjPosX);
+        saved_z = word(rdram, dobj + kDObjPosZ);
+        if (len > 1e-6f && std::isfinite(len)) {
+            word(rdram, dobj + kDObjPosX) = float_bits(word_float(rdram, dobj + kDObjPosX) + kPartnerSide * wx / len);
+            word(rdram, dobj + kDObjPosZ) = float_bits(word_float(rdram, dobj + kDObjPosZ) + kPartnerSide * wz / len);
+        }
+    }
     original(rdram, ctx);
+    if (dobj != 0) {
+        word(rdram, dobj + kDObjPosX) = saved_x;
+        word(rdram, dobj + kDObjPosZ) = saved_z;
+    }
     if (p2) swap_region(rdram, kLight, kLightSize);
 }
 

@@ -656,7 +656,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   own, so player 2 inhales, swallows and spits on its own. Enemy hits on
   player 2's body (`func_801105E8`) and its knock-out (`func_8011D40C`) are
   run in player 2's place too. Kirby's light (with the hurt blink) is a
-  global the draw reads, so each Kirby is drawn with its own; Keeby is
+  global the draw reads, so each Kirby is drawn with its own, and the
+  partner is drawn 6 units to Kirby's left (away from the camera) so
+  where the two overlap they clip instead of flickering; Keeby is
   player 2's model drawn from a copy whose skin palette and arm colour are
   made yellow (the game's own palette, recoloured at run time). Tested in
   level 1-1: joining, walking, jumping, enemy hits, inhaling and swallowing
