@@ -4,3 +4,6 @@
 Makefile* text eol=lf
 *.mk text eol=lf
 *.patch -text
+# Windows one-click files need CRLF line ends.
+*.bat text eol=crlf
+*.ps1 text eol=crlf
