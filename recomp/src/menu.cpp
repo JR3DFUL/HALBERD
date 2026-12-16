@@ -589,6 +589,8 @@ void page_enhancements(halberd::Settings& s) {
             if (ImGui::SliderFloat("##coopboss", &scale, 0.0f, 200.0f, "+%.0f%% per extra player")) {
                 s.coop_boss_scale = static_cast<int>(std::clamp(std::round(scale / 25.0f) * 25.0f, 0.0f, 200.0f));
             }
+            sub_row("Friendly fire");
+            ImGui::Checkbox("##coopff", &s.coop_friendly_fire);
         }
 
         for (size_t i = 0; i < halberd::patch_count(); i++) {

@@ -131,8 +131,11 @@ menus_4_3 = true
 # coop_boss_scale: a boss's (and a miniboss's) health grows by this many
 # percent of its own for each player after the first (100: two players
 # give it twice the health; 50: one and a half times; 0: as for one).
+# coop_friendly_fire: a Kirby's copy-ability attacks hurt the other Kirby
+# (not the inhale, the air puff or a spat star).
 coop = false
 coop_boss_scale = 100
+coop_friendly_fire = false
 # Zoom the picture slightly so the game's black frame is out of view.
 remove_black_border = false
 
@@ -698,6 +701,7 @@ private:
             if (!old) s_.coop_boss_scale = 0;
         }
         get_int(e, "coop_boss_scale", s_.coop_boss_scale, 0, 400);
+        get_bool(e, "coop_friendly_fire", s_.coop_friendly_fire);
         get_bool(e, "remove_black_border", s_.remove_black_border);
     }
 
@@ -1012,6 +1016,8 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.menus_4_3 != b.menus_4_3, "enhancements", "menus_4_3", boolean(b.menus_4_3));
     add(a.coop != b.coop, "enhancements", "coop", boolean(b.coop));
     add(a.coop_boss_scale != b.coop_boss_scale, "enhancements", "coop_boss_scale", std::to_string(b.coop_boss_scale));
+    add(a.coop_friendly_fire != b.coop_friendly_fire, "enhancements", "coop_friendly_fire",
+        boolean(b.coop_friendly_fire));
     add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
     add(a.connected_ports != b.connected_ports, "input", "connected_ports",
         b.connected_ports == 0 ? quoted("auto") : std::to_string(b.connected_ports));

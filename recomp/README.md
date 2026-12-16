@@ -533,7 +533,7 @@ one-line summary of the settings in effect.
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
 | `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second and the game's own frames per second) |
 | `[audio]` | `volume` (0-100, default 100) |
-| `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false) with `kirby_speed` (1.0-3.0, default 1.5); `menus_4_3` (true: widescreen only while a level is played); `remove_black_border` (false); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400) |
+| `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false) with `kirby_speed` (1.0-3.0, default 1.5); `menus_4_3` (true: widescreen only while a level is played); `remove_black_border` (false); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
 | `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
 | `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `connected_ports` (`"auto"` or 1-4; see Controllers) |
 | `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
@@ -658,7 +658,11 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the boss bar) starts with its health plus that percent of it for each
   player after the first while a partner plays (`func_800BC1FC`, the boss
   bar's start, and the health it was read from; Whispy Woods keeps its
-  own, `D_800D70D8`). The partner flies back
+  own, `D_800D70D8`). `coop_friendly_fire` (default false, "Friendly
+  fire"): a Kirby's copy-ability shots and effects hurt the other Kirby as
+  an enemy's touch would (the game's own `func_8010FC30` test and
+  `func_801105E8` hurt, once a frame); not the inhale, the air puff, the
+  jump's hit or a spat star. The partner flies back
   when far apart (450 units) as well as off screen, and the camera never
   leans more than 120 units from the lead; in a boss fight (the boss bar
   up, the boss standing) the camera is at the plain midpoint and nobody
