@@ -1016,12 +1016,18 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         }
         g_frame.requested_tab = -1;
 
-        // Footer: Resume, Restart (lit when a change waits for it), Quit.
+        // Footer: Resume on the left; Restart (lit when a change waits for
+        // it) and Quit together on the right.
         ImGui::Separator();
         if (ImGui::Button("Resume")) {
             menu_set_open(false);
         }
+        const ImGuiStyle& st = ImGui::GetStyle();
+        const float restart_w = ImGui::CalcTextSize("Restart").x + st.FramePadding.x * 2.0f;
+        const float quit_w = ImGui::CalcTextSize("Quit").x + st.FramePadding.x * 2.0f;
         ImGui::SameLine();
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
+                             std::max(0.0f, ImGui::GetContentRegionAvail().x - restart_w - st.ItemSpacing.x - quit_w));
         const bool restart_due = restart_needed(s);
         if (restart_due) {
             ImGui::PushStyleColor(ImGuiCol_Button, kStar);
@@ -1035,10 +1041,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         if (restart_due) {
             ImGui::PopStyleColor(3);
         }
-        // Quit on its own at the right.
-        const float quit_w = ImGui::CalcTextSize("Quit").x + ImGui::GetStyle().FramePadding.x * 2.0f;
         ImGui::SameLine();
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - quit_w));
         ImGui::PushStyleColor(ImGuiCol_Button, kPinkDeep);
         if (ImGui::Button("Quit")) {
             save_if_changed();
