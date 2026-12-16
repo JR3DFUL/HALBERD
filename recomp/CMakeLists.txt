@@ -218,6 +218,9 @@ add_executable(halberd-recomp
     src/s2dex_bg_copy.cpp
     src/texture_filter.cpp
     src/coop.cpp
+    src/border_zoom.cpp
+    src/patches.cpp
+    src/restart.cpp
     src/frame_margins.cpp
     src/input.cpp
     src/input_script.cpp

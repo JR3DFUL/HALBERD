@@ -352,6 +352,7 @@ int g_log_fd = 2;
     struct timespec ts{0, 100 * 1000 * 1000};
     nanosleep(&ts, nullptr);
 #endif
+    halberd::restart_if_requested();
     _exit(halberd::exit_code());
 }
 
@@ -1126,6 +1127,7 @@ void message_box(const char* msg) {
 
 void on_vi() {
     halberd::input_on_vi();
+    halberd::patches_apply_ram(halberd::rdram_now());
 }
 
 std::string thread_name(const OSThread* t) {
@@ -1190,6 +1192,7 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0);
 #endif
 
+    halberd::restart_prepare(argc, argv);
     int exit_now = -1;
     if (!parse_args(argc, argv, exit_now)) {
         return exit_now < 0 ? 2 : exit_now;
@@ -1240,6 +1243,7 @@ int main(int argc, char** argv) {
     recomp::register_config_path(opt.data_dir);
 
     halberd::load_settings(opt.settings_path);
+    halberd::patches_load(opt.data_dir / "patches");
     const halberd::Settings& settings = halberd::settings();
     fprintf(stdout, "[halberd] settings in effect: %s\n", halberd::settings_summary().c_str());
 
@@ -1344,5 +1348,6 @@ int main(int argc, char** argv) {
     }
     SDL_Quit();
     fprintf(stdout, "[halberd] exit %d\n", halberd::exit_code());
+    halberd::restart_if_requested();
     return halberd::exit_code();
 }

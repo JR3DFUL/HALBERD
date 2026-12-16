@@ -531,9 +531,10 @@ one-line summary of the settings in effect.
 | section | settings |
 |---|---|
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
-| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `remove_black_border` (false); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second and the game's own frames per second) |
+| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second and the game's own frames per second) |
 | `[audio]` | `volume` (0-100, default 100) |
-| `[enhancements]` | changes to how the game plays, see Enhancements: `kirby_speed` (1.0-3.0, default 1.0); `widescreen_objects` (true); `menus_4_3` (true: widescreen only while a level is played); `coop` (true: controller 2 drops in a second Kirby) |
+| `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false) with `kirby_speed` (1.0-3.0, default 1.5); `menus_4_3` (true: widescreen only while a level is played); `remove_black_border` (false); `coop` (false, experimental: controller 2 drops in a second Kirby) |
+| `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
 | `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `controllers_share_keyboard_port` (true); `connected_ports` (`"auto"` or 1-4; see Controllers) |
 | `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
 | `[controller]` | the same controls as SDL game-controller names (`"a"`, `"start"`, `"leftshoulder"`, `"lefttrigger"`, `"righty-"`, ...); `stick` (`left`/`right`/`none`); `deadzone` (0.12, radial, rescaled); `axis_threshold` (0.5, for triggers and stick directions bound to buttons); `rumble` (0-100); `stick_as_dpad` (true: the stick also presses the D-pad directions past half way) |
@@ -552,64 +553,128 @@ redrawn until the next cutscene.
 
 ### Enhancements
 
-Changes to how the game plays (`[enhancements]`, and the menu's
-Enhancements page, which changes them while the game runs). Each is a hook
-in the live-recompiled code (`src/game_code.cpp`): an instruction patch in
-`kirby64.toml` turns one game instruction into a call to the hook, which
-does that instruction's work adjusted by its setting, read on every call.
-At their original values the game runs as on the console. Adding one: find
-the instruction in the decomp, add a hook function to `kHookFuncs` and the
-patch to `kirby64.toml`, and a setting.
+The menu's Enhancements page is one list: the built-in enhancements, then
+the patches in the `patches` folder. Each is switched on or off by itself,
+and an enhancement's own settings show under it while it is on. All of them
+change while the game runs, except patches that change game code (marked
+"restart"). The built-in ones are hooks in the live-recompiled code
+(`src/game_code.cpp`): an instruction patch in `kirby64.toml` turns one game
+instruction into a call to the hook, which does that instruction's work
+adjusted by its setting, read on every call. Off, the game runs as on the
+console. Adding one: find the instruction in the decomp, add a hook
+function to `kHookFuncs` and the patch to `kirby64.toml`, a setting, and an
+entry in `page_enhancements` (`src/menu.cpp`).
 
-- `kirby_speed` (1.0-3.0): Kirby's movement tick (`func_800B531C`) stores
-  each frame's speed along the path (his own plus any push) at 0x800B54C8
-  and moves him by it, then puts his own speed back; the hook stores it
-  multiplied. So he covers that many times the ground per frame (walking,
-  running, flying), with his acceleration, top speed and animations as
-  they were, and nothing else in the game speeds up. The same spot as Kaze
-  Emanuar's double-speed GameShark code (`810B54C8 4608 / 810B54CA 4200 /
-  810B54D4 E428 / 810B54D6 64D0`), at any multiple. Measured in 1-1:
-  197.5 units in 90 VIs of holding right at 1x, 395.0 at 2x.
-- `coop` (default true): in a level, START on controller 2 drops in a
-  second Kirby with its own health; holding START for two seconds drops
-  out. As in Kirby's Return to Dream Land the camera stays with player 1:
-  a player 2 off screen for a second (by the game's own view x projection)
-  is brought back to player 1, a pit costs player 2 one health and brings
-  them back, and running out of health knocks player 2 out (START again to
-  come back). Player 2's health is in the game's own HUD: while they play,
-  the point-star row under player 1's health shows six pips drawn from the
-  HUD's own pip pictures (theme included), and the star row comes back
-  when they leave. `src/coop.cpp`: the second Kirby is the game's own player
-  object (job 0x12) in object slot 0x6F, and whenever the object manager
-  runs it (`omGUpdateObj`, `omGDispatchProc`) it impersonates player 1 --
-  slot 0 and 0x6F trade places in all 143 per-object arrays
-  (`coop_arrays.inc`, from the decomp's map), the player globals trade
-  places with player 2's copy, the player controller reads controller 2 --
-  and everything is traded back afterwards, since the player code means
-  "the player" by globals and slot 0. Enemy hits on player 2's body
-  (`func_801105E8`) and its knock-out (`func_8011D40C`) are run in the same
-  way. First version, tested in level 1-1 (joining, walking, jumping, enemy
-  hits on player 2, dropping out and back in, catching up): enemies chase
-  player 1 only, and copy abilities, inhaling, helpers and bosses with two
-  players are untested. `HALBERD_COOP_TRACE=1` logs player 2 once a second.
-- `menus_4_3` (default true): with a widened picture, everything but a
-  level being played (`gGameState` 15: title, file select, world and level
-  select, cutscenes, theater) is shown at 4:3, since those screens mix 3D
-  that RT64 widens with 2D laid out for 4:3. RT64's aspect is switched when
-  the state changes (`rt64_context.cpp`, `update_screen`).
-- `widescreen_objects` (default true): the game decides what to spawn and
-  what is on screen from its own view x projection matrix (`D_800D6ED0`,
-  built in `func_800F6830`; used by the spawner `func_800F7578` and the
-  on-screen tests `func_800A4F48` / `func_800A509C`), with the camera's 4:3
-  aspect; RT64 widens only the picture, so enemies in the extra width stood
-  still and things behind Kirby were removed while still in view. The hook
+- Kirby's speed (`kirby_speed_enabled`, `kirby_speed` 1.0-3.0, default
+  1.5): Kirby's movement tick (`func_800B531C`) stores each frame's speed
+  along the path (his own plus any push) at 0x800B54C8 and moves him by it,
+  then puts his own speed back; the hook stores it multiplied. So he covers
+  that many times the ground per frame (walking, running, flying), with his
+  acceleration, top speed and animations as they were, and nothing else in
+  the game speeds up. The same spot as Kaze Emanuar's double-speed
+  GameShark code (`810B54C8 4608 / 810B54CA 4200 / 810B54D4 E428 /
+  810B54D6 64D0`), at any multiple. Measured in 1-1: 197.5 units in 90 VIs
+  of holding right at 1x, 395.0 at 2x. (Older files with only
+  `kirby_speed` other than 1.0 have it on.)
+- Widescreen (`aspect_ratio` in `[graphics]`: `expand` matches the window,
+  `manual` the `aspect_ratio_target` shape). The game decides what to spawn
+  and what is on screen from its own view x projection matrix
+  (`D_800D6ED0`, built in `func_800F6830`; used by the spawner
+  `func_800F7578` and the on-screen tests `func_800A4F48` /
+  `func_800A509C`), with the camera's 4:3 aspect; RT64 widens only the
+  picture, so enemies in the extra width would stand still and things
+  behind Kirby be removed while still in view. With widescreen on, the hook
   at the `HS64_PerspectiveF` call (0x800F68F0) widens that matrix's aspect
-  by the same factor RT64 widens the picture (`halberd::widescreen_factor`:
-  the window's ratio with `expand`, the target with `manual`, over 4:3).
+  by the same factor RT64 widens the picture (`halberd::widescreen_factor`).
   What is drawn still comes from the camera's own matrix. In a 16:9 window
   its X scale is 0.75x the original (1.395 vs 1.860), and an entity that
   without it was removed once it left the 4:3 area behind Kirby stays until
-  it leaves the picture.
+  it leaves the picture. `menus_4_3` (default true): everything but a level
+  being played (`gGameState` 15: title, file select, world and level
+  select, cutscenes, theater) is shown at 4:3, since those screens mix 3D
+  that RT64 widens with 2D laid out for 4:3; RT64's aspect is switched when
+  the state changes (`rt64_context.cpp`, `update_screen`).
+- Remove black border (`remove_black_border`): the game never draws the
+  outer 10 pixels of its frame (its scissor is 10..310 x 10..230), so the
+  picture has a black frame inside the framebuffer, which RT64's own
+  border option (for borders the VI makes) cannot remove. `src/border_zoom.cpp`
+  scales each task aimed at the screen by 16/15 (viewports, scissors, fill
+  and texture rectangles, S2DEX objects and backgrounds; every `G_BG_COPY`
+  is first turned into texture rectangles by `fix_bg_copy`), which fills
+  the width and the top; the game's framebuffers are only 230 rows (one
+  straight after the other), so nothing is drawn below row 230 and the
+  picture RT64 shows is cut to the top 228 rows instead, through the VI
+  registers RT64 is given (`update_vi_shadow`). RT64 then takes 320 x 228
+  as the game's shape: at 4:3 the picture is slightly wider than 4:3, and
+  widened it fills the window. Game memory is never changed: the lists
+  that need a change are copied, with every list on the way to them, above
+  the game's 8 MB, and RT64 is given the copy (ultramodern tells the game
+  its task is done before RT64 reads it, so the game may be reusing that
+  memory). The depth buffer is also moved there: the game places its own
+  10 rows early (`zBuffer = D_8012EB00 - 0x1900`), over live variables
+  (gKirbyState, the collision lists) in the rows it never draws, and RT64
+  writes depth back to RDRAM.
+- Co-op (experimental; `coop`, default false): in a level, START on
+  controller 2 drops in a second Kirby, drawn as Keeby (yellow), with its
+  own health; holding START for two seconds drops out. As in Kirby's Return
+  to Dream Land the camera stays with player 1: a player 2 off screen for a
+  second (by the game's own view x projection) is brought back to player 1,
+  a pit costs player 2 one health and brings them back, running out of
+  health knocks player 2 out (START again to come back), and a new room (or
+  the level again after player 1 loses a life) brings player 2 along with
+  the health and ability they had. The game's own HUD is split while they
+  play: the health row holds both players' pips at half height, player 1's
+  pink and player 2's yellow (the HUD theme's pictures, recoloured), and
+  each player has an ability panel (a combo as two half-size icons); the
+  point-star / boss row and the lives stay as they are. `src/coop.cpp`: the
+  second Kirby is the game's own player object (job 0x12) in object slot
+  0x6F, and whenever the object manager runs it (`omGUpdateObj`,
+  `omGDispatchProc`) it impersonates player 1 -- slot 0 and 0x6F trade
+  places in all 143 per-object arrays (`coop_arrays.inc`, from the decomp's
+  map), the player globals trade places with player 2's copy, the player
+  controller reads controller 2 -- and everything is traded back
+  afterwards, since the player code means "the player" by globals and slot
+  0. What player 2 makes in its turn (the inhale, its shots) and the
+  enemies it catches run the same way, and its hit list entries are its
+  own, so player 2 inhales, swallows and spits on its own. Enemy hits on
+  player 2's body (`func_801105E8`) and its knock-out (`func_8011D40C`) are
+  run in player 2's place too. Kirby's light (with the hurt blink) is a
+  global the draw reads, so each Kirby is drawn with its own; Keeby is
+  player 2's model drawn from a copy whose skin palette and arm colour are
+  made yellow (the game's own palette, recoloured at run time). Tested in
+  level 1-1: joining, walking, jumping, enemy hits, inhaling and swallowing
+  an enemy, dropping out and back in, catching up, coming back after a lost
+  life. Enemies chase player 1 only; helpers and bosses are untested with
+  two players. `HALBERD_COOP_TRACE=1` logs player 2 once a second.
+
+### Patches
+
+A patch is a `.toml` file in the `patches` folder of the data directory
+(the menu's Enhancements page has a button that opens it), listed in the
+Enhancements page under its `name`, off until switched on there (saved in
+`[patches]` by file name):
+
+```toml
+name = "Infinite health"
+author = "you"   # optional
+codes = """
+810D6E50 40C0    # gKirbyHp (f32) = 6.0
+"""
+```
+
+`codes` are GameShark-style codes for the US 1.0 game, one per line,
+anything after them or after `#` a comment: `80aaaaaa 00vv` / `A0` / `F0`
+write a byte, `81aaaaaa vvvv` / `A1` / `F1` a halfword; `D0` / `D1` run the
+next code only if the byte / halfword there is `vv`, `D2` / `D3` only if it
+is not; `5000nnss vvvv` repeats the next write `nn` times, the address
+advancing `ss` and the value `vvvv`. A write to game data is done every VI
+while the patch is on, as a GameShark does. A write into the game's code
+(an address inside a function of the symbol file) changes the instruction
+the live recompiler compiles, so it takes effect at the next start (the
+menu marks such patches "restart" and lights its Restart button); a code
+address that several overlays share, or one behind a condition, is skipped
+with a message. A file that cannot be used shows as "can't load", with the
+reason when pointed at, and in the log. `src/patches.cpp`.
 
 Texture filters RT64 lacks (`texture_filter = "nearest"`, a different
 filter for 2D images): RT64 filters each draw as the game's othermode says,
@@ -625,21 +690,22 @@ Escape or a controller's Back button opens a settings menu over the game
 (`src/menu.cpp`), in the game's colours; the same key closes it, as do B (C
 on the keyboard) and "Resume"; with a drop-down list open, Escape / Back
 close just the list. Pages: **Graphics** (display: fullscreen, window size,
-vsync, frame rate, show FPS, black border; picture: resolution, aspect
-ratio, supersampling, MSAA; textures: 3D and 2D filter, distant-texture
-detail, 2D upscaling, screen scaling; renderer: graphics API, buffering and
-colour precision, marked "restart"), **Enhancements** (Kirby's speed;
-widescreen: enemies at the edges, 4:3 menus; RT64's experimental path
-tracer), **Audio** (volume), **Controls** (stick, deadzone, rumble, keyboard
-player and whether the first controller shares it, re-paired at once;
-controller ports the game sees, "restart"; the stick working the D-pad),
-**General** (version, data
-folder, quit). Resolution, aspect ratio, frame rate and window size are
-lists of common values ("Match the window" / "Match the display" among
-them); a value set in settings.toml that is not on a list shows as itself.
-Every other change takes effect while the game runs: RT64 options are
-applied on the graphics thread the way a configuration update is, volume
-and controller options at once. When the menu closes, the settings that
+resolution, supersampling, MSAA, frame rate, vsync, show FPS; textures: 3D
+and 2D filter, distant-texture detail, 2D upscaling, screen scaling;
+renderer: graphics API, buffering and colour precision, marked "restart",
+and RT64's experimental path tracer), **Enhancements** (see Enhancements
+and Patches), **Audio** (volume), **Controls** (stick, deadzone, rumble,
+keyboard player and whether the first controller shares it, re-paired at
+once; controller ports the game sees, "restart"; the stick working the
+D-pad), **General** (version, data folder). At the bottom: Resume, Restart
+(lit when a change waits for it; HALBERD quits as usual and starts itself
+again with the same command line, `src/restart.cpp`) and, at the right,
+Quit. Resolution, widescreen shape, frame rate and window size are lists of
+common values ("Match the window" / "Match the display" among them); a
+value set in settings.toml that is not on a list shows as itself. Every
+other change takes effect while the game runs: RT64 options are applied on
+the graphics thread the way a configuration update is, volume and
+controller options at once. When the menu closes, the settings that
 changed are written to `settings.toml` -- only those lines, so comments and
 everything else in the file stay. Key and button remapping stays in
 `settings.toml`.
