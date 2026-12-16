@@ -129,6 +129,9 @@ widescreen_objects = true
 # With a widened picture, show menus, the level select and cutscenes at the
 # game's 4:3 (their pictures are made for it) and widen only the levels.
 menus_4_3 = true
+# Co-op: in a level, START on controller 2 drops in a second Kirby (its
+# own health); holding START for two seconds drops out.
+coop = true
 
 [input]
 # N64 controller port (1-4) the keyboard plays on; 0 turns the keyboard off.
@@ -209,6 +212,9 @@ deadzone = 0.12
 axis_threshold = 0.5
 # Rumble strength in percent (0 turns rumble off).
 rumble = 100
+# The stick also presses the D-pad directions when pushed past half way:
+# Kirby walks, climbs and crouches on the D-pad, not the stick's position.
+stick_as_dpad = true
 
 [hotkeys]
 # Key combinations: an SDL key name, optionally prefixed with "Ctrl+",
@@ -674,6 +680,7 @@ private:
         get_double("enhancements", "kirby_speed", s_.kirby_speed, 1.0, 3.0);
         get_bool("enhancements", "widescreen_objects", s_.widescreen_objects);
         get_bool("enhancements", "menus_4_3", s_.menus_4_3);
+        get_bool("enhancements", "coop", s_.coop);
     }
 
     void input() {
@@ -714,6 +721,7 @@ private:
         get_double(p, "deadzone", s_.deadzone, 0.0, 0.9);
         get_double(p, "axis_threshold", s_.axis_threshold, 0.1, 1.0);
         get_double(p, "rumble", s_.rumble, 0.0, 100.0);
+        get_bool(p, "stick_as_dpad", s_.stick_as_dpad);
     }
 
     void hotkeys() {
@@ -948,6 +956,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.widescreen_objects != b.widescreen_objects, "enhancements", "widescreen_objects",
         boolean(b.widescreen_objects));
     add(a.menus_4_3 != b.menus_4_3, "enhancements", "menus_4_3", boolean(b.menus_4_3));
+    add(a.coop != b.coop, "enhancements", "coop", boolean(b.coop));
     add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
     add(a.controllers_share_keyboard_port != b.controllers_share_keyboard_port, "input",
         "controllers_share_keyboard_port", boolean(b.controllers_share_keyboard_port));
@@ -957,6 +966,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.deadzone != b.deadzone, "controller", "deadzone", fmt_double(b.deadzone));
     add(a.axis_threshold != b.axis_threshold, "controller", "axis_threshold", fmt_double(b.axis_threshold));
     add(a.rumble != b.rumble, "controller", "rumble", fmt_double(b.rumble));
+    add(a.stick_as_dpad != b.stick_as_dpad, "controller", "stick_as_dpad", boolean(b.stick_as_dpad));
     return out;
 }
 

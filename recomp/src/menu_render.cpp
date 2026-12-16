@@ -32,6 +32,7 @@
 #include "hle/rt64_application.h"
 #include "rt64_render_hooks.h"
 
+#include "halberd.hpp"
 #include "menu.hpp"
 #include "settings.hpp"
 
@@ -218,7 +219,7 @@ void draw_hook(plume::RenderCommandList* list, plume::RenderFramebuffer* framebu
     if (g_r.failed || list == nullptr || framebuffer == nullptr) {
         return;
     }
-    if (!halberd::menu_open() && !g_r.ready && !halberd::settings().show_fps) {
+    if (!halberd::menu_open() && !g_r.ready && !halberd::settings().show_fps && halberd::coop_hud_hp() < 0) {
         return;  // never needed yet: nothing to set up or save
     }
     ImGuiContext* previous = ImGui::GetCurrentContext();

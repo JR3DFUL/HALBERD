@@ -533,10 +533,10 @@ one-line summary of the settings in effect.
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
 | `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `remove_black_border` (false); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second and the game's own frames per second) |
 | `[audio]` | `volume` (0-100, default 100) |
-| `[enhancements]` | changes to how the game plays, see Enhancements: `kirby_speed` (1.0-3.0, default 1.0); `widescreen_objects` (true); `menus_4_3` (true: widescreen only while a level is played) |
+| `[enhancements]` | changes to how the game plays, see Enhancements: `kirby_speed` (1.0-3.0, default 1.0); `widescreen_objects` (true); `menus_4_3` (true: widescreen only while a level is played); `coop` (true: controller 2 drops in a second Kirby) |
 | `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `controllers_share_keyboard_port` (true); `connected_ports` (`"auto"` or 1-4; see Controllers) |
 | `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
-| `[controller]` | the same controls as SDL game-controller names (`"a"`, `"start"`, `"leftshoulder"`, `"lefttrigger"`, `"righty-"`, ...); `stick` (`left`/`right`/`none`); `deadzone` (0.12, radial, rescaled); `axis_threshold` (0.5, for triggers and stick directions bound to buttons); `rumble` (0-100) |
+| `[controller]` | the same controls as SDL game-controller names (`"a"`, `"start"`, `"leftshoulder"`, `"lefttrigger"`, `"righty-"`, ...); `stick` (`left`/`right`/`none`); `deadzone` (0.12, radial, rescaled); `axis_threshold` (0.5, for triggers and stick directions bound to buttons); `rumble` (0-100); `stick_as_dpad` (true: the stick also presses the D-pad directions past half way) |
 | `[hotkeys]` | `fullscreen` (`["F11", "Alt+Return"]`), `quit` (`["Ctrl+Q"]`); modifiers `Ctrl+ Alt+ Shift+ Gui+` |
 
 Not exposed: RT64's extended-display-list aspect setting (`extAspectRatio`;
@@ -570,6 +570,23 @@ patch to `kirby64.toml`, and a setting.
   Emanuar's double-speed GameShark code (`810B54C8 4608 / 810B54CA 4200 /
   810B54D4 E428 / 810B54D6 64D0`), at any multiple. Measured in 1-1:
   197.5 units in 90 VIs of holding right at 1x, 395.0 at 2x.
+- `coop` (default true): in a level, START on controller 2 drops in a
+  second Kirby with its own health (shown top right); holding START for two
+  seconds drops out; running out of health or falling only knocks player 2
+  out (START again to come back), and a player 2 far behind is brought to
+  player 1. `src/coop.cpp`: the second Kirby is the game's own player
+  object (job 0x12) in object slot 0x6F, and whenever the object manager
+  runs it (`omGUpdateObj`, `omGDispatchProc`) it impersonates player 1 --
+  slot 0 and 0x6F trade places in all 143 per-object arrays
+  (`coop_arrays.inc`, from the decomp's map), the player globals trade
+  places with player 2's copy, the player controller reads controller 2 --
+  and everything is traded back afterwards, since the player code means
+  "the player" by globals and slot 0. Enemy hits on player 2's body
+  (`func_801105E8`) and its knock-out (`func_8011D40C`) are run in the same
+  way. First version, tested in level 1-1 (joining, walking, jumping, enemy
+  hits on player 2, dropping out and back in, catching up): enemies chase
+  player 1 only, and copy abilities, inhaling, helpers and bosses with two
+  players are untested. `HALBERD_COOP_TRACE=1` logs player 2 once a second.
 - `menus_4_3` (default true): with a widened picture, everything but a
   level being played (`gGameState` 15: title, file select, world and level
   select, cutscenes, theater) is shown at 4:3, since those screens mix 3D
@@ -610,7 +627,8 @@ colour precision, marked "restart"), **Enhancements** (Kirby's speed;
 widescreen: enemies at the edges, 4:3 menus; RT64's experimental path
 tracer), **Audio** (volume), **Controls** (stick, deadzone, rumble, keyboard
 player and whether the first controller shares it, re-paired at once;
-controller ports the game sees, "restart"), **General** (version, data
+controller ports the game sees, "restart"; the stick working the D-pad),
+**General** (version, data
 folder, quit). Resolution, aspect ratio, frame rate and window size are
 lists of common values ("Match the window" / "Match the display" among
 them); a value set in settings.toml that is not on a list shows as itself.

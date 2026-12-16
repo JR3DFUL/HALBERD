@@ -94,6 +94,7 @@ struct Settings {
     double kirby_speed = 1.0;        // multiple of Kirby's own speed, 1 to 3
     bool widescreen_objects = true;  // objects in the widened view act as on screen
     bool menus_4_3 = true;           // widescreen only in levels; menus and cutscenes at 4:3
+    bool coop = true;                // a second Kirby on controller 2 (coop.cpp)
 
     // [input]
     int keyboard_port = 1;                       // 1-4, 0 = keyboard off
@@ -109,6 +110,7 @@ struct Settings {
     double deadzone = 0.12;
     double axis_threshold = 0.5;
     double rumble = 100.0;  // percent
+    bool stick_as_dpad = true;  // the stick also presses the D-pad (Kirby walks on the D-pad bits)
 
     // [hotkeys]
     std::vector<Hotkey> hotkey_fullscreen;

@@ -441,6 +441,15 @@ void halberd::input_poll() {
     for (Snapshot& p : snap) {
         p.x = std::clamp(p.x, -1.0f, 1.0f);
         p.y = std::clamp(p.y, -1.0f, 1.0f);
+        // Kirby 64's player code walks, climbs and crouches on the D-pad
+        // bits; it never reads the stick axes in a level. Past half way the
+        // stick presses them too.
+        if (s.stick_as_dpad) {
+            if (p.x >= 0.5f) p.buttons |= 0x0100;   // CONT_RIGHT
+            if (p.x <= -0.5f) p.buttons |= 0x0200;  // CONT_LEFT
+            if (p.y >= 0.5f) p.buttons |= 0x0800;   // CONT_UP
+            if (p.y <= -0.5f) p.buttons |= 0x0400;  // CONT_DOWN
+        }
     }
 
     if (g_log_input) {
