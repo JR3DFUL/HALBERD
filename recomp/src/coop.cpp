@@ -138,6 +138,8 @@ constexpr uint32_t kPositionState = 0x8012E968;   // gPositionState (0x5C bytes)
 constexpr uint32_t kPositionStateSize = 0x5C;
 constexpr uint32_t kKirbyHp = 0x800D6E50;
 constexpr uint32_t kKirbyAction = 0x8012E7C5;  // gKirbyState.action (byte)
+constexpr uint32_t kPickupByte = 0x8012E7D4;   // gKirbyState.unk14: a crystal taken (1), its jingle over (2)
+constexpr uint8_t kPoseAction = 0x1C;          // the action byte of the crystal pose
 constexpr uint32_t kKirbyController = 0x800D6FE8;
 constexpr uint32_t kPlayerController0 = 0x80048F20;
 constexpr uint32_t kPosX = 0x800E25D0, kPosY = 0x800E2790, kPosZ = 0x800E2950;
@@ -266,6 +268,7 @@ struct Coop {
     } down;
     bool final_down = false;  // both down: the game's own death, a life lost
     bool partner_door = false;  // the partner went into a door: it leads through it
+    bool pose = false;          // both holding up a boss's crystal (coop_around_crystal_pose)
     bool lead_back = false;     // player A came back as the partner: it leads again once it is set up
     uint32_t boss_gobj = 0;      // the boss whose health was made more (coop_around_boss_health)
     // Health sharing (see "share"): a while after one eats, touching the
@@ -283,6 +286,8 @@ struct Coop {
     uint32_t goal_prizes[7] = {};
     bool goal_prizes_restore = false;
     uint32_t boss_hp_bits = 0;   // and what it was made
+    uint32_t boss_slot = 0;      // the last boss whose bar started (for the test aid)
+    int boss_bar_frame = -1;
     // The partner too far away flies back to the lead as a star (see "return").
     struct Return {
         bool active = false;
@@ -616,6 +621,7 @@ void despawn(uint8_t* rdram, recomp_context* ctx, const char* why) {
     if (g.share.sparkle != 0 && was_alive && g_effect_end != nullptr) call(rdram, ctx, g_effect_end, g.share.sparkle);
     g.share = {};
     g.lead_back = false;
+    g.pose = false;
     if (was_alive && g_despawn != nullptr) {
         call(rdram, ctx, g_despawn, kP2Slot);
     }
@@ -1027,6 +1033,8 @@ constexpr uint32_t kBossHp = 0x800D6E58, kBossHpMost = 0x800D6E5C;  // the boss 
 bool boss_fight(uint8_t* rdram) {
     return word_float(rdram, kBossHpMost) > 0.0f && word_float(rdram, kBossHp) > 0.0f;
 }
+
+constexpr float kWinSide = 36.0f;  // the partner beside the lead in the crystal pose
 constexpr float kFarApart = 450.0f;         // the partner flies back past this, seen or not
 constexpr float kStarHeight = 20.0f;  // the sparkles at Kirby's middle, as the candy's
 constexpr float kStarFarthest = 700.0f;  // a longer way starts this far from the lead
@@ -1392,6 +1400,38 @@ void halberd::coop_around_hud_power(uint8_t* rdram, recomp_context* ctx, recomp_
 // Once per level frame, before the objects update (entry of func_800F61A0).
 void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     update_pad();
+    if (g_trace) {  // the lead's actions and the game state, as they change
+        static uint32_t seen = ~0u;
+        const uint32_t now = (word(rdram, kGameState) << 16) | (byte_at(rdram, kKirbyAction) << 8) |
+                             (word(rdram, 0x800D6FB0) & 0xFF);
+        if (now != seen) {
+            seen = now;
+            fprintf(stdout, "[halberd] co-op trace: state %u, lead action %u, mode %u, frame %d\n", now >> 16, (now >> 8) & 0xFF,
+                    now & 0xFF, g.frames);
+            fflush(stdout);
+        }
+    }
+    // The crystal pose: the partner's copy of the pickup byte (gKirbyState
+    // unk14, which the pose waits on) follows the lead's, which the crystal
+    // sets; over when the lead's pose is.
+    if (g.pose) {
+        if (!g.active || byte_at(rdram, kKirbyAction) != kPoseAction) {
+            g.pose = false;
+        } else {
+            set_p2_word(kPickupByte, (p2_word(kPickupByte) & 0x00FFFFFFu) | (word(rdram, kPickupByte) & 0xFF000000u));
+        }
+    }
+    // Test aid: HALBERD_COOP_TEST_BOSS_KO=<frames>: that long after a boss's
+    // bar starts, the boss takes all its health as damage (D_800EC660).
+    if (const char* t = std::getenv("HALBERD_COOP_TEST_BOSS_KO"); t != nullptr && g.boss_bar_frame >= 0 &&
+                                                                  g.frames >= g.boss_bar_frame + std::atoi(t)) {
+        g.boss_bar_frame = -1;
+        word(rdram, 0x800EC660 + 4 * g.boss_slot) = float_bits(9999.0f);
+        if (word_float(rdram, 0x800D70D8) > 0.0f) {  // Whispy Woods: its health, and a hit for its second half
+            word(rdram, 0x800D70D8) = float_bits(0.0f);
+            word(rdram, 0x800E98E0 + 4 * g.boss_slot) = 1;
+        }
+    }
     if (g.cooldown > 0) g.cooldown--;
     const bool in_level = word(rdram, kGameState) == kStateInLevel;
     const bool p1 = word(rdram, kJobKind) == kKirbyJob;
@@ -1657,6 +1697,14 @@ void halberd::coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_
             word(rdram, dobj + kDObjPosX) = float_bits(word_float(rdram, dobj + kDObjPosX) + kPartnerSide * wx / len);
             word(rdram, dobj + kDObjPosZ) = float_bits(word_float(rdram, dobj + kDObjPosZ) + kPartnerSide * wz / len);
         }
+        // The two holding up a boss's crystal: side by side, the partner to
+        // the left on screen.
+        const float rx = word_float(rdram, kViewProjection), rz = word_float(rdram, kViewProjection + 4 * 8);
+        const float rlen = std::sqrt(rx * rx + rz * rz);
+        if (g.pose && rlen > 1e-6f && std::isfinite(rlen)) {
+            word(rdram, dobj + kDObjPosX) = float_bits(word_float(rdram, dobj + kDObjPosX) - kWinSide * rx / rlen);
+            word(rdram, dobj + kDObjPosZ) = float_bits(word_float(rdram, dobj + kDObjPosZ) - kWinSide * rz / rlen);
+        }
     }
     // A model linked at absolute addresses (the goal room's) is drawn from
     // its parts' display lists, not through segment 4: those that are in the
@@ -1823,14 +1871,23 @@ void halberd::coop_around_camera_focus(uint8_t* rdram, recomp_context* ctx, reco
 void halberd::coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const int32_t hp = static_cast<int32_t>(ctx->r4);
     const uint32_t cur = word(rdram, kOmCurrentObj);
+    if (cur != 0 && word(rdram, cur + kGObjObjId) < kSlots) {
+        g.boss_slot = word(rdram, cur + kGObjObjId);
+        g.boss_bar_frame = g.frames;
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: boss bar %d, slot %u, frame %d\n", hp, g.boss_slot, g.frames);
+            fflush(stdout);
+        }
+    }
     if (settings().coop && settings().coop_boss_health && partner_playing(rdram) && hp > 0 && cur != 0 && !g.swapped) {
         constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
+        constexpr uint32_t kWhispyHp = 0x800D70D8;  // Whispy Woods keeps its own
         constexpr int kPlayers = 2;
         const uint32_t slot = word(rdram, cur + kGObjObjId);
         if (slot < kSlots) {
             const uint32_t link = word(rdram, kEntityLink + 4 * slot);
-            const uint32_t sources[3] = {kEntityHp + 4 * slot, kEntityHp2 + 4 * slot,
-                                         link < kSlots ? kEntityHp2 + 4 * link : kEntityHp + 4 * slot};
+            const uint32_t sources[4] = {kEntityHp + 4 * slot, kEntityHp2 + 4 * slot,
+                                         link < kSlots ? kEntityHp2 + 4 * link : kEntityHp + 4 * slot, kWhispyHp};
             for (uint32_t a : sources) {
                 const float f = word_float(rdram, a);
                 if (!(f > 0.0f) || static_cast<int32_t>(f) != hp) continue;
@@ -1905,6 +1962,25 @@ void halberd::coop_around_request_track(uint8_t* rdram, recomp_context* ctx, rec
 
 // func_80156050_ovl3: Kirby's action 0x46, going into a door. In the
 // partner's turn it marks the partner to lead (coop_frame).
+// func_8011E438: the lead takes a boss's crystal and holds it up (action
+// 0x48, the pose and the little dance that end a boss level). The partner
+// does it too, beside the lead: the same call as player 2, at the lead's
+// place on the path (drawn to the side, coop_around_draw).
+void halberd::coop_around_crystal_pose(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    original(rdram, ctx);
+    if (!settings().coop || g.swapped || !partner_playing(rdram) || g.ret.active || going_down()) return;
+    catch_up(rdram);
+    set_p2_word(kPickupByte, (p2_word(kPickupByte) & 0x00FFFFFFu) | (word(rdram, kPickupByte) & 0xFF000000u));
+    enter(rdram, false);
+    original(rdram, ctx);
+    leave(rdram);
+    g.pose = true;
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: crystal pose for two\n");
+        fflush(stdout);
+    }
+}
+
 void halberd::coop_around_door(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (settings().coop && g.active && g.swapped) g.partner_door = true;
     original(rdram, ctx);

@@ -644,9 +644,12 @@ entry in `page_enhancements` (`src/menu.cpp`).
   seconds after one player eats, touching the other gives them as much
   health. In the goal room's game each player dives; the first to land
   waits for the other before the prizes go, and the level ends once.
+  Taking a boss's crystal, both hold it up and dance, side by side
+  (`func_8011E438`, run again as player 2 at the lead's place).
   `coop_boss_health` (default true, "Boss health for two"): a boss starts
   with twice its health while a partner plays (`func_800BC1FC`, the boss
-  bar's start, and the health it was read from). The partner flies back
+  bar's start, and the health it was read from; Whispy Woods keeps its
+  own, `D_800D70D8`). The partner flies back
   when far apart (450 units) as well as off screen, and the camera never
   leans more than 120 units from the lead; in a boss fight (the boss bar
   up, the boss standing) the camera is at the plain midpoint and nobody
@@ -680,8 +683,12 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the original model, so what a Keeby draw emits is recoloured as well. Tested in
   level 1-1: joining, walking, jumping, enemy hits, inhaling and swallowing
   an enemy, dropping out and back in, catching up, coming back after a lost
-  life. Enemies chase player 1 only; helpers and bosses are untested with
-  two players. `HALBERD_COOP_TRACE=1` logs player 2 once a second.
+  life. Enemies chase player 1 only; helpers are untested with two
+  players, and of the bosses only Whispy Woods (both halves knocked out
+  with the test aid below, the crystal pose for two). `HALBERD_COOP_TRACE=1` logs player 2 once a second and the
+  lead's actions; `HALBERD_COOP_TEST_BOSS_KO=<frames>` knocks a boss out
+  that long after its bar starts (Whispy Woods, or a boss taking damage
+  through `D_800EC660`).
 
 ### Patches
 
