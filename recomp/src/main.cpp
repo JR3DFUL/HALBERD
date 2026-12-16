@@ -392,6 +392,64 @@ std::filesystem::path g_crash_data_dir;
 // crash-report.txt in the data directory: what happened, then the log so
 // far. Opened in a text window (Notepad, TextEdit, the desktop's editor) so
 // the player can copy it; false if it could not be written or shown.
+#if defined(_WIN32)
+// Windows: the crashing process may have a corrupted heap, so nothing here
+// allocates or uses the C runtime's files. Everything is prepared when the
+// reporter is armed; on a crash the line goes to the log with WriteFile,
+// and only when HALBERD was not started by Play HALBERD.bat (which makes
+// the report itself, from outside) is the log copied to crash-report.txt
+// and opened in Notepad.
+HANDLE g_log_handle = INVALID_HANDLE_VALUE;
+wchar_t g_log_wpath[1024] = L"";
+wchar_t g_report_wpath[1024] = L"";
+wchar_t g_notepad_cmd[1100] = L"";
+bool g_report_window = false;
+
+void raw_log(const char* text) {
+    if (g_log_handle != INVALID_HANDLE_VALUE && g_log_handle != nullptr) {
+        DWORD written = 0;
+        WriteFile(g_log_handle, text, static_cast<DWORD>(strlen(text)), &written, nullptr);
+    }
+}
+
+bool write_and_open_crash_report(const char*) {
+    if (!g_report_window || g_log_wpath[0] == 0) {
+        return false;
+    }
+    // Not CopyFileW: it can refuse a file this process still has open for
+    // writing. A static buffer keeps this off the heap.
+    static char buffer[64 * 1024];
+    HANDLE from = CreateFileW(g_log_wpath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (from == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    HANDLE to = CreateFileW(g_report_wpath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                            FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (to == INVALID_HANDLE_VALUE) {
+        CloseHandle(from);
+        return false;
+    }
+    DWORD got = 0;
+    while (ReadFile(from, buffer, sizeof(buffer), &got, nullptr) && got > 0) {
+        DWORD put = 0;
+        if (!WriteFile(to, buffer, got, &put, nullptr) || put != got) {
+            break;
+        }
+    }
+    CloseHandle(from);
+    CloseHandle(to);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, g_notepad_cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+#else
 bool write_and_open_crash_report(const char* what) {
     if (g_crash_data_dir.empty()) {
         return false;
@@ -461,8 +519,24 @@ bool write_and_open_crash_report(const char* what) {
     return posix_spawnp(&pid, argv[0], nullptr, nullptr, const_cast<char* const*>(argv), environ) == 0;
 #endif
 }
+#endif
 
-void report_crash(const char* what) {
+// Ends the program after a crash. On Windows, TerminateProcess: ExitProcess
+// (which _exit uses) first runs every DLL's shutdown code, and after a crash
+// that can wait forever on a lock the crashed thread held, leaving a hung
+// window instead of a report. The exit code is what Play HALBERD.bat shows.
+[[noreturn]] void crash_exit(unsigned code) {
+#if defined(_WIN32)
+    TerminateProcess(GetCurrentProcess(), code);
+#endif
+    _exit(static_cast<int>(code));
+}
+
+#if defined(_WIN32)
+void log_stack_scan(const CONTEXT* context);
+#endif
+
+void report_crash(const char* what, const void* context = nullptr) {
     if (halberd::quit_requested()) {
         exit_after_teardown_failure();  // shutting down: no message, see above
     }
@@ -477,36 +551,61 @@ void report_crash(const char* what) {
     char line[700];
     snprintf(line, sizeof(line), "[halberd] crash: %s\n", what);
 #if defined(_WIN32)
-    (void)!_write(g_log_fd, line, static_cast<unsigned>(strlen(line)));
+    raw_log(line);
+    if (context != nullptr) {
+        log_stack_scan(static_cast<const CONTEXT*>(context));
+    }
+    write_and_open_crash_report(what);  // nothing more: the heap may be broken
 #else
+    (void)context;
     (void)!write(g_log_fd, line, strlen(line));
-#endif
     if (halberd::dialogs_allowed() && !write_and_open_crash_report(what)) {
         char text[1400];
         snprintf(text, sizeof(text), "%s\n\n%s", g_crash_text, what);
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Kirby 64 (HALBERD recomp)", text, nullptr);
     }
+#endif
 }
 
 [[noreturn]] void on_unexpected_terminate() {
     report_crash("An unexpected C++ exception reached the top of a thread.");
-    _exit(70);
+    crash_exit(70);
 }
 
 #if defined(_WIN32)
+// Names the code at `ip`: a recompiled game function, or module+offset.
+// True if it is HALBERD's own (the program or the recompiled code).
+bool describe_windows_address(void* ip, char* where, size_t size) {
+    if (halberd::game_code_describe(ip, where, size)) {
+        return true;
+    }
+    HMODULE module = nullptr;
+    char name[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<LPCSTR>(ip), &module) && module != nullptr) {
+        GetModuleFileNameA(module, name, sizeof(name));
+    }
+    const char* base = strrchr(name, '\\');
+    snprintf(where, size, "%s+0x%llx", base != nullptr ? base + 1 : name,
+             static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(ip) - reinterpret_cast<uintptr_t>(module)));
+    return module != nullptr && module == GetModuleHandleA(nullptr);
+}
+
 LONG WINAPI on_unhandled_exception(EXCEPTION_POINTERS* info) {
-    char what[160];
-    snprintf(what, sizeof(what), "Windows exception 0x%08lX at address %p.",
-             static_cast<unsigned long>(info->ExceptionRecord->ExceptionCode),
-             info->ExceptionRecord->ExceptionAddress);
-    report_crash(what);
-    return EXCEPTION_EXECUTE_HANDLER;
+    char where[320];
+    describe_windows_address(info->ExceptionRecord->ExceptionAddress, where, sizeof(where));
+    char what[480];
+    snprintf(what, sizeof(what), "Windows exception 0x%08lX in %s, thread %lu (unhandled).",
+             static_cast<unsigned long>(info->ExceptionRecord->ExceptionCode), where,
+             static_cast<unsigned long>(GetCurrentThreadId()));
+    report_crash(what, info->ContextRecord);
+    crash_exit(static_cast<unsigned>(info->ExceptionRecord->ExceptionCode));
 }
 #endif
 
 void on_abort_signal(int) {
     report_crash("abort() was called: the runtime hit a fatal error.");
-    _exit(70);
+    crash_exit(70);
 }
 
 #if !defined(_WIN32)
@@ -516,11 +615,61 @@ void on_fault_signal(int sig) {
              sig == SIGSEGV ? "segmentation fault" : sig == SIGBUS ? "bus error" : sig == SIGILL ? "illegal instruction"
                                                                       : "arithmetic error");
     report_crash(what);
-    _exit(70);
+    crash_exit(70);
 }
 #endif
 
 #if defined(_WIN32)
+// Logs the code addresses found on the crashed thread's stack: return
+// addresses into recompiled game functions and into the program's code,
+// newest first. A heuristic (stale values show up too), but it shows what
+// the game was doing. No heap.
+void log_stack_scan(const CONTEXT* context) {
+    ULONG_PTR low = 0;
+    ULONG_PTR high = 0;
+    GetCurrentThreadStackLimits(&low, &high);
+    const uintptr_t sp = static_cast<uintptr_t>(context->Rsp) & ~uintptr_t{7};
+    if (sp < low || sp >= high) {
+        return;
+    }
+    const auto* image = reinterpret_cast<const unsigned char*>(GetModuleHandleA(nullptr));
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(
+        image + reinterpret_cast<const IMAGE_DOS_HEADER*>(image)->e_lfanew);
+    const IMAGE_SECTION_HEADER* sections = IMAGE_FIRST_SECTION(nt);
+    auto in_program_code = [&](uintptr_t v) {
+        for (WORD i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+            const uintptr_t begin = reinterpret_cast<uintptr_t>(image) + sections[i].VirtualAddress;
+            if ((sections[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0 && v >= begin &&
+                v < begin + sections[i].Misc.VirtualSize) {
+                return true;
+            }
+        }
+        return false;
+    };
+    char line[2400];
+    int len = snprintf(line, sizeof(line), "[halberd] crash stack (code addresses on it, newest first):\n");
+    int found = 0;
+    for (uintptr_t p = sp; p + 8 <= high && p < sp + 256 * 1024 && found < 32; p += 8) {
+        const uintptr_t v = *reinterpret_cast<const uintptr_t*>(p);
+        char where[200];
+        if (!halberd::game_code_describe(reinterpret_cast<const void*>(v), where, sizeof(where))) {
+            if (!in_program_code(v)) {
+                continue;
+            }
+            snprintf(where, sizeof(where), "halberd-recomp.exe+0x%llx",
+                     static_cast<unsigned long long>(v - reinterpret_cast<uintptr_t>(image)));
+        }
+        const int n = snprintf(line + len, sizeof(line) - len, "  [rsp+0x%llx] %s\n",
+                               static_cast<unsigned long long>(p - sp), where);
+        if (n < 0 || n >= static_cast<int>(sizeof(line)) - len) {
+            break;
+        }
+        len += n;
+        found++;
+    }
+    raw_log(line);
+}
+
 // A vectored handler sees an exception before Windows walks the stack for a
 // handler. That walk cannot get through recompiled code (it has no unwind
 // tables), so for a fault on a game thread the unhandled-exception filter
@@ -541,30 +690,16 @@ LONG CALLBACK on_vectored_exception(EXCEPTION_POINTERS* info) {
         default:
             return EXCEPTION_CONTINUE_SEARCH;
     }
-    void* ip = info->ExceptionRecord->ExceptionAddress;
     char where[320];
-    bool ours = halberd::game_code_describe(ip, where, sizeof(where));
-    if (!ours) {
-        HMODULE module = nullptr;
-        char name[MAX_PATH] = "?";
-        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                               static_cast<LPCSTR>(ip), &module) && module != nullptr) {
-            GetModuleFileNameA(module, name, sizeof(name));
+    if (!describe_windows_address(info->ExceptionRecord->ExceptionAddress, where, sizeof(where))) {
+        static LONG logged = 0;
+        if (InterlockedIncrement(&logged) <= 20) {
+            char line[400];
+            snprintf(line, sizeof(line), "[halberd] note: exception 0x%08lX in %s (left to that module)\n",
+                     static_cast<unsigned long>(code), where);
+            raw_log(line);
         }
-        const char* base = strrchr(name, '\\');
-        snprintf(where, sizeof(where), "%s+0x%llx", base != nullptr ? base + 1 : name,
-                 static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(ip) - reinterpret_cast<uintptr_t>(module)));
-        ours = module != nullptr && module == GetModuleHandleA(nullptr);
-        if (!ours) {
-            static LONG logged = 0;
-            if (InterlockedIncrement(&logged) <= 20) {
-                char line[400];
-                snprintf(line, sizeof(line), "[halberd] note: exception 0x%08lX in %s (left to that module)\n",
-                         static_cast<unsigned long>(code), where);
-                (void)!_write(g_log_fd, line, static_cast<unsigned>(strlen(line)));
-            }
-            return EXCEPTION_CONTINUE_SEARCH;
-        }
+        return EXCEPTION_CONTINUE_SEARCH;
     }
     char what[600];
     if (code == EXCEPTION_ACCESS_VIOLATION && info->ExceptionRecord->NumberParameters >= 2) {
@@ -577,8 +712,8 @@ LONG CALLBACK on_vectored_exception(EXCEPTION_POINTERS* info) {
         snprintf(what, sizeof(what), "Windows exception 0x%08lX in %s, thread %lu.", static_cast<unsigned long>(code),
                  where, static_cast<unsigned long>(GetCurrentThreadId()));
     }
-    report_crash(what);
-    _exit(70);
+    report_crash(what, info->ContextRecord);
+    crash_exit(static_cast<unsigned>(code));
 }
 #endif
 
@@ -587,6 +722,19 @@ void arm_crash_reporter(const std::filesystem::path& data_dir) {
     fflush(stderr);
 #if defined(_WIN32)
     g_log_fd = _fileno(stderr) >= 0 ? _fileno(stderr) : 2;
+    g_log_handle = reinterpret_cast<HANDLE>(_get_osfhandle(g_log_fd));
+    {
+        const std::wstring log = (data_dir / "halberd.log").wstring();
+        const std::wstring report = (data_dir / "crash-report.txt").wstring();
+        const std::wstring cmd = L"notepad.exe \"" + report + L"\"";
+        if (log.size() < 1000 && report.size() < 1000 && cmd.size() < 1090) {
+            wcscpy_s(g_log_wpath, log.c_str());
+            wcscpy_s(g_report_wpath, report.c_str());
+            wcscpy_s(g_notepad_cmd, cmd.c_str());
+        }
+        const char* launcher = std::getenv("HALBERD_LAUNCHER");
+        g_report_window = halberd::dialogs_allowed() && !(launcher != nullptr && launcher[0] == '1');
+    }
 #else
     g_log_fd = fileno(stderr) >= 0 ? fileno(stderr) : 2;
 #endif
@@ -612,7 +760,7 @@ void arm_crash_reporter(const std::filesystem::path& data_dir) {
 
 void halberd::fatal_error(const std::string& message) {
     report_crash(message.c_str());
-    _exit(70);
+    crash_exit(70);
 }
 
 void halberd::install_thread_crash_handlers() {
