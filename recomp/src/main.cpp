@@ -32,6 +32,7 @@
 #include <windows.h>
 #include <io.h>
 #include <process.h>
+#include <psapi.h>
 #else
 #include <spawn.h>
 #include <sys/stat.h>
@@ -412,6 +413,94 @@ void raw_log(const char* text) {
     }
 }
 
+// "thread 1234 "RT64 Shader"": the id and the name the thread gave itself
+// (GetThreadDescription, Windows 10 1607 and later).
+void thread_label(char* out, size_t size) {
+    using GetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
+    static const auto get_description = reinterpret_cast<GetThreadDescriptionFn>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription")));
+    const unsigned long id = GetCurrentThreadId();
+    PWSTR name = nullptr;
+    char narrow[96] = "";
+    if (get_description != nullptr && SUCCEEDED(get_description(GetCurrentThread(), &name)) && name != nullptr) {
+        WideCharToMultiByte(CP_UTF8, 0, name, -1, narrow, sizeof(narrow) - 1, nullptr, nullptr);
+        LocalFree(name);
+    }
+    if (narrow[0] != 0) {
+        snprintf(out, size, "thread %lu \"%s\"", id, narrow);
+    } else {
+        snprintf(out, size, "thread %lu", id);
+    }
+}
+
+// A C++ exception being thrown (Windows code 0xE06D7363): the thrown type
+// and, for a std::exception, what() -- read from the MSVC exception ABI's
+// x64 throw information (image-relative offsets). False if it is not one.
+struct EhTypeDescriptor {
+    const void* vftable;
+    void* spare;
+    char name[1];
+};
+struct EhCatchableType {
+    unsigned properties;
+    int type;
+    int mdisp;
+    int pdisp;
+    int vdisp;
+    int size_or_offset;
+    int copy_function;
+};
+struct EhCatchableTypeArray {
+    int count;
+    int types[1];
+};
+struct EhThrowInfo {
+    unsigned attributes;
+    int unwind;
+    int forward_compat;
+    int catchable_types;
+};
+constexpr DWORD kCppExceptionCode = 0xE06D7363;
+
+bool describe_cpp_exception(const EXCEPTION_RECORD* record, char* out, size_t size, bool* thread_end) {
+    *thread_end = false;
+    if (record->ExceptionCode != kCppExceptionCode || record->NumberParameters < 4 ||
+        record->ExceptionInformation[0] < 0x19930520 || record->ExceptionInformation[0] > 0x19930522) {
+        return false;
+    }
+    const uintptr_t object = record->ExceptionInformation[1];
+    const auto* info = reinterpret_cast<const EhThrowInfo*>(record->ExceptionInformation[2]);
+    const uintptr_t base = record->ExceptionInformation[3];
+    if (info == nullptr || base == 0 || info->catchable_types == 0) {
+        snprintf(out, size, "C++ exception (rethrown or of unknown type)");
+        return true;
+    }
+    const auto* types = reinterpret_cast<const EhCatchableTypeArray*>(base + info->catchable_types);
+    const char* type_name = "?";
+    const char* what = nullptr;
+    for (int i = 0; i < types->count; i++) {
+        const auto* type = reinterpret_cast<const EhCatchableType*>(base + types->types[i]);
+        if (type->type == 0) {
+            continue;
+        }
+        const auto* descriptor = reinterpret_cast<const EhTypeDescriptor*>(base + type->type);
+        if (i == 0) {
+            type_name = descriptor->name;
+        }
+        if (strcmp(descriptor->name, ".?AVexception@std@@") == 0 && type->pdisp < 0 && object != 0) {
+            what = reinterpret_cast<const std::exception*>(object + type->mdisp)->what();
+        }
+    }
+    // ultramodern ends game threads by throwing thread_terminated: normal.
+    *thread_end = strstr(type_name, "thread_terminated@ultramodern") != nullptr;
+    if (what != nullptr) {
+        snprintf(out, size, "C++ exception %s: %s", type_name, what);
+    } else {
+        snprintf(out, size, "C++ exception %s", type_name);
+    }
+    return true;
+}
+
 bool write_and_open_crash_report(const char*) {
     if (!g_report_window || g_log_wpath[0] == 0) {
         return false;
@@ -548,9 +637,11 @@ void report_crash(const char* what, const void* context = nullptr) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
         }
     }
-    char line[700];
-    snprintf(line, sizeof(line), "[halberd] crash: %s\n", what);
+    char line[900];
 #if defined(_WIN32)
+    char thread[160];
+    thread_label(thread, sizeof(thread));
+    snprintf(line, sizeof(line), "[halberd] crash: %s (%s)\n", what, thread);
     raw_log(line);
     if (context != nullptr) {
         log_stack_scan(static_cast<const CONTEXT*>(context));
@@ -558,6 +649,7 @@ void report_crash(const char* what, const void* context = nullptr) {
     write_and_open_crash_report(what);  // nothing more: the heap may be broken
 #else
     (void)context;
+    snprintf(line, sizeof(line), "[halberd] crash: %s\n", what);
     (void)!write(g_log_fd, line, strlen(line));
     if (halberd::dialogs_allowed() && !write_and_open_crash_report(what)) {
         char text[1400];
@@ -567,8 +659,29 @@ void report_crash(const char* what, const void* context = nullptr) {
 #endif
 }
 
+// The calling thread's own registers, for the stack scan in the report.
+#if defined(_WIN32)
+#define HALBERD_HERE(context) \
+    CONTEXT context##_storage{};  \
+    RtlCaptureContext(&context##_storage); \
+    const void* context = &context##_storage
+#else
+#define HALBERD_HERE(context) const void* context = nullptr
+#endif
+
 [[noreturn]] void on_unexpected_terminate() {
-    report_crash("An unexpected C++ exception reached the top of a thread.");
+    char what[600] = "std::terminate was called with no exception in flight.";
+    if (std::exception_ptr e = std::current_exception()) {
+        try {
+            std::rethrow_exception(e);
+        } catch (const std::exception& ex) {
+            snprintf(what, sizeof(what), "An uncaught C++ exception ended a thread: %s", ex.what());
+        } catch (...) {
+            snprintf(what, sizeof(what), "An uncaught C++ exception (not a std::exception) ended a thread.");
+        }
+    }
+    HALBERD_HERE(context);
+    report_crash(what, context);
     crash_exit(70);
 }
 
@@ -604,7 +717,10 @@ LONG WINAPI on_unhandled_exception(EXCEPTION_POINTERS* info) {
 #endif
 
 void on_abort_signal(int) {
-    report_crash("abort() was called: the runtime hit a fatal error.");
+    HALBERD_HERE(context);
+    report_crash("abort() was called (an uncaught C++ exception on a thread ends this way too; "
+                 "see the C++ exception lines above, if any).",
+                 context);
     crash_exit(70);
 }
 
@@ -647,7 +763,7 @@ void log_stack_scan(const CONTEXT* context) {
         return false;
     };
     char line[2400];
-    int len = snprintf(line, sizeof(line), "[halberd] crash stack (code addresses on it, newest first):\n");
+    int len = snprintf(line, sizeof(line), "[halberd] stack (code addresses on it, newest first):\n");
     int found = 0;
     for (uintptr_t p = sp; p + 8 <= high && p < sp + 256 * 1024 && found < 32; p += 8) {
         const uintptr_t v = *reinterpret_cast<const uintptr_t*>(p);
@@ -678,6 +794,27 @@ void log_stack_scan(const CONTEXT* context) {
 // other modules (drivers) may handle their own.
 LONG CALLBACK on_vectored_exception(EXCEPTION_POINTERS* info) {
     const DWORD code = info->ExceptionRecord->ExceptionCode;
+    if (code == kCppExceptionCode) {
+        // Logged as it is thrown: an uncaught one ends the program through
+        // std::terminate and abort(), which can no longer say what it was.
+        char what[600];
+        bool thread_end = false;
+        if (describe_cpp_exception(info->ExceptionRecord, what, sizeof(what), &thread_end) && !thread_end) {
+            static LONG logged = 0;
+            const LONG n = InterlockedIncrement(&logged);
+            if (n <= 100) {
+                char thread[160];
+                thread_label(thread, sizeof(thread));
+                char line[900];
+                snprintf(line, sizeof(line), "[halberd] note: %s, thrown on %s\n", what, thread);
+                raw_log(line);
+                if (n <= 12) {
+                    log_stack_scan(info->ContextRecord);
+                }
+            }
+        }
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
     switch (code) {
         case EXCEPTION_ACCESS_VIOLATION:
         case EXCEPTION_ILLEGAL_INSTRUCTION:
@@ -759,7 +896,8 @@ void arm_crash_reporter(const std::filesystem::path& data_dir) {
 } // namespace
 
 void halberd::fatal_error(const std::string& message) {
-    report_crash(message.c_str());
+    HALBERD_HERE(context);
+    report_crash(message.c_str(), context);
     crash_exit(70);
 }
 
@@ -796,20 +934,67 @@ void log_to_file_without_output(const std::filesystem::path& data_dir) {
     std::error_code ec;
     std::filesystem::create_directories(data_dir, ec);
     const std::filesystem::path log = data_dir / "halberd.log";
+    // stderr shares stdout's open file, so both write at one position: two
+    // separate opens would each keep their own, and overwrite each other.
 #if defined(_WIN32)
     if (_wfreopen(log.c_str(), L"w", stdout) == nullptr) {
         return;
     }
-    _wfreopen(log.c_str(), L"a", stderr);
+    _wfreopen(log.c_str(), L"a", stderr);  // gives stderr a descriptor
+    if (_fileno(stdout) >= 0 && _fileno(stderr) >= 0) {
+        _dup2(_fileno(stdout), _fileno(stderr));
+    }
     setvbuf(stdout, nullptr, _IONBF, 0);
 #else
     if (std::freopen(log.c_str(), "w", stdout) == nullptr) {
         return;
     }
-    std::freopen(log.c_str(), "a", stderr);
+    fflush(stderr);
+    dup2(fileno(stdout), STDERR_FILENO);
     setvbuf(stdout, nullptr, _IOLBF, 0);
 #endif
     setvbuf(stderr, nullptr, _IONBF, 0);
+}
+
+// One log line a minute with the program's memory use, so a crash after a
+// while shows whether memory was running away.
+void log_memory_now_and_then() {
+    using clock = std::chrono::steady_clock;
+    static const clock::time_point started = clock::now();
+    static clock::time_point next = started + std::chrono::minutes(1);
+    const clock::time_point now = clock::now();
+    if (now < next) {
+        return;
+    }
+    next = now + std::chrono::minutes(1);
+    const long minutes = static_cast<long>(std::chrono::duration_cast<std::chrono::minutes>(now - started).count());
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = sizeof(counters);
+    if (GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters),
+                             sizeof(counters))) {
+        fprintf(stdout, "[halberd] after %ld min: memory %zu MB private, %zu MB in use, %lu handles\n", minutes,
+                static_cast<size_t>(counters.PrivateUsage >> 20), static_cast<size_t>(counters.WorkingSetSize >> 20),
+                [] {
+                    DWORD handles = 0;
+                    GetProcessHandleCount(GetCurrentProcess(), &handles);
+                    return static_cast<unsigned long>(handles);
+                }());
+    }
+#elif defined(__linux__)
+    if (FILE* statm = std::fopen("/proc/self/statm", "r")) {
+        unsigned long total = 0;
+        unsigned long resident = 0;
+        if (std::fscanf(statm, "%lu %lu", &total, &resident) == 2) {
+            const unsigned long page_kb = static_cast<unsigned long>(sysconf(_SC_PAGESIZE)) / 1024;
+            fprintf(stdout, "[halberd] after %ld min: memory %lu MB in use\n", minutes, resident * page_kb / 1024);
+        }
+        std::fclose(statm);
+    }
+#else
+    fprintf(stdout, "[halberd] after %ld min\n", minutes);
+#endif
+    fflush(stdout);
 }
 
 bool g_game_pending = false;
@@ -820,6 +1005,7 @@ std::chrono::steady_clock::time_point g_started_at;
 // Main thread, about once a millisecond, for the life of the process.
 void update_gfx(void*) {
     halberd::test_pads_update();
+    log_memory_now_and_then();
 
     // The game has no use for the mouse: its pointer is hidden over the
     // window two seconds after it last moved, and shown again on movement.

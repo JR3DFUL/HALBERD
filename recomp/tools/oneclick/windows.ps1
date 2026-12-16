@@ -59,6 +59,50 @@ function Minimize-Console {
     } catch { }
 }
 
+# Names the program addresses in crash-log lines ("halberd-recomp.exe+0x...")
+# with llvm-symbolizer (installed with clang) and the halberd-recomp.pdb the
+# build makes. Returns the lines to add to the report.
+function Get-SymbolLines([string[]]$LogLines) {
+    $ErrorActionPreference = 'Continue'
+    $addresses = @()
+    foreach ($m in [regex]::Matches(($LogLines -join "`n"), 'halberd-recomp\.exe\+0x([0-9a-fA-F]+)')) {
+        $a = '0x' + $m.Groups[1].Value
+        if ($addresses -notcontains $a) { $addresses += $a }
+    }
+    if ($addresses.Count -eq 0) { return @() }
+    $pdb = [IO.Path]::ChangeExtension($Exe, '.pdb')
+    if (-not (Test-Path $pdb)) { return @('', '(no halberd-recomp.pdb: the program addresses above are not named)') }
+    $candidates = @()
+    $clang = Get-Command clang-cl -ErrorAction SilentlyContinue
+    if ($clang) { $candidates += (Join-Path (Split-Path $clang.Source) 'llvm-symbolizer.exe') }
+    $candidates += (Join-Path $env:ProgramFiles 'LLVM\bin\llvm-symbolizer.exe')
+    $onPath = Get-Command llvm-symbolizer -ErrorAction SilentlyContinue
+    if ($onPath) { $candidates += $onPath.Source }
+    $sym = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $sym) { return @('', '(llvm-symbolizer not found: the program addresses above are not named)') }
+    try {
+        $out = @(& $sym "--obj=$Exe" --relative-address --pretty-print @addresses 2>$null)
+    } catch {
+        return @('', "(llvm-symbolizer failed: $_)")
+    }
+    # One block per address, in order, ended by an empty line.
+    $result = @('', '--- the program addresses above, named ---')
+    $i = 0
+    $block = @()
+    foreach ($line in ($out + @(''))) {
+        if ([string]::IsNullOrWhiteSpace([string]$line)) {
+            if ($block.Count -gt 0 -and $i -lt $addresses.Count) {
+                $result += ('halberd-recomp.exe+{0}: {1}' -f $addresses[$i], ($block -join ' | '))
+                $i++
+            }
+            $block = @()
+        } else {
+            $block += ([string]$line).Trim()
+        }
+    }
+    return $result
+}
+
 # Starts HALBERD and waits for it. If it ends abnormally, the crash report
 # is made here, from outside the game (a crashed process cannot be trusted
 # to write anything), from its exit code and halberd.log, and opened in
@@ -83,8 +127,13 @@ function Start-Halberd {
             '',
             '--- halberd.log ---'
         )
-        if (Test-Path $log) { $lines += Get-Content -Path $log -Tail 3000 }
-        else { $lines += '(no halberd.log)' }
+        if (Test-Path $log) {
+            $tail = @(Get-Content -Path $log -Tail 3000)
+            $lines += $tail
+            $lines += Get-SymbolLines $tail
+        } else {
+            $lines += '(no halberd.log)'
+        }
         New-Item -ItemType Directory -Force -Path $data | Out-Null
         Set-Content -Path $report -Value $lines -Encoding UTF8
         Start-Process -FilePath 'notepad.exe' -ArgumentList "`"$report`""

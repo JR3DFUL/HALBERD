@@ -498,9 +498,14 @@ the desktop's editor) so it can be copied into a bug report. On Windows,
 when started from `Play HALBERD.bat`, the .bat makes that report instead,
 from outside the game, whenever the game ends with a nonzero exit code (a
 crashed process cannot be trusted to write it); the game's own crash
-handler only adds the crash line and a scan of the crashed thread's stack
-to `halberd.log`, without touching the heap. `HALBERD_TEST_CRASH=1` crashes
-on purpose, to check this.
+handler only adds the crash line, the thread's name and a scan of its stack
+to `halberd.log`, without touching the heap. The .bat names the program
+addresses in it with `llvm-symbolizer` (installed with clang) and the
+`halberd-recomp.pdb` the Windows build makes. On Windows the log also gets
+a line for every C++ exception thrown (an uncaught one ends the program
+through `abort()`, which cannot say what it was), and on every platform a
+line a minute with the memory in use. `HALBERD_TEST_CRASH=1` crashes on
+purpose, to check this.
 
 The log goes to standard output. When there is nowhere for it to go (a
 windowed Windows build started from Explorer or a launcher, a macOS app
