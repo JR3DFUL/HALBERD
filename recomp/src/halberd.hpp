@@ -191,6 +191,8 @@ namespace halberd {
     // main.cpp: crash reporting for the calling thread (Windows keeps the
     // terminate handler per thread; every game thread calls this).
     void install_thread_crash_handlers();
+    // Logs the message, opens the crash report window, ends the program.
+    [[noreturn]] void fatal_error(const std::string& message);
     int32_t game_code_entrypoint_address();
 
     // ------------------------------------------------------------ game_registration.cpp

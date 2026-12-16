@@ -142,9 +142,7 @@ using HookFunc = void(uint8_t* rdram, recomp_context* ctx);
     fprintf(stderr, "halberd-recomp: %s\n", message.c_str());
     fflush(stderr);
     fflush(stdout);
-    halberd::show_error("HALBERD has to stop:\n\n" + message + "\n\nThe details are in halberd.log in " +
-                        halberd::options().data_dir.string());
-    std::_Exit(70);
+    halberd::fatal_error(message);
 }
 
 // ------------------------------------------------------------ host hooks
