@@ -219,6 +219,7 @@ add_executable(halberd-recomp
     src/texture_filter.cpp
     src/coop.cpp
     src/border_zoom.cpp
+    src/interp_guard.cpp
     src/patches.cpp
     src/restart.cpp
     src/frame_margins.cpp

@@ -209,7 +209,15 @@ struct Wrap {
     AroundFunc* around;
 };
 void around_sky_layers(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // below
+// The game's cutscene player, which returns when the cutscene is over: no
+// in-between frames meanwhile (interp_guard.cpp).
+void around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    halberd::set_cutscene_playing(true);
+    original(rdram, ctx);
+    halberd::set_cutscene_playing(false);
+}
 constexpr Wrap kWraps[] = {
+    {"func_80154D60_ovl6", nullptr, around_cutscene},  // a cutscene plays
     {"func_80159A54_ovl4", halberd_test_warp_world, nullptr},  // HALBERD_WARP
     {"func_8015531C_ovl4", halberd_test_warp_level, nullptr},
     {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
