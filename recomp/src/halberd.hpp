@@ -185,6 +185,12 @@ namespace halberd {
     bool game_code_ready();
     void register_game_code();
     recomp_func_t* game_code_entrypoint();
+    // Names a code address inside the recompiled code ("func+0x1C"), for
+    // crash reports; false if the address is not in it. No allocation.
+    bool game_code_describe(const void* address, char* out, size_t out_size);
+    // main.cpp: crash reporting for the calling thread (Windows keeps the
+    // terminate handler per thread; every game thread calls this).
+    void install_thread_crash_handlers();
     int32_t game_code_entrypoint_address();
 
     // ------------------------------------------------------------ game_registration.cpp
