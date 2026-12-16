@@ -291,6 +291,7 @@ namespace halberd {
     void coop_around_camera_focus(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800FA5C0
     void coop_around_door(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80156050_ovl3
     void coop_around_crystal_pose(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8011E438
+    void coop_around_door_target(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800F9438
     void coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BC1FC
     void coop_around_goal_game(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_801F0050_ovl10
     void coop_around_anim_wait(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_800AF27C

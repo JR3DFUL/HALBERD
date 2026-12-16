@@ -140,6 +140,10 @@ constexpr uint32_t kKirbyHp = 0x800D6E50;
 constexpr uint32_t kKirbyAction = 0x8012E7C5;  // gKirbyState.action (byte)
 constexpr uint32_t kPickupByte = 0x8012E7D4;   // gKirbyState.unk14: a crystal taken (1), its jingle over (2)
 constexpr uint8_t kPoseAction = 0x1C;          // the action byte of the crystal pose
+// The next room's world, level, area, entrance, and how it is reached
+// (D_800BE52C..D_800BE538, D_800BE4FC), which func_800F9438 writes.
+constexpr uint32_t kDoorTarget[5] = {0x800BE52C, 0x800BE530, 0x800BE534, 0x800BE538, 0x800BE4FC};
+constexpr uint32_t kLevelEndKindAt = 0x800BE4F8;  // D_800BE4F8: 1 while the room plays
 constexpr uint32_t kKirbyController = 0x800D6FE8;
 constexpr uint32_t kPlayerController0 = 0x80048F20;
 constexpr uint32_t kPosX = 0x800E25D0, kPosY = 0x800E2790, kPosZ = 0x800E2950;
@@ -269,6 +273,9 @@ struct Coop {
     bool final_down = false;  // both down: the game's own death, a life lost
     bool partner_door = false;  // the partner went into a door: it leads through it
     bool pose = false;          // both holding up a boss's crystal (coop_around_crystal_pose)
+    uint32_t partner_target[5] = {};  // where the door on the partner's piece of path leads (coop_around_door_target)
+    bool partner_target_set = false;
+    bool partner_through = false;     // the partner went into that door: its target stands
     bool lead_back = false;     // player A came back as the partner: it leads again once it is set up
     uint32_t boss_gobj = 0;      // the boss whose health was made more (coop_around_boss_health)
     // Health sharing (see "share"): a while after one eats, touching the
@@ -622,6 +629,7 @@ void despawn(uint8_t* rdram, recomp_context* ctx, const char* why) {
     g.share = {};
     g.lead_back = false;
     g.pose = false;
+    g.partner_target_set = g.partner_through = false;
     if (was_alive && g_despawn != nullptr) {
         call(rdram, ctx, g_despawn, kP2Slot);
     }
@@ -1402,18 +1410,19 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     update_pad();
     if (g_trace) {  // the lead's actions and the game state, as they change
         static uint32_t seen = ~0u;
-        const uint32_t now = (word(rdram, kGameState) << 16) | (byte_at(rdram, kKirbyAction) << 8) |
-                             (word(rdram, 0x800D6FB0) & 0xFF);
+        const uint32_t now = (word(rdram, 0x800BE508) << 24) | (word(rdram, kGameState) << 16) |
+                             (byte_at(rdram, kKirbyAction) << 8) | (word(rdram, 0x800D6FB0) & 0xFF);
         if (now != seen) {
             seen = now;
-            fprintf(stdout, "[halberd] co-op trace: state %u, lead action %u, mode %u, frame %d\n", now >> 16, (now >> 8) & 0xFF,
-                    now & 0xFF, g.frames);
+            fprintf(stdout, "[halberd] co-op trace: area %u, state %u, lead action %u, mode %u, frame %d\n", now >> 24,
+                    (now >> 16) & 0xFF, (now >> 8) & 0xFF, now & 0xFF, g.frames);
             fflush(stdout);
         }
     }
     // The crystal pose: the partner's copy of the pickup byte (gKirbyState
     // unk14, which the pose waits on) follows the lead's, which the crystal
     // sets; over when the lead's pose is.
+    if (word(rdram, kLevelEndKindAt) != 1) g.partner_through = g.partner_target_set = false;  // the room changes
     if (g.pose) {
         if (!g.active || byte_at(rdram, kKirbyAction) != kPoseAction) {
             g.pose = false;
@@ -1982,8 +1991,63 @@ void halberd::coop_around_crystal_pose(uint8_t* rdram, recomp_context* ctx, reco
 }
 
 void halberd::coop_around_door(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    if (settings().coop && g.active && g.swapped) g.partner_door = true;
+    if (settings().coop && g.active && g.swapped) {
+        g.partner_door = true;
+        if (g.partner_target_set) {  // the room it goes to is its door's
+            g.partner_through = true;
+            for (int i = 0; i < 5; i++) word(rdram, kDoorTarget[i]) = g.partner_target[i];
+        }
+    }
     original(rdram, ctx);
+}
+
+// func_800F9438(node): every frame a Kirby is on a piece of path that ends
+// in a door, that door's room and entrance go to the level's next-room
+// globals (whether or not anyone goes in). Player 2's turn comes after
+// player 1's, so its door would win: in 1-3's shafts both doors then led
+// back to the castle wall. Player 2's is kept aside and put back unless
+// player 2 goes into a door (coop_around_door).
+void halberd::coop_around_door_target(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (!settings().coop || !g.active) {
+        original(rdram, ctx);
+        return;
+    }
+    if (g.swapped) {
+        uint32_t saved[5];
+        for (int i = 0; i < 5; i++) saved[i] = word(rdram, kDoorTarget[i]);
+        original(rdram, ctx);
+        if (g_trace && ctx->r2 != 0) {
+            static uint32_t seen = ~0u;
+            const uint32_t t = (word(rdram, kDoorTarget[2]) << 8) | word(rdram, kDoorTarget[3]);
+            if (t != seen) {
+                seen = t;
+                fprintf(stdout, "[halberd] co-op trace: partner's door: area %u entrance %u (%s)\n", t >> 8, t & 0xFF,
+                        g.partner_through ? "kept" : "undone");
+                fflush(stdout);
+            }
+        }
+        if (!g.partner_through) {  // (once through, the door it took is the one kept)
+            g.partner_target_set = ctx->r2 != 0;
+            if (g.partner_target_set) {
+                for (int i = 0; i < 5; i++) g.partner_target[i] = word(rdram, kDoorTarget[i]);
+            }
+        }
+        for (int i = 0; i < 5; i++) word(rdram, kDoorTarget[i]) = g.partner_through ? g.partner_target[i] : saved[i];
+        return;
+    }
+    original(rdram, ctx);
+    if (g_trace && ctx->r2 != 0) {
+        static uint32_t seen = ~0u;
+        const uint32_t t = (word(rdram, kDoorTarget[2]) << 8) | word(rdram, kDoorTarget[3]);
+        if (t != seen) {
+            seen = t;
+            fprintf(stdout, "[halberd] co-op trace: lead's door: area %u entrance %u\n", t >> 8, t & 0xFF);
+            fflush(stdout);
+        }
+    }
+    if (g.partner_through) {  // until the room changes, the partner's door stands
+        for (int i = 0; i < 5; i++) word(rdram, kDoorTarget[i]) = g.partner_target[i];
+    }
 }
 
 // During a down: func_8011DA34 (the world held), func_800A7EB4 (effects

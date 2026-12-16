@@ -640,7 +640,11 @@ entry in `page_enhancements` (`src/menu.cpp`).
   game's player, controllers swapped, until player A comes back (then A
   leads again) or the level ends. Only both going down costs a life (the
   game's own death, whole). A partner that goes into a door leads through
-  it (its door state is in its copy of the player globals). For five
+  it (its door state is in its copy of the player globals). Each frame a
+  Kirby is on a piece of path ending in a door, that door's room goes to
+  the next-room globals (`func_800F9438`); player 2's is put back unless
+  player 2 goes in, else its door won (1-3's shafts led back to the
+  castle wall). For five
   seconds after one player eats, touching the other gives them as much
   health. In the goal room's game each player dives; the first to land
   waits for the other before the prizes go, and the level ends once.
