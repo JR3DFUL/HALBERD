@@ -286,6 +286,29 @@ inline void jump_point_ready(JumpPoint& jp) {
 
 thread_local JumpPoint* t_thread_base = nullptr;
 
+// How deep each game thread's host stack gets (from its start in
+// halberd_thread_entry), logged when it passes each 128 KiB: recompiled code
+// that keeps calling deeper (a loop built from tail calls) shows up here
+// long before it overflows (Windows gives threads 1 MiB, macOS 512 KiB).
+thread_local uintptr_t t_stack_top = 0;
+thread_local uintptr_t t_stack_logged = 0;
+thread_local uint32_t t_thread_entry = 0;
+
+void check_stack_depth() {
+    if (t_stack_top == 0) {
+        return;
+    }
+    char here;
+    const uintptr_t sp = reinterpret_cast<uintptr_t>(&here);
+    const uintptr_t depth = t_stack_top > sp ? t_stack_top - sp : 0;
+    if (depth >= t_stack_logged + 128 * 1024) {
+        t_stack_logged = depth & ~static_cast<uintptr_t>(128 * 1024 - 1);
+        fprintf(stdout, "[halberd] warning: game thread 0x%08X uses %zu KiB of stack\n", t_thread_entry,
+                static_cast<size_t>(depth / 1024));
+        fflush(stdout);
+    }
+}
+
 constexpr uint32_t kThreadEntryVram = 0x80F00800;  // halberd_thread_entry in librecomp's function map
 std::mutex g_thread_entries_mutex;
 std::unordered_map<uint32_t, uint32_t> g_thread_entries;  // OSThread address -> the game's entry function
@@ -309,6 +332,12 @@ void halberd_thread_entry(uint8_t* rdram, recomp_context* ctx) {
         fatal("a game thread started with no entry function");
     }
     halberd::install_thread_crash_handlers();
+    {
+        char here;
+        t_stack_top = reinterpret_cast<uintptr_t>(&here);
+        t_stack_logged = 0;
+        t_thread_entry = entry;
+    }
     static std::atomic<int> logged{0};
     if (logged.fetch_add(1) < 12) {
         fprintf(stdout, "[halberd] boot: game thread starts at 0x%08X\n", entry);
@@ -395,6 +424,7 @@ void halberd_pause_self(uint8_t* rdram) {
 }
 
 void run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
+    check_stack_depth();
     if (g_hook_missing[slot]) {
         fatal("the game called " + g_hook_func[slot] + ", a libultra function the runtime does not provide");
     }
@@ -486,6 +516,183 @@ void make_stub(N64Recomp::Function& f) {
     f.words = {byteswap(0x03E00008u), 0u};
     f.stubbed = false;
 }
+
+// ------------------------------------------------------------ unwind tables (Windows)
+//
+// Windows walks the stack to find exception handlers, and needs unwind data
+// for every function on it; without any for the recompiled code, a fault
+// on a game thread could never reach a handler and the program died
+// silently. sljit gives every recompiled function the same prologue (the
+// live recompiler always enters with the same registers and no locals), so
+// one UNWIND_INFO, built by reading that prologue's instructions, describes
+// all of them. It is registered only if every function starts with exactly
+// those bytes and the decoder understood each instruction.
+
+struct Prologue {
+    size_t size = 0;                 // bytes up to and including the stack allocation
+    std::vector<uint8_t> push_regs;  // in order
+    std::vector<uint8_t> push_ends;  // offset after each push
+    uint32_t alloc = 0;              // sub rsp, alloc
+    uint8_t alloc_end = 0;
+};
+
+// x86-64: endbr64, push r64, mov r64, r64, then (Windows: shadow space)
+// sub rsp, imm. The prologue ends at the first other instruction (the live
+// recompiler's own code); something unexpected before any push is refused.
+bool decode_prologue(const uint8_t* p, size_t limit, Prologue& out, std::string& why) {
+    size_t off = 0;
+    while (off + 4 <= limit) {
+        if (p[off] == 0xF3 && p[off + 1] == 0x0F && p[off + 2] == 0x1E && p[off + 3] == 0xFA) {
+            off += 4;  // endbr64
+            continue;
+        }
+        uint8_t rex = 0;
+        size_t at = off;
+        if ((p[at] & 0xF0) == 0x40) {
+            rex = p[at++];
+        }
+        const uint8_t op = p[at];
+        if (op >= 0x50 && op <= 0x57 && (rex == 0 || rex == 0x41)) {
+            out.push_regs.push_back(static_cast<uint8_t>((op - 0x50) + (rex == 0x41 ? 8 : 0)));
+            off = at + 1;
+            out.push_ends.push_back(static_cast<uint8_t>(off));
+            continue;
+        }
+        if ((rex & 0xF8) == 0x48 && (op == 0x89 || op == 0x8B) && (p[at + 1] & 0xC0) == 0xC0) {
+            // mov r64, r64; its destination must not be rsp.
+            const uint8_t modrm = p[at + 1];
+            const uint8_t dest = op == 0x89 ? ((modrm & 7) | ((rex & 1) << 3)) : (((modrm >> 3) & 7) | ((rex & 4) << 1));
+            if (dest == 4) {
+                why = "a mov to rsp in the prologue";
+                return false;
+            }
+            off = at + 2;
+            continue;
+        }
+        if (rex == 0x48 && op == 0x83 && p[at + 1] == 0xEC) {
+            out.alloc = p[at + 2];
+            off = at + 3;
+            out.alloc_end = static_cast<uint8_t>(off);
+            out.size = off;
+            return true;
+        }
+        if (rex == 0x48 && op == 0x81 && p[at + 1] == 0xEC) {
+            out.alloc = static_cast<uint32_t>(p[at + 2]) | (static_cast<uint32_t>(p[at + 3]) << 8) |
+                        (static_cast<uint32_t>(p[at + 4]) << 16) | (static_cast<uint32_t>(p[at + 5]) << 24);
+            off = at + 6;
+            out.alloc_end = static_cast<uint8_t>(off);
+            out.size = off;
+            return true;
+        }
+        break;  // the function's own code
+    }
+    if (out.push_regs.empty()) {
+        char text[96];
+        snprintf(text, sizeof(text), "an unexpected instruction at prologue offset %zu", off);
+        why = text;
+        return false;
+    }
+    out.size = out.push_ends.back();  // no stack allocation: ends with the last push
+    return true;
+}
+
+// Decodes the shared prologue and checks every function has it.
+bool shared_prologue(const N64Recomp::LiveGeneratorOutput& code, Prologue& prologue, std::vector<uintptr_t>& starts,
+                     std::string& why) {
+    starts.clear();
+    for (recomp_func_t* f : code.functions) {
+        if (f != nullptr) starts.push_back(reinterpret_cast<uintptr_t>(f));
+    }
+    std::sort(starts.begin(), starts.end());
+    starts.erase(std::unique(starts.begin(), starts.end()), starts.end());
+    if (starts.empty()) {
+        why = "no functions";
+        return false;
+    }
+    const uintptr_t code_end = reinterpret_cast<uintptr_t>(code.code) + code.code_size;
+    const auto* first = reinterpret_cast<const uint8_t*>(starts[0]);
+    if (!decode_prologue(first, std::min<size_t>(64, code_end - starts[0]), prologue, why)) {
+        return false;
+    }
+    for (uintptr_t s : starts) {
+        if (code_end - s < prologue.size || std::memcmp(reinterpret_cast<const void*>(s), first, prologue.size) != 0) {
+            why = "the functions do not all start with the same prologue";
+            return false;
+        }
+    }
+    return true;
+}
+
+#if defined(_WIN32) && defined(_M_X64)
+bool register_unwind_tables(const N64Recomp::LiveGeneratorOutput& code, std::string& why) {
+    Prologue pro;
+    std::vector<uintptr_t> starts;
+    if (!shared_prologue(code, pro, starts, why)) {
+        return false;
+    }
+    // UNWIND_INFO: version 1, no handler; codes for the last operation first.
+    std::vector<uint16_t> codes;
+    if (pro.alloc != 0) {
+        if (pro.alloc <= 128 && pro.alloc % 8 == 0) {
+            codes.push_back(static_cast<uint16_t>(pro.alloc_end | ((2 | (((pro.alloc - 8) / 8) << 4)) << 8)));
+        } else if (pro.alloc % 8 == 0 && pro.alloc / 8 <= 0xFFFF) {
+            codes.push_back(static_cast<uint16_t>(pro.alloc_end | (1 << 8)));  // UWOP_ALLOC_LARGE, size/8 follows
+            codes.push_back(static_cast<uint16_t>(pro.alloc / 8));
+        } else {
+            why = "an unusual stack allocation";
+            return false;
+        }
+    }
+    for (size_t i = pro.push_regs.size(); i-- > 0;) {
+        codes.push_back(static_cast<uint16_t>(pro.push_ends[i] | ((0 | (pro.push_regs[i] << 4)) << 8)));  // UWOP_PUSH_NONVOL
+    }
+    std::vector<uint8_t> info;
+    info.push_back(1);  // version 1, flags 0
+    info.push_back(static_cast<uint8_t>(pro.size));
+    info.push_back(static_cast<uint8_t>(codes.size()));
+    info.push_back(0);  // no frame register
+    for (uint16_t c : codes) {
+        info.push_back(static_cast<uint8_t>(c & 0xFF));
+        info.push_back(static_cast<uint8_t>(c >> 8));
+    }
+    if (codes.size() % 2 != 0) {
+        info.push_back(0);
+        info.push_back(0);
+    }
+
+    // RUNTIME_FUNCTION fields are offsets (32-bit) from one base address, so
+    // the UNWIND_INFO has to sit within 4 GiB above it: put it in a page
+    // just past the code.
+    const uintptr_t begin = reinterpret_cast<uintptr_t>(code.code);
+    const uintptr_t end = begin + code.code_size;
+    void* page = nullptr;
+    for (int i = 1; i <= 512 && page == nullptr; i++) {
+        const uintptr_t hint = ((end + 0xFFFF) & ~static_cast<uintptr_t>(0xFFFF)) + static_cast<uintptr_t>(i) * 0x10000;
+        page = VirtualAlloc(reinterpret_cast<void*>(hint), 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    }
+    if (page == nullptr || reinterpret_cast<uintptr_t>(page) - begin + info.size() > 0xFFFFFFFFull) {
+        why = "no memory for the unwind data near the code";
+        return false;
+    }
+    std::memcpy(page, info.data(), info.size());
+    const DWORD info_rva = static_cast<DWORD>(reinterpret_cast<uintptr_t>(page) - begin);
+
+    static std::vector<RUNTIME_FUNCTION> table;
+    table.clear();
+    for (size_t i = 0; i < starts.size(); i++) {
+        RUNTIME_FUNCTION rf{};
+        rf.BeginAddress = static_cast<DWORD>(starts[i] - begin);
+        rf.EndAddress = static_cast<DWORD>((i + 1 < starts.size() ? starts[i + 1] : end) - begin);
+        rf.UnwindData = info_rva;
+        table.push_back(rf);
+    }
+    if (!RtlAddFunctionTable(table.data(), static_cast<DWORD>(table.size()), static_cast<DWORD64>(begin))) {
+        why = "RtlAddFunctionTable failed";
+        return false;
+    }
+    return true;
+}
+#endif
 
 N64Recomp::Function* find_func(N64Recomp::Context& context, const std::string& name, std::string& why) {
     auto it = context.functions_by_name.find(name);
@@ -779,6 +986,35 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
               [](const auto& a, const auto& b) { return a.first < b.first; });
     g_code_begin = reinterpret_cast<uintptr_t>(code->code);
     g_code_end = g_code_begin + code->code_size;
+#if defined(_WIN32) && defined(_M_X64)
+    {
+        std::string unwind_why;
+        if (register_unwind_tables(*code, unwind_why)) {
+            fprintf(stdout, "[halberd] game code: unwind tables registered\n");
+        } else {
+            fprintf(stdout, "[halberd] warning: no unwind tables for the game code: %s\n", unwind_why.c_str());
+        }
+    }
+#endif
+    // HALBERD_UNWIND_SELFTEST=1: decode this platform's prologue the same way.
+    if (const char* t = std::getenv("HALBERD_UNWIND_SELFTEST"); t != nullptr && t[0] == '1') {
+        Prologue pro;
+        std::vector<uintptr_t> starts;
+        std::string unwind_why;
+        if (shared_prologue(*code, pro, starts, unwind_why)) {
+            fprintf(stdout, "[halberd] unwind selftest: %zu functions share a %zu-byte prologue: %zu pushes (", starts.size(),
+                    pro.size, pro.push_regs.size());
+            for (size_t i = 0; i < pro.push_regs.size(); i++) {
+                fprintf(stdout, "%sr%u@%u", i ? " " : "", pro.push_regs[i], pro.push_ends[i]);
+            }
+            fprintf(stdout, "), sub rsp %u ending at %u\n", pro.alloc, pro.alloc_end);
+        } else {
+            fprintf(stdout, "[halberd] unwind selftest failed: %s; first bytes:", unwind_why.c_str());
+            const auto* b = reinterpret_cast<const uint8_t*>(code->functions[entry_index]);
+            for (int i = 0; i < 32; i++) fprintf(stdout, " %02X", b[i]);
+            fprintf(stdout, "\n");
+        }
+    }
     out.total_sections = context.sections.size();
     out.num_functions = compiled;
     out.code_size = code->code_size;
