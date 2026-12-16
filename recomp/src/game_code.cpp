@@ -42,6 +42,7 @@
 // contributors).
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstdint>
@@ -179,6 +180,13 @@ void hook_dma_overlay_load(uint8_t* rdram, recomp_context* ctx) {
     if (rom_end > rom) {
         load_overlays(rom, ram, rom_end - rom);
     }
+    static int logged = 0;
+    if (logged < 6) {
+        logged++;
+        fprintf(stdout, "[halberd] boot: overlay ROM 0x%06X-0x%06X loaded at 0x%08X\n", rom, rom_end,
+                static_cast<uint32_t>(ram));
+        fflush(stdout);
+    }
 }
 
 void hook_test_attach(uint8_t* rdram, recomp_context*) {
@@ -302,6 +310,12 @@ void halberd_thread_entry(uint8_t* rdram, recomp_context* ctx) {
     if (entry == 0) {
         fatal("a game thread started with no entry function");
     }
+    halberd::install_thread_crash_handlers();
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 12) {
+        fprintf(stdout, "[halberd] boot: game thread starts at 0x%08X\n", entry);
+        fflush(stdout);
+    }
     recomp_func_t* func = get_function(static_cast<int32_t>(entry));
     JumpPoint base;
     JumpPoint* const outer = t_thread_base;
@@ -392,6 +406,11 @@ struct Built {
     double ms = 0;
 };
 Built g_built;
+
+// For crash reports: function start addresses (sorted) and their names.
+std::vector<std::pair<uintptr_t, std::string>> g_func_names;
+uintptr_t g_code_begin = 0;
+uintptr_t g_code_end = 0;
 
 bool write_if_different(const std::filesystem::path& path, const unsigned char* data, size_t size, std::string& why) {
     std::error_code ec;
@@ -729,6 +748,17 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     if (const char* pm = std::getenv("HALBERD_PERF_MAP"); pm != nullptr && pm[0] == '1') {
         write_perf_map(context, *code);
     }
+    // Names for crash reports.
+    g_func_names.clear();
+    for (size_t i = 0; i < code->functions.size(); i++) {
+        if (code->functions[i] != nullptr) {
+            g_func_names.emplace_back(reinterpret_cast<uintptr_t>(code->functions[i]), context.functions[i].name);
+        }
+    }
+    std::sort(g_func_names.begin(), g_func_names.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    g_code_begin = reinterpret_cast<uintptr_t>(code->code);
+    g_code_end = g_code_begin + code->code_size;
     out.total_sections = context.sections.size();
     out.num_functions = compiled;
     out.code_size = code->code_size;
@@ -751,6 +781,22 @@ bool halberd::game_code_build(std::vector<uint8_t>&& rom, std::string& why) {
     fprintf(stdout, "[halberd] game code: %zu functions recompiled from the ROM in %.0f ms (%.1f MB native code)\n",
             g_built.num_functions, g_built.ms, g_built.code_size / (1024.0 * 1024.0));
     fflush(stdout);
+    return true;
+}
+
+bool halberd::game_code_describe(const void* address, char* out, size_t out_size) {
+    const uintptr_t a = reinterpret_cast<uintptr_t>(address);
+    if (a < g_code_begin || a >= g_code_end || g_func_names.empty()) {
+        return false;
+    }
+    auto it = std::upper_bound(g_func_names.begin(), g_func_names.end(), a,
+                               [](uintptr_t v, const auto& e) { return v < e.first; });
+    if (it == g_func_names.begin()) {
+        snprintf(out, out_size, "recompiled code +0x%zx", static_cast<size_t>(a - g_code_begin));
+        return true;
+    }
+    --it;
+    snprintf(out, out_size, "recompiled %s+0x%zx", it->second.c_str(), static_cast<size_t>(a - it->first));
     return true;
 }
 

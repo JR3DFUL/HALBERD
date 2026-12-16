@@ -462,7 +462,10 @@ public:
     }
 
     void send_dl(const OSTask* task) override {
-        halberd::stats().gfx_tasks.fetch_add(1, std::memory_order_relaxed);
+        if (halberd::stats().gfx_tasks.fetch_add(1, std::memory_order_relaxed) == 0) {
+            fprintf(stdout, "[halberd] boot: first graphics task\n");
+            fflush(stdout);
+        }
         halberd::stats().last_ucode.store(task->t.ucode, std::memory_order_relaxed);
         halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
         // RT64 recreates its render targets (contents undefined) when the swap

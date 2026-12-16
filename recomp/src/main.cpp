@@ -413,16 +413,95 @@ LONG WINAPI on_unhandled_exception(EXCEPTION_POINTERS* info) {
 }
 #endif
 
+void on_abort_signal(int) {
+    report_crash("abort() was called: the runtime hit a fatal error.");
+    _exit(70);
+}
+
+#if defined(_WIN32)
+// A vectored handler sees an exception before Windows walks the stack for a
+// handler. That walk cannot get through recompiled code (it has no unwind
+// tables), so for a fault on a game thread the unhandled-exception filter
+// above is never reached; this reports it instead. Only faults in
+// HALBERD's own code (the program and the recompiled code) are reported;
+// other modules (drivers) may handle their own.
+LONG CALLBACK on_vectored_exception(EXCEPTION_POINTERS* info) {
+    const DWORD code = info->ExceptionRecord->ExceptionCode;
+    switch (code) {
+        case EXCEPTION_ACCESS_VIOLATION:
+        case EXCEPTION_ILLEGAL_INSTRUCTION:
+        case EXCEPTION_PRIV_INSTRUCTION:
+        case EXCEPTION_INT_DIVIDE_BY_ZERO:
+        case EXCEPTION_STACK_OVERFLOW:
+        case EXCEPTION_DATATYPE_MISALIGNMENT:
+        case EXCEPTION_IN_PAGE_ERROR:
+            break;
+        default:
+            return EXCEPTION_CONTINUE_SEARCH;
+    }
+    void* ip = info->ExceptionRecord->ExceptionAddress;
+    char where[320];
+    bool ours = halberd::game_code_describe(ip, where, sizeof(where));
+    if (!ours) {
+        HMODULE module = nullptr;
+        char name[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               static_cast<LPCSTR>(ip), &module) && module != nullptr) {
+            GetModuleFileNameA(module, name, sizeof(name));
+        }
+        const char* base = strrchr(name, '\\');
+        snprintf(where, sizeof(where), "%s+0x%llx", base != nullptr ? base + 1 : name,
+                 static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(ip) - reinterpret_cast<uintptr_t>(module)));
+        ours = module != nullptr && module == GetModuleHandleA(nullptr);
+        if (!ours) {
+            static LONG logged = 0;
+            if (InterlockedIncrement(&logged) <= 20) {
+                char line[400];
+                snprintf(line, sizeof(line), "[halberd] note: exception 0x%08lX in %s (left to that module)\n",
+                         static_cast<unsigned long>(code), where);
+                (void)!_write(2, line, static_cast<unsigned>(strlen(line)));
+            }
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+    }
+    char what[600];
+    if (code == EXCEPTION_ACCESS_VIOLATION && info->ExceptionRecord->NumberParameters >= 2) {
+        const ULONG_PTR kind = info->ExceptionRecord->ExceptionInformation[0];
+        snprintf(what, sizeof(what), "Windows exception 0x%08lX (%s address 0x%llx) in %s, thread %lu.",
+                 static_cast<unsigned long>(code), kind == 0 ? "reading" : kind == 1 ? "writing" : "executing",
+                 static_cast<unsigned long long>(info->ExceptionRecord->ExceptionInformation[1]), where,
+                 static_cast<unsigned long>(GetCurrentThreadId()));
+    } else {
+        snprintf(what, sizeof(what), "Windows exception 0x%08lX in %s, thread %lu.", static_cast<unsigned long>(code),
+                 where, static_cast<unsigned long>(GetCurrentThreadId()));
+    }
+    report_crash(what);
+    _exit(70);
+}
+#endif
+
 void arm_crash_reporter(const std::filesystem::path& data_dir) {
     snprintf(g_crash_text, sizeof(g_crash_text),
              "HALBERD stopped unexpectedly. The details are in halberd.log in %s -- "
              "please send that file with a bug report.",
              data_dir.string().c_str());
     std::set_terminate(on_unexpected_terminate);
+    std::signal(SIGABRT, on_abort_signal);
 #if defined(_WIN32)
     SetUnhandledExceptionFilter(on_unhandled_exception);
+    AddVectoredExceptionHandler(1, on_vectored_exception);
 #endif
 }
+
+} // namespace
+
+void halberd::install_thread_crash_handlers() {
+    if (!quit_requested()) {
+        std::set_terminate(on_unexpected_terminate);
+    }
+}
+
+namespace {
 
 // With nowhere for output to go -- a windowed Windows build started from
 // Explorer or a launcher (no console, no redirection), or a macOS app

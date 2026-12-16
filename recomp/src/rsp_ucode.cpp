@@ -18,8 +18,13 @@
 namespace {
 
 RspExitReason audio_ucode(uint8_t* rdram, uint32_t ucode_addr) {
-    halberd::stats().audio_tasks.fetch_add(1, std::memory_order_relaxed);
-    return halberd::rsp_audio_run(rdram, ucode_addr);
+    const bool first = halberd::stats().audio_tasks.fetch_add(1, std::memory_order_relaxed) == 0;
+    const RspExitReason r = halberd::rsp_audio_run(rdram, ucode_addr);
+    if (first) {
+        fprintf(stdout, "[halberd] boot: first audio task (exit %d)\n", static_cast<int>(r));
+        fflush(stdout);
+    }
+    return r;
 }
 
 RspExitReason silent_audio_ucode(uint8_t* rdram, uint32_t ucode_addr) {
