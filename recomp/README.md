@@ -571,10 +571,15 @@ patch to `kirby64.toml`, and a setting.
   810B54D4 E428 / 810B54D6 64D0`), at any multiple. Measured in 1-1:
   197.5 units in 90 VIs of holding right at 1x, 395.0 at 2x.
 - `coop` (default true): in a level, START on controller 2 drops in a
-  second Kirby with its own health (shown top right); holding START for two
-  seconds drops out; running out of health or falling only knocks player 2
-  out (START again to come back), and a player 2 far behind is brought to
-  player 1. `src/coop.cpp`: the second Kirby is the game's own player
+  second Kirby with its own health; holding START for two seconds drops
+  out. As in Kirby's Return to Dream Land the camera stays with player 1:
+  a player 2 off screen for a second (by the game's own view x projection)
+  is brought back to player 1, a pit costs player 2 one health and brings
+  them back, and running out of health knocks player 2 out (START again to
+  come back). Player 2's health is in the game's own HUD: while they play,
+  the point-star row under player 1's health shows six pips drawn from the
+  HUD's own pip pictures (theme included), and the star row comes back
+  when they leave. `src/coop.cpp`: the second Kirby is the game's own player
   object (job 0x12) in object slot 0x6F, and whenever the object manager
   runs it (`omGUpdateObj`, `omGDispatchProc`) it impersonates player 1 --
   slot 0 and 0x6F trade places in all 143 per-object arrays
