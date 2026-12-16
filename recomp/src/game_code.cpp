@@ -250,6 +250,10 @@ constexpr Wrap kWraps[] = {
     {"func_800BB468", nullptr, halberd::coop_around_down_skip},
     {"auSetBGMVolume", nullptr, halberd::coop_around_bgm_volume},
     {"curObjSleepForever", nullptr, halberd::coop_around_sleep_forever},
+    {"func_80110150", nullptr, halberd::coop_around_contact},  // an enemy's checks against the players' hit lists
+    {"func_80110B00", nullptr, halberd::coop_around_contact},
+    {"func_80110FD4", nullptr, halberd::coop_around_contact},
+    {"request_job", nullptr, halberd::coop_around_request_job},
 };
 
 // Game functions the hook functions call, resolved when the code is built.

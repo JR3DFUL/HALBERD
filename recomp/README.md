@@ -704,12 +704,23 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the original model, so what a Keeby draw emits is recoloured as well. Tested in
   level 1-1: joining, walking, jumping, enemy hits, inhaling and swallowing
   an enemy, dropping out and back in, catching up, coming back after a lost
-  life. Enemies chase player 1 only; helpers are untested with two
-  players, and of the bosses only Whispy Woods (both halves knocked out
+  life. Each enemy goes for one Kirby, chosen at random among those
+  playing when it first runs (a boss or miniboss chooses again every 8 to
+  14 seconds of its fight; what an enemy shoots, and a boss's parts, go
+  for whom it goes for): an enemy going for player 2 runs as player 2
+  does, slot 0 and 0x6F traded for its calls, except for its checks
+  against the players' hit lists (`func_80110150`, `func_80110B00`,
+  `func_80110FD4`), which run untraded; after a hit (a catch, a blow) the
+  rest of that call is the game's own. Tested in 1-1 (its first enemy,
+  going for player 2, turns back past player 1 to it; either player
+  inhales it) and 1-4 (Whispy Woods turns to the one it chose). Helpers
+  are untested with two players, and of the bosses only Whispy Woods
+  (both halves knocked out
   with the test aid below, the crystal pose for two). `HALBERD_COOP_TRACE=1` logs player 2 once a second and the
   lead's actions; `HALBERD_COOP_TEST_BOSS_KO=<frames>` knocks a boss out
   that long after its bar starts (Whispy Woods, or a boss taking damage
-  through `D_800EC660`).
+  through `D_800EC660`); `HALBERD_COOP_TEST_TARGET=1` (or `2`) sends every
+  enemy to the lead (or to player 2).
 
 ### Patches
 
