@@ -536,7 +536,9 @@ public:
         const uint32_t zoomed = halberd::border_zoom(rdram_, dl, task->t.ucode_data & 0x3FFFFFF);
         app_->state->rsp->reset();
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
-        app_->processDisplayLists(app_->core.RDRAM, zoomed != 0 ? zoomed : dl, 0, true);
+        const uint32_t start = zoomed != 0 ? zoomed : dl;
+        const uint32_t guarded = halberd::interp_guard(rdram_, start);  // (interp_guard.cpp)
+        app_->processDisplayLists(app_->core.RDRAM, guarded != 0 ? guarded : start, 0, true);
         halberd::texture_filter_restore(rdram_, filter_undo_);  // RT64 has read the list (texture_filter.cpp)
     }
 
