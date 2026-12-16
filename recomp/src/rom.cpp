@@ -203,6 +203,7 @@ std::optional<halberd::RomInfo> halberd::find_rom(std::string& why) {
             name.pop_back();
         }
         info.internal_name = name;
+        info.image = std::move(rom);
         return info;
     }
     if (why.empty()) {

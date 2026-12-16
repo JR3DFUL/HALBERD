@@ -1,14 +1,15 @@
 # halberd-recomp — statically recompiled Kirby 64
 
-`recomp/` builds `halberd-recomp`, a PC build of Kirby 64: The Crystal Shards
-(US) made by static recompilation. The game's MIPS code is translated from
-**your ROM** to C by N64Recomp, compiled natively, and run on
-N64ModernRuntime (libultra reimplemented on the host) with RT64 drawing the
-game's display lists. Building needs only the ROM: function names and
-boundaries come from a symbol file committed here (`symbols/`). This
-directory is the host application plus the slot the generated code drops
-into. The older native port (`src/pc`, `tools/pc`, `Makefile.pc`, `port/`)
-is separate and unaffected.
+`recomp/` builds `halberd-recomp`, a PC version of Kirby 64: The Crystal
+Shards (US) made by recompilation. When the program starts it translates the
+game's MIPS code from **the player's ROM** into native code with N64Recomp's
+live recompiler (well under a second), runs it on N64ModernRuntime
+(libultra reimplemented on the host) with RT64 drawing the game's display
+lists, and runs the game's audio microcode with a small RSP interpreter.
+Function names and boundaries come from a symbol file committed here
+(`symbols/`). The program itself holds nothing from the game, so it builds
+without a ROM and can be shared as it is. The older native port (`src/pc`,
+`tools/pc`, `Makefile.pc`, `port/`) is separate and unaffected.
 
 ## Not affiliated — do not report HALBERD problems upstream
 
@@ -33,37 +34,20 @@ Zelda64Recomp (GPL-3.0) say so in their header.
 
 ## Build and run
 
-    recomp/build.sh /path/to/baserom.us.z64
-    recomp/build/halberd-recomp
+    recomp/build.sh
+    recomp/build/halberd-recomp /path/to/your/kirby64.z64
 
-`build.sh` fetches the pinned dependencies (`deps.sh`), generates the game
-code and the audio microcode from the ROM (`tools/generate.py`), and
-configures and builds with CMake + Ninja. Host packages (Debian/Ubuntu):
-`cmake ninja-build clang lld python3 libsdl2-dev libvulkan-dev libgtk-3-dev
-libx11-dev libxrandr-dev`. A Vulkan driver is required (Mesa lavapipe works
-for headless testing). Windows and macOS: see "Other platforms" below.
+`build.sh` fetches the pinned dependencies (`deps.sh`) and configures and
+builds with CMake + Ninja; no ROM is involved. Host packages
+(Debian/Ubuntu): `cmake ninja-build clang lld python3 libsdl2-dev
+libvulkan-dev libgtk-3-dev libx11-dev libxrandr-dev`. A Vulkan driver is
+required (Mesa lavapipe works for headless testing). Windows and macOS: see
+"Other platforms" below.
 
-The game code is built as a separate module next to the program,
-`build/halberd-game.so` (`.dll`, `.dylib`; see "The game-code module"
-below). Without a ROM and without game code in `RecompiledFuncs/` only the
-program is built (**host only**): it runs, and says the game code is not
-built yet.
-
-### Game code
-
-    recomp/tools/generate.py /path/to/baserom.us.z64
-
-needs the ROM (US, sha1 `6cea2d46...`; `.z64`, `.v64` or `.n64`), Python 3,
-CMake and a C++ compiler, and nothing else -- the same on Linux, Windows and
-macOS. It checks the ROM, builds the pinned N64Recomp and RSPRecomp once,
-runs N64Recomp with `kirby64.toml` (which reads the committed symbol file
-`symbols/kirby.us.syms.toml` and the ROM) into `RecompiledFuncs/`, and
-RSPRecomp on the audio microcode into `rsp/generated/aspMain.cpp`. Files
-whose content did not change are left alone, so rebuilding after a
-regeneration recompiles only what changed. `generate.py --check` checks the
-committed inputs without a ROM (CI runs it on all three platforms). Output:
-6403 function bodies, main + 20 overlays, no unresolved jumps. Nothing
-generated may be committed: it all derives from the ROM.
+The program needs the ROM (US, sha1 `6cea2d46...`; `.z64`, `.v64` or `.n64`,
+or a `.zip` holding one) only when it runs: it asks for it the first time
+(or takes it on the command line), checks it, and keeps a copy in its data
+folder. See "How the game code is made" below.
 
 `symbols/` holds names, addresses and sizes only -- no code or data:
 `kirby.us.syms.toml` (sections and functions, N64Recomp's input) and
@@ -72,20 +56,8 @@ name game variables). They were exported once from our matching decomp
 with `tools/export_symbols.sh`, which only maintainers ever run (it needs a
 *built* `kirby64_decomp` checkout, reads it without writing to it, relinks
 its objects with `--emit-relocs` into `recomp/gen/`, checks `kirby64.toml`
-against that ELF and dumps the symbols with N64Recomp's `--dump-context`).
-Code generated from the symbol file has the same function bodies as code
-generated from the ELF directly (checked when the switch was made).
-
-Patches in `kirby64.toml` (hooks/stubs; see the comments there): overlay
-registration on `dma_overlay_load`; `auThreadMain`'s two direct AI_LEN
-register loads served by the host's AI model (`halberd_ai_len_read`, see
-"Audio" below); yields in three busy-wait loops; `tamper_check_ovl20`,
-`check_sp_imem`, `check_sp_dmem` and the debugger putchar `func_800A4414`
-stubbed.
-`func_800F88A0` (a copier check reading RDRAM 0x200 through KSEG1) runs
-unpatched: before the entrypoint the host puts back what IPL3 leaves in low
-RDRAM and maps a read-only KSEG1 view of that page
-(`halberd_boot_low_rdram`, `src/game_registration.cpp`).
+and the overlay table in `src/game_code.cpp` against that ELF, and dumps the
+symbols with N64Recomp's `--dump-context`).
 
 By hand:
 
@@ -99,23 +71,21 @@ CMake options:
 | option | default | meaning |
 |---|---|---|
 | `HALBERD_DEPS_DIR` | `../third_party` | where the pinned clones live |
-| `HALBERD_RECOMPILED_FUNCS_DIR` | `recomp/RecompiledFuncs` | N64Recomp output for the game |
-| `HALBERD_RSP_GENERATED_DIR` | `recomp/rsp/generated` | RSPRecomp output (`aspMain.cpp`) |
-| `HALBERD_HOST_ONLY` | `OFF` | build the program only, never the game-code module |
 | `HALBERD_WINDOWS_CONSOLE` | `OFF` | Windows: a console program instead of a windowed one |
 
 ### Portable downloads
 
     recomp/tools/package.py --build-dir recomp/build [--out DIR] [--appimage]
 
-packages the program as the download for the system it runs on, the way RecompLauncher installs recomps -- portable, no installer,
-no administrator rights:
+packages the program as the download for the system it runs on, the way
+RecompLauncher installs recomps -- portable, no installer, no administrator
+rights, nothing to build on the player's machine:
 
 | system | file | contents |
 |---|---|---|
 | Windows | `HALBERD-v<ver>-Windows-x64.zip` | `halberd-recomp.exe`, `SDL2.dll`, `dxcompiler.dll`, `dxil.dll` |
 | Linux | `HALBERD-v<ver>-Linux-x64.tar.xz` (+ `.AppImage` with `--appimage`, needs `appimagetool`) | `halberd-recomp`, `lib/libSDL2-2.0.so.0` (found through the binary's `$ORIGIN/lib` runpath) |
-| macOS | `HALBERD-v<ver>-macOS-arm64.zip` | `HALBERD.app` (Homebrew's SDL2/SDL3 dylibs in `Contents/Frameworks`, ad-hoc signed, not notarized) |
+| macOS | `HALBERD-v<ver>-macOS-arm64.zip` | `HALBERD.app` (Homebrew's SDL2/SDL3 dylibs in `Contents/Frameworks`, ad-hoc signed without the hardened runtime, not notarized; notarizing would need the hardened runtime and the `com.apple.security.cs.allow-jit` entitlement for the live recompiler) |
 
 each with `recomplauncher.json`, `README.txt` (`dist/README.txt`: how to
 play), `COPYING` and `licenses/` at the top. `recomplauncher.json` is
@@ -125,29 +95,30 @@ launcher starts the program with `--rom=<that file>`, saves are
 `{data}/saves`. It validates against RecompLauncher's published schema.
 
 Neither the ROM nor anything generated from it is part of a download: the
-game-code module is built on the player's machine from the player's own
-ROM, and `package.py` refuses to package a `halberd-game.*` or a ROM file.
-CI runs it on all three systems (it unpacks each package and runs the
+program recompiles the game from the player's own ROM each time it starts,
+and `package.py` refuses to package a ROM file (or a leftover
+`halberd-game.*` from older builds). CI runs it on all three systems (it unpacks each package and runs the
 program from it). For a Linux download that runs on older distributions, build on the
 oldest one to support (e.g. Ubuntu 22.04, glibc 2.35): the binary needs the
 glibc it was built against or newer.
 
 ### Making a release
 
-Releases are built by someone who owns the game, from their own ROM; the
-ROM itself is never uploaded anywhere.
+A release is the program alone, built without any game files; the ROM is
+never involved and never uploaded anywhere.
 
 1. Set the version in `src/halberd.hpp` (`kVersion`, e.g. `0.2.0`) and
    commit; tag that commit `v0.2.0`.
 2. On each system (Windows x64, Linux x64, macOS arm64), at that tag:
-   `recomp/build.sh /path/to/your/rom.z64` (or the Windows steps under
-   "Other platforms"), then `recomp/tools/package.py --build-dir
-   recomp/build` (Linux: add `--appimage` with `appimagetool` installed).
+   `recomp/build.sh` (or the Windows steps under "Other platforms"), then
+   `recomp/tools/package.py --build-dir recomp/build` (Linux: add
+   `--appimage` with `appimagetool` installed). Play-test it with your own
+   ROM before publishing.
    Build the Linux one on Ubuntu 22.04 (or a container of it) so it runs
    on older distributions too. Its SDL2 (2.0.20) is too old for RT64, so
    first run `sudo recomp/tools/build-sdl2.sh`, which builds SDL2 2.30.11
    (checksum-pinned) into `/usr/local`; the download then carries that SDL2.
-   CI's "Ubuntu 22.04" job does the same, host only.
+   CI's "Ubuntu 22.04" job does the same.
 3. Create a GitHub release for the tag, attach the files from
    `recomp/gen/dist/` exactly as named, and say what changed. A GitHub
    pre-release is offered as a beta by RecompLauncher.
@@ -166,17 +137,17 @@ libraries, toml++), and a desktop entry plus icon
 (`share/applications/halberd-recomp.desktop`,
 `share/icons/hicolor/scalable/apps/halberd-recomp.svg`; the icon is original
 artwork, no game assets). The dependencies' own install rules (zstd headers
-and the like) are excluded. The game-code module is not
-installed (it stays in the build directory, where the program finds it), and
-neither is the ROM; the program still asks every player for their own ROM at
-start. `recomp/tools/ci-linux.sh` checks the install step.
+and the like) are excluded. The ROM is not installed: the program asks
+every player for their own ROM at start. `recomp/tools/ci-linux.sh` checks the install step.
 
 ### Other platforms
 
 The host builds and runs on Linux, Windows and macOS. Every change to
 `recomp/` builds it on all three in CI (`.github/workflows/recomp-host.yml`)
-as a **host-only** build -- no game code, no ROM -- and runs the same
-checks on each: `generate.py --check`, `--version`, `settings.toml` written to a fresh data
+-- no ROM -- and runs the same checks on each: `--version`,
+`--check-recompiler` (the live recompiler and the RSP decoder on a blank
+image: the built-in configuration and symbol file, the patches, and native
+code generation on that CPU and OS), `settings.toml` written to a fresh data
 directory and a broken one reported and left alone, `cmake --install`, and
 `--renderer-test` on what the GPU-less runners offer:
 
@@ -200,24 +171,16 @@ per-frame GPU timestamps; a real Mac's GPU implements it. Neither is HALBERD
 code, and RT64 is used unmodified, so CI checks only that the API comes up
 there (`D3D12:setup`, `Metal:setup` in the scripts).
 
-**Not verified anywhere but Linux:** the game itself (game code is only
-generated and run on Linux so far), any GPU (all CI is software rendering),
+**Not verified anywhere but Linux:** the game itself (CI has no ROM, so on
+Windows and macOS only the recompiler check runs), any GPU (all CI is software rendering),
 D3D12 or Metal drawing a frame, audio output, controllers, fullscreen,
 resizing the window on macOS (Zelda64Recomp patches SDL's Metal view so it
 does not resize the layer itself; HALBERD does not). If D3D12 misbehaves on
 a Windows GPU, `[graphics] api = "vulkan"` selects the path CI does check.
 
-**Game code for Windows and macOS** is generated natively, the same way as
-on Linux: `python recomp/tools/generate.py C:\path\to\baserom.us.z64`
-(before configuring). It builds N64Recomp and RSPRecomp with CMake's default
-generator the first time. Running it with a ROM has only been done on Linux
-so far; CI runs `generate.py --check` on all three systems. The output is
-plain C/C++ with nothing specific to the machine that made it, so
-`RecompiledFuncs/` and `rsp/generated/` from another machine also work
-(`-DHALBERD_RECOMPILED_FUNCS_DIR=...`, `-DHALBERD_RSP_GENERATED_DIR=...`);
-like everything generated from the ROM they must not be committed or shared.
-`--version` says which game-code module was found and whether it has the
-audio microcode.
+**The game code is the same everywhere**: it is recompiled from the ROM at
+start on every system by the same code (N64Recomp's live recompiler emits
+x86-64 or arm64 through sljit), so there is no per-system generation step.
 
 **Windows** (x64):
 
@@ -228,7 +191,6 @@ audio microcode.
    commands; rt64's submodules include SDL2 2.26.3 and DXC for Windows).
 3. In an "x64 Native Tools Command Prompt for VS 2022":
 
-       python recomp\tools\generate.py C:\path\to\baserom.us.z64
        cmake -S recomp -B recomp\build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
              -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
        ninja -C recomp\build halberd-recomp
@@ -251,18 +213,17 @@ audio microcode.
    overrides). Without a GPU, D3D12 comes up on WARP and then crashes (see
    above): choose `vulkan` with a software driver there.
 
-`recomp/tools/ci-windows.sh` runs the host-only version of steps 3 and 4
-from Git Bash inside such a developer environment.
+`recomp/tools/ci-windows.sh` runs steps 3 and 4 from Git Bash inside such a
+developer environment.
 
 **macOS** (Apple silicon; Intel untried):
 
 1. Xcode (Apple clang and the Metal compiler: `xcrun -sdk macosx metal`
    must work; from Xcode 26 it is a separate download, `xcodebuild
    -downloadComponent MetalToolchain`), Homebrew `cmake ninja sdl2`.
-2. `recomp/build.sh /path/to/baserom.us.z64` (deps, game code, build; not
-   run in CI on macOS), or `recomp/deps.sh`, `recomp/tools/generate.py ROM`
-   and the CMake/Ninja commands of "By hand" with the default compilers
-   (`tools/ci-macos.sh` does the host-only version).
+2. `recomp/build.sh`, or `recomp/deps.sh` and the CMake/Ninja commands of
+   "By hand" with the default compilers (`tools/ci-macos.sh` does the same
+   and packages `HALBERD.app`).
 3. The result is a plain executable, `recomp/build/halberd-recomp`, linked
    against Homebrew's SDL2 -- no `.app` bundle, not signed or notarized.
    Data directory: `~/Library/Application Support/halberd-recomp`. RT64
@@ -290,8 +251,11 @@ Pinned in `deps.sh` (and nowhere else), cloned with submodules into
 | rt64 | `d9817c68ffd7328cd0af383af124971489366e18` | MIT |
 
 N64ModernRuntime carries its own N64Recomp submodule at the same commit
-(`598ce20`); the build uses that one's `include/recomp.h`. The standalone
-N64Recomp clone only provides the `N64Recomp` and `RSPRecomp` tools.
+(`598ce20`); the program is built with that one: its recompiler library,
+its live recompiler (`LiveRecomp`, sljit) and the reader for its
+configuration and symbol files (`src/config.cpp`), all unmodified. The
+standalone N64Recomp clone is only for maintainers (`tools/export_symbols.sh`
+runs its command-line tool).
 
 Why `third_party/` and not git submodules: `third_party/` is already where
 `build.sh` keeps the native port's pinned dependencies, it is gitignored, and
@@ -301,25 +265,25 @@ unaffected.
 
 ## Layout
 
-    .github/workflows/recomp-host.yml   CI: host-only build + smoke test (Linux, Windows, macOS)
+    .github/workflows/recomp-host.yml   CI: build + smoke test (Linux, Windows, macOS)
     recomp/
-      CMakeLists.txt          runtime + RT64 -> halberd-recomp; RecompiledFuncs -> halberd-game module
+      CMakeLists.txt          runtime + RT64 + recompiler -> halberd-recomp
+      cmake/embed.cmake       compiles kirby64.toml and the symbol file into the program
       build.sh, deps.sh       one-line build; dependency pins
-      kirby64.toml            N64Recomp config for the game (generator side)
+      kirby64.toml            N64Recomp's configuration for the game
       symbols/                function and data symbols (names, addresses, sizes)
-      tools/generate.py       ROM + symbols -> RecompiledFuncs/, rsp/generated/
       tools/package.py        a build -> portable download (zip / tar.xz / .app)
       tools/export_symbols.sh maintainers: decomp ELF -> symbols/
-      rsp/aspMain.toml        RSPRecomp config for n_aspMain
-      rsp/gen_aspmain.sh      generate.py --rsp-only (old command line)
-      tools/ci-linux.sh       host-only build + smoke test (what CI runs)
+      tools/ci-linux.sh       build + smoke test (what CI runs)
       tools/ci-windows.sh     the same on Windows (Git Bash, clang-cl)
       tools/ci-macos.sh       the same on macOS
+      tools/coverage/         the coverage harness (needs a ROM; see below)
       dist/                   desktop entry, icon, README.txt for downloads
       src/                    the host application
         main.cpp              arguments, ROM, recomp::Configuration, SDL window
         settings.cpp          settings.toml: defaults, parsing, validation
-        game_module.cpp       loads the game-code module (the only link to generated code)
+        game_code.cpp         recompiles the game from the ROM at start; hooks
+        rsp_interp.cpp        runs the audio microcode from the ROM
         game_registration.cpp the game entry for librecomp, low RDRAM at boot
         rt64_context.cpp      RT64 as ultramodern's RendererContext
         s2dex_bg_copy.cpp     G_BG_COPY of 4/8-bit images as RDP commands (see Graphics)
@@ -329,57 +293,77 @@ unaffected.
         test_pads.cpp         HALBERD_TEST_PADS (virtual controllers for tests)
         app_icon.cpp          the window icon
         audio.cpp             AI model (AI_LEN, DMA FIFO) + SDL output
-        rsp_ucode.cpp         M_AUDTASK -> the module's aspMain (or silent completion)
+        rsp_ucode.cpp         M_AUDTASK -> rsp_interp.cpp (or silent completion)
         rom.cpp, sha1.cpp     finding and checking the ROM
         rom_picker.cpp        asking for the ROM / showing errors in a window
         menu.cpp              the in-game settings menu (pages, theme, live changes)
         menu_render.cpp       draws it through RT64's render hook (ImGui backends)
-      module/                 the game-code module's interface and glue (halberd_module.h)
-      RecompiledFuncs/        GENERATED, gitignored
-      rsp/generated/          GENERATED, gitignored
-      gen/                    scratch of generate.py / export_symbols.sh, gitignored
+      gen/                    scratch of export_symbols.sh, gitignored
 
-## The game-code module
+## How the game code is made
 
-The generated code is not linked into the program. It is built into a
-shared library, `halberd-game.dll` / `.so` / `.dylib`, that the program
-loads at start, so the program itself never contains anything generated
-from a ROM and can be shipped on its own.
+Every time the program starts, after it has checked the ROM
+(`src/game_code.cpp`):
 
-**Contents.** Everything in `RecompiledFuncs/` (N64Recomp's output:
-`funcs_*.c`, `funcs.h`, `lookup.cpp`, `recomp_overlays.inl`), RSPRecomp's
-`rsp/generated/aspMain.cpp` when it exists, and `module/module_glue.cpp`.
-Every `*.c` and `*.cpp` in `RecompiledFuncs/` is compiled (CMake glob with
-`CONFIGURE_DEPENDS`); `recomp_overlays.inl` is included by the glue only.
+1. `kirby64.toml` and `symbols/kirby.us.syms.toml`, compiled into the
+   program, are written to `<data dir>/cache/gamecode/` (N64Recomp's
+   readers take files) and read with N64Recomp's own code: the sections and
+   functions, then the configuration (stubs, ignored functions, instruction
+   patches).
+2. The libultra functions N64ModernRuntime implements (osContInit,
+   osEeprom*, osSpTask*, osVi*, ...; the list is in `game_code.cpp`) become
+   two-instruction stubs whose entry hook calls the runtime's
+   `<name>_recomp`, which is what N64Recomp's C output calls for them.
+3. A first pass with N64Recomp's C generator (into nothing) finds the
+   "static" functions -- code only reached by a `jal` into a section's
+   unnamed code -- and adds them, as N64Recomp's command-line tool does.
+4. N64Recomp's live recompiler turns every function into native code in
+   memory (sljit: x86-64 or arm64). For the whole game this takes well
+   under a second: 6548 functions, about 9 MB of code.
+5. The section table it yields goes to librecomp, the same table N64Recomp's
+   C output would have, and the game starts at its entrypoint
+   (`EntryPoint`, VRAM `0x80000400`, ROM `0x1000`; the ROM header says
+   `0x80100400` and CIC-6103 boot code subtracts 0x100000).
 
-**Interface** (`module/halberd_module.h`, plain C). The module exports one
-function, `halberd_module_init(const HalberdHostApi*, HalberdModuleApi*)`.
-The program passes a table of what the generated code calls in the runtime
-(the 67 libultra functions N64Recomp emits as `<name>_recomp`,
-`get_function`, `switch_error`, `do_break`, `pause_self`, `load_overlays`,
-the RSP lookup tables and HALBERD's own hooks); the glue forwards each call
-through it, so the module links against nothing but the C/C++ runtime. The
-module hands back its section table, `overlay_sections_by_index`, the
-entrypoint (`recomp_entrypoint`, VRAM `0x80000400`, ROM `0x1000`; the ROM
-header says `0x80100400` and CIC-6103 boot code subtracts 0x100000) and the
-audio microcode with its own DMEM, which the program copies in and out
-around each audio task.
+Where the game needs the program (none of this is C text, which the live
+recompiler cannot run):
 
-**Matching.** The program and the module both carry `HALBERD_GAMECODE_ID`,
-a fingerprint of `kirby64.toml`, the symbol file, `rsp/aspMain.toml` and the
-two `module/` files. A module with another id (or another ABI version) is
-not loaded. A module is looked for next to the program first (developer
-builds), then in `<data dir>/gamecode/`.
+- **entry hooks** (`kEntryHooks`): `dma_overlay_load` registers the
+  overlays with librecomp (see `kirby64.toml`); `game_tick` hands the RDRAM
+  pointer to the test aids;
+- **wraps** (`kWraps`): the `HALBERD_WARP` test aid replaces the planet
+  select and the planet map when it is on;
+- **hook functions** (`kHookFuncs`, at `0x80F00000 + 8n`): small functions
+  added to the recompiled code, reached by `jal`s that instruction patches
+  in `kirby64.toml` put in the game: `auThreadMain`'s two AI_LEN reads
+  (served by the host's AI model, see "Audio"), yields in three busy-wait
+  loops, and the `HALBERD_WARP=state:<n>` aid in `game_tick`.
+
+`tamper_check_ovl20`, `check_sp_imem`, `check_sp_dmem` and the debugger
+putchar `func_800A4414` are stubbed (reasons in `kirby64.toml`).
+`func_800F88A0` (a copier check reading RDRAM 0x200 through KSEG1) runs
+unpatched: before the entrypoint the host puts back what IPL3 leaves in low
+RDRAM and maps a read-only KSEG1 view of that page
+(`halberd_boot_low_rdram`, `src/game_registration.cpp`).
+
+**Two things the live recompiler needs around it.** A stub that N64Recomp
+marks `stubbed` gets no return instruction from the live recompiler (its C
+output simply ends the C function), so stubs here are functions whose body
+is `jr $ra; nop`. And recompiled code has no unwind tables, while
+ultramodern ends a game thread by throwing a C++ exception from inside a
+libultra call: every game thread starts in `halberd_thread_entry()`, a host
+function that marks a jump point (osCreateThread is given it instead of the
+game's entry function), every libultra call from the game goes through
+`halberd_run_hook()`, which catches the exception, jumps back to that point
+over the recompiled frames, and throws it again from there for ultramodern
+to catch as usual.
+
+`HALBERD_PERF_MAP=1` (Linux) writes `/tmp/perf-<pid>.map` so `perf` and
+debuggers can name the recompiled functions. `--check-recompiler` runs all
+of this on a blank image, without a ROM (CI does, on every system).
 
 The export, event and manual-patch tables N64Recomp emits with
-`allow_exports` are not consumed: there is no mod support.
-
-**libultra.** Functions N64Recomp knows as libultra (osContInit, osEeprom*,
-osSpTask*, osVi*, …) are emitted as calls to `<name>_recomp`, which
-N64ModernRuntime implements. `gen/runtime_funcs_required.txt` lists the ones
-this game needs. Each one is in the `HALBERD_LIBULTRA_FUNCS` list in
-`module/halberd_module.h`; a missing one fails the module's link naming it.
-Add it there, or provide it in `recomp/src/` — never by editing the runtime.
+`allow_exports` are not used: there is no mod support.
 
 **Game registration** (`src/game_registration.cpp`, `make_game_entry`):
 game id `kirby64.n64.us.1.0`, save type **EEPROM 16 Kbit** (`Eep16k`:
@@ -430,19 +414,20 @@ only other RSP task is audio, `M_AUDTASK`, running **n_aspMain**:
 | text (`textbin main/n_aspMain`) | `0x39E30` | `0x80039230` | `0xC60` |
 | data (`rodata main/n_aspMain`) | `0x42940` | `0x80041D40` | `0x2B0` |
 
-`rsp/aspMain.toml` recompiles the text at IMEM `0x04001080` (rspboot loads
-the ucode at IMEM+0x80). The command handlers are reached only through the
-16-entry halfword jump table at the start of the data segment, listed as
-`extra_indirect_branch_targets`; `generate.py` re-reads the table from the
-ROM and refuses to run if it differs. The data segment itself is DMA'd into
-DMEM by librecomp at task start.
+rspboot loads the text at IMEM `0x080` (RSP address `0x1080`); librecomp
+DMAs the data segment into DMEM at task start. `src/rsp_interp.cpp` runs
+the text straight from the ROM: it decodes it once with rabbitizer, as
+RSPRecomp does, and executes each instruction exactly as RSPRecomp's
+translation of it would (cop0 reads of DMA/status as 0, cop0 writes as
+DMAs, `break` ends the task), with librecomp's own vector unit
+(`rsp_vu_impl.hpp`, the code RSPRecomp's output calls). Checked against
+RSPRecomp's compiled output on 4000+ real audio tasks of a stage 1-1 run:
+RDRAM, DMEM and exit reason identical for every one. A task interprets in
+well under a millisecond.
 
-    recomp/tools/generate.py --rsp-only /path/to/baserom.us.z64   # -> rsp/generated/aspMain.cpp
-
-When `rsp/generated/aspMain.cpp` exists CMake compiles it in
-(`HALBERD_HAVE_ASPMAIN`) and audio tasks run it. Without it, audio tasks
-complete immediately and silence of the right length is queued, so the
-game's audio thread keeps its timing (`--version` says which).
+Without a ROM (`--renderer-test`) audio tasks complete immediately and
+silence of the right length is queued, so the game's audio thread keeps its
+timing.
 
 ## Audio
 
@@ -499,11 +484,13 @@ Windows `%APPDATA%\halberd-recomp`, on macOS `~/Library/Application
 Support/halberd-recomp`).
 
 Options: `--help`, `--version`, `--rom ROM`, `--renderer-test[=SECONDS]` (no ROM: window
-+ RT64 only), `--quit-after-frames N` (`$HALBERD_QUIT_AFTER_FRAMES`),
++ RT64 only), `--check-recompiler` (no ROM: the live recompiler on a blank
+image), `--quit-after-frames N` (`$HALBERD_QUIT_AFTER_FRAMES`),
 `--data-dir DIR`, `--settings FILE` (another settings file; created with the
 defaults if missing), `--fullscreen` / `--windowed` (override the setting
 for one run). Exit codes: 0 ok, 1 renderer failed, 2 usage or ROM error,
-3 no game code (module not built), 4 a KIRBY_INPUT_SCRIPT wait step timed out.
+3 the game code could not be recompiled, 4 a KIRBY_INPUT_SCRIPT wait step
+timed out.
 
 The log goes to standard output. When there is nowhere for it to go (a
 windowed Windows build started from Explorer or a launcher, a macOS app
@@ -665,7 +652,8 @@ Off unless asked for; for testing, not play:
   that area the way a door does (`7-1@2` is the final boss).
   `HALBERD_WARP=state:<n>` replaces the first planet select with game state
   `<n>` (18: ending after Miracle Matter, 19: final ending and credits).
-  `src/test_aids.cpp` says exactly what is written where; the hooks are the
+  `src/test_aids.cpp` says exactly what is written where; the hooks are
+  in `src/game_code.cpp` (`kEntryHooks`, `kWraps`, `kHookFuncs`) and the
   "coverage test aids" block of `kirby64.toml`.
 - `recomp/tools/make_save.py OUT.bin [--complete N] [--new N] [--progress N:W:S]`
   writes an EEPROM image (default: file 1 at 100%, as the game's own debug
@@ -697,8 +685,8 @@ port's N64 buttons and stick, e.g.
 
 ### Headless (CI)
 
-`.github/workflows/recomp-host.yml` builds the host only (no game code, no
-ROM) on Ubuntu and runs `recomp/tools/ci-linux.sh`: `generate.py --check`, `--version`,
+`.github/workflows/recomp-host.yml` builds the program (no ROM) on Ubuntu
+and runs `recomp/tools/ci-linux.sh`: `--version`, `--check-recompiler`,
 `--renderer-test` on lavapipe under Xvfb, the settings file being created and
 a broken one being reported, and `cmake --install`. The script runs the same
 way locally (`recomp/tools/ci-linux.sh [DEPS_DIR] [BUILD_DIR]`, build tree
@@ -726,12 +714,11 @@ direct exit with the requested code, so unattended runs report 0, not
 
 ## Status (verified headless, Xvfb + lavapipe)
 
-- Host-only build (`HALBERD_HOST_ONLY=ON`): configures, builds,
+- Without a ROM: configures, builds, `--check-recompiler` passes,
   `--renderer-test` initialises RT64 on `llvmpipe` and presents the
-  pre-boot clear; with the ROM it says the game code is not built and
-  exits 3.
-- Full build (the game-code module from `tools/generate.py`'s output +
-  recompiled n_aspMain): HAL/Nintendo logos, title, file select (EEPROM save written
+  pre-boot clear.
+- With the ROM (game code recompiled live at start, n_aspMain
+  interpreted): HAL/Nintendo logos, title, file select (EEPROM save written
   to `saves/kirby64.n64.us.1.0.bin`, 2 KiB), level 1-1 with the HUD; graphics
   ≈30 tasks/s in menus and ≈19/s in level 1-1 on lavapipe (not compared
   against hardware), audio every VI, controller read every VI.

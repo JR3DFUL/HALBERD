@@ -12,7 +12,7 @@
 # with: `xcrun -sdk macosx metal`), CMake, Ninja, Python 3 and SDL2
 # (Homebrew: `brew install cmake ninja sdl2`); ccache is used when present.
 #
-# Steps: configure with HALBERD_HOST_ONLY=ON, build, check --version,
+# Steps: configure, build, check --version and --check-recompiler,
 # check that a fresh data directory gets a settings.toml and that a broken
 # one is reported and survived (no ROM: these runs end with exit code 2 at
 # the ROM lookup, after the settings are read), optionally --renderer-test
@@ -63,17 +63,13 @@ xcrun -sdk macosx metal --version 2>&1 | head -1 || fail "no Metal compiler (xcr
 cmake --version | head -1
 echo "ninja $(ninja --version)"
 
-step "generator inputs (tools/generate.py --check: symbol file and config, no ROM)"
-python3 "$RECOMP/tools/generate.py" --check
-
-step "configure (host only: HALBERD_HOST_ONLY=ON)"
+step "configure"
 cmake -S "$RECOMP" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER="${CC:-clang}" -DCMAKE_CXX_COMPILER="${CXX:-clang++}" \
   -DCMAKE_C_COMPILER_LAUNCHER="$launcher" -DCMAKE_CXX_COMPILER_LAUNCHER="$launcher" \
   -DCMAKE_OBJC_COMPILER_LAUNCHER="$launcher" -DCMAKE_OBJCXX_COMPILER_LAUNCHER="$launcher" \
-  -DHALBERD_DEPS_DIR="$DEPS" \
-  -DHALBERD_HOST_ONLY=ON
+  -DHALBERD_DEPS_DIR="$DEPS"
 
 step "build"
 ninja -C "$BUILD" halberd-recomp
@@ -82,7 +78,13 @@ file "$BIN"
 
 step "--version"
 "$BIN" --version | tee "$WORK/version.txt"
-grep -q "game code : not built" "$WORK/version.txt" || fail "--version does not report the missing game code"
+grep -q "game code : recompiled from your ROM at start" "$WORK/version.txt" || fail "--version does not describe the game code"
+
+step "--check-recompiler (the live recompiler on a blank image: config, symbol file, native code generator)"
+with_timeout 300 "$BIN" --check-recompiler --data-dir "$WORK/recompiler-data" > "$WORK/recompiler.txt" 2>&1 \
+  || { cat "$WORK/recompiler.txt"; fail "--check-recompiler failed"; }
+grep -q "recompiler check passed" "$WORK/recompiler.txt" || { cat "$WORK/recompiler.txt"; fail "the recompiler check did not pass"; }
+grep "game code:" "$WORK/recompiler.txt"
 
 # Without a ROM (none next to the binary, none in the working directory,
 # KIRBY_ROM unset, fresh data directory) the program stops with exit code 2
@@ -158,7 +160,7 @@ done
   || fail "dependency files leaked into the install"
 "$WORK/prefix/bin/halberd-recomp" --version >/dev/null || fail "installed binary does not run"
 
-step "portable package (tools/package.py on the host-only build)"
+step "portable package (tools/package.py)"
 python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg"
 pkg=$(ls "$WORK"/pkg/HALBERD-v*-macOS-*.zip)
 mkdir "$WORK/pkgx" && ditto -x -k "$pkg" "$WORK/pkgx"
@@ -175,8 +177,12 @@ otool -L "$APP/Contents/MacOS/halberd-recomp" > "$WORK/pkgotool.txt"
 codesign --verify --deep "$APP" || fail "the app's signature does not verify"
 with_timeout 60 "$APP/Contents/MacOS/halberd-recomp" --version > "$WORK/pkgver.txt" \
   || fail "the packaged app does not run"
-grep -q "game code : not built" "$WORK/pkgver.txt" \
-  || fail "the packaged app does not run"
+grep -q "game code : recompiled from your ROM at start" "$WORK/pkgver.txt" \
+  || fail "the packaged app does not describe the game code"
+# The live recompiler needs executable memory (MAP_JIT) inside the signed
+# bundle too.
+with_timeout 300 "$APP/Contents/MacOS/halberd-recomp" --check-recompiler --data-dir "$WORK/pkgrc" \
+  > "$WORK/pkgrc.txt" 2>&1 || { cat "$WORK/pkgrc.txt"; fail "--check-recompiler failed in the packaged app"; }
 # SDL (sdl2-compat loading SDL3) must come up from the bundle: the window
 # line is printed once SDL created the window; the Metal path may still
 # fail later on the CI's virtual GPU, so the exit code is not checked.

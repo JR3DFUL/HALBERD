@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The game entry handed to librecomp. The game code itself (section table,
-// entrypoint, overlay index table) comes from the game-code module, see
-// game_module.cpp and module/halberd_module.h.
+// entrypoint) is recompiled from the ROM at start, see game_code.cpp.
 
 #include <cstdio>
 #include <cstring>
@@ -87,8 +86,8 @@ recomp::GameEntry halberd::make_game_entry(const RomInfo& rom) {
     e.save_type = recomp::SaveType::Eep16k;
     e.is_enabled = true;
     e.has_compressed_code = false;
-    e.entrypoint_address = halberd::game_module_entrypoint_address();
-    e.entrypoint = halberd::game_module_entrypoint();
+    e.entrypoint_address = halberd::game_code_entrypoint_address();
+    e.entrypoint = halberd::game_code_entrypoint();
     e.on_init_callback = halberd_boot_low_rdram;
     return e;
 }

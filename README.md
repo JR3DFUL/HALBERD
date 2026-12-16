@@ -5,11 +5,13 @@
 # HALBERD
 
 **HALBERD** is a PC version of **Kirby 64: The Crystal Shards** (N64, USA),
-made by static recompilation: the game's own code is translated from your
-ROM into C by [N64Recomp](https://github.com/N64Recomp/N64Recomp), compiled
-for your computer, and run on
+made by recompilation: when HALBERD starts, it translates the game's own
+code from your ROM into native code for your computer with
+[N64Recomp](https://github.com/N64Recomp/N64Recomp) (in under a second),
+and runs it on
 [N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime), with
-[RT64](https://github.com/rt64/rt64) drawing the graphics. The name is a nod
+[RT64](https://github.com/rt64/rt64) drawing the graphics. There is no
+install or build step for players: pick your ROM and play. The name is a nod
 to [BattleShip](https://github.com/JRickey/BattleShip), the SSB64 port.
 
 You need your own copy of the game: a ROM of Kirby 64: The Crystal Shards
@@ -18,8 +20,8 @@ graphics, sound or text, and no code generated from the ROM.
 
 ## How to play
 
-1. Build HALBERD (see *Build from source* below; downloads are not
-   published yet).
+1. Get HALBERD: build it (see *Build from source* below -- no ROM needed
+   for that) until downloads are published.
 2. Start `halberd-recomp`. The first time, it asks for your ROM (a `.z64`,
    `.v64` or `.n64` file of the USA release, or a `.zip` holding one) and
    checks it; after that it
@@ -46,31 +48,33 @@ On Linux the whole game runs: every stage and area, every boss, both
 endings with the credits, all cutscenes, the menus and the minigames were
 run without a crash or a hang -- see [`recomp/COVERAGE.md`](recomp/COVERAGE.md)
 for every target and what "run" means there. Audio, saves, settings and
-controllers work. Windows (x64) and macOS (Apple silicon) build and start in
-CI, but the game itself has only been played on Linux, and only with
+controllers work. Windows (x64) and macOS (Apple silicon) build, start and
+run the recompiler in CI, but the game itself has only been played on
+Linux, and only with
 software rendering -- reports from real GPUs, Windows PCs and Macs are
 welcome. Known gaps are listed under "Other platforms" and "Status" in
 [`recomp/README.md`](recomp/README.md).
 
 ## Build from source
 
-All you need is the ROM: no other game files, no decomp, no WSL.
+Building needs no game files at all (no ROM, no decomp, no WSL): the
+program it makes recompiles the game from your ROM when it starts.
 
 **Linux** (Debian/Ubuntu packages; other distributions have the same ones):
 
     sudo apt install cmake ninja-build clang lld python3 git \
          libsdl2-dev libvulkan-dev libgtk-3-dev libx11-dev libxrandr-dev
     git clone https://github.com/JR3DFUL/HALBERD && cd HALBERD
-    recomp/build.sh /path/to/baserom.us.z64
-    recomp/build/halberd-recomp
+    recomp/build.sh
+    recomp/build/halberd-recomp /path/to/your/kirby64.z64
 
 **Windows and macOS**: Visual Studio 2022 with clang-cl (Windows) or Xcode
 and Homebrew (macOS), Python 3 and CMake -- step by step in
 [`recomp/README.md`](recomp/README.md), "Other platforms".
 
-`build.sh` fetches the pinned dependencies, generates the game code from
-your ROM (`recomp/tools/generate.py`) and builds. The generated code is
-derived from the ROM: never commit or share it.
+`build.sh` fetches the pinned dependencies and builds. The result holds
+nothing from the game, so it can be shared as it is
+(`recomp/tools/package.py` makes the portable download).
 
 ## About
 
@@ -84,9 +88,11 @@ welcome, and will always be valued over those of AI.
 ## No copyrighted assets are included in this repository
 
 **None of Nintendo's assets (code, textures, audio, models, text, ROM data)
-are checked into this repo.** The game code is generated at build time from
-a ROM that *you* supply, and the game's graphics, sound and text are read
-from that ROM while it runs. If you do not own a legal copy of Kirby 64: The
+are checked into this repo, and none are in the program it builds.** The
+game's code is recompiled from a ROM that *you* supply, in memory, each
+time HALBERD starts -- nothing generated from it is stored or shipped --
+and the game's graphics, sound and text are read from that ROM while it
+runs. If you do not own a legal copy of Kirby 64: The
 Crystal Shards for the Nintendo 64, you cannot build or run this project.
 
 The supported dump:

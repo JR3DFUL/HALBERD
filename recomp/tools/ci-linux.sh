@@ -6,10 +6,10 @@
 #   recomp/tools/ci-linux.sh [DEPS_DIR] [BUILD_DIR]
 #
 #   DEPS_DIR   the pinned clones from recomp/deps.sh (default <repo>/third_party)
-#   BUILD_DIR  default recomp/build-ci (a separate tree: the host-only build must
+#   BUILD_DIR  default recomp/build-ci (a separate tree: the CI build must
 #              not overwrite a full build in recomp/build)
 #
-# Steps: configure with HALBERD_HOST_ONLY=ON, build, check --version,
+# Steps: configure, build, check --version and --check-recompiler,
 # run --renderer-test on Mesa lavapipe (under xvfb-run unless DISPLAY is
 # set), check that a fresh data directory gets a settings.toml and that a
 # broken one is reported and survived, then `cmake --install` into a scratch
@@ -40,16 +40,12 @@ if command -v ccache >/dev/null 2>&1; then
   launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
 fi
 
-step "generator inputs (tools/generate.py --check: symbol file and config, no ROM)"
-python3 "$RECOMP/tools/generate.py" --check
-
-step "configure (host only: HALBERD_HOST_ONLY=ON)"
+step "configure"
 cmake -S "$RECOMP" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER="${CC:-clang}" -DCMAKE_CXX_COMPILER="${CXX:-clang++}" \
   "${launcher[@]}" \
-  -DHALBERD_DEPS_DIR="$DEPS" \
-  -DHALBERD_HOST_ONLY=ON
+  -DHALBERD_DEPS_DIR="$DEPS"
 
 step "build"
 ninja -C "$BUILD" halberd-recomp
@@ -57,7 +53,13 @@ BIN=$BUILD/halberd-recomp
 
 step "--version"
 "$BIN" --version | tee "$WORK/version.txt"
-grep -q "game code : not built" "$WORK/version.txt" || fail "--version does not report the missing game code"
+grep -q "game code : recompiled from your ROM at start" "$WORK/version.txt" || fail "--version does not describe the game code"
+
+step "--check-recompiler (the live recompiler on a blank image: config, symbol file, native code generator)"
+"$BIN" --check-recompiler --data-dir "$WORK/recompiler-data" > "$WORK/recompiler.txt" 2>&1 \
+  || { cat "$WORK/recompiler.txt"; fail "--check-recompiler failed"; }
+grep -q "recompiler check passed" "$WORK/recompiler.txt" || { cat "$WORK/recompiler.txt"; fail "the recompiler check did not pass"; }
+grep "game code:" "$WORK/recompiler.txt"
 
 # Mesa's software Vulkan driver; the file name differs between releases.
 if [ -z "${VK_ICD_FILENAMES:-}" ]; then
@@ -106,7 +108,7 @@ done
   || fail "dependency files leaked into the install"
 "$WORK/prefix/bin/halberd-recomp" --version >/dev/null || fail "installed binary does not run"
 
-step "portable package (tools/package.py on the host-only build)"
+step "portable package (tools/package.py)"
 python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg"
 pkg=$(ls "$WORK"/pkg/HALBERD-v*-Linux-*.tar.xz)
 mkdir "$WORK/pkgx" && tar -xJf "$pkg" -C "$WORK/pkgx"
@@ -123,7 +125,7 @@ ldd "$WORK/pkgx/halberd-recomp" > "$WORK/pkgldd.txt"
 grep -q "$WORK/pkgx/lib/libSDL2-2.0.so.0" "$WORK/pkgldd.txt" \
   || fail "the packaged program does not load its bundled SDL2"
 "$WORK/pkgx/halberd-recomp" --version > "$WORK/pkgver.txt" || fail "packaged binary does not run"
-grep -q "game code : not built" "$WORK/pkgver.txt" || fail "packaged binary does not report the missing game code"
+grep -q "game code : recompiled from your ROM at start" "$WORK/pkgver.txt" || fail "packaged binary does not describe the game code"
 
 echo
 echo "ci-linux: all checks passed"

@@ -1,8 +1,9 @@
-# halberd-recomp: host-only build and smoke test on Linux, Windows and macOS.
+# halberd-recomp: build and smoke test on Linux, Windows and macOS.
 #
-# Builds the program without the game-code module (HALBERD_HOST_ONLY), so it
-# needs neither the ROM nor the decomp: no game code is generated, nothing
-# derived from the ROM is involved. Then runs `--version`, checks the
+# The program holds no game code (it recompiles the game from the player's
+# ROM when it starts), so this needs neither the ROM nor the decomp, and
+# nothing derived from the ROM is involved. It runs `--version`,
+# `--check-recompiler` (the live recompiler on a blank image), checks the
 # settings file handling and `cmake --install`, and runs `--renderer-test`
 # on what the GPU-less runners offer: Vulkan on Mesa lavapipe on Linux (under
 # Xvfb) and on Windows, where D3D12 on WARP is only checked to come up; on

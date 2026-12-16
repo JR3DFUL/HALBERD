@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # MAINTAINERS ONLY. Re-export recomp/symbols/ from our Kirby 64 decomp.
-# Building HALBERD never needs this: tools/generate.py makes the game code
-# from the ROM and the committed symbol files.
+# Building or running HALBERD never needs this: the program recompiles the
+# game from the player's ROM with the committed symbol file.
 #
 # Copyright (C) 2026 HALBERD contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
@@ -19,13 +19,14 @@
 #      the decomp checkout, so it is never the default)
 #   2. repeat the decomp's own final link (taken from `make -n`, a dry run)
 #      with --emit-relocs, writing recomp/gen/kirby.us.elf and .map
-#   3. check manual_funcs/function_sizes and the overlay table in
-#      recomp/kirby64.toml against that ELF
+#   3. check manual_funcs/function_sizes in recomp/kirby64.toml and the
+#      overlay table in recomp/src/game_code.cpp against that ELF
 #   4. run N64Recomp (unmodified) on the ELF with --dump-context and write
 #      recomp/symbols/kirby.us.syms.toml (sections, functions) and
 #      recomp/symbols/kirby.us.data.syms.toml (data symbols, for tools)
 #
-# Then run tools/generate.py with the ROM and commit recomp/symbols/.
+# Then rebuild, run the game (the coverage harness), and commit
+# recomp/symbols/.
 #
 # Environment:
 #   KIRBY64_DECOMP   decomp checkout (default: <HALBERD>/../kirby64_decomp)
@@ -158,4 +159,4 @@ write_syms "$GEN_DIR/dump.toml" "$SYM_DIR/kirby.us.syms.toml" "sections and func
 write_syms "$GEN_DIR/data_dump.toml" "$SYM_DIR/kirby.us.data.syms.toml" "data symbols, for tools (not used to generate code)"
 echo "== wrote $SYM_DIR/kirby.us.syms.toml ($(grep -c 'name = ' "$SYM_DIR/kirby.us.syms.toml") names)"
 echo "== wrote $SYM_DIR/kirby.us.data.syms.toml ($(grep -c 'name = ' "$SYM_DIR/kirby.us.data.syms.toml") names)"
-echo "== next: recomp/tools/generate.py /path/to/baserom.us.z64, rebuild, test, commit recomp/symbols/"
+echo "== next: rebuild halberd-recomp, run it with the ROM (tools/coverage), commit recomp/symbols/"

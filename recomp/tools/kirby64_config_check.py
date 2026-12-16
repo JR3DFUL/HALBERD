@@ -25,6 +25,7 @@ with trailing zero words (alignment nops) trimmed. Output is TOML for
   --check FILE.toml   exit 1 unless FILE.toml's function_sizes and overlay
                       table match the ELF (the generator runs this).
 """
+import os
 import re
 import struct
 import subprocess
@@ -108,10 +109,15 @@ def main():
     ovls = overlay_table(elf)
     if len(sys.argv) > 3 and sys.argv[2] == '--check':
         text = open(sys.argv[3]).read()
-        m = re.search(r'kovl_all\[\]\[3\] = \{ (.*?) \};', text)
-        if not m or m.group(1) != render_overlays(ovls):
-            sys.stderr.write('The overlay table in %s does not match the ELF. It must read:\n' % sys.argv[3])
-            sys.stderr.write('static const uint32_t kovl_all[][3] = { %s };\n' % render_overlays(ovls))
+        # The overlay table of the dma_overlay_load hook (src/game_code.cpp).
+        code_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'game_code.cpp')
+        code = open(code_path).read()
+        m = re.search(r'kOverlays\[\]\[3\] = \{(.*?)\};', code, re.S)
+        have_ovls = [tuple(int(x, 16) for x in t) for t in
+                     re.findall(r'\{(0x[0-9A-Fa-f]+), (0x[0-9A-Fa-f]+), (0x[0-9A-Fa-f]+)\}', m.group(1))] if m else []
+        if have_ovls != ovls:
+            sys.stderr.write('The overlay table (kOverlays) in %s does not match the ELF. It must hold:\n' % code_path)
+            sys.stderr.write('%s\n' % render_overlays(ovls))
             sys.exit(1)
         have = set(re.findall(r'\{\s*name\s*=\s*"([^"]+)"\s*,\s*size\s*=\s*(0x[0-9A-Fa-f]+|\d+)\s*\}', text))
         have = {(n, int(v, 0)) for n, v in have}
@@ -124,8 +130,8 @@ def main():
             sys.exit(1)
         return
     sys.stdout.write(render(entries))
-    sys.stdout.write('\n# overlay table for the dma_overlay_load hook:\n')
-    sys.stdout.write('# static const uint32_t kovl_all[][3] = { %s };\n' % render_overlays(ovls))
+    sys.stdout.write('\n# overlay table for the dma_overlay_load hook (kOverlays, src/game_code.cpp):\n')
+    sys.stdout.write('# %s\n' % render_overlays(ovls))
 
 
 def render(entries):

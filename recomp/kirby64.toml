@@ -7,9 +7,10 @@
 # The code is translated from the ROM itself. Names, function boundaries and
 # sections come from symbols/kirby.us.syms.toml, exported once from our own
 # matching decomp (kirby64_decomp) by tools/export_symbols.sh; nothing here is
-# taken from any other Kirby 64 recompilation project. Building needs only the
-# ROM: run tools/generate.py (or build.sh), which checks the ROM and runs
-# N64Recomp with this file.
+# taken from any other Kirby 64 recompilation project. The program carries
+# this file and the symbol file, and recompiles the game from the player's
+# ROM with them every time it starts (src/game_code.cpp, N64Recomp's live
+# recompiler); nothing is generated ahead of time.
 #
 # Paths are relative to this file (N64Recomp resolves them that way).
 #
@@ -31,12 +32,14 @@
 #   are still in the ELF export_symbols.sh links, so this can be revisited.
 # * Every overlay load goes through dma_overlay_load(struct Overlay *), which
 #   DMAs in 64 KiB chunks -- so the runtime never sees one PI DMA that covers a
-#   whole section. The hook below registers the overlay's functions with the
-#   runtime's func_map at the start of each dma_overlay_load call.
+#   whole section. An entry hook (src/game_code.cpp) registers the overlay's
+#   functions with the runtime's func_map at the start of each
+#   dma_overlay_load call.
 
 [input]
 entrypoint = 0x80000400                 # EntryPoint, asm/entry.s, ROM 0x1000
-# tools/generate.py substitutes the ROM it was given for rom_file_path.
+# rom_file_path and output_func_path are not used: the program hands
+# N64Recomp the ROM it was given and keeps the result in memory.
 symbols_file_path = "symbols/kirby.us.syms.toml"
 rom_file_path = "../baserom.us.z64"
 output_func_path = "RecompiledFuncs"
@@ -91,45 +94,19 @@ ignored = [
     "n_aspMainTextStart",
 ]
 
-# --- Overlay registration ----------------------------------------------------
-# dma_overlay_load(struct Overlay *ovl), src/main/dma.c:
-#   ovl->startAddr (+0x00) ROM start, ovl->endAddr (+0x04) ROM end,
-#   ovl->RAMStart (+0x08) load VRAM. Every entry of gOverlayTable covers
-#   exactly one ELF section, so (rom, ram, size) always matches a section_table
-#   entry. Only load_overlays() is called, never unload_overlays(): at boot
-#   the runtime registers ROM 0x1000..0x101000 at 0x80000400, which places
-#   ovl1..ovl3 at wrong addresses that overlap the real overlay ranges, and
-#   unload_overlays() aborts on any partial overlap. Re-registering simply
-#   overwrites func_map entries at the overlay's real addresses.
-#
-# On the first call (thread5_game loading ovl1; only main is resident then)
-# every overlay is registered once at its link VRAM before the real load.
-# That inserts every function address the game will ever register, so later
-# loads only overwrite existing func_map entries and never rehash the map
-# while another thread (audio, scheduler) is inside LOOKUP_FUNC.
-# kovl_all is { ROM start, ROM end, VRAM } of .ovl1 .. .ovl20, in order;
-# export_symbols.sh (from the ELF) and generate.py (from the symbol file)
-# fail if it drifts.
-[[patches.hook]]
-func = "dma_overlay_load"
-text = '''{
-        void load_overlays(uint32_t rom, int32_t ram_addr, uint32_t size);
-        static int kovl_all_registered = 0;
-        uint32_t kovl_rom = (uint32_t)MEM_W(0x0, ctx->r4);
-        uint32_t kovl_rom_end = (uint32_t)MEM_W(0x4, ctx->r4);
-        int32_t kovl_ram = MEM_W(0x8, ctx->r4);
-        if (!kovl_all_registered) {
-            static const uint32_t kovl_all[][3] = { {0x043790, 0x07EC10, 0x8009B540}, {0x07EC10, 0x0B1B40, 0x800F61A0}, {0x0B1B40, 0x0F8630, 0x80151100}, {0x0F8630, 0x103BB0, 0x80151100}, {0x103BB0, 0x135490, 0x8015C740}, {0x135490, 0x13E8F0, 0x80151100}, {0x13E8F0, 0x174740, 0x80198880}, {0x174740, 0x17ECB0, 0x801D0C60}, {0x17ECB0, 0x1CBF50, 0x801D0C60}, {0x1CBF50, 0x1E5AA0, 0x801DB1E0}, {0x1E5AA0, 0x1EB520, 0x801DB1E0}, {0x1EB520, 0x1F3160, 0x801DB1E0}, {0x1F3160, 0x1FDDD0, 0x801DB1E0}, {0x1FDDD0, 0x205D40, 0x801DB1E0}, {0x205D40, 0x211490, 0x801DB1E0}, {0x211490, 0x2263D0, 0x801DB1E0}, {0x2263D0, 0x2308C0, 0x801DB1E0}, {0x2308C0, 0x23E630, 0x8021DF20}, {0x23E630, 0x2501C0, 0x8021DF20}, {0x2501C0, 0x250320, 0x80300000} };
-            unsigned kovl_i;
-            kovl_all_registered = 1;
-            for (kovl_i = 0; kovl_i < sizeof(kovl_all) / sizeof(kovl_all[0]); kovl_i++) {
-                load_overlays(kovl_all[kovl_i][0], (int32_t)kovl_all[kovl_i][2], kovl_all[kovl_i][1] - kovl_all[kovl_i][0]);
-            }
-        }
-        if (kovl_rom_end > kovl_rom) {
-            load_overlays(kovl_rom, kovl_ram, kovl_rom_end - kovl_rom);
-        }
-    }'''
+# --- Where the game needs the program ------------------------------------------
+# The game code is recompiled when the program starts (src/game_code.cpp,
+# N64Recomp's live recompiler), which cannot run C text hooks. Instead:
+#   - an entry hook runs a host function when a game function starts
+#     (kEntryHooks in game_code.cpp): dma_overlay_load registers overlays with
+#     librecomp, game_tick hands the RDRAM pointer to the test aids;
+#   - a wrap can run instead of a game function (kWraps): the HALBERD_WARP
+#     test aid on the planet select and the planet map;
+#   - in the middle of a function, an instruction patch below makes the
+#     game `jal` into one of HALBERD's hook functions (kHookFuncs in
+#     game_code.cpp: function n is at 0x80F00000 + 8 * n, so its jal is
+#     0x0C3C0000 + 2 * n). A hook function's entry hook does the host's work.
+#     A jal's delay slot runs before the call, as on the console.
 
 # --- Hardware register reads in game code -------------------------------------
 # auThreadMain reads AI_LEN_REG (0xA4500004) directly, twice, instead of
@@ -147,25 +124,26 @@ text = '''{
 # which settles at about 184 frames left per retrace with buffers of 552/368
 # frames. (ultramodern's osAiGetLength reports the host's whole output
 # queue instead, which drove that expression negative.)
+# Each `lui; lw` pair becomes `jal <hook>; nop`, the hook doing both.
+[[patches.instruction]]
+func = "auThreadMain"
+vram = 0x8002013C
+value = 0x0C3C0000 # lui $t8, 0xA450 -> jal halberd_hook_ai_len_retrace
+
 [[patches.instruction]]
 func = "auThreadMain"
 vram = 0x80020140
-value = 0x00000000 # lw $t9, 0x4($t8) -> nop
+value = 0x00000000 # lw $t9, 0x4($t8) -> nop ($t9 = halberd_ai_len_read(1) in the hook)
 
-[[patches.hook]]
+[[patches.instruction]]
 func = "auThreadMain"
-before_vram = 0x80020140
-text = "{ uint32_t halberd_ai_len_read(uint32_t retraces); ctx->r25 = (gpr)(int32_t)halberd_ai_len_read(1); }"
+vram = 0x80020804
+value = 0x0C3C0002 # lui $t9, 0xA450 -> jal halberd_hook_ai_len_restart
 
 [[patches.instruction]]
 func = "auThreadMain"
 vram = 0x80020808
-value = 0x00000000 # lw $t6, 0x4($t9) -> nop
-
-[[patches.hook]]
-func = "auThreadMain"
-before_vram = 0x80020808
-text = "{ uint32_t halberd_ai_len_read(uint32_t retraces); ctx->r14 = (gpr)(int32_t)halberd_ai_len_read(0); }"
+value = 0x00000000 # lw $t6, 0x4($t9) -> nop ($t6 = halberd_ai_len_read(0) in the hook)
 
 # func_800F88A0 (ovl2) is NOT patched: it reads physical RDRAM 0x200 through
 # KSEG1 and expects 0xAC290000, an instruction of IPL3's second stage, which
@@ -177,51 +155,34 @@ text = "{ uint32_t halberd_ai_len_read(uint32_t retraces); ctx->r14 = (gpr)(int3
 # On the N64 these spin until an interrupt lets a higher-priority thread (the
 # audio thread, the timer) run and change what they poll. ultramodern only
 # switches threads inside OS calls, so a loop that polls game memory or
-# osGetTime spins forever. Yield to the scheduler once per iteration, at the
-# loop head (these are the loops the decomp marks PC_SPIN_YIELD for the
-# native port).
+# osGetTime spins forever. The call each loop makes goes through a hook
+# function that yields to the scheduler first.
 
 # func_800A74B0 (ovl1): do {} while (func_80020EB4() != 0);  -- audio idle
-[[patches.hook]]
+[[patches.instruction]]
 func = "func_800A74B0"
-before_vram = 0x800A74B8
-text = "{ void yield_self_1ms(uint8_t* rdram); yield_self_1ms(rdram); }"
+vram = 0x800A74B8
+value = 0x0C3C0004 # jal func_80020EB4 -> jal halberd_hook_yield_80020EB4
 
 # func_800A74D8 (ovl1): while (func_80020BB8(0) != 0) {}  -- BGM stopped
-[[patches.hook]]
+[[patches.instruction]]
 func = "func_800A74D8"
-before_vram = 0x800A7508
-text = "{ void yield_self_1ms(uint8_t* rdram); yield_self_1ms(rdram); }"
+vram = 0x800A7508
+value = 0x0C3C0006 # jal func_80020BB8 -> jal halberd_hook_yield_80020BB8
 
 # crash_screen_sleep (main/fault.c): while (osGetTime() < cycles) {}
-[[patches.hook]]
+[[patches.instruction]]
 func = "crash_screen_sleep"
-before_vram = 0x800220F4
-text = "{ void yield_self_1ms(uint8_t* rdram); yield_self_1ms(rdram); }"
+vram = 0x800220F4
+value = 0x0C3C0008 # jal osGetTime -> jal halberd_hook_yield_osGetTime
 
 # --- Coverage test aids (src/test_aids.cpp) -------------------------------------
 # Inert unless HALBERD_WARP / KIRBY_INPUT_SCRIPT wait steps are used.
-# game_tick (ovl1) is entered once, at boot, on the game thread: hand the host
-# the RDRAM pointer so scripted input can wait on game variables.
-[[patches.hook]]
-func = "game_tick"
-text = "{ void halberd_test_attach(uint8_t* rdram); halberd_test_attach(rdram); }"
-
-# HALBERD_WARP=<world>-<stage>: the first planet select and the planet map
-# after it return at once with the requested choice (what the menus write
-# when a player confirms; see test_aids.cpp). Off by default: both return 0.
-[[patches.hook]]
-func = "func_80159A54_ovl4"
-text = "{ int halberd_test_warp_world(uint8_t* rdram); if (halberd_test_warp_world(rdram)) return; }"
-
-[[patches.hook]]
-func = "func_8015531C_ovl4"
-text = "{ int halberd_test_warp_level(uint8_t* rdram); if (halberd_test_warp_level(rdram)) return; }"
-
 # HALBERD_WARP=state:<n>: just before game_tick's `switch (gGameState)`
-# (0x800A3820 is the lw of gGameState at the loop head), swap the first
-# state 11 for <n>. Off by default.
-[[patches.hook]]
+# swap the first state 11 for <n>. The loop head (0x800A3818) calls
+# func_800A2C80 and then reads gGameState; the hook function makes the call
+# and then runs the test hook. Off by default.
+[[patches.instruction]]
 func = "game_tick"
-before_vram = 0x800A3820
-text = "{ void halberd_test_state_hook(uint8_t* rdram); halberd_test_state_hook(rdram); }"
+vram = 0x800A3818
+value = 0x0C3C000A # jal func_800A2C80 -> jal halberd_hook_state_800A2C80
