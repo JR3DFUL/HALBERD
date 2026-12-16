@@ -45,6 +45,13 @@ RECOMP=$(cd "$(dirname "$0")/.." && pwd)
 ROOT=$(cd "$RECOMP/.." && pwd)
 DEPS=${1:-$ROOT/third_party}
 BUILD=${2:-$RECOMP/build-ci}
+# Where CI keeps the finished download (optional; relative to the current
+# directory, made absolute before anything changes it).
+PACKAGE_OUT=""
+if [ -n "${HALBERD_CI_PACKAGE_OUT:-}" ]; then
+  mkdir -p "$HALBERD_CI_PACKAGE_OUT"
+  PACKAGE_OUT=$(cd "$HALBERD_CI_PACKAGE_OUT" && pwd)
+fi
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/halberd-ci.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 RENDERERS=${HALBERD_CI_RENDERER:-none}
@@ -196,6 +203,13 @@ grep -q '"halberd-recomp.exe"' "$WORK/pkgx/recomplauncher.json" || fail "recompl
 "$WORK/pkgx/halberd-recomp.exe" --version > "$WORK/pkgver.txt" || fail "the packaged program does not run"
 grep -q "game code : recompiled from your ROM at start" "$WORK/pkgver.txt" \
   || fail "the packaged program does not run (or its output is lost)"
+
+# CI keeps the download that passed the checks above (HALBERD_CI_PACKAGE_OUT,
+# uploaded by .github/workflows/recomp-host.yml).
+if [ -n "$PACKAGE_OUT" ]; then
+  cp -R "$WORK/pkgx/." "$PACKAGE_OUT/"
+  ls -la "$PACKAGE_OUT"
+fi
 
 echo
 echo "ci-windows: all checks passed"

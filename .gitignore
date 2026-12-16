@@ -8,3 +8,6 @@ __pycache__/
 # Generated from the ROM (recomp/tools/generate.py, export_symbols.sh): never commit
 recomp/gen/
 recomp/RecompiledFuncs/
+
+# CI keeps the finished download here (recomp/tools/ci-*.sh)
+/download/

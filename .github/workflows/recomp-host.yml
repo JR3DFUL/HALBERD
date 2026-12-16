@@ -118,6 +118,17 @@ jobs:
         run: |
           ldd --version | head -1
           recomp/tools/ci-linux.sh
+        env:
+          HALBERD_CI_PACKAGE_OUT: download
+
+      # The ready-to-run download (built here, on 22.04, so it runs on older
+      # distributions too): a .tar.xz, which keeps the program executable.
+      - name: Keep the download
+        uses: actions/upload-artifact@v4
+        with:
+          name: HALBERD-Linux-x64
+          path: download/
+          if-no-files-found: error
 
   windows:
     name: Windows x64 (clang-cl)
@@ -212,6 +223,15 @@ jobs:
         run: recomp/tools/ci-windows.sh
         env:
           HALBERD_CI_RENDERER: "Vulkan D3D12:setup"
+          HALBERD_CI_PACKAGE_OUT: download
+
+      # The ready-to-run download: the unpacked package, so it is one zip.
+      - name: Keep the download
+        uses: actions/upload-artifact@v4
+        with:
+          name: HALBERD-Windows-x64
+          path: download/
+          if-no-files-found: error
           LP_NUM_THREADS: "2"
           VK_LOADER_DEBUG: error,warn
 
@@ -256,6 +276,16 @@ jobs:
         run: recomp/tools/ci-macos.sh
         env:
           HALBERD_CI_RENDERER: Metal:setup
+          HALBERD_CI_PACKAGE_OUT: download
+
+      # The ready-to-run download: the package's .zip, which keeps the app
+      # executable (an artifact by itself does not keep file permissions).
+      - name: Keep the download
+        uses: actions/upload-artifact@v4
+        with:
+          name: HALBERD-macOS-arm64
+          path: download/
+          if-no-files-found: error
 
       - name: ccache statistics
         if: always()
