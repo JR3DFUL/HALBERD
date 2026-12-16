@@ -647,7 +647,14 @@ entry in `page_enhancements` (`src/menu.cpp`).
   player 2 goes in, else its door won (1-3's shafts led back to the
   castle wall). For five
   seconds after one player eats, touching the other gives them as much
-  health. In the goal room's game each player dives; the first to land
+  health. A Kirby inhaling with the other in front of it (100 units)
+  catches it as it would an enemy: it is pulled in and held, its
+  controller with it (a caught lead is made the partner first), and the
+  game's own star for no power (`func_801BBFE4_ovl7`) stands in for it in
+  the mouth, so B spits it as a star that hurts what it hits (it comes out
+  where the star ends, one health less if it hit an enemy) and down
+  swallows it: the holder gains its health (the gulp's `gKirbyState.unk84`)
+  and it goes down. In the goal room's game each player dives; the first to land
   waits for the other before the prizes go, and the level ends once.
   Taking a boss's crystal, both hold it up and dance, side by side
   (`func_8011E438`, run again for the other at the lead's place; the

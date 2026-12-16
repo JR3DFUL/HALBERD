@@ -1517,7 +1517,464 @@ void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 
+// ---------------------------------------------------------------- gulp
+//
+// A Kirby inhaling with the other in front of it catches it as it would an
+// enemy: the other is pulled into its mouth and held there (left out of
+// the object manager, its controller with it), and the game's own star
+// for no power (func_801BBFE4_ovl7, the "dump star", power 0) stands in
+// for it in the mouth (process func_801A9618_ovl7, as when Kirby takes its
+// ability out, func_80174504_ovl3). The holder's inhale ends on it
+// (numberInhaling / numberInhaled, func_80172AE4_ovl3), so from there on it
+// is the game's own mouthful:
+//   - B spits it (func_80173CB4_ovl3, unkD 6): the star flies as any spit
+//     star (func_801AA914_ovl7) and hurts what it hits; the one inside
+//     comes out where it ends, one health less if it hit an enemy (the
+//     star's hit word D_800E83E0, which func_80110E94 sets for a player
+//     shot that hit).
+//   - Down swallows it (func_80170794_ovl3): the gulp adds gKirbyState.unk84
+//     to the holder's health (func_801708A0_ovl3), which holds the other's
+//     health, and unkD 7 ends the star; the other goes down (START brings
+//     it back).
+//   - Anything else that ends the star lets the other out by the holder.
+// The one held is a partner: a lead caught is made the partner first
+// (swap_roles). One Gulp per partner.
+
+constexpr uint32_t kKsActionChange = 0x8012E7C0;  // gKirbyState.actionChange (word)
+constexpr uint32_t kKsMouth = 0x8012E7C4;   // unk4: 1 something in the mouth, 2 held up
+constexpr uint32_t kKsPrevAction = 0x8012E7C6;
+constexpr uint32_t kKsFood = 0x8012E7C8;    // unk8
+constexpr uint32_t kKsMouthful = 0x8012E7CD;  // unkD: what the mouthful does (6 spat, 7 swallowed)
+constexpr uint32_t kKsScripted = 0x8012E7D7;  // unk17
+constexpr uint32_t kKsHurt = 0x8012E7E4;    // unk24, bit 0: hurt
+constexpr uint32_t kKsScene = 0x8012E7E8;   // unk28
+constexpr uint32_t kKsDone = 0x8012E7F0;    // unk30: the action's coroutine is through
+constexpr uint32_t kKsTurning = 0x8012E7F4;
+constexpr uint32_t kKsSwallowHp = 0x8012E844;  // unk84 (f32): health the gulp gives
+constexpr uint32_t kKsAbility = 0x8012E850;
+constexpr uint32_t kKsInhaledData = 0x8012E868;  // inhaledEntityData: what is in the mouth (kept between rooms)
+constexpr uint32_t kKsInhaling = 0x8012E870;     // isInhaling (byte)
+constexpr uint32_t kKsNumberInhaled = 0x8012E874;  // s16, after numberInhaling
+constexpr uint8_t kInhaleAction = 0x18, kSwallowAction = 0x10;
+constexpr uint8_t kNotCaught[] = {0x15, 0x16, 0x17, 0x1C, 0x1D, 0x1F};  // hurt, out, a crystal, a door, a scene
+constexpr uint32_t kHeading = 0x800E17D0;   // per slot: the way Kirby faces on the ground, (sin, cos)
+constexpr uint32_t kFacing = 0x800E6A10;    // per slot: +1 / -1 along the path
+constexpr uint32_t kGuarded = 0x800E7CE0;   // per slot: frames it cannot be hurt
+constexpr uint32_t kHitWord = 0x800E83E0;   // per slot: what a shot hit
+constexpr uint32_t kKnockDir = 0x800E85A0;  // per slot: which way a hurt Kirby is knocked
+constexpr uint32_t kCatchArg = 0x800E8220;  // D_800E8220, per slot
+constexpr uint32_t kProcessOf = 0x800DE510; // gEntityGObjProcessArray
+constexpr uint32_t kStarJob = 0x1F;
+constexpr uint32_t kInMouth = 0x801A9618;   // func_801A9618_ovl7: a star made in the mouth
+constexpr uint32_t kDObjPosY = 0x20, kDObjScale = 0x40;
+constexpr uint32_t kPauseObj = 0x800BE544;  // D_800BE544: the pause screen's object while paused
+constexpr float kStarRise = 20.0f;   // a spit star flies this far above Kirby's feet (func_801ABBA0_ovl7)
+constexpr float kGulpReach = 100.0f;  // the inhale's reach in front, to the side, below and above
+constexpr float kGulpSide = 40.0f, kGulpBelow = 30.0f, kGulpAbove = 40.0f;
+constexpr int kPullFrames = 12;
+constexpr int kFlyMost = 150;  // a star that never ends lets its passenger out anyway
+
+struct Gulp {
+    enum Phase { kNone, kPull, kMouth, kFlying } phase = kNone;
+    uint32_t victim = kP2Slot;  // the partner held
+    uint32_t victim_gobj = 0;
+    uint32_t star = 0, star_gobj = 0;  // the dump star standing in for it
+    int frames = 0;
+    float from[3] = {};
+    float scale[3] = {1.0f, 1.0f, 1.0f};  // its model's, before
+    float hp = 0.0f;           // its health when caught (the gulp gives it)
+    bool swallowing = false;   // the lead swallowing it (the gulp, or its star told to go)
+    bool hit = false;          // the star hit an enemy
+    uint32_t rail[4] = {};     // where the star was last on the path, and its position
+    float at[3] = {};
+    float facing = 1.0f;
+    // where it was caught: its place on the path, and its idea of it
+    uint32_t caught_rail[std::size(kRailArrays)] = {};
+    std::array<uint8_t, kPositionStateSize> caught_state{};
+};
+enum class Out { kByLead, kAtStar, kWhereCaught };
+Gulp g_gulp;  // (the one partner)
+constexpr uint32_t kRailNodes[4] = {0x800E5F90, 0x800E6150, 0x800E6BD0, 0x800E6D90};
+
+recomp_func_t* g_dump_star = nullptr;     // func_801BBFE4_ovl7(power)
+recomp_func_t* g_assign_process = nullptr;  // assign_new_process_entry(process, function)
+
+// Bytes of a Kirby's player globals (big-endian): the lead's in place, the
+// partner's in its copy.
+uint8_t* p2_global(uint32_t address) {
+    size_t at = 0;
+    for (const Region& r : kPlayerGlobals) {
+        if (address >= r.address && address < r.address + r.size) return &g.globals[at + (address - r.address)];
+        at += r.size;
+    }
+    return nullptr;
+}
+uint32_t ks_get(uint8_t* rdram, bool lead, uint32_t address, int n) {
+    uint32_t v = 0;
+    for (int i = 0; i < n; i++) {
+        const uint8_t* p = lead ? &byte_at(rdram, address + i) : p2_global(address + i);
+        v = (v << 8) | (p != nullptr ? *p : 0);
+    }
+    return v;
+}
+void ks_set(uint8_t* rdram, bool lead, uint32_t address, int n, uint32_t v) {
+    for (int i = n - 1; i >= 0; i--, v >>= 8) {
+        uint8_t* p = lead ? &byte_at(rdram, address + i) : p2_global(address + i);
+        if (p != nullptr) *p = static_cast<uint8_t>(v);
+    }
+}
+float ks_float(uint8_t* rdram, bool lead, uint32_t address) {
+    const uint32_t b = ks_get(rdram, lead, address, 4);
+    float f;
+    std::memcpy(&f, &b, sizeof(f));
+    return f;
+}
+
+bool gulp_active() {
+    return g_gulp.phase != Gulp::kNone;
+}
+// The partner held (pulled in, in the mouth or flying): its runs are left out.
+bool gulp_holds(uint32_t gobj) {
+    return gulp_active() && gobj != 0 && gobj == g_gulp.victim_gobj;
+}
+
+uint32_t victim_dobj(uint8_t* rdram) {
+    return g_gulp.victim_gobj != 0 ? word(rdram, g_gulp.victim_gobj + kGObjDObj) : 0;
+}
+void set_victim_scale(uint8_t* rdram, const float s[3]) {
+    const uint32_t d = victim_dobj(rdram);
+    for (int k = 0; d != 0 && k < 3; k++) word(rdram, d + kDObjScale + 4 * k) = float_bits(s[k]);
+}
+
+// A Kirby inhaling with nothing in its mouth or on the way to it.
+bool gulp_inhaling(uint8_t* rdram, bool lead) {
+    return ks_get(rdram, lead, kKirbyAction, 1) == kInhaleAction && ks_get(rdram, lead, kKsInhaling, 1) != 0 &&
+           ks_get(rdram, lead, kKsDone, 4) == 0 && ks_get(rdram, lead, kKsMouth, 1) == 0 &&
+           ks_get(rdram, lead, kNumberInhaling, 4) == 0 && ks_get(rdram, lead, kKsScripted, 1) == 0 &&
+           ks_get(rdram, lead, kKsFood, 1) == 0 && ks_get(rdram, lead, kKsAbility, 4) == 0;
+}
+
+bool gulp_catchable(uint8_t* rdram, bool lead, uint32_t slot) {
+    const float hp = lead ? lead_health(rdram) : p2_health();
+    const uint8_t action = static_cast<uint8_t>(ks_get(rdram, lead, kKirbyAction, 1));
+    const uint32_t counts = ks_get(rdram, lead, kNumberInhaling, 4);
+    return hp > 0.0f && std::find(std::begin(kNotCaught), std::end(kNotCaught), action) == std::end(kNotCaught) &&
+           word(rdram, kGuarded + 4 * slot) == 0 && ks_get(rdram, lead, kKsScripted, 1) == 0 &&
+           ks_get(rdram, lead, kKsScene, 4) == 0 && (counts >> 16) == (counts & 0xFFFF);
+}
+
+// Whether `to` is in the inhale of `from`.
+bool gulp_in_reach(uint8_t* rdram, uint32_t from, uint32_t to) {
+    const float th = word_float(rdram, kHeading + 4 * from);
+    const float fx = std::sin(th), fz = std::cos(th);
+    const float dx = word_float(rdram, kPosX + 4 * to) - word_float(rdram, kPosX + 4 * from);
+    const float dy = word_float(rdram, kPosY + 4 * to) - word_float(rdram, kPosY + 4 * from);
+    const float dz = word_float(rdram, kPosZ + 4 * to) - word_float(rdram, kPosZ + 4 * from);
+    const float along = dx * fx + dz * fz, side = std::fabs(dx * fz - dz * fx);
+    if (g_trace && g.frames % 10 == 0) {
+        fprintf(stdout, "[halberd] co-op trace: gulp: slot %u inhales, heading %.2f, other %.1f ahead %.1f aside %.1f up\n",
+                from, th, along, side, dy);
+        fflush(stdout);
+    }
+    return std::isfinite(along + side + dy) && along > -8.0f && along < kGulpReach && side < kGulpSide &&
+           dy > -kGulpBelow && dy < kGulpAbove;
+}
+
+void gulp_mouth(uint8_t* rdram, float out[3]) {
+    const float th = word_float(rdram, kHeading);
+    out[0] = word_float(rdram, kPosX) + 8.0f * std::sin(th);
+    out[1] = word_float(rdram, kPosY) + 10.0f;
+    out[2] = word_float(rdram, kPosZ) + 8.0f * std::cos(th);
+}
+
+void gulp_victim_at(uint8_t* rdram, const float p[3], bool model) {
+    const uint32_t v = g_gulp.victim;
+    for (int k = 0; k < 3; k++) {
+        word(rdram, kPosOf[k] + 4 * v) = float_bits(p[k]);
+        word(rdram, (k == 0 ? kCurPosX : k == 1 ? kCurPosY : kCurPosZ) + 4 * v) = float_bits(p[k]);
+    }
+    const uint32_t d = victim_dobj(rdram);
+    if (model && d != 0) {
+        word(rdram, d + kDObjPosX) = float_bits(p[0]);
+        word(rdram, d + kDObjPosY) = float_bits(p[1]);
+        word(rdram, d + kDObjPosZ) = float_bits(p[2]);
+    }
+}
+
+void gulp_show_shadow(uint8_t* rdram, bool shown) {
+    const uint32_t shadow = p2_word(kShadow);
+    if (shadow != 0) {
+        uint8_t& f = byte_at(rdram, shadow + kShadowFlags);
+        f = shown ? f & ~1u : f | 1u;
+    }
+}
+
+// The partner starts on its way into the lead's mouth.
+void gulp_begin(uint8_t* rdram) {
+    Gulp& u = g_gulp;
+    u = {};
+    u.phase = Gulp::kPull;
+    u.victim = kP2Slot;
+    u.victim_gobj = g.p2_gobj;
+    u.hp = p2_health();
+    for (int k = 0; k < 3; k++) u.from[k] = word_float(rdram, kPosOf[k] + 4 * kP2Slot);
+    const uint32_t d = victim_dobj(rdram);
+    for (int k = 0; d != 0 && k < 3; k++) u.scale[k] = word_float(rdram, d + kDObjScale + 4 * k);
+    for (size_t i = 0; i < std::size(kRailArrays); i++) u.caught_rail[i] = word(rdram, kRailArrays[i] + 4 * kP2Slot);
+    for (uint32_t i = 0; i < kPositionStateSize; i++) u.caught_state[i] = *p2_global(kPositionState + i);
+    gulp_show_shadow(rdram, false);
+    half(rdram, kNumberInhaling) = static_cast<uint16_t>(half(rdram, kNumberInhaling) + 1);  // on its way, as an enemy
+    fprintf(stdout, "[halberd] co-op: player %c inhales player %c\n", g.lead_is_b ? 'B' : 'A', g.lead_is_b ? 'A' : 'B');
+    fflush(stdout);
+}
+
+// The partner out of the mouth: by the lead, where the star ended, or
+// where it was caught (the pull stopped; the lead fell, and comes back by
+// it); hurt (one health) when the star hit an enemy.
+void gulp_let_out(uint8_t* rdram, recomp_context* ctx, Out where, bool hurt) {
+    Gulp& u = g_gulp;
+    const uint32_t v = u.victim;
+    const bool at_star = where == Out::kAtStar;
+    catch_up(rdram);  // the lead's place and its idea of it
+    if (where == Out::kWhereCaught) {
+        for (size_t i = 0; i < std::size(kRailArrays); i++) word(rdram, kRailArrays[i] + 4 * v) = u.caught_rail[i];
+        for (uint32_t i = 0; i < kPositionStateSize; i++) *p2_global(kPositionState + i) = u.caught_state[i];
+        gulp_victim_at(rdram, u.from, true);
+    }
+    if (at_star) {
+        float d[3];
+        const float p[3] = {u.at[0], u.at[1] - kStarRise, u.at[2]};
+        for (int k = 0; k < 3; k++) d[k] = p[k] - word_float(rdram, kPosOf[k]);
+        for (int i = 0; i < 4; i++) word(rdram, kRailNodes[i] + 4 * v) = u.rail[i];
+        gulp_victim_at(rdram, p, true);
+        word(rdram, kFacing + 4 * v) = float_bits(u.facing);
+        // its idea of where it is, moved as far (gPositionState: feet and head,
+        // their ground x/z, their heights)
+        auto shift = [&](uint32_t off, float by) {
+            const uint32_t a = kPositionState + off;
+            ks_set(rdram, false, a, 4, float_bits(ks_float(rdram, false, a) + by));
+        };
+        if (std::isfinite(d[0] + d[1] + d[2])) {
+            for (int k = 0; k < 3; k++) {
+                shift(0x04 + 4 * k, d[k]);
+                shift(0x28 + 4 * k, d[k]);
+            }
+            shift(0x34, d[0]), shift(0x38, d[2]), shift(0x3C, d[0]), shift(0x40, d[2]);
+            shift(0x44, d[1]), shift(0x48, d[1]);
+        }
+    }
+    set_victim_scale(rdram, u.scale);
+    show_partner(rdram, true);
+    if (hurt && g_change_hp != nullptr) {
+        // As the game hurts Kirby (func_801105E8): its health, the hurt
+        // action (or out of health, the death), knocked back from the enemy.
+        enter(rdram);
+        recomp_context c = *ctx;
+        c.f12.fl = -1.0f;
+        g_change_hp(rdram, &c);
+        const bool out = static_cast<int32_t>(c.r2) <= 0;
+        byte_at(rdram, kKsPrevAction) = byte_at(rdram, kKirbyAction);
+        word(rdram, kKsActionChange) = out ? 0x16 : 0x14;
+        byte_at(rdram, kKirbyAction) = out ? 0x17 : 0x16;
+        word(rdram, kKsHurt) |= 1u;
+        word(rdram, kKsTurning) &= ~7u;
+        word(rdram, kKnockDir) = u.facing < 0.0f ? 1u : 0xFFFFFFFFu;
+        leave(rdram);
+    }
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: gulp: partner out %s (x %.1f y %.1f)%s, health %.1f\n",
+                at_star ? "where the star ended" : where == Out::kByLead ? "by the lead" : "where it was caught",
+                word_float(rdram, kPosX + 4 * v), word_float(rdram, kPosY + 4 * v), hurt ? ", hurt" : "", p2_health());
+        fflush(stdout);
+    }
+    u = {};
+}
+
+// The dump star (power 0) in the lead's mouth, as func_80174504_ovl3 makes
+// one: the lead current, the star's catch argument 1, its process the
+// mouth's.
+int32_t gulp_mouth_star(uint8_t* rdram, recomp_context* ctx) {
+    if (g_dump_star == nullptr || g_assign_process == nullptr) return -1;
+    const uint32_t saved = word(rdram, kOmCurrentObj);
+    word(rdram, kOmCurrentObj) = word(rdram, kGObjOf);
+    int32_t star = call(rdram, ctx, g_dump_star, 0);
+    if (star > 0 && static_cast<uint32_t>(star) < kSlots && word(rdram, kJobKind + 4 * star) == kStarJob) {
+        word(rdram, kCatchArg + 4 * star) = 1;
+        call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * star), kInMouth);
+    } else {
+        star = -1;
+    }
+    word(rdram, kOmCurrentObj) = saved;
+    return star;
+}
+
+// A pull that stopped: no longer on its way to the lead's mouth.
+void gulp_pull_undo(uint8_t* rdram) {
+    if (half(rdram, kKsNumberInhaled) < half(rdram, kNumberInhaling)) {
+        half(rdram, kNumberInhaling) = static_cast<uint16_t>(half(rdram, kNumberInhaling) - 1);
+    }
+}
+
+bool gulp_star_alive(uint8_t* rdram) {
+    const Gulp& u = g_gulp;
+    return u.star < kSlots && word(rdram, kJobKind + 4 * u.star) == kStarJob && word(rdram, kGObjOf + 4 * u.star) == u.star_gobj;
+}
+
+// Once a frame (coop_frame), before a Kirby going down is seen to.
+void update_gulp(uint8_t* rdram, recomp_context* ctx) {
+    Gulp& u = g_gulp;
+    if (gulp_active() && (!g.active || !p2_alive(rdram) || g.p2_gobj != u.victim_gobj)) {
+        // The partner went (dropped out, a new room): the health it would
+        // have given goes too.
+        if (u.phase == Gulp::kMouth) {
+            word(rdram, kKsSwallowHp) = float_bits(std::max(0.0f, word_float(rdram, kKsSwallowHp) - u.hp));
+        }
+        if (g_trace) fprintf(stdout, "[halberd] co-op trace: gulp: over (the partner went)\n");
+        u = {};
+        return;
+    }
+    if (!g.active || !p2_alive(rdram) || g.globals.empty() || static_cast<int32_t>(word(rdram, kPauseObj)) > 0) return;
+    if (gulp_active() && u.phase != Gulp::kFlying && (g.lead_fell || g.pose)) {
+        // The lead fell (it comes back by the partner) or holds up a crystal.
+        if (u.phase == Gulp::kMouth) {
+            word(rdram, kKsSwallowHp) = float_bits(std::max(0.0f, word_float(rdram, kKsSwallowHp) - u.hp));
+        } else {
+            gulp_pull_undo(rdram);
+        }
+        gulp_let_out(rdram, ctx, g.lead_fell ? Out::kWhereCaught : Out::kByLead, false);
+        return;
+    }
+    switch (u.phase) {
+        case Gulp::kNone: {
+            if (g.ret.active || g.down.active || g.final_down || g.pose || g.lead_back || g.partner_door ||
+                g.fresh_windows > 0 || g.stutter > 0) {
+                return;
+            }
+            // The lead inhales the partner, or the partner the lead (who is
+            // made the partner first).
+            for (int who = 0; who < 2; who++) {
+                const bool lead = who == 0;
+                const uint32_t from = lead ? 0 : kP2Slot, to = lead ? kP2Slot : 0;
+                if (!gulp_inhaling(rdram, lead) || !gulp_catchable(rdram, !lead, to) || !gulp_in_reach(rdram, from, to)) {
+                    continue;
+                }
+                if (!lead) swap_roles(rdram);
+                gulp_begin(rdram);
+                return;
+            }
+            return;
+        }
+        case Gulp::kPull: {
+            // Pulled to the lead's mouth, shrinking, as an enemy is; in once there.
+            const bool inhaling = byte_at(rdram, kKirbyAction) == kInhaleAction && byte_at(rdram, kKsInhaling) != 0 &&
+                                  byte_at(rdram, kKsMouth) == 0 && !going_down();
+            int32_t star = -1;
+            if (inhaling && ++u.frames >= kPullFrames) star = gulp_mouth_star(rdram, ctx);
+            if (!inhaling || (u.frames >= kPullFrames && star <= 0)) {
+                gulp_pull_undo(rdram);
+                if (g_trace) fprintf(stdout, "[halberd] co-op trace: gulp: the pull stopped (star %d)\n", star);
+                gulp_let_out(rdram, ctx, Out::kWhereCaught, false);
+                return;
+            }
+            if (u.frames < kPullFrames) {
+                const float t = static_cast<float>(u.frames) / kPullFrames, e = t * t * (3.0f - 2.0f * t);
+                float to[3], p[3], s[3];
+                gulp_mouth(rdram, to);
+                for (int k = 0; k < 3; k++) {
+                    p[k] = u.from[k] + (to[k] - u.from[k]) * e;
+                    s[k] = u.scale[k] * (1.0f - 0.8f * e);
+                }
+                gulp_victim_at(rdram, p, true);
+                set_victim_scale(rdram, s);
+                return;
+            }
+            // In: the lead's inhale ends on the star (its mouth full), and
+            // swallowing gives the partner's health.
+            u.star = static_cast<uint32_t>(star);
+            u.star_gobj = word(rdram, kGObjOf + 4 * u.star);
+            half(rdram, kKsNumberInhaled) = static_cast<uint16_t>(half(rdram, kKsNumberInhaled) + 1);
+            word(rdram, kKsSwallowHp) = float_bits(word_float(rdram, kKsSwallowHp) + u.hp);
+            word(rdram, kKsInhaledData) = 0;
+            show_partner(rdram, false);
+            set_victim_scale(rdram, u.scale);
+            catch_up(rdram);
+            u.phase = Gulp::kMouth;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: gulp: in the mouth (star slot %u, health %.1f to give)\n", u.star, u.hp);
+                fflush(stdout);
+            }
+            return;
+        }
+        case Gulp::kMouth: {
+            if (going_down()) {  // the lead going down lets it out (where it was caught, from a pit)
+                gulp_let_out(rdram, ctx, g.down.anim ? Out::kByLead : Out::kWhereCaught, false);
+                return;
+            }
+            catch_up(rdram);
+            const bool alive = gulp_star_alive(rdram);
+            const int8_t mouthful = static_cast<int8_t>(byte_at(rdram, kKsMouthful));
+            u.swallowing = byte_at(rdram, kKirbyAction) == kSwallowAction || mouthful == 7;
+            if (!alive) {
+                if (!u.swallowing) {
+                    word(rdram, kKsSwallowHp) = float_bits(std::max(0.0f, word_float(rdram, kKsSwallowHp) - u.hp));
+                    gulp_let_out(rdram, ctx, Out::kByLead, false);
+                    return;
+                }
+                // Swallowed: the lead has its health (the gulp), the partner goes down.
+                fprintf(stdout, "[halberd] co-op: player %c swallowed player %c (health now %.1f)\n",
+                        g.lead_is_b ? 'B' : 'A', g.lead_is_b ? 'A' : 'B', lead_health(rdram));
+                fflush(stdout);
+                const uint32_t gobj = u.victim_gobj;
+                u = {};
+                set_partner_health(0.0f);
+                begin_down(rdram, ctx, false, gobj, false);
+                return;
+            }
+            if (byte_at(rdram, kKsMouth) == 0 && !u.swallowing) {  // spat (or thrown): it flies
+                word(rdram, kKsSwallowHp) = float_bits(std::max(0.0f, word_float(rdram, kKsSwallowHp) - u.hp));
+                u.phase = Gulp::kFlying;
+                u.frames = 0;
+                u.hit = false;
+                if (g_trace) {
+                    fprintf(stdout, "[halberd] co-op trace: gulp: spat (mouthful %d, star hit word %08X)\n", mouthful,
+                            word(rdram, kHitWord + 4 * u.star));
+                    fflush(stdout);
+                }
+            }
+            return;
+        }
+        case Gulp::kFlying: {
+            const bool alive = gulp_star_alive(rdram);
+            if (alive) {
+                for (int i = 0; i < 4; i++) u.rail[i] = word(rdram, kRailNodes[i] + 4 * u.star);
+                for (int k = 0; k < 3; k++) u.at[k] = word_float(rdram, kPosOf[k] + 4 * u.star);
+                u.facing = word_float(rdram, kFacing + 4 * u.star) < 0.0f ? -1.0f : 1.0f;
+                if (u.frames > 0 && word(rdram, kHitWord + 4 * u.star) != 0 && !u.hit) {
+                    u.hit = true;
+                    if (g_trace) {
+                        fprintf(stdout, "[halberd] co-op trace: gulp: the star hit (%08X) at x %.1f\n",
+                                word(rdram, kHitWord + 4 * u.star), u.at[0]);
+                        fflush(stdout);
+                    }
+                }
+                for (int i = 0; i < 4; i++) word(rdram, kRailNodes[i] + 4 * u.victim) = u.rail[i];
+                const float p[3] = {u.at[0], u.at[1] - kStarRise, u.at[2]};
+                gulp_victim_at(rdram, p, false);  // (the camera leans its way)
+            }
+            if (!alive || ++u.frames > kFlyMost || going_down() || g.lead_fell) {
+                gulp_let_out(rdram, ctx, u.frames > 0 ? Out::kAtStar : Out::kByLead, u.hit);
+            }
+            return;
+        }
+    }
+}
+
 } // namespace
+
+void halberd::coop_gulp_bind(recomp_func_t* dump_star, recomp_func_t* assign_process) {
+    g_dump_star = dump_star;
+    g_assign_process = assign_process;
+}
 
 void halberd::coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,
                         recomp_func_t* hud_picture, recomp_func_t* draw_pip, recomp_func_t* change_hp,
@@ -1659,6 +2116,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
             }
         }
     }
+    update_gulp(rdram, ctx);
     if (g.down.active) {
         update_down(rdram, ctx);
         if (going_down()) {
@@ -1744,7 +2202,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         catch_up(rdram);
     }
     friendly_fire(rdram, ctx);
-    update_share(rdram, ctx, lead_health, set_partner_health);
+    if (!gulp_active()) update_share(rdram, ctx, lead_health, set_partner_health);
     draw_split_hud(rdram, ctx);
     g.start_held = (g.pad.held & 0x1000) ? g.start_held + 1 : 0;
     if (g.start_held >= 60) {  // two seconds
@@ -1773,7 +2231,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     const bool too_far = dx * dx + dy * dy + dz * dz > kFarApart * kFarApart || !std::isfinite(dx + dy + dz);
     g.far_frames = too_far ? g.far_frames + 1 : 0;
     g.offscreen_frames = (on_screen(rdram, kP2Slot) && on_screen(rdram, 0)) ? 0 : g.offscreen_frames + 1;
-    if (boss_fight(rdram)) g.far_frames = g.offscreen_frames = 0;
+    if (boss_fight(rdram) || gulp_active()) g.far_frames = g.offscreen_frames = 0;
     if (g.far_frames > 15 || g.offscreen_frames > 15) {  // either off screen, or far apart, for half a second
         g.far_frames = 0;
         g.offscreen_frames = 0;
@@ -1806,6 +2264,10 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
         return;
     }
     if (g.ret.active && gobj != 0 && gobj == g.p2_gobj && !g.swapped) {  // flying back as a star: held
+        skip();
+        return;
+    }
+    if (gulp_holds(gobj) && !g.swapped) {  // in another Kirby's mouth (or its star): held
         skip();
         return;
     }
