@@ -697,10 +697,10 @@ and RT64's experimental path tracer), **Enhancements** (see Enhancements
 and Patches), **Audio** (volume), **Controls** (stick, deadzone, rumble,
 keyboard player and whether the first controller shares it, re-paired at
 once; controller ports the game sees, "restart"; the stick working the
-D-pad), **General** (version, data folder). At the bottom: Resume, Restart
-(lit when a change waits for it; HALBERD quits as usual and starts itself
-again with the same command line, `src/restart.cpp`) and, at the right,
-Quit. Resolution, widescreen shape, frame rate and window size are lists of
+D-pad), **General** (version, data folder). At the bottom: Resume on the
+left; Restart (lit when a change waits for it; HALBERD quits as usual and
+starts itself again with the same command line, `src/restart.cpp`) and
+Quit together on the right. Resolution, widescreen shape, frame rate and window size are lists of
 common values ("Match the window" / "Match the display" among them); a
 value set in settings.toml that is not on a list shows as itself. Every
 other change takes effect while the game runs: RT64 options are applied on
