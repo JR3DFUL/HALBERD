@@ -280,6 +280,9 @@ namespace halberd {
                    recomp_func_t* effect, recomp_func_t* effect_end, recomp_func_t* sound,
                    recomp_func_t* sleep);
     void coop_frame(uint8_t* rdram, recomp_context* ctx);  // entry of func_800F61A0
+    // [enhancements] coop_friendly_fire: func_8010FC30 (a player entry against
+    // an enemy's) and func_801105E8 (a player body hurt).
+    void coop_bind_friendly_fire(recomp_func_t* overlap, recomp_func_t* hurt);
     // "Around" wraps: run with the wrapped function's original body.
     void coop_around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // omGUpdateObj
     void coop_around_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // omGDispatchProc

@@ -1380,6 +1380,143 @@ void lead_to_partner(uint8_t* rdram) {
     get_p2_bytes(rdram, kPositionState, kPositionStateSize, kPositionState);
 }
 
+// ---------------------------------------------------------------- friendly fire
+//
+// [enhancements] coop_friendly_fire: a Kirby's copy-ability attacks (its
+// shots and effects, and the drill's body) hurt the other Kirby as an
+// enemy's touch would. Not the inhale, the air puff, the jump's hit or a
+// spat star (an enemy let out of Kirby's mouth: its entry is the enemy's,
+// from ovl7), nor Kirby's own body (gKirbyState.unk15C, armoured or not).
+//
+// The game tests hits from the enemy's side only: in its turn an enemy
+// puts its shapes in the enemy list (func_80111C88) and tests them against
+// the player lists (func_80110B00 shots, func_80110FD4 effects,
+// func_80110150 bodies); a player body it touches is hurt by func_801105E8
+// (attacker, body, contact). Here, once a frame before the lists are
+// cleared (they still hold the frame just run), each attack of one Kirby
+// is tested against the other Kirby's body with the game's own test
+// (func_8010FC30, the attack laid out as an enemy's entry), and a hit goes
+// through func_801105E8 -- health, knockback, the hurt action and its
+// invincibility -- in the hurt Kirby's place (coop_around_hurt).
+//
+// What is an ability's attack is told by the entry's template (the
+// PlyEntry the hit list wraps were given): a shot or effect of Kirby's own,
+// in ovl3's data, but for these; a body only the drill's.
+constexpr uint32_t kKirbyDataStart = 0x80190310, kKirbyDataEnd = 0x80196DD0;  // ovl3_DATA_START/END
+constexpr uint32_t kNotAbility[] = {
+    0x80190B28,  // the air puff (func_8015B060_ovl3)
+    0x80190F2C,  // the jump's hit (func_8016EE5C_ovl3)
+    0x80191044,  // the inhale (func_801636A4_ovl3, made by the inhale's effect)
+};
+constexpr uint32_t kDrillBody = 0x8019071C;  // D_8019071C_ovl3 (func_80183A1C_ovl3)
+constexpr uint32_t kInhaleKind = 2;           // an effect's kind byte (+9) for the inhale (func_80111184)
+constexpr uint32_t kFfAttack = 0x80EFFE00;    // the attack as an enemy's entry (CollSlot, 0x28 bytes)
+constexpr uint32_t kFfContact = 0x80EFFE40;   // where func_8010FC30 writes the contact (0x24 bytes)
+constexpr float kFfDamage = 1.0f;             // an enemy's touch
+constexpr uint32_t kHitResult = 0x800E83E0;   // D_800E83E0, per object: a hit's outcome
+constexpr uint32_t kBumpedAction = 0x15;      // gKirbyState.action while knocked back unhurt
+
+recomp_func_t* g_overlap = nullptr;  // func_8010FC30(player entry, enemy entry, contact)
+recomp_func_t* g_hurt = nullptr;     // func_801105E8(attacker, body, contact): coop_around_hurt
+
+// The template each entry of this frame's lists was made from (0: unknown).
+uint32_t g_hit_from[3][10] = {};
+
+const HitList* const kHitLists[3] = {&kBodies, &kShots, &kEffects};
+
+void note_hit_template(const HitList& list, uint32_t entry, uint32_t from) {
+    const uint32_t i = (entry - list.entries) / kHitStride;
+    if (entry < list.entries || i >= list.capacity || (entry - list.entries) % kHitStride != 0) return;
+    g_hit_from[&list == &kBodies ? 0 : &list == &kShots ? 1 : 2][i] = from;
+}
+
+bool ability_attack(uint8_t* rdram, int l, uint32_t i) {
+    const uint32_t from = g_hit_from[l][i];
+    if (l == 0) return from == kDrillBody;
+    if (from < kKirbyDataStart || from >= kKirbyDataEnd) return false;
+    if (std::find(std::begin(kNotAbility), std::end(kNotAbility), from) != std::end(kNotAbility)) return false;
+    return !(l == 2 && byte_at(rdram, kHitLists[l]->entries + kHitStride * i + 9) == kInhaleKind);
+}
+
+// The Kirby (one of `kirbies`) an entry's owner is, or made it; kSlots if none.
+uint32_t kirby_behind(uint8_t* rdram, uint32_t owner, const uint32_t* kirbies, size_t n) {
+    if (owner >= kSlots || word(rdram, kJobKind + 4 * owner) == 0xFFFFFFFF) return kSlots;
+    for (size_t k = 0; k < n; k++) {
+        if (owner == kirbies[k]) return owner;
+    }
+    const uint32_t parent = word(rdram, kParentOf + 4 * owner);
+    for (size_t k = 0; k < n; k++) {
+        if (parent == kirbies[k]) return parent;
+    }
+    return kSlots;
+}
+
+// Whether Kirby `d` cannot be hurt now (func_801103C4, as coop_around_hurt
+// asks it), in its place.
+bool cannot_hurt(uint8_t* rdram, recomp_context* ctx, uint32_t d) {
+    if (d != 0) enter(rdram, false);
+    const bool guarded = !(word_float(rdram, kKirbyHp) > 0.0f) || byte_at(rdram, kKirbyAction) == kBumpedAction ||
+                         (g_kirby_guarded != nullptr && call(rdram, ctx, g_kirby_guarded, 0) != 0);
+    if (d != 0) leave(rdram);
+    return guarded;
+}
+
+// Once a frame (coop_frame, before func_801114E0 clears the lists).
+void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
+    if (!halberd::settings().coop_friendly_fire || g_overlap == nullptr || g_hurt == nullptr) return;
+    if (!partner_playing(rdram) || going_down() || g.ret.active || g.pose || word(rdram, kLevelEndKindAt) != 1) return;
+    const uint32_t kirbies[] = {0, kP2Slot};  // every playing Kirby's slot
+    constexpr size_t n = sizeof(kirbies) / sizeof(kirbies[0]);
+    const uint32_t bodies = std::min<uint32_t>(word(rdram, kBodies.count), kBodies.capacity);
+    for (uint32_t d : kirbies) {
+        uint32_t body = 0;
+        for (uint32_t i = 0; i < bodies && body == 0; i++) {
+            const uint32_t e = kBodies.entries + kHitStride * i;
+            if (word(rdram, e) == d && !ability_attack(rdram, 0, i)) body = e;
+        }
+        if (body == 0 || (word(rdram, body + 0x10) & 0x80000000u) != 0) continue;  // none, or guarded (its own attack)
+        bool hit = false;
+        for (int l = 0; l < 3 && !hit; l++) {
+            const uint32_t count = std::min<uint32_t>(word(rdram, kHitLists[l]->count), kHitLists[l]->capacity);
+            for (uint32_t i = 0; i < count && !hit; i++) {
+                const uint32_t e = kHitLists[l]->entries + kHitStride * i;
+                const uint32_t owner = word(rdram, e);
+                const uint32_t a = kirby_behind(rdram, owner, kirbies, n);
+                if (a == kSlots || a == d || !ability_attack(rdram, l, i) || (word(rdram, e + 0x10) & 0x40000000u) != 0) {
+                    continue;
+                }
+                // The attack as an enemy's entry: id, (grab bits), damage,
+                // class, flags, immunities, then its shapes.
+                const uint32_t at[10] = {owner, 0, float_bits(kFfDamage), 0, 0, 0, 0,
+                                         word(rdram, e + 0x18), word(rdram, e + 0x1C), word(rdram, e + 0x20)};
+                for (uint32_t k = 0; k < 10; k++) word(rdram, kFfAttack + 4 * k) = at[k];
+                for (uint32_t k = 0; k < 9; k++) word(rdram, kFfContact + 4 * k) = 0;
+                for (uint32_t k = 0; k < 3; k++) {  // (the attack's place, should the test not write one)
+                    word(rdram, kFfContact + 0x18 + 4 * k) = word(rdram, kPosOf[k] + 4 * owner);
+                }
+                if (call(rdram, ctx, g_overlap, body, kFfAttack, kFfContact) == 0) continue;
+                hit = true;
+                if (cannot_hurt(rdram, ctx, d)) break;
+                // Hurt in the hurt Kirby's place (where slot 0 and its slot
+                // trade places), with the attacker running, as an enemy would.
+                word(rdram, kFfAttack) = d != 0 && owner == 0 ? d : owner;
+                const float before = d == 0 ? lead_health(rdram) : p2_health();
+                const uint32_t saved_current = word(rdram, kOmCurrentObj);
+                word(rdram, kOmCurrentObj) = word(rdram, kGObjOf + 4 * a);
+                word(rdram, kHitResult + 4 * d) = 0;
+                call(rdram, ctx, g_hurt, kFfAttack, body, kFfContact);
+                word(rdram, kOmCurrentObj) = saved_current;
+                if (g_trace && word(rdram, kHitResult + 4 * d) != 0) {
+                    fprintf(stdout, "[halberd] co-op trace: friendly fire: slot %02X's %s %08X (by %02X) hits %02X: result %X, health %.0f -> %.0f\n",
+                            owner, l == 0 ? "body" : l == 1 ? "shot" : "effect", g_hit_from[l][i], a, d,
+                            word(rdram, kHitResult + 4 * d), before, d == 0 ? lead_health(rdram) : p2_health());
+                    fflush(stdout);
+                }
+            }
+        }
+    }
+}
+
 } // namespace
 
 void halberd::coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,
@@ -1404,6 +1541,11 @@ void halberd::coop_bind(recomp_func_t* request_track_general, recomp_func_t* des
     g_kirby_guarded = kirby_guarded;
     g_hud_picture = hud_picture;
     g_draw_pip = draw_pip;
+}
+
+void halberd::coop_bind_friendly_fire(recomp_func_t* overlap, recomp_func_t* hurt) {
+    g_overlap = overlap;
+    g_hurt = hurt;
 }
 
 // draw_hp_segment(i, filled) and func_800BDAA8 (the ability panels): the
@@ -1575,6 +1717,11 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
                     set_partner_health(share);
                     // Test aids: HALBERD_COOP_P2_HP / HALBERD_COOP_LEAD_HP=<health> after a join.
                     if (const char* t = std::getenv("HALBERD_COOP_P2_HP"); t != nullptr) set_partner_health(std::strtof(t, nullptr));
+                    // Test aid: HALBERD_COOP_TEST_P2_ABILITY=<power>: player 2 joins with that ability.
+                    if (const char* t = std::getenv("HALBERD_COOP_TEST_P2_ABILITY"); t != nullptr) {
+                        set_p2_word(kKirbyHp + 4, static_cast<uint32_t>(std::atoi(t)));
+                        set_p2_word(kHudPower, static_cast<uint32_t>(std::atoi(t)));
+                    }
                     if (const char* t = std::getenv("HALBERD_COOP_LEAD_HP"); t != nullptr) {
                         call_f(rdram, ctx, g_change_hp, std::strtof(t, nullptr) - lead_health(rdram));
                     }
@@ -1596,6 +1743,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         set_partner_health(hp);
         catch_up(rdram);
     }
+    friendly_fire(rdram, ctx);
     update_share(rdram, ctx, lead_health, set_partner_health);
     draw_split_hud(rdram, ctx);
     g.start_held = (g.pad.held & 0x1000) ? g.start_held + 1 : 0;
@@ -1837,13 +1985,19 @@ void add_hit_entry(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original,
 // func_80111574 / func_801117BC / func_80111A04 (entry, owner): a body, a
 // shot, an effect into the player hit lists.
 void halberd::coop_around_body(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t from = static_cast<uint32_t>(ctx->r4);
     add_hit_entry(rdram, ctx, original, kBodies);
+    note_hit_template(kBodies, static_cast<uint32_t>(ctx->r2), from);
 }
 void halberd::coop_around_shot(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t from = static_cast<uint32_t>(ctx->r4);
     add_hit_entry(rdram, ctx, original, kShots);
+    note_hit_template(kShots, static_cast<uint32_t>(ctx->r2), from);
 }
 void halberd::coop_around_effect(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t from = static_cast<uint32_t>(ctx->r4);
     add_hit_entry(rdram, ctx, original, kEffects);
+    note_hit_template(kEffects, static_cast<uint32_t>(ctx->r2), from);
 }
 
 // func_8011D40C: Kirby is out (a pit, or no health) -- the level ends.

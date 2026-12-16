@@ -1118,6 +1118,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
                        only_func_at(0x800A75B0), only_func_at(0x80020998), only_func_at(0x800FD754),
                        only_func_at(0x800A8234), only_func_at(0x800A22D4), only_func_at(0x800A7678),
                        only_func_at(0x8000B6BC));
+    halberd::coop_bind_friendly_fire(only_func_at(0x8010FC30), only_func_at(0x801105E8));
     if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr ||
         g_func_HS64_PerspectiveF == nullptr) {
         why = "a function the hooks call is missing from the symbol file";
