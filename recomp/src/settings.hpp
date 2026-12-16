@@ -94,7 +94,7 @@ struct Settings {
     double kirby_speed = 1.5;           // multiple of Kirby's own speed, 1 to 3 (game_code.cpp)
     bool menus_4_3 = true;              // widescreen only in levels; menus and cutscenes at 4:3
     bool coop = false;                  // a second Kirby on controller 2 (coop.cpp)
-    bool coop_boss_health = true;       // co-op: a boss's health times the players
+    int coop_boss_scale = 100;          // co-op: % of a boss's own health added per extra player
     bool remove_black_border = false;   // zoom the black frame out of view (border_zoom.cpp)
 
     // [patches]  file name (without .toml) in <data>/patches -> enabled (patches.cpp)

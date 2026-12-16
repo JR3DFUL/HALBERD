@@ -1925,11 +1925,17 @@ void update_camera_shift(uint8_t* rdram) {
     }
 }
 
+// A boss's health for `players` playing Kirbys: its own, and
+// coop_boss_scale percent of it more for each after the first.
+float boss_health_factor(int players) {
+    return 1.0f + static_cast<float>(halberd::settings().coop_boss_scale) / 100.0f * static_cast<float>(std::max(0, players - 1));
+}
+
 // func_800BC1FC(health): a boss's health bar starts (the HUD's boss row),
 // with the boss's own health, which the boss read from the entity health
 // array (D_800E7B20) or, for some, D_800EA6E0 (its own slot's or its
-// parent's). With "boss health for two" and a partner playing, that
-// health and the bar's are times the players.
+// parent's). With coop_boss_scale above 0 and a partner playing, that
+// health and the bar's grow by it (boss_health_factor).
 void halberd::coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const int32_t hp = static_cast<int32_t>(ctx->r4);
     const uint32_t cur = word(rdram, kOmCurrentObj);
@@ -1941,10 +1947,11 @@ void halberd::coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recom
             fflush(stdout);
         }
     }
-    if (settings().coop && settings().coop_boss_health && partner_playing(rdram) && hp > 0 && cur != 0 && !g.swapped) {
+    if (settings().coop && settings().coop_boss_scale > 0 && partner_playing(rdram) && hp > 0 && cur != 0 && !g.swapped) {
         constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
         constexpr uint32_t kWhispyHp = 0x800D70D8;  // Whispy Woods keeps its own
         constexpr int kPlayers = 2;
+        const float factor = boss_health_factor(kPlayers);
         const uint32_t slot = word(rdram, cur + kGObjObjId);
         if (slot < kSlots) {
             const uint32_t link = word(rdram, kEntityLink + 4 * slot);
@@ -1954,11 +1961,11 @@ void halberd::coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recom
                 const float f = word_float(rdram, a);
                 if (!(f > 0.0f) || static_cast<int32_t>(f) != hp) continue;
                 if (!(cur == g.boss_gobj && word(rdram, a) == g.boss_hp_bits)) {  // not this boss's made-more health again
-                    word(rdram, a) = float_bits(f * kPlayers);
+                    word(rdram, a) = float_bits(std::round(f * factor));
                     g.boss_gobj = cur;
                     g.boss_hp_bits = word(rdram, a);
                     if (g_trace) {
-                        fprintf(stdout, "[halberd] co-op trace: boss health %d -> %d\n", hp, hp * kPlayers);
+                        fprintf(stdout, "[halberd] co-op trace: boss health %d -> %.0f\n", hp, std::round(f * factor));
                         fflush(stdout);
                     }
                 }

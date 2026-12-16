@@ -128,9 +128,11 @@ kirby_speed = 1.5
 menus_4_3 = true
 # Co-op (experimental): in a level, START on controller 2 drops in a
 # second Kirby; holding START for two seconds drops out.
-# coop_boss_health: a boss starts with its health times the players.
+# coop_boss_scale: a boss's (and a miniboss's) health grows by this many
+# percent of its own for each player after the first (100: two players
+# give it twice the health; 50: one and a half times; 0: as for one).
 coop = false
-coop_boss_health = true
+coop_boss_scale = 100
 # Zoom the picture slightly so the game's black frame is out of view.
 remove_black_border = false
 
@@ -690,7 +692,12 @@ private:
         known_.insert("enhancements.widescreen_objects");  // older files: now always on
         get_bool(e, "menus_4_3", s_.menus_4_3);
         get_bool(e, "coop", s_.coop);
-        get_bool(e, "coop_boss_health", s_.coop_boss_health);
+        {
+            bool old = true;  // older files' coop_boss_health = false: no scaling
+            get_bool(e, "coop_boss_health", old);
+            if (!old) s_.coop_boss_scale = 0;
+        }
+        get_int(e, "coop_boss_scale", s_.coop_boss_scale, 0, 400);
         get_bool(e, "remove_black_border", s_.remove_black_border);
     }
 
@@ -1004,7 +1011,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
         boolean(b.remove_black_border));
     add(a.menus_4_3 != b.menus_4_3, "enhancements", "menus_4_3", boolean(b.menus_4_3));
     add(a.coop != b.coop, "enhancements", "coop", boolean(b.coop));
-    add(a.coop_boss_health != b.coop_boss_health, "enhancements", "coop_boss_health", boolean(b.coop_boss_health));
+    add(a.coop_boss_scale != b.coop_boss_scale, "enhancements", "coop_boss_scale", std::to_string(b.coop_boss_scale));
     add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
     add(a.connected_ports != b.connected_ports, "input", "connected_ports",
         b.connected_ports == 0 ? quoted("auto") : std::to_string(b.connected_ports));
