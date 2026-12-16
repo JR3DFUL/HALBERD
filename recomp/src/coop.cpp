@@ -23,7 +23,9 @@
 //   - the player globals (kPlayerGlobals) trade places with player 2's copy;
 //   - the player's controller reads controller 2.
 // Afterwards everything is traded back. The rest of the game sees player 1
-// in slot 0 as always; enemies follow player 1, the camera too. What player
+// in slot 0 as always; the camera follows player 1, and each enemy goes for
+// one of the two (an enemy going for player 2 runs the same way, see
+// "targets"). What player
 // 2 makes in its turn (its inhale, its shots: parent slot 0 then) is
 // relabelled as player 2's (parent kP2Slot) and runs in player 2's place
 // too, and so do the enemies it catches (the catch makes player 2 their
@@ -47,8 +49,8 @@
 //     reads: player 2 is drawn with its own. Its model is drawn from a copy
 //     with Keeby's colours.
 //
-// Known limits: enemies only chase player 1; helpers and bosses are
-// untested with two players.
+// Known limits: helpers, and bosses but Whispy Woods, are untested with two
+// players.
 
 #include <algorithm>
 #include <array>
@@ -57,6 +59,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <random>
+#include <string>
 #include <vector>
 
 #include "halberd.hpp"
@@ -1969,6 +1973,240 @@ void update_gulp(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 
+// ---------------------------------------------------------------- targets
+//
+// Each enemy goes for one Kirby, chosen at random among those playing when
+// it first runs; a boss (or a miniboss) chooses again every while. The
+// enemy code means "the player" by slot 0 and the player globals
+// (eneGetPlayerHeight, eneCheckNearPlayer, func_8019A7E8_ovl7, the path
+// distance func_800F9828(self, 0), Whispy Woods' func_801DB5C8_ovl11,
+// gKirbyState), so an enemy going for a partner runs as the partner does:
+// for each of its calls slot 0 and the partner's slot trade places in the
+// per-object arrays, and the player globals with the partner's copy (a
+// grab holds the partner, a hurt hurts it). What an enemy makes (its
+// shots, a boss's parts: parent an enemy) goes for whom its maker goes
+// for. Not traded:
+//   - its checks against the players' hit lists (func_80110150 bodies,
+//     func_80110B00 shots, func_80110FD4 effects such as the inhale), which
+//     hold the Kirbys' own slots and hurt a body hit there (func_801105E8):
+//     they run with everything traded back, and once one finds a hit the
+//     rest of the call is the game's own (a catch, a blow, as without
+//     co-op);
+//   - what a Kirby made or holds (its parent, or its parent's, a Kirby);
+//   - a boss outside its fight (bar not up yet, or down): its entrance and
+//     its end are the lead's;
+//   - while the partner is not playing (away, down, flying back, just
+//     come): its enemies go for the lead meanwhile.
+
+constexpr uint32_t kEnemyJobFirst = 0x17, kEnemyJobLast = 0x1A;  // (D_800D4FD0) enemies, minibosses, bosses, their shots
+constexpr uint32_t kMinibossJob = 0x18, kBossJob = 0x19;
+constexpr int kRepickFrames = 240, kRepickSpread = 180;  // a boss chooses again after 8 to 14 seconds
+constexpr uint32_t kNoSlot = 0xFFFFFFFF;
+constexpr int kPartnersMost = 3;
+// (for the trace) D_800E7730 (u8) and D_800E77A0 (u16): an entity's bank and
+// kind; D_800E6A10: which way along its path it faces; gEntitiesAngleYArray.
+constexpr uint32_t kEntityBank = 0x800E7730, kEntityKind = 0x800E77A0, kAngleY = 0x800E41D0;
+
+struct Target {
+    uint32_t gobj = 0;         // the object it was chosen for (0: none yet)
+    uint32_t kirby = 0;        // slot 0 (the lead) or a partner's slot
+    uint32_t maker = kNoSlot;  // it follows its maker while that lives
+    uint32_t maker_gobj = 0;
+    bool boss = false;         // a boss, or made by one
+    bool chosen = false;       // among two or more (else the lead alone played: it chooses again)
+    int repick = -1;           // the frame a boss chooses again
+};
+std::array<Target, kSlots> g_targets;
+int g_target_frames = 0;
+uint32_t g_target_rand = std::random_device{}() | 1u;
+// Test aid: HALBERD_COOP_TEST_TARGET=1: every enemy goes for the lead; 2: for player 2.
+const int g_target_test = [] {
+    const char* t = std::getenv("HALBERD_COOP_TEST_TARGET");
+    return t != nullptr ? std::atoi(t) : 0;
+}();
+
+// An enemy's call running as a partner's.
+struct View {
+    bool on = false;
+    uint32_t partner = 0;
+    uint32_t lead_gobj = 0, partner_gobj = 0;
+} g_view;
+
+bool enemy_job(uint32_t job) {
+    return job >= kEnemyJobFirst && job <= kEnemyJobLast;
+}
+
+// The partners' slots an enemy may go for now (one partner: player 2's).
+int target_partners(uint8_t* rdram, uint32_t out[]) {
+    int n = 0;
+    if (partner_playing(rdram) && !going_down() && !g.ret.active && g.fresh_windows == 0 && !g.globals.empty()) {
+        out[n++] = kP2Slot;
+    }
+    return n;
+}
+
+uint32_t target_random() {
+    uint32_t& x = g_target_rand;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    return x;
+}
+
+// One of the Kirbys playing, at random; `chosen`: there was a choice.
+uint32_t pick_kirby(uint8_t* rdram, bool& chosen) {
+    uint32_t partners[kPartnersMost];
+    const int n = target_partners(rdram, partners);
+    chosen = n > 0;
+    if (n == 0 || g_target_test == 1) return 0;
+    if (g_target_test == 2) return partners[0];
+    const uint32_t k = target_random() % static_cast<uint32_t>(n + 1);
+    return k == 0 ? 0u : partners[k - 1];
+}
+
+// Whether a Kirby made or holds the object (its parent, or its parent's).
+bool kirbys(uint8_t* rdram, uint32_t slot) {
+    for (int depth = 0; depth < 3; depth++) {
+        const uint32_t parent = word(rdram, kParentOf + 4 * slot);
+        if (parent >= kSlots || parent == slot) return false;
+        if (word(rdram, kJobKind + 4 * parent) == kKirbyJob) return true;
+        slot = parent;
+    }
+    return false;
+}
+
+void trace_target(uint8_t* rdram, uint32_t slot, const char* what) {
+    if (!g_trace) return;
+    const Target& t = g_targets[slot];
+    fprintf(stdout, "[halberd] co-op trace: enemy %02X (job %X, kind %u/%u, parent %d) %s %s%s\n", slot,
+            word(rdram, kJobKind + 4 * slot), byte_at(rdram, kEntityBank + slot), half(rdram, kEntityKind + 2 * slot),
+            static_cast<int32_t>(word(rdram, kParentOf + 4 * slot)), what, t.kirby == 0 ? "the lead" : "the partner",
+            t.maker != kNoSlot ? " (its maker's)" : "");
+    fflush(stdout);
+}
+
+// The Kirby an enemy goes for (slot 0 or a partner's), chosen on its first run.
+uint32_t enemy_target(uint8_t* rdram, uint32_t slot, uint32_t gobj, int depth) {
+    Target& t = g_targets[slot];
+    if (t.gobj != gobj) {
+        const uint32_t job = word(rdram, kJobKind + 4 * slot);
+        t = {};
+        t.gobj = gobj;
+        t.boss = job == kMinibossJob || job == kBossJob;
+        const uint32_t maker = word(rdram, kParentOf + 4 * slot);
+        const uint32_t maker_gobj = maker < kSlots ? word(rdram, kGObjOf + 4 * maker) : 0;
+        if (maker < kSlots && maker != slot && maker_gobj != 0 && depth < 4 && enemy_job(word(rdram, kJobKind + 4 * maker))) {
+            t.maker = maker;
+            t.maker_gobj = maker_gobj;
+            t.kirby = enemy_target(rdram, maker, maker_gobj, depth + 1);
+            t.boss = t.boss || g_targets[maker].boss;
+            t.chosen = true;  // (its maker's)
+        } else {
+            t.kirby = pick_kirby(rdram, t.chosen);
+            if (t.boss) t.repick = g_target_frames + kRepickFrames + static_cast<int>(target_random() % kRepickSpread);
+        }
+        if (t.chosen) trace_target(rdram, slot, "goes for");
+    }
+    if (t.maker != kNoSlot) {
+        if (depth < 4 && word(rdram, kGObjOf + 4 * t.maker) == t.maker_gobj) {
+            t.kirby = enemy_target(rdram, t.maker, t.maker_gobj, depth + 1);
+        } else {
+            t.maker = kNoSlot;  // its maker is gone: it keeps its last choice
+        }
+    } else if (!t.chosen || (t.repick >= 0 && g_target_frames >= t.repick)) {
+        const uint32_t was = t.kirby;
+        const bool first = !t.chosen;
+        t.kirby = pick_kirby(rdram, t.chosen);
+        if (t.repick >= 0) t.repick = g_target_frames + kRepickFrames + static_cast<int>(target_random() % kRepickSpread);
+        if (first && t.chosen) {
+            trace_target(rdram, slot, "goes for");
+        } else if (t.kirby != was) {
+            trace_target(rdram, slot, "turns to");
+        }
+    }
+    return t.kirby;
+}
+
+// The partner's slot an object's call runs as (an enemy going for that
+// partner), or 0: as it is.
+uint32_t runs_as(uint8_t* rdram, uint32_t gobj) {
+    if (g.swapped || g_view.on || gobj == 0) return 0;
+    const uint32_t slot = word(rdram, gobj + kGObjObjId);
+    if (slot == 0 || slot >= kSlots || word(rdram, kGObjOf + 4 * slot) != gobj) return 0;
+    if (!enemy_job(word(rdram, kJobKind + 4 * slot)) || kirbys(rdram, slot)) return 0;
+    const uint32_t kirby = enemy_target(rdram, slot, gobj, 0);
+    if (kirby == 0 || (g_targets[slot].boss && !boss_fight(rdram))) return 0;
+    uint32_t partners[kPartnersMost];
+    const int n = target_partners(rdram, partners);
+    for (int i = 0; i < n; i++) {
+        if (partners[i] == kirby) return kirby;
+    }
+    return 0;
+}
+
+// Slot 0 and a partner trade places (the per-object arrays, the player
+// globals, the two GObjs' objIds), and back.
+void view_enter(uint8_t* rdram, uint32_t partner) {
+    g_view.partner = partner;
+    g_view.lead_gobj = word(rdram, kGObjOf);
+    g_view.partner_gobj = word(rdram, kGObjOf + 4 * partner);
+    swap_slots(rdram, 0, partner);
+    swap_globals(rdram);  // (player 2's copy: the one partner)
+    word(rdram, g_view.partner_gobj + kGObjObjId) = 0;
+    word(rdram, g_view.lead_gobj + kGObjObjId) = partner;
+    g_view.on = true;
+}
+
+void view_leave(uint8_t* rdram) {
+    swap_globals(rdram);
+    swap_slots(rdram, 0, g_view.partner);
+    word(rdram, g_view.partner_gobj + kGObjObjId) = g_view.partner;
+    word(rdram, g_view.lead_gobj + kGObjObjId) = 0;
+    g_view.on = false;
+}
+
+// An object's update or process: an enemy going for a partner as above.
+void run_enemy(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj) {
+    const uint32_t partner = runs_as(rdram, gobj);
+    if (partner == 0 || word(rdram, kGObjOf) == 0 || word(rdram, kGObjOf + 4 * partner) == 0) {
+        original(rdram, ctx);
+        return;
+    }
+    view_enter(rdram, partner);
+    original(rdram, ctx);
+    if (g_view.on) view_leave(rdram);
+}
+
+// Once a frame (coop_frame).
+void update_targets(uint8_t* rdram) {
+    g_target_frames++;
+    if (!g_trace || g_target_frames % 30 != 0 || !g.active) return;
+    // Where the enemies are and whom they go for (L, P), which way they
+    // face, and how far a boss is turned from each Kirby (degrees).
+    std::string line;
+    char item[64];
+    for (uint32_t s = 1; s < kSlots; s++) {
+        const Target& t = g_targets[s];
+        if (t.gobj == 0 || t.gobj != word(rdram, kGObjOf + 4 * s) || !enemy_job(word(rdram, kJobKind + 4 * s))) continue;
+        snprintf(item, sizeof(item), " %02X:%c x%.0f %c", s, t.kirby == 0 ? 'L' : 'P', word_float(rdram, kPosX + 4 * s),
+                 word_float(rdram, kFacing + 4 * s) < 0.0f ? '<' : '>');
+        line += item;
+        if (t.boss && t.maker == kNoSlot) {
+            for (uint32_t k : {0u, kP2Slot}) {
+                const float dx = word_float(rdram, kPosX + 4 * k) - word_float(rdram, kPosX + 4 * s);
+                const float dz = word_float(rdram, kPosZ + 4 * k) - word_float(rdram, kPosZ + 4 * s);
+                const float d = std::atan2(dx, dz) - word_float(rdram, kAngleY + 4 * s);
+                snprintf(item, sizeof(item), " %c%.0f", k == 0 ? 'L' : 'P', std::fabs(std::remainder(d, 6.2831853f)) * 57.29578f);
+                line += item;
+            }
+        }
+    }
+    if (line.empty()) return;
+    fprintf(stdout, "[halberd] co-op trace: enemies (lead x%.0f, partner x%.0f):%s\n", word_float(rdram, kPosX),
+            word_float(rdram, kPosX + 4 * kP2Slot), line.c_str());
+    fflush(stdout);
+}
+
 } // namespace
 
 void halberd::coop_gulp_bind(recomp_func_t* dump_star, recomp_func_t* assign_process) {
@@ -2024,6 +2262,7 @@ void update_camera_shift(uint8_t* rdram);
 
 void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     update_pad();
+    update_targets(rdram);
     if (g_trace) {  // the lead's actions and the game state, as they change
         static uint32_t seen = ~0u;
         const uint32_t now = (word(rdram, 0x800BE508) << 24) | (word(rdram, kGameState) << 16) |
@@ -2293,7 +2532,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
         return;
     }
     const uint16_t inhaling = half(rdram, kNumberInhaling);
-    original(rdram, ctx);
+    run_enemy(rdram, ctx, original, gobj);  // (an enemy may go for a partner: "targets")
     const uint32_t slot = word(rdram, gobj + kGObjObjId);
     if (slot >= kSlots) return;
     if (g.lead_is_b) {  // player B leads: Keeby is slot 0 and what it makes
@@ -2756,4 +2995,34 @@ void halberd::coop_around_sleep_forever(uint8_t* rdram, recomp_context* ctx, rec
         if (g_trace) fprintf(stdout, "[halberd] co-op trace: down: death over\n");
     }
     original(rdram, ctx);
+}
+
+// func_80110150 / func_80110B00 / func_80110FD4(out): an enemy's checks
+// against the players' bodies, shots and effects. In an enemy's call run
+// as a partner's ("targets") they run with everything traded back; a hit
+// leaves it so for the rest of the call.
+void halberd::coop_around_contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (!g_view.on) {
+        original(rdram, ctx);
+        return;
+    }
+    const uint32_t partner = g_view.partner, out = static_cast<uint32_t>(ctx->r4);
+    view_leave(rdram);
+    original(rdram, ctx);
+    if (ctx->r2 == 0) {
+        view_enter(rdram, partner);
+    } else if (g_trace) {
+        const uint32_t cur = word(rdram, kOmCurrentObj);
+        fprintf(stdout, "[halberd] co-op trace: enemy %02X hit (by %d): the game's own from here\n",
+                cur != 0 ? word(rdram, cur + kGObjObjId) : 0xFFu, static_cast<int32_t>(word(rdram, out + 0xC)));
+        fflush(stdout);
+    }
+}
+
+// request_job(job, from, to, ...): a new object; its slot's choice of
+// Kirby is made anew on its first run ("targets").
+void halberd::coop_around_request_job(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    original(rdram, ctx);
+    const int32_t slot = static_cast<int32_t>(ctx->r2);
+    if (slot > 0 && static_cast<uint32_t>(slot) < kSlots) g_targets[slot] = {};
 }

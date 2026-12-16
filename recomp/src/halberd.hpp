@@ -307,6 +307,8 @@ namespace halberd {
     void coop_around_down_skip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // (see coop.cpp)
     void coop_around_bgm_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // auSetBGMVolume
     void coop_around_sleep_forever(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // curObjSleepForever
+    void coop_around_contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80110150/B00/FD4
+    void coop_around_request_job(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // request_job
 
     // Names a code address inside the recompiled code ("func+0x1C"), for
     // crash reports; false if the address is not in it. No allocation.
