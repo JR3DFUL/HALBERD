@@ -19,6 +19,7 @@
 #endif
 
 #include "halberd.hpp"
+#include "settings.hpp"
 
 namespace {
 halberd::Options g_options;
@@ -119,6 +120,28 @@ void halberd::set_window(SDL_Window* window) {
 
 SDL_Window* halberd::window() {
     return g_window.load();
+}
+
+namespace {
+std::atomic<float> g_window_aspect{4.0f / 3.0f};
+}
+
+void halberd::note_window_size(int width, int height) {
+    if (width > 0 && height > 0) {
+        g_window_aspect.store(static_cast<float>(width) / static_cast<float>(height), std::memory_order_relaxed);
+    }
+}
+
+float halberd::widescreen_factor() {
+    constexpr float kGameAspect = 4.0f / 3.0f;  // 320x240, RT64's source ratio
+    const Settings& s = settings();
+    float target = kGameAspect;
+    switch (s.aspect_ratio) {
+        case AspectMode::Expand: target = g_window_aspect.load(std::memory_order_relaxed); break;
+        case AspectMode::Manual: target = static_cast<float>(s.aspect_ratio_target); break;
+        case AspectMode::Original: break;
+    }
+    return target > kGameAspect ? target / kGameAspect : 1.0f;
 }
 
 void halberd::note_renderer_ready(const std::string& api, const std::string& device_name) {

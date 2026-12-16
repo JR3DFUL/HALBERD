@@ -1006,6 +1006,12 @@ std::chrono::steady_clock::time_point g_started_at;
 void update_gfx(void*) {
     halberd::test_pads_update();
     log_memory_now_and_then();
+    if (SDL_Window* w = halberd::window()) {
+        int ww = 0;
+        int wh = 0;
+        SDL_GetWindowSize(w, &ww, &wh);
+        halberd::note_window_size(ww, wh);
+    }
 
     // The game has no use for the mouse: its pointer is hidden over the
     // window two seconds after it last moved, and shown again on movement.

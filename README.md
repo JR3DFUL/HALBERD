@@ -33,8 +33,9 @@ graphics, sound or text, and no code generated from the ROM.
    X / C / Z = A / B / Z, Return = START, W A S D = stick,
    I J K L = C buttons, A / S = L / R; F11 or Alt+Enter = fullscreen,
    Ctrl+Q = quit. **Escape** (or a controller's Back button) opens the
-   settings menu: graphics, widescreen, higher frame rates, audio and
-   controls, changed while you play. Controllers (Xbox, PlayStation, Switch Pro, ...) work
+   settings menu: graphics, widescreen, higher frame rates, an FPS
+   counter, enhancements (Kirby's speed, enemies that wake across the whole
+   widescreen view), audio and controls, changed while you play. Controllers (Xbox, PlayStation, Switch Pro, ...) work
    too, up to four players.
 
 Saves and `settings.toml` (window, graphics, audio, key and controller
