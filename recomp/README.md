@@ -622,8 +622,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
 - Co-op (experimental; `coop`, default false): in a level, START on
   controller 2 drops in a second Kirby, drawn as Keeby (yellow), with half
   of player 1's health (rounded down; at least one to give); holding START
-  for two seconds drops out. The camera follows the two players' midpoint
-  (`func_800FA5C0`, its focus); with either off screen for a second (by
+  for two seconds drops out. The camera follows a point between the two,
+  nearer the lead (30% of the way; `func_800FA5C0`, its focus); with either
+  off screen for half a second (by
   the game's own view x projection) the partner flies back to the lead as
   a star, as a helper does in Kirby Super Star Ultra (hidden and held while
   the invincibility candy's sparkles travel to the lead), a pit costs one
@@ -660,7 +661,10 @@ entry in `page_enhancements` (`src/menu.cpp`).
   partner is drawn 6 units to Kirby's left (away from the camera) so
   where the two overlap they clip instead of flickering; Keeby is
   player 2's model drawn from a copy whose skin palette and arm colour are
-  made yellow (the game's own palette, recoloured at run time). Tested in
+  made yellow (the game's own palette, recoloured at run time; skin
+  coloured primitive and environment colours too). The goal room's Kirby
+  (its own draw, `func_801F2964_ovl10`) sets its palettes per frame from
+  the original model, so what a Keeby draw emits is recoloured as well. Tested in
   level 1-1: joining, walking, jumping, enemy hits, inhaling and swallowing
   an enemy, dropping out and back in, catching up, coming back after a lost
   life. Enemies chase player 1 only; helpers and bosses are untested with

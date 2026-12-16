@@ -221,6 +221,7 @@ constexpr Wrap kWraps[] = {
     {"func_801117BC", nullptr, halberd::coop_around_shot},
     {"func_80111A04", nullptr, halberd::coop_around_effect},
     {"func_80123354", nullptr, halberd::coop_around_draw},
+    {"func_801F2964_ovl10", nullptr, halberd::coop_around_draw},  // (Kirby in the goal room's game)
     {"draw_hp_segment", nullptr, halberd::coop_around_hud_pip},
     {"func_800BDAA8", nullptr, halberd::coop_around_hud_power},
     {"func_8011D40C", nullptr, halberd::coop_around_lost},
