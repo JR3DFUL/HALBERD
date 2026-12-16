@@ -494,10 +494,13 @@ timed out.
 
 If HALBERD crashes, it writes `crash-report.txt` in the data directory (what
 happened, then the log) and opens it in a text window (Notepad, TextEdit,
-the desktop's editor) so it can be copied into a bug report; on Windows,
-`Play HALBERD.bat` also does this when the program is ended before it can
-report anything itself. `HALBERD_TEST_CRASH=1` crashes on purpose, to check
-this.
+the desktop's editor) so it can be copied into a bug report. On Windows,
+when started from `Play HALBERD.bat`, the .bat makes that report instead,
+from outside the game, whenever the game ends with a nonzero exit code (a
+crashed process cannot be trusted to write it); the game's own crash
+handler only adds the crash line and a scan of the crashed thread's stack
+to `halberd.log`, without touching the heap. `HALBERD_TEST_CRASH=1` crashes
+on purpose, to check this.
 
 The log goes to standard output. When there is nowhere for it to go (a
 windowed Windows build started from Explorer or a launcher, a macOS app

@@ -59,37 +59,35 @@ function Minimize-Console {
     } catch { }
 }
 
-# Starts HALBERD and waits for it. If it ends abnormally without opening a
-# crash report itself (Windows can end a process before it can say
-# anything), the report is made here from halberd.log and opened in Notepad,
-# ready to copy.
+# Starts HALBERD and waits for it. If it ends abnormally, the crash report
+# is made here, from outside the game (a crashed process cannot be trusted
+# to write anything), from its exit code and halberd.log, and opened in
+# Notepad, ready to copy. HALBERD_LAUNCHER tells the game not to open its
+# own report window.
 function Start-Halberd {
     Say 'Starting HALBERD (this window waits in the background, to catch a crash)'
     $data = Join-Path $env:APPDATA 'halberd-recomp'
     $report = Join-Path $data 'crash-report.txt'
     $log = Join-Path $data 'halberd.log'
-    $started = Get-Date
+    $env:HALBERD_LAUNCHER = '1'
     $game = Start-Process -FilePath $Exe -WorkingDirectory $Build -PassThru
     $null = $game.Handle  # keeps the exit code readable after it ends
     Minimize-Console
     $game.WaitForExit()
     $code = $game.ExitCode
     if ($code -ne 0) {
-        $fresh = (Test-Path $report) -and ((Get-Item $report).LastWriteTime -ge $started)
-        if (-not $fresh) {
-            $lines = @(
-                'HALBERD crash report -- copy all of this into a bug report.',
-                '',
-                ('halberd-recomp {0}: it ended with exit code {1} (0x{1:X8}) without reporting it.' -f (Get-Date), $code),
-                '',
-                '--- halberd.log ---'
-            )
-            if (Test-Path $log) { $lines += Get-Content -Path $log -Tail 3000 }
-            else { $lines += '(no halberd.log)' }
-            New-Item -ItemType Directory -Force -Path $data | Out-Null
-            Set-Content -Path $report -Value $lines -Encoding UTF8
-            Start-Process -FilePath 'notepad.exe' -ArgumentList "`"$report`""
-        }
+        $lines = @(
+            'HALBERD crash report -- copy all of this into a bug report.',
+            '',
+            ('{0}: halberd-recomp ended with exit code {1} (0x{1:X8}).' -f (Get-Date), $code),
+            '',
+            '--- halberd.log ---'
+        )
+        if (Test-Path $log) { $lines += Get-Content -Path $log -Tail 3000 }
+        else { $lines += '(no halberd.log)' }
+        New-Item -ItemType Directory -Force -Path $data | Out-Null
+        Set-Content -Path $report -Value $lines -Encoding UTF8
+        Start-Process -FilePath 'notepad.exe' -ArgumentList "`"$report`""
     }
     exit 0
 }
