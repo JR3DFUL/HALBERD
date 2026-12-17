@@ -150,11 +150,9 @@ remove_black_border = false
 # N64 controller port (1-4) the keyboard plays on; 0 turns the keyboard off.
 keyboard_port = 1
 # How many controller ports the game sees as connected: "auto" (the
-# keyboard's port plus every controller connected when the game starts) or
-# 1 to 4. Kirby 64 counts its controllers once, when it boots, as on the
-# console: a controller plugged in later only plays if its port was counted,
-# so set 4 to plug controllers in after starting (the 4-player mini-games
-# need four ports).
+# keyboard's port plus every controller connected, also one plugged in
+# while the game runs: it joins the game's count as the next player) or
+# 1 to 4 (that many from the start).
 connected_ports = "auto"
 
 [keyboard]

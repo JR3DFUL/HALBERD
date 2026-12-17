@@ -197,6 +197,7 @@ constexpr EntryHook kEntryHooks[] = {
     {"dma_overlay_load", hook_dma_overlay_load},
     {"game_tick", hook_test_attach},  // HALBERD_TEST_* aids (test_aids.cpp)
     {"func_800F61A0", halberd::coop_frame},  // a level frame, before its objects update (coop.cpp)
+    {"func_80003DC0", halberd::input_sync_game_ports},  // the game's players from its ports, each frame (input.cpp)
 };
 
 // Run a host function instead of a game function: `hook` (when it returns
