@@ -132,6 +132,38 @@ int in_use_mask_locked() {
     return mask;
 }
 
+int connected_mask();
+
+// The game counts its controllers once, at boot (func_80004250:
+// gValidControllerCount, and contChannelMap from player to port), and maps
+// players to ports from that each frame (func_80003DC0). A controller
+// plugged in later is reported connected (connected_mask) but was never
+// counted, so before that mapping each frame a port connected since joins
+// the count as the next player. Ports are only added: a player's port
+// never changes while the game runs.
+void sync_game_ports(uint8_t* rdram) {
+    constexpr uint32_t kCount = 0x80048E98, kMap = 0x80048E9C;  // gValidControllerCount, contChannelMap
+    if (g_boot_mask.load() < 0) return;  // the game has not counted them yet
+    auto byte = [&](uint32_t a) -> uint8_t& { return rdram[(a & 0x00FFFFFF) ^ 3]; };
+    int32_t& count = *reinterpret_cast<int32_t*>(rdram + (kCount & 0x00FFFFFC));
+    if (count < 0 || count > 4) return;
+    const int mask = connected_mask();
+    int counted = 0;
+    for (int i = 0; i < count; i++) {
+        const int8_t port = static_cast<int8_t>(byte(kMap + i));
+        if (port >= 0 && port < 4) counted |= 1 << port;
+    }
+    for (int port = 0; port < 4 && count < 4; port++) {
+        if ((mask & (1 << port)) != 0 && (counted & (1 << port)) == 0) {
+            byte(kMap + count) = static_cast<uint8_t>(port);
+            count++;
+            counted |= 1 << port;
+            fprintf(stdout, "[halberd] controller port %d connected: the game now has %d players\n", port + 1, count);
+            fflush(stdout);
+        }
+    }
+}
+
 int connected_mask() {
     const int fixed = halberd::settings().connected_ports;
     if (fixed > 0) {
@@ -205,6 +237,10 @@ void close_pad(SDL_JoystickID id) {
 }
 
 } // namespace
+
+void halberd::input_sync_game_ports(uint8_t* rdram, recomp_context*) {
+    sync_game_ports(rdram);
+}
 
 void halberd::input_reassign_ports() {
     std::lock_guard lock{g_pads_mutex};

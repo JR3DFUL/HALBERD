@@ -886,12 +886,14 @@ in the menu) to have a controller play as player 1.
 
 Kirby 64 counts its controllers once, at boot, as on the console
 (`osContInit` in `src/main/contpad.c`: `gValidControllerCount`), and the
-mini-game menu offers that many players. With `connected_ports = "auto"`
-the game sees the keyboard's port plus every controller plugged in when it
-starts (controllers are opened before the game boots); a port the game
-counted stays connected while its controller is unplugged, so players never
-shift. To plug controllers in after starting, set `connected_ports` to the
-number of players (4 for four-player mini-games).
+mini-game menu offers that many players. The game sees the keyboard's port
+plus every connected controller (`connected_ports = "auto"`, the default;
+there is no menu row for it): those plugged in when it starts, and one
+plugged in later joins the game's count as the next player (input.cpp,
+`input_sync_game_ports`, before the game's per-frame player mapping
+`func_80003DC0`). A counted port stays connected while its controller is
+unplugged, so players never shift. `connected_ports = 1`-`4` in the file
+fixes the count from the start instead.
 
 ### Scripted input (headless runs)
 

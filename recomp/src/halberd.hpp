@@ -213,6 +213,9 @@ namespace halberd {
     // Gives every connected controller its port again, in the order they
     // connected (after the menu changed keyboard_port). Any thread.
     void input_reassign_ports();
+    // Before the game maps its players to ports (func_80003DC0, each
+    // frame): a port connected since its boot-time count joins the map.
+    void input_sync_game_ports(uint8_t* rdram, recomp_context* ctx);
     // Co-op: player `player` (0-3) plays as the game's player, so the
     // game's controller 1 and theirs trade places (0: as they are).
     // input_swap_players(b) is input_set_lead(b ? 1 : 0).

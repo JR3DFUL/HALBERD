@@ -655,9 +655,6 @@ void page_controls(halberd::Settings& s) {
         if (pick("##kbport", s.keyboard_port, kPorts, 5, s.keyboard_port)) {
             halberd::input_reassign_ports();
         }
-        static const char* const kConnected[] = {"Automatic", "1", "2", "3", "4"};
-        row("Ports the game sees", true);
-        pick("##connected", s.connected_ports, kConnected, 5, s.connected_ports);
     }
 }
 
