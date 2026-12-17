@@ -232,6 +232,13 @@ RT64::UserConfiguration::RefreshRate refresh(halberd::RefreshMode v) {
     }
 }
 
+// A cutscene is being drawn (send_dl): RT64 keeps the original refresh rate.
+bool g_cutscene_rate = false;
+
+RT64::UserConfiguration::RefreshRate refresh_rate() {
+    return g_cutscene_rate ? RT64::UserConfiguration::RefreshRate::Original : refresh(halberd::settings().refresh_rate);
+}
+
 RT64::UserConfiguration::InternalColorFormat color_format(halberd::ColorFormat v) {
     switch (v) {
         case halberd::ColorFormat::Standard: return RT64::UserConfiguration::InternalColorFormat::Standard;
@@ -327,7 +334,7 @@ void apply_user_settings(RT64::Application* app, Stage stage) {
     // Shows only the rows the VI registers given to RT64 cover (update_screen):
     // with remove_black_border those leave out the bottom of the frame.
     app->enhancementConfig.presentation.removeBlackBorders = s.remove_black_border;
-    u.refreshRate = refresh(s.refresh_rate);
+    u.refreshRate = refresh_rate();
     u.refreshRateTarget = s.refresh_rate_target;
     u.internalColorFormat = color_format(s.color_format);
     u.displayBuffering = s.display_buffering == halberd::Buffering::Double
@@ -576,6 +583,18 @@ public:
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         uint32_t start = zoomed != 0 ? zoomed : dl;
         const uint32_t guarded = halberd::interp_guard(rdram_, start);  // (interp_guard.cpp)
+        // Above the original refresh rate RT64 also matches each frame's
+        // matrices with the last frame's and draws the matched ones rebuilt
+        // from their parts, in-between frame or not. In the opening, as Ribbon
+        // leaves Ripple Star, the glow around the planet came out of that as a
+        // white sheet over half the picture or a thin line, changing from frame
+        // to frame. So while a cutscene plays RT64 is set to the original
+        // rate, which leaves the matching out.
+        if (const bool cutscene = halberd::cutscene_playing(); cutscene != user_settings::g_cutscene_rate) {
+            user_settings::g_cutscene_rate = cutscene;
+            app_->userConfig.refreshRate = user_settings::refresh_rate();
+            app_->updateUserConfig(false);
+        }
         // RT64 generates in-between frames (a refresh rate above the game's)
         // only while it knows the game's frame rate. Left to itself it takes
         // it from the VI updates, and only while the last three frames were

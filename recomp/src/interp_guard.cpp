@@ -15,6 +15,10 @@
 // GBI, gives the frame an original rate no display reaches
 // (G_EX_SETREFRESHRATE, so RT64 draws no in-between frames for it) and
 // branches to the game's list. Play keeps its in-between frames.
+// Meanwhile RT64 is also set to the original refresh rate (rt64_context.cpp,
+// send_dl): above it, it rebuilds the frame's matrices from the last frame's
+// match even with no in-between frame, which made the glow around Ripple Star
+// a flashing white sheet as Ribbon leaves the planet in the opening.
 
 #include <atomic>
 #include <cstdint>
@@ -42,6 +46,10 @@ std::atomic<bool> g_cutscene{false};
 
 void halberd::set_cutscene_playing(bool playing) {
     g_cutscene.store(playing, std::memory_order_relaxed);
+}
+
+bool halberd::cutscene_playing() {
+    return g_cutscene.load(std::memory_order_relaxed);
 }
 
 uint32_t halberd::interp_guard(uint8_t* rdram, uint32_t dl) {
