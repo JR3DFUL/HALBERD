@@ -310,6 +310,7 @@ struct Kirby {
     int offscreen_frames = 0;
     int far_frames = 0;
     int fresh_windows = 0;  // windows left in which it starts at the lead's spot
+    bool stacked = false;   // put on the lead's spot (a start, catch_up) and not yet apart (scene_stack_shift)
     uint32_t target[5] = {};  // where the door on its piece of path leads (coop_around_door_target)
     bool target_set = false;
     Gulp gulp;  // it is held by another Kirby
@@ -777,6 +778,7 @@ void spawn(uint8_t* rdram, recomp_context* ctx, int i, int person) {
     for (auto& m : g.models) m = {};
     g.body_palettes.fill(0);
     p.fresh_windows = 30;  // its first frames: update and processes, plyInit among them
+    p.stacked = true;
     bool others = false;
     for_partners([&](int o) { others = others || (o != i && alive(rdram, o)); });
     if (!others) {  // the first (or a new room): the camera starts on the lead
@@ -839,6 +841,7 @@ void catch_up(uint8_t* rdram, int i) {
     set_bytes(rdram, i, kPositionState, kPositionStateSize, kPositionState);
     g.k[i].offscreen_frames = 0;
     g.k[i].far_frames = 0;
+    g.k[i].stacked = true;
 }
 
 // Whether a slot's position is in the picture, by the game's own view x
@@ -3894,19 +3897,24 @@ void scene_frame(uint8_t* rdram) {
     });
 }
 
-// Partner i on the lead's spot (as a room starts, a level or a boss's
-// arena; after a scene, or a flight back) is drawn where a scene's copy
-// stands, fading to its own place as the two part: never inside the lead.
-// Adds to the root of its model while it is drawn (coop_around_draw).
+// Partner i put on the lead's spot (as a room starts, a level or a boss's
+// arena; after a scene, or a flight back: g.k[i].stacked) is drawn where a
+// scene's copy stands, fading to its own place as the two part: never
+// inside the lead. Once apart it is drawn where it is, so two players
+// walking past each other are not pushed aside. Adds to the root of its
+// model while it is drawn (coop_around_draw).
 void scene_stack_shift(uint8_t* rdram, int i, uint32_t dobj) {
-    if (!scenes_on() || g.pose || dobj == 0 || i < 1) return;
+    if (!scenes_on() || g.pose || dobj == 0 || i < 1 || !g.k[i].stacked) return;
     float d2 = 0.0f;
     for (uint32_t k = 0; k < 3; k++) {
         const float d = word_float(rdram, kPosOf[k] + 4 * kSlotOf[i]) - word_float(rdram, kPosOf[k]);
         d2 += d * d;
     }
     const float d = std::sqrt(d2);
-    if (!std::isfinite(d) || d >= kStackFar) return;
+    if (!std::isfinite(d) || d >= kStackFar) {
+        g.k[i].stacked = false;
+        return;
+    }
     const float w = std::clamp((kStackFar - d) / (kStackFar - kStackNear), 0.0f, 1.0f);
     float right[2] = {word_float(rdram, kViewProjection), word_float(rdram, kViewProjection + 4 * 8)};
     float away[2] = {word_float(rdram, kViewProjection + 4 * 3), word_float(rdram, kViewProjection + 4 * 11)};
