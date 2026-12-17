@@ -4,7 +4,7 @@
 #   recomp/deps.sh [DEPS_DIR]        (default: <repo>/third_party)
 #
 # Clones (or re-pins) N64Recomp, N64ModernRuntime and rt64 with all their
-# submodules. third_party/ is gitignored; recomp/CMakeLists.txt finds the
+# submodules, and fetches xBRZ's three files. third_party/ is gitignored; recomp/CMakeLists.txt finds the
 # clones there (or wherever -DHALBERD_DEPS_DIR points).
 #
 # Runs on Linux, macOS, and Windows from Git Bash (Git for Windows).
@@ -37,7 +37,38 @@ case "$(uname -s)" in
     ;;
 esac
 
+# Single files, fetched at a pinned commit and checked:
+# xBRZ (GPL-3.0) as PPSSPP carries it (texture upscaling).
+XBRZ_URL=https://raw.githubusercontent.com/hrydgard/ppsspp/cff8ff8fc30f6402ce731dc8cd92848865925974/ext/xbrz
+XBRZ_FILES=(
+  "xbrz.h f0c59293edf8268abe7e749f017fe84c9ae38303aef2afc3244b2fdba9aeb69c"
+  "xbrz.cpp 35283301d48ff518c8394c674195d086325697a51bf4d72213e636f1df213c7e"
+  "config.h bbb7d3ab1c25851673a71c126188cc1f02dc483819f04af8a8241dac71e9fe1a"
+)
+
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
 mkdir -p "$DEPS"
+mkdir -p "$DEPS/xbrz"
+for entry in "${XBRZ_FILES[@]}"; do
+  read -r file sum <<<"$entry"
+  dst=$DEPS/xbrz/$file
+  if [ ! -f "$dst" ] || [ "$(sha256 "$dst")" != "$sum" ]; then
+    echo "== fetch xbrz/$file"
+    curl -fsSL -o "$dst.part" "$XBRZ_URL/$file"
+    if [ "$(sha256 "$dst.part")" != "$sum" ]; then
+      rm -f "$dst.part"
+      echo "error: xbrz/$file does not match its pinned checksum" >&2
+      exit 1
+    fi
+    mv "$dst.part" "$dst"
+  fi
+done
+echo "xbrz ppsspp@cff8ff8"
+
 for pin in "${PINS[@]}"; do
   read -r name url sha <<<"$pin"
   dir=$DEPS/$name

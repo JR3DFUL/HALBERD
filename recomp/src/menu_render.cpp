@@ -41,6 +41,7 @@ namespace {
 using GraphicsAPI = RT64::UserConfiguration::GraphicsAPI;
 
 struct Renderer {
+    RT64::Application* app = nullptr;
     plume::RenderDevice* device = nullptr;
     const plume::RenderSwapChain* swap_chain = nullptr;
     GraphicsAPI api = GraphicsAPI::Automatic;
@@ -217,6 +218,9 @@ void backend_new_frame() {
 // RT64's present thread, every presented frame, after the game's image.
 void draw_hook(plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer) {
     halberd::stats().presented_frames.fetch_add(1, std::memory_order_relaxed);
+    if (g_r.app != nullptr) {
+        halberd::texture_upscale_present(g_r.app);  // (texture_upscale.cpp)
+    }
     if (g_r.failed || list == nullptr || framebuffer == nullptr) {
         return;
     }
@@ -261,6 +265,7 @@ void deinit_hook() {
 } // namespace
 
 void halberd::menu_render_attach(RT64::Application* app) {
+    g_r.app = app;
     g_r.device = app->device.get();
     g_r.swap_chain = app->swapChain.get();
     g_r.api = app->chosenGraphicsAPI;
