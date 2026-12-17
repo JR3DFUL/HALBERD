@@ -508,6 +508,9 @@ namespace {
 // Co-op (coop.cpp): when player 2-4 carries on as the game's player, its
 // controller and player 1's trade places.
 std::atomic<int> g_lead_player{0};
+// START held by a new lead (the START that brought player 1 back, say) is
+// no press for the game until it is let go: it would pause.
+std::atomic<bool> g_lead_start_held{false};
 int player_port(int controller_num) {
     const int lead = g_lead_player.load(std::memory_order_relaxed);
     if (lead == 0 || controller_num < 0) return controller_num;
@@ -516,7 +519,8 @@ int player_port(int controller_num) {
 } // namespace
 
 void halberd::input_set_lead(int player) {
-    g_lead_player.store(player >= 0 && player < kPorts ? player : 0);
+    const int lead = player >= 0 && player < kPorts ? player : 0;
+    if (g_lead_player.exchange(lead) != lead) g_lead_start_held.store(true);
 }
 
 void halberd::input_swap_players(bool swapped) {
@@ -536,6 +540,7 @@ bool halberd::input_get_player(int player, uint16_t* buttons, float* x, float* y
 }
 
 bool halberd::input_get(int controller_num, uint16_t* buttons, float* x, float* y) {
+    const bool game_player = controller_num == 0;
     controller_num = player_port(controller_num);
     if (controller_num < 0 || controller_num >= kPorts || (connected_mask() & (1 << controller_num)) == 0) {
         return false;
@@ -543,6 +548,13 @@ bool halberd::input_get(int controller_num, uint16_t* buttons, float* x, float* 
     std::lock_guard lock{g_snapshot_mutex};
     const Snapshot& s = g_snapshot[controller_num];
     *buttons = s.buttons;
+    if (game_player && g_lead_start_held.load()) {
+        if (*buttons & 0x1000) {  // CONT_START
+            *buttons &= ~0x1000;
+        } else {
+            g_lead_start_held.store(false);
+        }
+    }
     *x = s.x;
     *y = s.y;
     return true;
