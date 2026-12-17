@@ -441,6 +441,11 @@ void texture_rows(halberd::Settings& s) {
     if (ImGui::Checkbox("##lod", &s.sharp_distant_textures)) {
         mark(halberd::kMenuChangeGraphics);
     }
+    static const char* const kXbrz[] = {"Off", "xBRZ 2x", "xBRZ 3x", "xBRZ 4x", "xBRZ 5x", "xBRZ 6x"};
+    row("Upscale textures");
+    if (int chosen = 0; pick("##xbrz", chosen, kXbrz, 6, s.texture_upscale >= 2 ? s.texture_upscale - 1 : 0)) {
+        s.texture_upscale = chosen == 0 ? 0 : chosen + 1;
+    }
     static const char* const kUpscale[] = {"Original", "Scaled images", "All"};
     row("Upscale 2D images");
     if (enum_combo("##up2d", s.upscale_2d, kUpscale, 3)) {

@@ -103,6 +103,7 @@ option(HALBERD_WINDOWS_CONSOLE
 get_filename_component(HALBERD_DEPS_DIR "${HALBERD_DEPS_DIR}" ABSOLUTE)
 set(N64MODERNRUNTIME_DIR "${HALBERD_DEPS_DIR}/N64ModernRuntime")
 set(RT64_DIR "${HALBERD_DEPS_DIR}/rt64")
+set(XBRZ_DIR "${HALBERD_DEPS_DIR}/xbrz")
 
 set(TOMLPLUSPLUS_INCLUDE_DIR "${N64MODERNRUNTIME_DIR}/N64Recomp/lib/tomlplusplus/include")
 
@@ -112,7 +113,8 @@ foreach(dep_file
         "${TOMLPLUSPLUS_INCLUDE_DIR}/toml++/toml.hpp"
         "${N64MODERNRUNTIME_DIR}/thirdparty/xxHash/xxh3.h"
         "${RT64_DIR}/CMakeLists.txt"
-        "${RT64_DIR}/src/contrib/plume/CMakeLists.txt")
+        "${RT64_DIR}/src/contrib/plume/CMakeLists.txt"
+        "${XBRZ_DIR}/xbrz.cpp")
     if (NOT EXISTS "${dep_file}")
         message(FATAL_ERROR
             "Missing ${dep_file}.\n"
@@ -120,6 +122,14 @@ foreach(dep_file
             "or point HALBERD_DEPS_DIR at a directory that holds them.")
     endif()
 endforeach()
+
+# ---------------------------------------------------------------- xBRZ
+# Texture upscaling ([graphics] texture_upscale, src/texture_upscale.cpp):
+# xBRZ (GPL-3.0) as PPSSPP carries it, fetched unmodified by deps.sh. Its own
+# library, so its "config.h" never meets N64Recomp's; src/xbrz_shim stands in
+# for PPSSPP's platform header.
+add_library(halberd_xbrz STATIC "${XBRZ_DIR}/xbrz.cpp" src/xbrz_scale.cpp)
+target_include_directories(halberd_xbrz PRIVATE "${XBRZ_DIR}" src/xbrz_shim)
 
 # ---------------------------------------------------------------- RT64
 
@@ -220,6 +230,7 @@ add_executable(halberd-recomp
     src/coop.cpp
     src/border_zoom.cpp
     src/interp_guard.cpp
+    src/texture_upscale.cpp
     src/patches.cpp
     src/restart.cpp
     src/frame_margins.cpp
@@ -296,6 +307,7 @@ target_link_libraries(halberd-recomp PRIVATE
     fmt
     ultramodern
     rt64
+    halberd_xbrz
     nfd
     SDL2::SDL2
     Threads::Threads
@@ -387,6 +399,7 @@ set(HALBERD_THIRD_PARTY_LICENSES
     "hlslpp.txt|${RT64_DIR}/src/contrib/hlslpp/LICENSE"
     "ddspp.txt|${RT64_DIR}/src/contrib/ddspp/LICENSE"
     "stb.txt|${RT64_DIR}/src/contrib/stb/LICENSE"
+    "xBRZ.txt|${XBRZ_DIR}/xbrz.h"   # GPL-3.0 notice at its top (as HALBERD's COPYING)
 )
 if (WIN32)
     # SDL2.dll is shipped next to the executable on Windows (see above).

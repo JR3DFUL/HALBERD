@@ -96,6 +96,10 @@ texture_filter_2d = "same"
 # Keep distant textures detailed at high resolutions (false: they blur as
 # on the console).
 sharp_distant_textures = true
+# Textures enlarged with xBRZ: 0 (off) or 2-6 (times larger). Each texture is
+# enlarged the first time it is drawn and kept in the textures folder of the
+# data directory.
+texture_upscale = 0
 # Frame rate: "original" (the game's own, 30 or 60), "display" (the
 # monitor's refresh rate, with generated in-between frames), "manual"
 # (refresh_rate_target, capped at the monitor's rate).
@@ -622,6 +626,8 @@ private:
         get_enum(g, "texture_filter", s_.texture_filter, kTextureFilterNames);
         get_enum(g, "texture_filter_2d", s_.texture_filter_2d, kTextureFilter2DNames);
         get_bool(g, "sharp_distant_textures", s_.sharp_distant_textures);
+        get_int(g, "texture_upscale", s_.texture_upscale, 0, 6);
+        if (s_.texture_upscale == 1) s_.texture_upscale = 0;
         get_bool(g, "remove_black_border", s_.remove_black_border);  // older files; now [enhancements]
         // Older files: three_point_filtering = true/false, when texture_filter is not there.
         if (find(g, "three_point_filtering") != nullptr && find(g, "texture_filter") == nullptr) {
@@ -999,6 +1005,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
         quoted(enum_name(kTextureFilter2DNames, b.texture_filter_2d)));
     add(a.sharp_distant_textures != b.sharp_distant_textures, "graphics", "sharp_distant_textures",
         boolean(b.sharp_distant_textures));
+    add(a.texture_upscale != b.texture_upscale, "graphics", "texture_upscale", std::to_string(b.texture_upscale));
     add(a.window_width != b.window_width, "window", "width", std::to_string(b.window_width));
     add(a.window_height != b.window_height, "window", "height", std::to_string(b.window_height));
     add(a.refresh_rate != b.refresh_rate, "graphics", "refresh_rate", quoted(enum_name(kRefreshNames, b.refresh_rate)));

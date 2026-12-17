@@ -24,6 +24,10 @@
 union SDL_Event;
 struct SDL_Window;
 
+namespace RT64 {
+struct Application;
+}
+
 namespace halberd {
     inline constexpr const char* kVersion = "0.1.0";
     inline constexpr const char* kExpectedRomSha1 = "6cea2d46b929a3bb347b060a77fccc83526fb855";
@@ -167,6 +171,14 @@ namespace halberd {
     uint32_t interp_guard(uint8_t* rdram, uint32_t dl_address);
     void set_cutscene_playing(bool playing);
     bool cutscene_playing();  // (rt64_context.cpp: RT64 at the original refresh rate)
+
+    // ------------------------------------------------------------ texture_upscale.cpp
+    // [graphics] texture_upscale: textures enlarged with xBRZ through RT64's
+    // texture dump and replacements. _gfx: send_dl's thread, each task;
+    // _present: RT64's present thread (menu draw hook); _stop: before RT64 ends.
+    void texture_upscale_gfx(RT64::Application* app);
+    void texture_upscale_present(RT64::Application* app);
+    void texture_upscale_stop(RT64::Application* app);
     // Rows of the game's frame shown with it on (the VI registers RT64 is
     // given say so, which also makes 320 x 228 RT64's source shape).
     inline constexpr int kBorderCropRows = 228;

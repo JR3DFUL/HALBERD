@@ -80,6 +80,7 @@ struct Settings {
     TextureFilter texture_filter = TextureFilter::N64;
     TextureFilter2D texture_filter_2d = TextureFilter2D::Same;
     bool sharp_distant_textures = true;  // RT64's texture LOD scaling
+    int texture_upscale = 0;             // xBRZ: textures this many times larger (2-6), 0 off
     RefreshMode refresh_rate = RefreshMode::Original;
     int refresh_rate_target = 60;
     ColorFormat color_format = ColorFormat::Auto;

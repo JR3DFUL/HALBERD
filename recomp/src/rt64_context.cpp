@@ -583,6 +583,7 @@ public:
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         uint32_t start = zoomed != 0 ? zoomed : dl;
         const uint32_t guarded = halberd::interp_guard(rdram_, start);  // (interp_guard.cpp)
+        halberd::texture_upscale_gfx(app_.get());                        // (texture_upscale.cpp)
         // Above the original refresh rate RT64 also matches each frame's
         // matrices with the last frame's and draws the matched ones rebuilt
         // from their parts, in-between frame or not. In the opening, as Ribbon
@@ -784,6 +785,7 @@ public:
 
     void shutdown() override {
         if (app_ != nullptr) {
+            halberd::texture_upscale_stop(app_.get());
             app_->end();
         }
     }
