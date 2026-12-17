@@ -1142,6 +1142,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
                        only_func_at(0x8000B6BC));
     halberd::coop_bind_friendly_fire(only_func_at(0x8010FC30), only_func_at(0x801105E8));
     halberd::coop_gulp_bind(only_func_at(0x801BBFE4), only_func_at(0x800B1EC8));  // the dump star, assign_new_process_entry
+    halberd::coop_gulp_anim_bind(only_func_at(0x800A9F98), only_func_at(0x8000E324));  // func_800A9F98, animUpdateModelTreeAnimation
     halberd::coop_bind_stars(only_func_at(0x8011E1E8));
     if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr ||
         g_func_HS64_PerspectiveF == nullptr) {

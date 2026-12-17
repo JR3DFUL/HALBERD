@@ -687,7 +687,14 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the mouth, so B spits it as a star that hurts what it hits (it comes out
   where the star ends, one health less if it hit an enemy) and down
   swallows it: the holder gains its health (the gulp's `gKirbyState.unk84`)
-  and it goes down. In the goal room's game each player dives; the first to land
+  and it goes down. The one caught plays the game's heavy-hit animations
+  (`func_80174C10_ovl3`): knocked up while pulled in, tumbling over in the
+  star's place while it flies (the star is not drawn), then it falls and
+  lands. Only an enemy hit hurts it (the star's hit word: a wall writes 1,
+  `func_80199A38_ovl7`). Any Kirby that has inhaled before can be caught
+  (the inhale counts the catch tested are only kept during an inhale), and
+  START held by a new lead (player 1 coming back) does not pause the game.
+  In the goal room's game each player dives; the first to land
   waits for the other before the prizes go, and the level ends once.
   Taking a boss's crystal, both hold it up and dance, side by side
   (`func_8011E438`, run again for the other at the lead's place; the
