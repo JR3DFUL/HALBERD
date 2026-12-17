@@ -166,6 +166,7 @@ namespace halberd {
     // without RT64's in-between frames (0: send `dl` as it is).
     uint32_t interp_guard(uint8_t* rdram, uint32_t dl_address);
     void set_cutscene_playing(bool playing);
+    bool cutscene_playing();  // (rt64_context.cpp: RT64 at the original refresh rate)
     // Rows of the game's frame shown with it on (the VI registers RT64 is
     // given say so, which also makes 320 x 228 RT64's source shape).
     inline constexpr int kBorderCropRows = 228;
