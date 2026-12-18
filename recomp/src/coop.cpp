@@ -375,6 +375,12 @@ struct Coop {
         float amount = 0.0f;
         uint32_t sparkle = 0;
         int sparkle_frames = 0;
+        bool waited = false;  // (trace)
+        // the two kissing (see "smooch"): their objects, giver first
+        int kiss_frame = -1;
+        uint32_t kiss_gobj[2] = {};
+        float kiss_gain = 0.0f;
+        float kiss_mid[3] = {};
     } share;
     // The goal room's game for everyone (see "goal").
     uint32_t goal_end = 0xFFFFFFFF;  // the level-end object the first to finish made
@@ -438,6 +444,11 @@ void other_caught(uint8_t* rdram, int i, int by, uint32_t slot, uint16_t inhalin
 void update_ride(uint8_t* rdram);  // piggyback, below
 void ride_pad(uint8_t* rdram, int place);
 void ride_draw(uint8_t* rdram, uint32_t gobj, bool before);
+int smooch_pair(uint8_t* rdram, int giver, int taker, float d2);  // smooch, below
+void smooch_begin(uint8_t* rdram, const recomp_context* ctx, int giver, int taker, float gain, const float mid[3]);
+void smooch_cancel(uint8_t* rdram);
+bool smooching(uint8_t* rdram, int i);
+bool in_ride(int place);  // riding or carrying (piggyback, below)
 
 // ---------------------------------------------------------------- places
 // Helpers by place: `for_partners` runs f(i) for places 1-3.
@@ -823,6 +834,7 @@ void despawn(uint8_t* rdram, recomp_context* ctx, int i, const char* why) {
     if (p.ret.active && was_alive && p.ret.sparkle != 0 && g_effect_end != nullptr) call(rdram, ctx, g_effect_end, p.ret.sparkle);
     p.ret = {};
     if (g.share.sparkle != 0 && was_alive && g_effect_end != nullptr) call(rdram, ctx, g_effect_end, g.share.sparkle);
+    smooch_cancel(rdram);
     g.share = {};
     if (g.lead_back == i) g.lead_back = 0;
     g.pose = g.pose_lead_pending = false;
@@ -1672,8 +1684,8 @@ void update_return(uint8_t* rdram, const recomp_context* ctx, int i) {
 // ---------------------------------------------------------------- share
 //
 // As in the series' co-op: for a while after a player eats something that
-// heals, touching another player (a smooch) gives them as much health,
-// once. A sparkle where they meet and the health sound.
+// heals, touching another player (a smooch, see "smooch") gives them as
+// much health, once. A sparkle where they meet and the health sound.
 
 constexpr int kShareFrames = 150;        // five seconds
 constexpr float kShareReach = 30.0f;     // how near the two must be
@@ -1683,6 +1695,33 @@ constexpr uint32_t kHealthSound = 0xD3;  // the HUD's health-up
 // A Kirby that can give or take: the lead, a partner playing and here.
 bool can_share(uint8_t* rdram, int i) {
     return i == 0 ? !going_down(0) : playing(rdram, i) && !g.k[i].ret.active;
+}
+
+// Kirby t takes `gain` from the share, the sparkle where they met.
+void give_share(uint8_t* rdram, const recomp_context* ctx, int t, float gain, const float mid[3]) {
+    Coop::Share& s = g.share;
+    if (t == 0) {
+        if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, gain);  // (the HUD fills, with its sound)
+    } else {
+        set_partner_health(t, health(rdram, t) + gain);
+        if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kHealthSound);
+    }
+    g.k[t].hp_seen = can_share(rdram, t) ? health(rdram, t) : -1.0f;  // (not as if it ate)
+    if (s.sparkle == 0 && g_effect != nullptr) {
+        s.sparkle = static_cast<uint32_t>(call(rdram, ctx, g_effect, 1, 1, 7));
+        const uint32_t place = s.sparkle != 0 ? word(rdram, s.sparkle + kEffectPlace) : 0;
+        if (place != 0) {
+            word(rdram, place + 4) = float_bits(mid[0]);
+            word(rdram, place + 8) = float_bits(mid[1] + kStarHeight);
+            word(rdram, place + 12) = float_bits(mid[2]);
+        }
+        s.sparkle_frames = kShareSparkleFrames;
+    }
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: health shared, %.0f to the %s (player %d)\n", gain,
+                t == 0 ? "lead" : "partner", g.k[t].person + 1);
+        fflush(stdout);
+    }
 }
 
 void update_share(uint8_t* rdram, const recomp_context* ctx) {
@@ -1700,9 +1739,10 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
             s.amount = hp[i] - g.k[i].hp_seen;
         }
     }
-    if (s.frames > 0) {
+    if (s.frames > 0 && s.kiss_frame < 0) {
         s.frames--;
         const uint32_t from = kSlotOf[s.giver];
+        bool wait = false;
         for (int t = 0; t < kPlayers; t++) {
             if (t == s.giver || !(hp[t] < 6.0f && hp[t] > 0.0f)) continue;
             float d2 = 0.0f, mid[3];
@@ -1713,30 +1753,28 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
             }
             if (!(d2 < kShareReach * kShareReach)) continue;
             const float gain = std::min(s.amount, 6.0f - hp[t]);
-            if (t == 0) {
-                if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, gain);  // (the HUD fills, with its sound)
-            } else {
-                set_partner_health(t, hp[t] + gain);
-                if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kHealthSound);
+            const int how = smooch_pair(rdram, s.giver, t, d2);
+            if (how == 0) {
+                wait = true;
+                continue;
             }
-            if (s.sparkle == 0 && g_effect != nullptr) {
-                s.sparkle = static_cast<uint32_t>(call(rdram, ctx, g_effect, 1, 1, 7));
-                const uint32_t place = s.sparkle != 0 ? word(rdram, s.sparkle + kEffectPlace) : 0;
-                if (place != 0) {
-                    word(rdram, place + 4) = float_bits(mid[0]);
-                    word(rdram, place + 8) = float_bits(mid[1] + kStarHeight);
-                    word(rdram, place + 12) = float_bits(mid[2]);
-                }
-                s.sparkle_frames = kShareSparkleFrames;
-            }
+            wait = false;
             s.frames = 0;
-            if (g_trace) {
-                fprintf(stdout, "[halberd] co-op trace: health shared, %.0f to the %s (player %d)\n", gain,
-                        t == 0 ? "lead" : "partner", g.k[t].person + 1);
-                fflush(stdout);
+            if (how > 0) {
+                smooch_begin(rdram, ctx, s.giver, t, gain, mid);
+            } else {
+                give_share(rdram, ctx, t, gain, mid);
             }
             break;
         }
+        if (wait) {  // one in the air or busy: the while waits for them
+            s.frames++;
+            if (g_trace && !s.waited) {
+                fprintf(stdout, "[halberd] co-op trace: health share waits for both to stand (frame %d)\n", g.frames);
+                fflush(stdout);
+            }
+        }
+        s.waited = wait;
     }
     for (int i = 0; i < kPlayers; i++) g.k[i].hp_seen = can_share(rdram, i) ? health(rdram, i) : -1.0f;
 }
@@ -2653,7 +2691,7 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
 // A Kirby free to catch or be caught: the lead, or a partner playing and
 // set up; in no gulp either way.
 bool gulp_free(uint8_t* rdram, int i) {
-    if (held(i) || holding(i)) return false;
+    if (held(i) || holding(i) || smooching(rdram, i)) return false;
     return i == 0 ? !going_down(0)
                   : playing(rdram, i) && !g.k[i].ret.active && g.k[i].fresh_windows == 0 && !g.k[i].globals.empty();
 }
@@ -2718,6 +2756,172 @@ void update_gulp(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 
+
+// ---------------------------------------------------------------- smooch
+//
+// The share (see "share") as Kirby Super Star's kiss: the two stop, turn
+// to face each other and lean in, a kiss is heard, and then the health
+// moves. Both on the ground and free (standing, walking or running,
+// nothing in the mouth, not under water); while one is in the air or busy
+// the share waits for them as long as they touch. Held meanwhile (as a
+// held partner's: no input, no hits), their models play the start of
+// Kirby's own teeter at a ledge (kSmoochAnim: up on one foot, leaning out,
+// lips rounded; the idle action's, func_8016CA8C_ovl3), and the kiss is the
+// mouthful's pop and Bumper Crop Bump's fruit chirp together. After it
+// both go back to their idle action, which eases them back (func_800AA78C).
+
+constexpr uint32_t kSmoochAnim = 0x20017;     // and its face, 0x20018
+constexpr int kSmoochFrames = 21;             // its lean in; it looks away after
+constexpr int kSmoochKiss = 6;                // leaning out furthest
+constexpr uint32_t kKissSounds[] = {0xE5, 0xF1};  // SOUND_KBYHOOBARI1 (a mouthful), SOUND_KOTE1 (a fruit taken)
+constexpr float kSmoochNearest = 12.0f;       // nearer (one in the other): shared at once
+constexpr uint32_t kGrounded = 0x800E8920;    // D_800E8920, per slot: on the ground
+constexpr uint32_t kWater = 0x800E8AE0;       // D_800E8AE0, per slot: bits 1-2 under water
+constexpr uint32_t kFuncOf = 0x800DDC50;      // gEntityFuncListIDArray: Kirby's action (D_80196990_ovl3)
+constexpr uint32_t kFreeFuncs[] = {0, 1, 2};  // standing, walking, running
+constexpr uint32_t kEntityAngleY = 0x800E41D0;  // gEntitiesAngleYArray
+constexpr uint32_t kKsTurnDirection = 0x8012E7E0, kKsTurnTo = 0x8012E83C, kKsTurnAt = 0x8012E840;  // turnDirection, unk7C, unk80
+constexpr uint32_t kIdleFunc = 0, kIdleAction = 1;  // set_kirby_action_1(0, 1): func_8016CA8C_ovl3
+
+// The place of Kirby object `gobj`; -1 if it is gone.
+int place_of_gobj(uint8_t* rdram, uint32_t gobj) {
+    if (gobj != 0 && word(rdram, kJobKind) == kKirbyJob && word(rdram, kGObjOf) == gobj) return 0;
+    const int i = partner_of_gobj(gobj);
+    return i != 0 && alive(rdram, i) ? i : -1;
+}
+
+bool smooching(uint8_t* rdram, int i) {
+    const Coop::Share& s = g.share;
+    const uint32_t gobj = word(rdram, kGObjOf + 4 * kSlotOf[i]);
+    return s.kiss_frame >= 0 && gobj != 0 && (gobj == s.kiss_gobj[0] || gobj == s.kiss_gobj[1]);
+}
+
+// The two kissing are held (run_object).
+bool smooch_holds(uint32_t gobj) {
+    const Coop::Share& s = g.share;
+    return s.kiss_frame >= 0 && !g.swapped && gobj != 0 && (gobj == s.kiss_gobj[0] || gobj == s.kiss_gobj[1]);
+}
+
+// Whether Kirby i can kiss now: 1 yes, 0 not yet (in the air, busy), -1
+// not like this (something in its mouth or held up: shared at once).
+int smooch_ready(uint8_t* rdram, int i) {
+    const uint32_t slot = kSlotOf[i];
+    if (ks_get(rdram, i, kKsMouth, 1) != 0) return -1;
+    if (i != 0 && (g.k[i].fresh_windows > 0 || g.k[i].stacked || g.k[i].ret.active)) return 0;
+    if (held(i) || holding(i) || going_down(i) || in_ride(i)) return 0;
+    const uint32_t func = word(rdram, kFuncOf + 4 * slot);
+    if (word(rdram, kGrounded + 4 * slot) == 0 || (word(rdram, kWater + 4 * slot) & 6) != 0 ||
+        std::find(std::begin(kFreeFuncs), std::end(kFreeFuncs), func) == std::end(kFreeFuncs)) {
+        return 0;
+    }
+    return ks_get(rdram, i, kKsScripted, 1) == 0 && ks_get(rdram, i, kKsScene, 4) == 0 ? 1 : 0;
+}
+
+// Whether giver and taker (d2 apart, squared) kiss now: 1 yes, 0 not yet,
+// -1 the share is given at once.
+int smooch_pair(uint8_t* rdram, int giver, int taker, float d2) {
+    const int a = smooch_ready(rdram, giver), b = smooch_ready(rdram, taker);
+    if (a < 0 || b < 0 || d2 < kSmoochNearest * kSmoochNearest) return -1;
+    return a > 0 && b > 0 ? 1 : 0;
+}
+
+// Kirby i's model plays `anim` (and its face's, anim + 1) from its start,
+// or a frame on; in its place, its object current (as victim_anim).
+void smooch_anim(uint8_t* rdram, const recomp_context* ctx, int i, uint32_t anim, bool start) {
+    const uint32_t gobj = word(rdram, kGObjOf + 4 * kSlotOf[i]);
+    if (g_anim_set == nullptr || g_anim_step == nullptr || gobj == 0 || word(rdram, gobj + kGObjDObj) == 0) return;
+    if (i != 0) enter(rdram, i, false);
+    const uint32_t saved = word(rdram, kOmCurrentObj);
+    word(rdram, kOmCurrentObj) = gobj;
+    if (start) {
+        call(rdram, ctx, g_anim_set, anim + 1, 0);
+        call(rdram, ctx, g_anim_set, anim, 0);
+    }
+    call(rdram, ctx, g_anim_step, gobj);
+    word(rdram, kOmCurrentObj) = saved;
+    if (i != 0) leave(rdram);
+}
+
+// Kirby i faces Kirby j, turned once as the game turns it (func_8011E548:
+// the other way along the path, its heading half a turn on).
+void smooch_face(uint8_t* rdram, int i, int j) {
+    const uint32_t a = kSlotOf[i], b = kSlotOf[j];
+    const float th = word_float(rdram, kHeading + 4 * a);
+    const float dx = word_float(rdram, kPosX + 4 * b) - word_float(rdram, kPosX + 4 * a);
+    const float dz = word_float(rdram, kPosZ + 4 * b) - word_float(rdram, kPosZ + 4 * a);
+    if (!std::isfinite(th) || !(dx * std::sin(th) + dz * std::cos(th) < 0.0f)) return;
+    float to = th + 3.1415927f;
+    if (to >= 6.2831855f) to -= 6.2831855f;
+    word(rdram, kFacing + 4 * a) = float_bits(-word_float(rdram, kFacing + 4 * a));
+    word(rdram, kHeading + 4 * a) = float_bits(to);
+    word(rdram, kEntityAngleY + 4 * a) = float_bits(to);
+    ks_set(rdram, i, kKsTurnDirection, 4, 0);
+    ks_set(rdram, i, kKsTurnTo, 4, float_bits(to));
+    ks_set(rdram, i, kKsTurnAt, 4, float_bits(to));
+    ks_set(rdram, i, kKsTurning, 4, ks_get(rdram, i, kKsTurning, 4) & ~1u);
+    const uint32_t gobj = word(rdram, kGObjOf + 4 * a), d = gobj != 0 ? word(rdram, gobj + kGObjDObj) : 0;
+    if (d != 0) word(rdram, d + kDObjAngleY) = float_bits(to);
+}
+
+void smooch_begin(uint8_t* rdram, const recomp_context* ctx, int giver, int taker, float gain, const float mid[3]) {
+    Coop::Share& s = g.share;
+    s.kiss_frame = 0;
+    s.kiss_gobj[0] = word(rdram, kGObjOf + 4 * kSlotOf[giver]);
+    s.kiss_gobj[1] = word(rdram, kGObjOf + 4 * kSlotOf[taker]);
+    s.kiss_gain = gain;
+    std::copy(mid, mid + 3, s.kiss_mid);
+    smooch_face(rdram, giver, taker);
+    smooch_face(rdram, taker, giver);
+    for (int i : {giver, taker}) smooch_anim(rdram, ctx, i, kSmoochAnim, true);
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: smooch: player %d and player %d, frame %d\n", g.k[giver].person + 1,
+                g.k[taker].person + 1, g.frames);
+        fflush(stdout);
+    }
+}
+
+// Back in the idle action (set_kirby_action_1(0, 1)), which sets its own
+// animation, eased from the kiss's.
+void smooch_release(uint8_t* rdram, int i) {
+    ks_set(rdram, i, kKsPrevAction, 1, ks_get(rdram, i, kKirbyAction, 1));
+    ks_set(rdram, i, kKsActionChange, 4, kIdleFunc);
+    ks_set(rdram, i, kKirbyAction, 1, kIdleAction);
+}
+
+// A kiss stopped short (a Kirby left): whoever is still here goes on.
+void smooch_cancel(uint8_t* rdram) {
+    Coop::Share& s = g.share;
+    if (s.kiss_frame < 0) return;
+    s.kiss_frame = -1;
+    for (uint32_t& gobj : s.kiss_gobj) {
+        const int i = place_of_gobj(rdram, gobj);
+        if (i >= 0 && !going_down(i)) smooch_release(rdram, i);
+        gobj = 0;
+    }
+}
+
+// Once a frame (coop_frame).
+void update_smooch(uint8_t* rdram, recomp_context* ctx) {
+    Coop::Share& s = g.share;
+    if (s.kiss_frame < 0 || static_cast<int32_t>(word(rdram, kPauseObj)) > 0) return;
+    const int giver = place_of_gobj(rdram, s.kiss_gobj[0]), taker = place_of_gobj(rdram, s.kiss_gobj[1]);
+    if (giver < 0 || taker < 0 || going_down(giver) || going_down(taker)) {
+        smooch_cancel(rdram);
+        return;
+    }
+    if (++s.kiss_frame < kSmoochFrames) {
+        for (int i : {giver, taker}) smooch_anim(rdram, ctx, i, kSmoochAnim, false);
+        if (s.kiss_frame == kSmoochKiss && g_play_sound != nullptr) {
+            for (uint32_t id : kKissSounds) call(rdram, ctx, g_play_sound, id);
+        }
+        return;
+    }
+    s.kiss_frame = -1;
+    s.kiss_gobj[0] = s.kiss_gobj[1] = 0;
+    smooch_release(rdram, giver);
+    smooch_release(rdram, taker);
+    give_share(rdram, ctx, taker, s.kiss_gain, s.kiss_mid);
+}
 
 // ---------------------------------------------------------------- targets
 //
@@ -3333,13 +3537,21 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     });
     if (!any_active()) return;
     friendly_fire(rdram, ctx);
+    update_smooch(rdram, ctx);
     if (!any_gulp()) update_share(rdram, ctx);
     pass_powers(rdram, ctx);
     draw_split_hud(rdram, ctx);
     g.frames++;
-    // Test aid: HALBERD_COOP_TEST_EAT=<frame>: the lead gains 2 health then, as food would.
+    // Test aid: HALBERD_COOP_TEST_EAT=<frame>[:<place>]: the lead (or that
+    // partner) gains 2 health then, as food would.
     if (const char* t = std::getenv("HALBERD_COOP_TEST_EAT"); t != nullptr && std::atoi(t) == g.frames && g_change_hp != nullptr) {
-        call_f(rdram, ctx, g_change_hp, 2.0f);
+        const char* at = std::strchr(t, ':');
+        const int i = at != nullptr ? std::clamp(std::atoi(at + 1), 0, kPlayers - 1) : 0;
+        if (i == 0) {
+            call_f(rdram, ctx, g_change_hp, 2.0f);
+        } else if (playing(rdram, i)) {
+            set_partner_health(i, std::min(6.0f, health(rdram, i) + 2.0f));
+        }
     }
     if (g_trace && g.frames % 30 == 0) trace_frame(rdram);
 }
@@ -3357,7 +3569,7 @@ namespace {
 // with; a call left out returns it.
 void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj, uint32_t next) {
     auto skip = [&] { ctx->r2 = static_cast<gpr>(static_cast<int32_t>(next)); };
-    if (g.stutter > 0) {  // the moment's freeze when a Kirby goes down
+    if (g.stutter > 0 || smooch_holds(gobj)) {  // the moment's freeze when a Kirby goes down; a kiss (smooch)
         skip();
         return;
     }
@@ -4725,7 +4937,6 @@ constexpr float kRideSettle = 0.01f;  // the rider's speed down while on a head
 constexpr uint32_t kOnGround = 0x800E8920;   // D_800E8920, per slot
 constexpr uint32_t kInWater = 0x800E8AE0;    // D_800E8AE0, per slot: & 6 in water
 constexpr uint32_t kPathSpeed = 0x800E64D0;  // D_800E64D0, per slot: speed along the path
-constexpr uint32_t kKsTurnDirection = 0x8012E7E0;
 constexpr uint32_t kKsCeiling = 0x8012E8A4;  // gKirbyState.ceilingCollisionNext
 // gKirbyState.action. Riding: standing (1; 0 before a first move),
 // landing (7), the swallow (0x10), a star taken out, held up, thrown
@@ -4797,6 +5008,11 @@ bool carrying(int person) {
         if (r.carrier == person) return true;
     }
     return false;
+}
+
+bool in_ride(int place) {
+    const int person = place_person(place);
+    return person >= 0 && (g_ride[person].carrier >= 0 || carrying(person));
 }
 
 void ride_end(int person, const char* why) {
