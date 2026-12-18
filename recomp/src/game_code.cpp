@@ -277,6 +277,7 @@ constexpr Wrap kWraps[] = {
     {"func_801C05E0_ovl7", nullptr, halberd::coop_around_star_old},
     {"func_801C06C8_ovl7", nullptr, halberd::coop_around_star_gone},
     {"func_801A0244_ovl7", nullptr, halberd::coop_around_star_combine},  // what a thrown star makes with what it hits
+    {"func_801A9930_ovl7", nullptr, halberd::coop_around_held},  // a held thing's update: a held-up star a thrown star met
     {"func_801529C0_ovl3", nullptr, halberd::coop_around_ground},  // Kirby's collision commit: a rider on a head (piggyback)
 };
 
@@ -1161,6 +1162,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     halberd::coop_gulp_bind(only_func_at(0x801BBFE4), only_func_at(0x800B1EC8));  // the dump star, assign_new_process_entry
     halberd::coop_gulp_anim_bind(only_func_at(0x800A9F98), only_func_at(0x8000E324));  // func_800A9F98, animUpdateModelTreeAnimation
     halberd::coop_bind_stars(only_func_at(0x8011E1E8));
+    halberd::coop_bind_star_mix(only_func_at(0x801A0244));  // func_801A0244_ovl7
     if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr ||
         g_func_HS64_PerspectiveF == nullptr) {
         why = "a function the hooks call is missing from the symbol file";
