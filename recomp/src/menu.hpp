@@ -46,10 +46,12 @@ enum MenuChange : uint32_t {
     kMenuChangeGraphics = 1u << 0,    // RT64 user configuration (resolution, aspect, ...)
     kMenuChangeMsaa = 1u << 1,        // multisampling
     kMenuChangeVsync = 1u << 2,       // swap chain present mode
+    kMenuChangeRaytracing = 1u << 3,  // RT64's path tracer on/off
 };
 uint32_t menu_take_changes();
+bool menu_raytracing_wanted();
 // What the renderer can do, shown in the menu (set once RT64 is up).
-void menu_set_renderer_info(const std::string& api, const std::string& device);
+void menu_set_renderer_info(const std::string& api, const std::string& device, bool raytracing);
 
 // ------------------------------------------------------------ present thread
 // RT64 is set up: install the draw hook that renders the menu.

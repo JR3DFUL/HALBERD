@@ -831,10 +831,11 @@ close just the list. Pages: **Graphics** (display: fullscreen, window size,
 resolution, supersampling, MSAA, frame rate, vsync, show FPS; textures: 3D
 and 2D filter, distant-texture detail, xBRZ upscaling, 2D upscaling, screen
 scaling; renderer: graphics API, buffering and colour precision, marked
-"restart"; no path tracing: the public RT64 does not have its path tracer
-yet), **Enhancements** (see Enhancements and Patches), **Audio** (volume),
-**Controls** (stick, deadzone, rumble, keyboard player, re-paired at once;
-the stick working the D-pad), **General** (version, data folder). At the bottom: Resume on the
+"restart", and the switch for RT64's path tracer, which has no effect yet:
+the public RT64 does not include its path tracer), **Enhancements** (see
+Enhancements and Patches), **Audio** (volume), **Controls** (stick,
+deadzone, rumble, keyboard player, re-paired at once; the stick working
+the D-pad), **General** (version, data folder). At the bottom: Resume on the
 left; Restart (lit when a change waits for it; HALBERD quits as usual and
 starts itself again with the same command line, `src/restart.cpp`) and
 Quit together on the right. Resolution, widescreen shape, frame rate and window size are lists of
