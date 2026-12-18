@@ -766,7 +766,12 @@ entry in `page_enhancements` (`src/menu.cpp`).
   star or an enemy's power; a thrown star that reaches another Kirby
   bursts there and gives it its power, or the two combined by the game's
   own table (`func_8011E1E8`), shown in that player's part of the ability
-  box. (A partner's held star used to burst at once: the joint it sits on
+  box. A thrown star that meets a star another Kirby holds up (or that
+  Kirby) combines with it as with a star on the loose: the game's own
+  combine (`func_801A0244_ovl7`, run in the held star's update,
+  `func_801A9930_ovl7`) makes the combined star there, to be inhaled, and
+  both stars go (the same power twice makes its double, as the table
+  has it). (A partner's held star used to burst at once: the joint it sits on
   is picked by comparing the holder's model, `func_800AA8E4`, and a
   partner's is a copy, so those checks are asked of the copy's source.)
   `coop_boss_scale` (default 100, "Boss health" in the menu, 0-200%
@@ -852,7 +857,8 @@ entry in `page_enhancements` (`src/menu.cpp`).
   `HALBERD_COOP_TEST_POWER=<lead>,<partner>[,...]` gives
   powers after a join, `HALBERD_COOP_TEST_DROP=<frame>[,<lead's frame>]`
   knocks one loose, and `HALBERD_COOP_TEST_P2="<frame>:<buttons>[:<held>[:<stick x>]],..."`
-  presses controller 2 that many frames into a level.
+  presses controller 2 that many frames into a level (`HALBERD_COOP_TEST_P3`,
+  `_P4`: controllers 3 and 4).
 
 ### Patches
 
