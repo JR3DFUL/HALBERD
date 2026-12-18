@@ -699,7 +699,8 @@ entry in `page_enhancements` (`src/menu.cpp`).
   off screen for half a second (by
   the game's own view x projection) the partner flies back to the lead as
   a star, as a helper does in Kirby Super Star Ultra (hidden and held while
-  the invincibility candy's sparkles travel to the lead), a pit costs one
+  the invincibility candy's sparkles travel to the lead, with a minigame's
+  little-star twinkle, sound 0x26C, as it sets off), a pit costs one
   health and brings that Kirby back by the other, and a new room (or the
   level again after a lost life) brings the partner along with the health
   and ability it had. A Kirby that runs out of health while the other
