@@ -789,8 +789,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   flies back. The stone form's rock is tinted, not made yellow (only
   colours with as much blue as green, Kirby's pink, are). The game's own HUD is split while they
   play: the health row holds both players' pips at half height, player 1's
-  pink and player 2's yellow (the HUD theme's pictures, recoloured, over
-  the bar's empty slots as one player's bar has them, full size), and
+  pink and player 2's yellow (the HUD theme's pictures, recoloured; empty
+  slots the game's slot shape at half height, darkened line by line as the
+  bar's own are, so its bands line up), and
   the ability box is split into rows the same way (player 1's power on
   top, player 2's below, half size; the whole box, frame included, pink
   above and yellow below); the point-star / boss row and the

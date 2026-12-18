@@ -1293,10 +1293,15 @@ float pip_brightest(uint8_t* rdram, uint32_t src, uint32_t empty) {
     return brightest;
 }
 
-// Pip i of a player, half height, at HUD line `top`. A filled pip is
-// recoloured where it differs from the empty one (the theme's frame and
-// background stay), by brightness.
+// Pip i of a player, half height, at HUD line `top`. Behind it the bar's own
+// bands where they are; an empty slot is the game's slot shape at half
+// height, darkened as the slots darken the bar at that line (the empty slot
+// picture's middle column), so its bands line up with the bar's; a filled
+// pip is recoloured where it differs from the empty one (the theme's frame
+// and background stay), by brightness.
+void keep_hud(uint8_t* rdram);
 void draw_half_pip(uint8_t* rdram, const recomp_context* ctx, int player, int i, bool filled, uint32_t top) {
+    keep_hud(rdram);
     const uint32_t theme = word(rdram, kHudTheme);
     const uint32_t empty = hud_picture(rdram, ctx, kHudPipIds, theme * 2);
     const uint32_t src = filled ? hud_picture(rdram, ctx, kHudPipIds, theme * 2 + 1) : empty;
@@ -1305,15 +1310,15 @@ void draw_half_pip(uint8_t* rdram, const recomp_context* ctx, int player, int i,
     const Rgb& tint = kPlayerColour[player];
     const uint32_t dst = kHudImage + (top * 320 + 90 + 20 * static_cast<uint32_t>(i)) * 2;
     for (uint32_t r = 0; r < 13; r++) {
-        const uint32_t sr = 2 * r;
-        // Behind the pips, the bar exactly as one player's (the full-size
-        // empty slot, row for row), so nothing in it is squashed; only the
-        // pip itself is half height.
-        const uint32_t row = std::min<uint32_t>(25, top - 4 + r);
+        const uint32_t sr = 2 * r, line = std::min<uint32_t>(25, top - 4 + r);
+        const uint16_t band = g.hud_band[line];
+        const uint16_t dark = half(rdram, empty + (line * 20 + 10) * 2);
         for (uint32_t c = 0; c < 20; c++) {
-            uint16_t px = half(rdram, empty + (row * 20 + c) * 2);
+            uint16_t px = band;
+            const uint16_t e = half(rdram, empty + (sr * 20 + c) * 2);
+            if (e != g.hud_band[sr]) px = dark;  // the slot
             const uint16_t pip = half(rdram, src + (sr * 20 + c) * 2);
-            if (filled && brightest > 0.0f && pip != half(rdram, empty + (sr * 20 + c) * 2) && pip != corner) {
+            if (filled && brightest > 0.0f && pip != e && pip != corner) {
                 const float l = std::min(1.0f, luminance(pip) / brightest * 1.05f);
                 px = rgba(tint.r * l, tint.g * l, tint.b * l, pip);
             }
