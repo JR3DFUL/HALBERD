@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // halberd-recomp: co-op (experimental). Up to three more Kirbys for
-// controllers 2-4, drawn in their own colours (player 2
-// yellow as Keeby, player 3 green, player 4 blue): START in a level drops
+// controllers 2-4, drawn in the game's own colours for its minigames' four
+// Kirbys (player 2 yellow as Keeby, player 3 green, player 4 blue): START in a level drops
 // in, holding START for two seconds drops out, and each Kirby has its own
 // health ([enhancements] coop). As in Kirby's Return to Dream Land, the
 // camera stays with player 1 and a partner off screen for a second is
@@ -68,6 +68,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -201,11 +202,12 @@ constexpr uint32_t kPanelX[2] = {228, 264};
 // its halves meet at line 23, the panels' middle.
 constexpr uint32_t kBoxX = 220, kBoxY = 0, kBoxW = 76, kBoxH = 47, kBoxMiddle = 23;
 // Each player's colour: player 1 Kirby's pink, player 2 Keeby's yellow,
-// player 3 green, player 4 blue.
+// player 3 green, player 4 blue; the minigames' own once read (see
+// "colours").
 struct Rgb {
     float r, g, b;
 };
-constexpr Rgb kPlayerColour[kPlayers] = {
+Rgb kPlayerColour[kPlayers] = {
     {1.00f, 0.55f, 0.74f}, {1.00f, 0.86f, 0.20f}, {0.36f, 0.88f, 0.30f}, {0.30f, 0.58f, 1.00f}};
 // A partner's model (gSegment4StartArray[slot], which the draw sets as
 // segment 4: every list and vertex of the model is reached through it) is
@@ -893,70 +895,181 @@ void set_partner_health(int i, float hp) {
 
 // ---------------------------------------------------------------- colours
 //
-// Players 2-4 are drawn in their colours: player 2 as Keeby (yellow),
-// player 3 green, player 4 blue. Their models are drawn from copies whose
-// skin palettes and colours are recoloured (player 1 is the game's own).
+// Players 2-4 are drawn in the colours Kirby 64 gives its own four Kirbys
+// in the minigames (100-Yard Hop, Bumper Crop Bump, Checkerboard Chase):
+// player 2 yellow (as Keeby), player 3 green, player 4 blue. There each
+// Kirby is model 0x300B8 with texture animation 0x300B0 started at its
+// colour (D_800D7178[player].unk8: the character select's count of players
+// before it who picked the same character, func_8017A070_ovl5), whose step
+// n is the body's palette n (palIndex: images 0x303A3, 0x303A5, 0x303A7,
+// 0x303A9) and the arms' and the feet's primitive colour n. Colour 0 is
+// Kirby's own: the levels' Kirby models have the same body palette, arm and
+// foot colours. Those are read from the ROM once (through the game's bank
+// tables); a partner's model is drawn from a copy whose palettes and colours
+// have Kirby's own replaced by its player's (player 1 is the game's own).
+
+constexpr uint32_t kBanks = 0x800D0184;  // D_800D0184: struct BankHeader* by bank
+constexpr uint32_t kBankImages = 0x08, kBankAnims = 0x10;  // its tables: offsets, then their ROM base
+constexpr uint32_t kMinigamePalettes[kPlayers] = {0x303A3, 0x303A5, 0x303A7, 0x303A9};
+constexpr uint32_t kMinigameColours = 0x300B0;
+constexpr uint32_t kRomScratch = kKeebyPalettes + 32 * kKeebyPaletteSlots;  // 0x100 bytes
+static_assert(kRomScratch + 0x100 <= kKeebyModels);
 
 uint16_t rgba(float r, float g, float b, uint16_t alpha);
 
 // Kirby's skin colours (pink: a red hue, green at least 0.45 of red, not
-// near black or white) made a player's colour at the same brightness; the
-// cheeks (redder), eyes and outlines stay.
+// near black or white); the cheeks (redder), eyes and outlines are not.
 bool is_skin(float r, float g, float b) {
     const float hi = std::max({r, g, b}), lo = std::min({r, g, b});
     const float light = (hi + lo) * 0.5f;
     return r >= g && r >= b && r > 0.0f && g >= 0.45f * r && hi - lo > 0.05f && light > 0.1f && light < 0.95f;
 }
-// Kirby's pink (blue at least green) made Keeby's yellow; other reddish
-// colours a model shares with it (the stone form's rock) only tinted.
-void keeby(float& r, float& g, float& b) {
-    const float k = b >= g ? 1.0f : 0.35f;
-    g += ((r + g) * 0.5f - g) * k;
-    b -= b * 0.5f * k;
-}
-// Players 3 and 4: the pink's hue (about 335-360 degrees) turned to green or
-// blue, more saturated (`grey`: what is left of its greyness) and scaled
-// in brightness; other reddish colours partly.
-struct Turn {
-    float hue, grey, value;
+
+// A colour of Kirby's and what it is in each colour (0: his own).
+struct Colour {
+    uint32_t rgb[kPlayers];  // 0xRRGGBB00, or a palette's 5551 (alpha bit 0)
+    bool wide;               // 8 bits a channel (an arm's, a foot's)
 };
-constexpr Turn kTurn[kPlayers] = {{0.0f, 1.0f, 1.0f}, {0.0f, 1.0f, 1.0f}, {115.0f, 0.55f, 0.85f}, {250.0f, 0.5f, 0.95f}};
-void turn(float& r, float& g, float& b, const Turn& t) {
-    const float k = b >= g ? 1.0f : 0.35f;
-    const float hi = std::max({r, g, b}), lo = std::min({r, g, b});
-    if (hi <= 0.0f || hi == lo) return;
-    float h = hi == r ? 60.0f * (g - b) / (hi - lo) : hi == g ? 60.0f * (2.0f + (b - r) / (hi - lo)) : 60.0f * (4.0f + (r - g) / (hi - lo));
-    h = std::fmod(h + t.hue + 720.0f, 360.0f);
-    const float s = 1.0f - (1.0f - (hi - lo) / hi) * t.grey, v = hi * t.value;
-    const float c = v * s, x = c * (1.0f - std::fabs(std::fmod(h / 60.0f, 2.0f) - 1.0f)), m = v - c;
-    float rr, gg, bb;
-    switch (static_cast<int>(h / 60.0f) % 6) {
-        case 0: rr = c, gg = x, bb = 0; break;
-        case 1: rr = x, gg = c, bb = 0; break;
-        case 2: rr = 0, gg = c, bb = x; break;
-        case 3: rr = 0, gg = x, bb = c; break;
-        case 4: rr = x, gg = 0, bb = c; break;
-        default: rr = c, gg = 0, bb = x; break;
-    }
-    r += (rr + m - r) * k;
-    g += (gg + m - g) * k;
-    b += (bb + m - b) * k;
+struct GameColours {
+    bool read = false;
+    std::vector<Colour> colours;
+} g_colours;
+
+float channel(const Colour& c, int person, int i) {
+    const uint32_t v = c.rgb[person];
+    return c.wide ? ((v >> (24 - 8 * i)) & 0xFF) / 255.0f : ((v >> (11 - 5 * i)) & 31) / 31.0f;
 }
+
+// Asset `id` (bank << 16 | index) of a bank's table (kBankImages,
+// kBankAnims), from the ROM.
+std::vector<uint8_t> rom_asset(uint8_t* rdram, uint32_t id, uint32_t table) {
+    std::vector<uint8_t> out;
+    const uint32_t bank = word(rdram, kBanks + 4 * (id >> 16));
+    if ((bank >> 24) != 0x80) return out;
+    const uint32_t entries = word(rdram, bank + table) + 4 * (id & 0xFFFF), base = word(rdram, bank + table + 4);
+    if ((entries >> 24) != 0x80) return out;
+    const uint32_t start = word(rdram, entries) + base, size = word(rdram, entries + 4) - word(rdram, entries);
+    if (size == 0 || size > 0x1000 || (start & 1) != 0 || start + size > 0x02000000) return out;
+    for (uint32_t o = 0; o < size; o += 0x100) {
+        const uint32_t n = std::min<uint32_t>(0x100, size - o);
+        recomp::do_rom_read(rdram, static_cast<gpr>(static_cast<int32_t>(kRomScratch)), 0x10000000 + start + o, n);
+        for (uint32_t i = 0; i < n; i++) out.push_back(byte_at(rdram, kRomScratch + i));
+    }
+    return out;
+}
+
+uint32_t be32(const std::vector<uint8_t>& b, uint32_t o) {
+    return o + 4 <= b.size() ? (uint32_t(b[o]) << 24) | (uint32_t(b[o + 1]) << 16) | (uint32_t(b[o + 2]) << 8) | b[o + 3] : 0;
+}
+
+// The primitive colours a texture animation's track sets, in order (its
+// commands as animProcessTextureAnimation reads them; colours are the
+// "extra" values, primColor the first).
+std::vector<uint32_t> track_prims(const std::vector<uint8_t>& b, uint32_t o) {
+    std::vector<uint32_t> prims;
+    for (int n = 0; n < 64 && o + 4 <= b.size(); n++) {
+        const uint32_t w = be32(b, o), cmd = w >> 25, mask = (w << 7) >> 22;
+        const uint32_t args = static_cast<uint32_t>(std::popcount(mask));
+        o += 4;
+        if (cmd >= 18 && cmd <= 21) {  // ANIM_CMD_SET_EXTRA_VALUE*
+            if (mask & 1) prims.push_back(be32(b, o));
+            o += 4 * args;
+        } else if (cmd == 5 || cmd == 6) {  // with rates
+            o += 8 * args;
+        } else if ((cmd >= 3 && cmd <= 4) || (cmd >= 7 && cmd <= 11)) {
+            o += 4 * args;
+        } else if (cmd != 2 && cmd != 12) {  // the end, a jump, or what this does not read
+            break;
+        }
+    }
+    return prims;
+}
+
+// The minigames' colours, read the first time (the bank tables are the
+// game's data from boot on).
+void game_colours(uint8_t* rdram) {
+    if (g_colours.read) return;
+    g_colours.read = true;
+    // The body palettes: each of Kirby's entries the colours change.
+    std::vector<uint8_t> pal[kPlayers];
+    for (int p = 0; p < kPlayers; p++) pal[p] = rom_asset(rdram, kMinigamePalettes[p], kBankImages);
+    bool palettes = true;
+    for (const auto& q : pal) palettes = palettes && q.size() == 32;
+    for (uint32_t i = 0; palettes && i < 16; i++) {
+        Colour c{{}, false};
+        bool changes = false;
+        for (int p = 0; p < kPlayers; p++) {
+            c.rgb[p] = ((uint32_t(pal[p][2 * i]) << 8) | pal[p][2 * i + 1]) & 0xFFFE;
+            changes = changes || c.rgb[p] != c.rgb[0];
+        }
+        if (changes) g_colours.colours.push_back(c);
+    }
+    // The arms' and feet's: the animation's tracks that set kPlayers
+    // primitive colours or more (its relocated words, at block +0xC on, hold
+    // the offsets of its tracks and of the lists of them).
+    const std::vector<uint8_t> anim = rom_asset(rdram, kMinigameColours, kBankAnims);
+    const uint32_t relocs = be32(anim, 8);
+    for (uint32_t r = 0; r < relocs && r < 256; r++) {
+        const uint32_t at = be32(anim, 12 + 4 * r), track = be32(anim, at);
+        if ((track & 3) != 0 || (be32(anim, track) >> 25) == 0) continue;  // a list of tracks
+        const std::vector<uint32_t> prims = track_prims(anim, track);
+        if (prims.size() < static_cast<size_t>(kPlayers)) continue;
+        Colour c{{}, true};
+        for (int p = 0; p < kPlayers; p++) c.rgb[p] = prims[p] & 0xFFFFFF00;
+        const bool known = std::any_of(g_colours.colours.begin(), g_colours.colours.end(),
+                                       [&](const Colour& k) { return k.wide && k.rgb[0] == c.rgb[0]; });
+        if (!known) g_colours.colours.push_back(c);
+    }
+    // The HUD's: the arms' skin.
+    for (const Colour& c : g_colours.colours) {
+        if (!c.wide || !is_skin(channel(c, 0, 0), channel(c, 0, 1), channel(c, 0, 2))) continue;
+        for (int p = 0; p < kPlayers; p++) kPlayerColour[p] = {channel(c, p, 0), channel(c, p, 1), channel(c, p, 2)};
+        break;
+    }
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op colours: %zu of Kirby's colours from the minigames (palettes %s, animation %zu bytes)\n",
+                g_colours.colours.size(), palettes ? "read" : "missing", anim.size());
+        fflush(stdout);
+    }
+}
+
+// Another skin colour of Kirby's: as the nearest of his skin colours
+// changes, channel by channel in proportion; reddish colours a model
+// shares with him (the stone form's rock: green above blue) only partly.
 void recolour(float& r, float& g, float& b, int person) {
-    if (person == 1) {
-        keeby(r, g, b);
-    } else if (person > 1 && person < kPlayers) {
-        turn(r, g, b, kTurn[person]);
+    const Colour* nearest = nullptr;
+    float best = 1e9f;
+    for (const Colour& c : g_colours.colours) {
+        const float cr = channel(c, 0, 0), cg = channel(c, 0, 1), cb = channel(c, 0, 2);
+        if (!is_skin(cr, cg, cb)) continue;
+        const float d = (r - cr) * (r - cr) + (g - cg) * (g - cg) + (b - cb) * (b - cb);
+        if (d < best) best = d, nearest = &c;
+    }
+    if (nearest == nullptr) return;
+    const float k = b >= g ? 1.0f : 0.35f;
+    float* v[3] = {&r, &g, &b};
+    for (int i = 0; i < 3; i++) {
+        const float from = channel(*nearest, 0, i), to = channel(*nearest, person, i);
+        const float x = from > 0.02f ? *v[i] * to / from : *v[i] + to - from;
+        *v[i] += (std::clamp(x, 0.0f, 1.0f) - *v[i]) * k;
     }
 }
 uint16_t recolour_5551(uint16_t px, int person) {
+    if (person <= 0 || person >= kPlayers) return px;
+    for (const Colour& c : g_colours.colours) {
+        if (!c.wide && c.rgb[0] == (px & 0xFFFEu)) return static_cast<uint16_t>(c.rgb[person] | (px & 1));
+    }
     float r = ((px >> 11) & 31) / 31.0f, g = ((px >> 6) & 31) / 31.0f, b = ((px >> 1) & 31) / 31.0f;
     if (!is_skin(r, g, b)) return px;
     recolour(r, g, b, person);
     return rgba(r, g, b, px);
 }
-// A G_SETPRIMCOLOR / G_SETENVCOLOR's colour word, recoloured if skin.
+// A G_SETPRIMCOLOR / G_SETENVCOLOR's colour word, recoloured if Kirby's.
 uint32_t recolour_rgba8(uint32_t w1, int person) {
+    if (person <= 0 || person >= kPlayers) return w1;
+    for (const Colour& c : g_colours.colours) {
+        if (c.wide && c.rgb[0] == (w1 & 0xFFFFFF00u)) return c.rgb[person] | (w1 & 0xFF);
+    }
     float r = (w1 >> 24) / 255.0f, gg = ((w1 >> 16) & 0xFF) / 255.0f, b = ((w1 >> 8) & 0xFF) / 255.0f;
     if (!is_skin(r, gg, b)) return w1;
     recolour(r, gg, b, person);
@@ -1017,6 +1130,7 @@ bool is_body_palette(uint32_t pal) {
 // colours (the arms; the goal room's Kirby, greyscale textures tinted by
 // them) recoloured. Copies are kept by source and player, and reused.
 uint32_t keeby_copy(uint8_t* rdram, uint32_t src, bool own, int person) {
+    game_colours(rdram);
     const uint32_t sum = model_sum(rdram, src);
     for (uint32_t i = 0; i < kKeebyModelCopies; i++) {
         Coop::ModelCopy& m = g.models[i];
@@ -2976,6 +3090,7 @@ void trace_frame(uint8_t* rdram) {
 
 void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     if (g.k[0].person < 0) g.k[0].person = 0;
+    game_colours(rdram);
     update_pads();
     step_out(rdram);
     update_targets(rdram);
