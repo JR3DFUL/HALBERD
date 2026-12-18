@@ -188,6 +188,8 @@ void hook_test_attach(uint8_t* rdram, recomp_context*) {
     halberd_test_attach(rdram);
 }
 
+void hook_infinite_flight(uint8_t* rdram, recomp_context* ctx);
+
 // Run a host function when a game function starts.
 struct EntryHook {
     const char* func;
@@ -198,6 +200,7 @@ constexpr EntryHook kEntryHooks[] = {
     {"game_tick", hook_test_attach},  // HALBERD_TEST_* aids (test_aids.cpp)
     {"func_800F61A0", halberd::coop_frame},  // a level frame, before its objects update (coop.cpp)
     {"func_80003DC0", halberd::input_sync_game_ports},  // the game's players from its ports, each frame (input.cpp)
+    {"func_80170D88_ovl3", hook_infinite_flight},       // puffed-up Kirby, each frame (above)
 };
 
 // Run a host function instead of a game function: `hook` (when it returns
@@ -348,6 +351,17 @@ void hook_kirby_speed(uint8_t* rdram, recomp_context* ctx) {
     uint32_t bits;
     std::memcpy(&bits, &speed, sizeof(bits));
     MEM_W(0x64D0, ctx->r1) = static_cast<int32_t>(bits);
+}
+
+// [enhancements] infinite_flight. func_80170D88_ovl3, puffed-up Kirby's
+// per-frame action, counts gKirbyState.floatTimer down from 0xF0: under
+// 0x5B he strains, at 0x3C he flaps tiredly, at 0 he lets the air out. Set
+// back to 0xF0 as it starts, it never runs out. Partners' states are swapped
+// in while theirs runs, so every Kirby flies on.
+void hook_infinite_flight(uint8_t* rdram, recomp_context*) {
+    if (halberd::infinite_flight_now()) {
+        *reinterpret_cast<uint32_t*>(rdram + (0x8012E7DCu & 0x3FFFFFF)) = 0xF0;  // gKirbyState.floatTimer (+0x1C)
+    }
 }
 
 // Widescreen objects. func_800F6830 (ovl2, the level's per-frame update)

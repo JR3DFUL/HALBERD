@@ -534,7 +534,7 @@ one-line summary of the settings in effect.
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
 | `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_upscale` (0: off, 2-6: textures enlarged that many times with xBRZ the first time they are drawn, through RT64's texture dump and replacements; kept in `textures/` in the data directory, so later sessions load them at once; `src/texture_upscale.cpp`); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second and the game's own frames per second, and a log line every ten seconds, below); `path_tracing` (false: path traced sun and sky light over the game's picture, below) |
 | `[audio]` | `volume` (0-100, default 100) |
-| `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false) with `kirby_speed` (1.0-3.0, default 1.5); `menus_4_3` (true: widescreen only while a level is played); `remove_black_border` (false); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
+| `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false: Kirby's movement) with `kirby_speed` (1.0-3.0, default 1.5) and `infinite_flight` (false); `menus_4_3` (true: widescreen only while a level is played); `remove_black_border` (false); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
 | `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
 | `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `connected_ports` (`"auto"` or 1-4; see Controllers) |
 | `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
@@ -607,8 +607,9 @@ console. Adding one: find the instruction in the decomp, add a hook
 function to `kHookFuncs` and the patch to `kirby64.toml`, a setting, and an
 entry in `page_enhancements` (`src/menu.cpp`).
 
-- Kirby's speed (`kirby_speed_enabled`, `kirby_speed` 1.0-3.0, default
-  1.5): Kirby's movement tick (`func_800B531C`) stores each frame's speed
+- Kirby's movement (`kirby_speed_enabled`; the menu's "Kirby's movement"
+  with Speed and Infinite flight under it). Speed (`kirby_speed` 1.0-3.0,
+  default 1.5): Kirby's movement tick (`func_800B531C`) stores each frame's speed
   along the path (his own plus any push) at 0x800B54C8 and moves him by it,
   then puts his own speed back; the hook stores it multiplied. So he covers
   that many times the ground per frame (walking, running, flying), with his
@@ -617,7 +618,14 @@ entry in `page_enhancements` (`src/menu.cpp`).
   GameShark code (`810B54C8 4608 / 810B54CA 4200 / 810B54D4 E428 /
   810B54D6 64D0`), at any multiple. Measured in 1-1: 197.5 units in 90 VIs
   of holding right at 1x, 395.0 at 2x. (Older files with only
-  `kirby_speed` other than 1.0 have it on.)
+  `kirby_speed` other than 1.0 have it on.) Infinite flight
+  (`infinite_flight`, false): puffed-up Kirby's per-frame action
+  (`func_80170D88_ovl3`) counts `gKirbyState.floatTimer` down from 0xF0
+  (straining under 0x5B, a tired flap at 0x3C, the air let out at 0); an
+  entry hook sets it back to 0xF0 each time, so he flies until told
+  otherwise. Every Kirby in co-op too (their states are swapped in while
+  theirs runs). Measured in 1-1 over 7 seconds of flight: 0xEF throughout,
+  against 0xD1 down to 0x09 without it.
 - Widescreen (`aspect_ratio` in `[graphics]`: `expand` matches the window,
   `manual` the `aspect_ratio_target` shape). The game decides what to spawn
   and what is on screen from its own view x projection matrix

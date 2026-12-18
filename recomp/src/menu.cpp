@@ -534,13 +534,15 @@ double g_wide_target = 16.0 / 9.0;
 
 void page_enhancements(halberd::Settings& s) {
     if (Rows rows{"##enhancements"}) {
-        entry("Kirby's speed", s.kirby_speed_enabled);
+        entry("Kirby's movement", s.kirby_speed_enabled);
         if (s.kirby_speed_enabled) {
             float speed = static_cast<float>(s.kirby_speed);
             sub_row("Speed");
             if (ImGui::SliderFloat("##kirbyspeed", &speed, 1.0f, 3.0f, "%.2fx")) {
                 s.kirby_speed = std::clamp(std::round(speed * 4.0) / 4.0, 1.0, 3.0);
             }
+            sub_row("Infinite flight");
+            ImGui::Checkbox("##infflight", &s.infinite_flight);
         }
 
         bool wide = s.aspect_ratio != halberd::AspectMode::Original;
