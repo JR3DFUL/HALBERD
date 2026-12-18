@@ -1735,8 +1735,8 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
 
 // ---------------------------------------------------------------- lives
 //
-// Joining takes half the healthiest Kirby's health (it is how a player
-// comes back, too). A Kirby that goes down while another plays on (Down)
+// Joining (and coming back after going down) gives a Kirby 3 health and
+// takes none from anyone. A Kirby that goes down while another plays on (Down)
 // goes through the game's own death -- its animation and cry, the death
 // music a little quieter -- without what would end the level (the world
 // held, the screen dark, the level's end), then goes in the puff enemies
@@ -3048,22 +3048,14 @@ void follow_pickup(uint8_t* rdram, int i, uint32_t from) {
     }
 }
 
-// Person `person` (not in the game) joins in a free place, with half the
-// healthiest Kirby's health; when no one has two to split, with one of its
-// own (a START that does nothing reads as a broken controller).
+// Person `person` (not in the game) joins in a free place with 3 health,
+// taking nothing from anyone (the same when coming back after going down).
+constexpr float kJoinHealth = 3.0f;
 void join(uint8_t* rdram, recomp_context* ctx, int person) {
-    int giver = 0;
-    for_partners([&](int i) {
-        if (playing(rdram, i) && !g.k[i].ret.active && health(rdram, i) > health(rdram, giver)) giver = i;
-    });
-    const float half = std::floor(health(rdram, giver) / 2.0f);
-    const float share = half >= 1.0f ? half : 0.0f;  // taken from the giver
     if (g_trace) {
-        fprintf(stdout, "[halberd] co-op trace: START (player %d): %s health %.1f, share %.1f%s\n", person + 1,
-                giver == 0 ? "lead" : "partner", health(rdram, giver), share, g_change_hp == nullptr ? ", no change_kirby_hp" : "");
+        fprintf(stdout, "[halberd] co-op trace: START (player %d)\n", person + 1);
         fflush(stdout);
     }
-    if (g_change_hp == nullptr) return;
     int place = 0;
     if (person > 0 && !g.k[person].active) place = person;  // its own place, else any free one
     for (int i = 1; i < kPlayers && place == 0; i++) {
@@ -3077,14 +3069,7 @@ void join(uint8_t* rdram, recomp_context* ctx, int person) {
     spawn(rdram, ctx, place, person);
     if (!g.k[place].active) return;
     if (person == 0 && lead_person() != 0) g.lead_back = place;  // player 1 again: the lead, once set up
-    if (share <= 0.0f) {
-        // nothing taken
-    } else if (giver == 0) {
-        call_f(rdram, ctx, g_change_hp, -share);
-    } else {
-        set_partner_health(giver, health(rdram, giver) - share);
-    }
-    set_partner_health(place, share >= 1.0f ? share : 1.0f);
+    set_partner_health(place, kJoinHealth);
     // Test aids: HALBERD_COOP_P2_HP / HALBERD_COOP_LEAD_HP=<health> after a join.
     if (const char* t = std::getenv("HALBERD_COOP_P2_HP"); t != nullptr) set_partner_health(place, std::strtof(t, nullptr));
     // Test aid: HALBERD_COOP_TEST_P2_ABILITY=<power>: a partner joins with that ability.
@@ -3092,7 +3077,7 @@ void join(uint8_t* rdram, recomp_context* ctx, int person) {
         set_word(place, kKirbyHp + 4, static_cast<uint32_t>(std::atoi(t)));
         set_word(place, kHudPower, static_cast<uint32_t>(std::atoi(t)));
     }
-    if (const char* t = std::getenv("HALBERD_COOP_LEAD_HP"); t != nullptr) {
+    if (const char* t = std::getenv("HALBERD_COOP_LEAD_HP"); t != nullptr && g_change_hp != nullptr) {
         call_f(rdram, ctx, g_change_hp, std::strtof(t, nullptr) - health(rdram, 0));
     }
 }
