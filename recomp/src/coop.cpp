@@ -760,6 +760,8 @@ void update_pads() {
     }
 }
 
+void gulp_clear_mouth(uint8_t* rdram, int i);  // ("gulp")
+
 // Partner place i made for `person`.
 void spawn(uint8_t* rdram, recomp_context* ctx, int i, int person) {
     Kirby& p = g.k[i];
@@ -777,6 +779,7 @@ void spawn(uint8_t* rdram, recomp_context* ctx, int i, int person) {
     p.person = person;
     word(rdram, p.gobj + kGObjOnAnimate) = kKirbyOnAnimate;
     copy_globals_out(rdram, p);           // starts as a copy of player 1's, set up by plyInit on its first run
+    gulp_clear_mouth(rdram, i);           // but not what is in player 1's mouth (plyInit would make it again)
     p.active = true;
     set_word(i, kKirbyHp, 0x40C00000);    // 6.0f until coop_frame sets what it gets
     set_word(i, kHudHpTarget, 6);
@@ -2190,6 +2193,42 @@ void take_back_gulp_health(uint8_t* rdram, int h, const Gulp& u) {
     ks_set(rdram, h, kKsSwallowHp, 4, float_bits(std::max(0.0f, ks_float(rdram, h, kKsSwallowHp) - u.hp)));
 }
 
+// Kirby i's mouth emptied as func_8011C87C empties it, with the counts and
+// the health a gulp would give. What is in the mouth is kept between rooms
+// (unk4, inhaledEntityData): a new room's plyInit makes it again
+// (func_8011CCB8, plyInitCatchOver; for the dump star, kind 6: a block).
+constexpr uint32_t kKsInhales = 0x8012E854;   // currentInhale, firstInhale, secondInhale
+constexpr uint32_t kKsHolding = 0x8012E86C;   // isHoldingEntity
+constexpr uint32_t kHeldThings = 0x800D6F18;  // D_800D6F18[2] (0x10 each)
+void gulp_clear_mouth(uint8_t* rdram, int i) {
+    ks_set(rdram, i, kKsMouth, 1, 0);
+    ks_set(rdram, i, kKsInhaledData, 4, 0);
+    ks_set(rdram, i, kKsHolding, 4, 0);
+    for (uint32_t k = 0; k < 3; k++) ks_set(rdram, i, kKsInhales + 4 * k, 4, 0);
+    for (uint32_t k = 0; k < 8; k++) ks_set(rdram, i, kHeldThings + 4 * k, 4, 0);
+    ks_set(rdram, i, kNumberInhaling, 4, 0);  // (and numberInhaled)
+    ks_set(rdram, i, kKsSwallowHp, 4, 0);
+}
+
+// A Kirby holding a partner went into a door (coop_around_door, in its own
+// turn, its globals in place): it goes in with its mouth empty, and the one
+// it held comes out by it (update_gulp) before the room goes, so neither
+// comes into the next room inside a block.
+uint32_t g_gulp_door = 0;  // that Kirby's GObj
+void gulp_door(uint8_t* rdram) {
+    const int i = g.swapped ? g.in : 0;
+    for (int v = 1; v < kPlayers; v++) {
+        const Gulp& u = g.k[v].gulp;
+        if (u.phase == Gulp::kNone || u.holder != i) continue;
+        if (u.phase == Gulp::kMouth) gulp_clear_mouth(rdram, 0);
+        g_gulp_door = word(rdram, kOmCurrentObj);
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: gulp: the holder goes into a door (mouth emptied)\n");
+            fflush(stdout);
+        }
+    }
+}
+
 uint32_t victim_dobj(uint8_t* rdram, int v) {
     const uint32_t gobj = g.k[v].gulp.victim_gobj;
     return gobj != 0 ? word(rdram, gobj + kGObjDObj) : 0;
@@ -2631,8 +2670,15 @@ void update_gulp(uint8_t* rdram, recomp_context* ctx) {
             gulp_let_out(rdram, ctx, v, Out::kByHolder, false);
             return;
         }
+        if (g_gulp_door != 0 && g_gulp_door == (h == 0 ? word(rdram, kGObjOf) : g.k[h].gobj) && u.phase != Gulp::kFlying) {
+            // its holder went into a door (gulp_door): out by it
+            if (u.phase == Gulp::kPull) gulp_pull_undo(rdram, h);
+            gulp_let_out(rdram, ctx, v, Out::kByHolder, false);
+            return;
+        }
         if (!paused) update_held(rdram, ctx, v);
     });
+    g_gulp_door = 0;
     if (paused || !any_active() || any_down() || g.song_pending || g.final_down || g.pose || g.lead_back != 0 ||
         g.partner_door != 0 || g.stutter > 0) {
         return;
@@ -3003,34 +3049,42 @@ void follow_pickup(uint8_t* rdram, int i, uint32_t from) {
 }
 
 // Person `person` (not in the game) joins in a free place, with half the
-// healthiest Kirby's health.
+// healthiest Kirby's health; when no one has two to split, with one of its
+// own (a START that does nothing reads as a broken controller).
 void join(uint8_t* rdram, recomp_context* ctx, int person) {
     int giver = 0;
     for_partners([&](int i) {
         if (playing(rdram, i) && !g.k[i].ret.active && health(rdram, i) > health(rdram, giver)) giver = i;
     });
-    const float share = std::floor(health(rdram, giver) / 2.0f);
+    const float half = std::floor(health(rdram, giver) / 2.0f);
+    const float share = half >= 1.0f ? half : 0.0f;  // taken from the giver
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: START (player %d): %s health %.1f, share %.1f%s\n", person + 1,
                 giver == 0 ? "lead" : "partner", health(rdram, giver), share, g_change_hp == nullptr ? ", no change_kirby_hp" : "");
         fflush(stdout);
     }
-    if (share < 1.0f || g_change_hp == nullptr) return;
+    if (g_change_hp == nullptr) return;
     int place = 0;
     if (person > 0 && !g.k[person].active) place = person;  // its own place, else any free one
     for (int i = 1; i < kPlayers && place == 0; i++) {
         if (!g.k[i].active) place = i;
     }
-    if (place == 0) return;
+    if (place == 0) {
+        fprintf(stdout, "[halberd] co-op: no free place for player %d\n", person + 1);
+        fflush(stdout);
+        return;
+    }
     spawn(rdram, ctx, place, person);
     if (!g.k[place].active) return;
     if (person == 0 && lead_person() != 0) g.lead_back = place;  // player 1 again: the lead, once set up
-    if (giver == 0) {
+    if (share <= 0.0f) {
+        // nothing taken
+    } else if (giver == 0) {
         call_f(rdram, ctx, g_change_hp, -share);
     } else {
         set_partner_health(giver, health(rdram, giver) - share);
     }
-    set_partner_health(place, share);
+    set_partner_health(place, share >= 1.0f ? share : 1.0f);
     // Test aids: HALBERD_COOP_P2_HP / HALBERD_COOP_LEAD_HP=<health> after a join.
     if (const char* t = std::getenv("HALBERD_COOP_P2_HP"); t != nullptr) set_partner_health(place, std::strtof(t, nullptr));
     // Test aid: HALBERD_COOP_TEST_P2_ABILITY=<power>: a partner joins with that ability.
@@ -3759,6 +3813,7 @@ void halberd::coop_around_crystal_pose(uint8_t* rdram, recomp_context* ctx, reco
 }
 
 void halberd::coop_around_door(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (settings().coop && any_gulp()) gulp_door(rdram);  // (before its walk in picks the mouthful's)
     if (settings().coop && g.swapped) {
         const int i = g.in;
         g.partner_door = i;
@@ -4128,9 +4183,11 @@ void scene_frame(uint8_t* rdram) {
 
 // Partner i put on the lead's spot (as it joins, a room starts, a boss's
 // arena; after a scene, or a flight back: g.k[i].stacked) steps out of it
-// by itself, as if its player walked: behind the lead along the path
-// (player 3 ahead, player 4 further behind), until it stands clear, its
-// player takes over, or it gets no further (a wall). Its stick is set for
+// by itself, as if its player walked: ahead of the lead along the path, the
+// way it faces (behind it is often the door it just came through, which a
+// partner walking into takes everyone back), players 3 and 4 further on,
+// until it stands clear, its player takes over, it gets no further (a wall)
+// or it starts to fall (a ledge: it stops there). Its stick is set for
 // those frames (after update_pads), so it moves as the game moves it.
 constexpr float kStepOut = 16.0f;  // it walks on about as far again before it stops
 constexpr int kStepOutStall = 10, kStepOutStart = 120;  // frames without getting further (before it starts)
@@ -4162,25 +4219,24 @@ void step_out(uint8_t* rdram) {
             k.step_best = d;
             k.step_frames = 0;
         }
-        const float want = kStepOut * (i == 3 ? 2.0f : 1.0f);
+        const float want = kStepOut * static_cast<float>(i);
         const bool own = who.own;  // its player moves it
+        const bool falling = static_cast<uint8_t>(ks_get(rdram, i, kKirbyAction, 1)) == kFallAction;
         const float th = word_float(rdram, kHeading);  // the lead's facing on the ground
         float right[2] = {word_float(rdram, kViewProjection), word_float(rdram, kViewProjection + 4 * 8)};
-        if (own || g.pose || !std::isfinite(d) || d >= want || ++k.step_frames > (k.step_best > 0.0f ? kStepOutStall : kStepOutStart) ||
+        if (own || falling || g.pose || !std::isfinite(d) || d >= want || ++k.step_frames > (k.step_best > 0.0f ? kStepOutStall : kStepOutStart) ||
             !std::isfinite(th) || !unit(right[0], right[1])) {
             k.stacked = false;
             who.step = 0.0f;
             if (g_trace) {
                 fprintf(stdout, "[halberd] co-op trace: player %d stepped out %.1f (%s)\n", k.person + 1, d,
-                        own ? "its player moved" : d >= want ? "clear" : "no further");
+                        own ? "its player moved" : falling ? "a ledge" : d >= want ? "clear" : "no further");
                 fflush(stdout);
             }
             return;
         }
         const float ahead = std::sin(th) * right[0] + std::cos(th) * right[1];  // the lead's facing, on screen
-        float way = ahead >= 0.0f ? -1.0f : 1.0f;                               // behind it
-        if (i == 2) way = -way;
-        who.step = way * 0.45f;
+        who.step = (ahead >= 0.0f ? 1.0f : -1.0f) * 0.45f;                      // ahead of it
     });
 }
 

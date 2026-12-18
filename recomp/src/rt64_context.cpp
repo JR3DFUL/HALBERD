@@ -464,6 +464,7 @@ public:
         // the size it had then as the one to return to, behind SDL's back,
         // so a later Alt+Enter did not come back to a window.
         user_settings::apply_user_settings(app_.get(), user_settings::Stage::AfterSetup);
+        halberd::guard_alt_enter(window_thread_id);  // (main.cpp)
 
         const auto& desc = app_->device->getDescription();
         fprintf(stdout, "[halberd] RT64 ready: API %s, device \"%s\"\n",

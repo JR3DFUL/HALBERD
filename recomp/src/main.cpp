@@ -308,6 +308,42 @@ ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::
 
 } // namespace
 
+#if defined(_WIN32)
+// Alt+Enter on Windows. DXGI watches a window it presents to for Alt+Enter
+// and switches it to exclusive fullscreen by itself. D3D12 swap chains turn
+// that off (plume: MakeWindowAssociation, DXGI_MWA_NO_ALT_ENTER), but a
+// Vulkan driver presenting through DXGI (NVIDIA's default) cannot be told,
+// and its switch fought ours ("fuller" fullscreen). A message hook on the
+// window's thread, installed once RT64 has made its swap chain (so it runs
+// before DXGI's), takes Alt+Enter away from everything else and hands it
+// to the hotkeys as an ordinary key press (update_gfx).
+static std::atomic<bool> g_alt_enter{false};
+static HHOOK g_alt_enter_hook = nullptr;
+static LRESULT CALLBACK alt_enter_hook(int code, WPARAM remove, LPARAM lparam) {
+    if (code == HC_ACTION) {
+        MSG* m = reinterpret_cast<MSG*>(lparam);
+        const bool key = m->message == WM_SYSKEYDOWN || m->message == WM_SYSKEYUP || m->message == WM_SYSCHAR;
+        if (key && m->wParam == VK_RETURN) {
+            if (remove == PM_REMOVE && m->message == WM_SYSKEYDOWN && (m->lParam & (1 << 30)) == 0) {
+                g_alt_enter.store(true);  // a press, not a repeat
+            }
+            m->message = WM_NULL;
+        }
+    }
+    return CallNextHookEx(g_alt_enter_hook, code, remove, lparam);
+}
+#endif
+
+void halberd::guard_alt_enter(uint32_t window_thread_id) {
+#if defined(_WIN32)
+    if (g_alt_enter_hook == nullptr && window_thread_id != 0) {
+        g_alt_enter_hook = SetWindowsHookExW(WH_GETMESSAGE, alt_enter_hook, nullptr, window_thread_id);
+    }
+#else
+    (void)window_thread_id;
+#endif
+}
+
 // Main thread (hotkeys arrive in update_gfx). Done with SDL directly rather
 // than through ultramodern::renderer::set_graphics_config: that request
 // waits in the renderer thread's action queue behind every pending screen
@@ -1033,6 +1069,20 @@ void update_gfx(void*) {
         }
         halberd::input_handle_event(ev);
     }
+#if defined(_WIN32)
+    if (g_alt_enter.exchange(false)) {  // (alt_enter_hook) as the key itself would come
+        SDL_Event key{};
+        key.type = SDL_KEYDOWN;
+        key.key.state = SDL_PRESSED;
+        key.key.keysym.scancode = SDL_SCANCODE_RETURN;
+        key.key.keysym.sym = SDLK_RETURN;
+        key.key.keysym.mod = KMOD_LALT;
+        halberd::input_handle_event(key);
+        key.type = SDL_KEYUP;
+        key.key.state = SDL_RELEASED;
+        halberd::input_handle_event(key);
+    }
+#endif
     // The in-game menu takes the mouse: the pointer stays while it is open.
     if (halberd::menu_open()) {
         last_mouse_motion = std::chrono::steady_clock::now();
