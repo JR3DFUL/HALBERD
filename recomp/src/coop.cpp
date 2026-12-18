@@ -1602,6 +1602,7 @@ constexpr float kWinSide = 50.0f;  // a partner beside the lead in the crystal p
 constexpr float kFarApart = 450.0f;         // a partner flies back past this, seen or not
 constexpr float kStarHeight = 20.0f;  // the sparkles at Kirby's middle, as the candy's
 constexpr float kStarFarthest = 700.0f;  // a longer way starts this far from the lead
+constexpr uint32_t kReturnSound = 0x26C;  // SOUND_MINISTAR1, a star's twinkle (a minigame's)
 
 void place_star(uint8_t* rdram, uint32_t sparkle, const float pos[3]) {
     const uint32_t place = sparkle != 0 ? word(rdram, sparkle + kEffectPlace) : 0;
@@ -1646,6 +1647,7 @@ void start_return(uint8_t* rdram, const recomp_context* ctx, int i) {
     r.frames = std::clamp(static_cast<int>(d / 15.0f), 12, 40);
     show_partner(rdram, i, false);
     if (g_effect != nullptr) r.sparkle = static_cast<uint32_t>(call(rdram, ctx, g_effect, 1, 1, 7));
+    if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kReturnSound);
     place_star(rdram, r.sparkle, r.from);
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: player %d flies back to the lead (%.0f units, %d frames)\n",
