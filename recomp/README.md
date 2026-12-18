@@ -790,7 +790,13 @@ entry in `page_enhancements` (`src/menu.cpp`).
   player pushed the stick for a moment, stopping at a ledge, and the
   story cutscenes (ovl6,
   Kirby's own models there: bank 4's 2-5 and 0x58) show Keeby beside
-  Kirby once player 2 has played and not dropped out. The partner flies back
+  Kirby once player 2 has played and not dropped out. On the title screen
+  a Kirby for each further controller port the game counts
+  (`gValidControllerCount`; one plugged in there is counted at once) stands
+  beside the game's own in that player's colours: his model, animation
+  (each a few frames behind the one before) and draw again (`func_800AB2C0`),
+  in the gaps of the cast (player 2 at his left, 3 beyond Adeleine, 4 past
+  Ribbon); the file select has no Kirby. The partner flies back
   when far apart (450 units) as well as off screen, and the camera never
   leans more than 120 units from the lead; in a boss fight (the boss bar
   up, the boss standing) the camera is at the plain midpoint and nobody
