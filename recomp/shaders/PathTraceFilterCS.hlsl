@@ -4,31 +4,47 @@
 // halberd-recomp: path tracing, one edge-aware a-trous pass (3x3 taps
 // `step` pixels apart; weights fall off with depth and normal differences,
 // and for sun visibility also with its own difference, which keeps shadow
-// edges). The last pass turns sun visibility and sky+bounce into the ratio
-// RT64's picture is multiplied by, or into a debug view.
+// edges). The last pass turns sun visibility and indirect light into the
+// factor RT64's picture is multiplied by, or into a debug view.
 
 #include "PathTraceCommon.hlsli"
 
-float3 debugView(uint mode, Surface s, float4 v, float3 ratio, uint idx) {
+// All the light at a surface: the sun as far as it is seen, the eye light,
+// the unshadowed ambient and the indirect light (sky and bounce), as the
+// legacy RT64 (MIT, DarioSamo) adds its direct and indirect light up.
+float3 totalLight(Surface s, float4 v, uint2 id) {
+    float3 origin, dir;
+    primaryRay(gParams, float2(id) + 0.5f, origin, dir);
+    const float nl = sunCosine(s, gParams.sunDir.xyz);
+    const float nv = s.twoSided ? abs(dot(s.normal, dir)) : max(-dot(s.normal, dir), 0.0f);
+    return gParams.sunColor.rgb * (nl * v.x) + v.yzw + gParams.ambient.rgb + gParams.ambient.w * nv;
+}
+
+// The factor RT64's picture is multiplied by: the light (exposure, curve)
+// times the surface's colour over the game's shading of it. Above 1 it is
+// eased (the picture's colours are lit already: brightening them further
+// bleaches them).
+float3 pictureFactor(float3 light, float3 colour) {
+    const float3 l = pow(max(light * gParams.tuning.y, 0.0f), gParams.compose.x);
+    float3 f = l * colour;
+    f = min(f, 1.0f) + max(f - 1.0f, 0.0f) * gParams.picture.z;
+    return clamp(f, gParams.tuning.x, gParams.compose.w);
+}
+
+float3 debugView(uint mode, Surface s, float4 v, float3 factor, uint idx, uint2 id) {
+    const float3 colour = gAux[pixelCount() + idx].yzw;
     switch (mode) {
     case 1: return s.albedo.rgb;
     case 2: return s.normal * 0.5f + 0.5f;
-    case 3: return ratio * 0.5f;
+    case 3: return factor * 0.5f;
     case 4: return v.xxx;
-    case 5: return v.yzw / max(gParams.skyColor.rgb, 1e-3f) * 0.5f;
+    case 5: return v.yzw;
     case 6: return frac(log2(max(s.depth, 1e-3f)));
-    case 7: {
-        const float4 raw = gNoisy[idx];
-        const float nl = sunCosine(s, gParams.sunDir.xyz);
-        // Characters (the game lights them) keep their shading: only what
-        // blocks the light counts. Scenery shaded beforehand (vertex
-        // colours) is lit by the sun's angle too: brighter toward it,
-        // darker away, against the angle its own shading stands for.
-        const bool lit = (gMaterials[s.material].y & PT_MAT_LIT) != 0u;
-        const float nlRef = lit ? nl : lerp(nl, gParams.relight.y, gParams.relight.x);
-        const float3 den = gParams.sunColor.rgb * nlRef + gParams.skyColor.rgb;
-        return (gParams.sunColor.rgb * (nl * raw.x) + raw.yzw) / max(den, 1e-3f) * 0.5f;
-    }
+    case 7: return pictureFactor(totalLight(s, gNoisy[idx], id), colour) * 0.5f;
+    case 10: return colour * 0.5f;
+    case 11: return s.moving ? float3(1.0f, 0.2f, 0.2f) : (isLit(s.material) ? float3(0.2f, 0.4f, 1.0f) : float3(0.3f, 0.8f, 0.3f));
+    case 12: return totalLight(s, v, id) * 0.5f;
+    case 13: return s.albedo.rgb * totalLight(s, v, id) * gParams.tuning.y;
     default: return s.albedo.rgb;
     }
 }
@@ -88,18 +104,17 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
         return;
     }
 
-    float3 ratio = float3(1.0f, 1.0f, 1.0f);
+    float3 factor = float3(1.0f, 1.0f, 1.0f);
     if (s.hit) {
-        const float nl = sunCosine(s, gParams.sunDir.xyz);
-        const float3 den = gParams.sunColor.rgb * nl + gParams.skyColor.rgb;
-        const float3 num = gParams.sunColor.rgb * (nl * result.x) + result.yzw;
-        ratio = clamp(num / max(den, 1e-3f), gParams.tuning.x, gParams.compose.w);
+        factor = pictureFactor(totalLight(s, result, id), gAux[pixelCount() + idx].yzw);
     }
+    // With the primary hit's triangle, for the composite's upsampling.
+    const float tri = gAux[n + idx].x;
     const uint mode = gParams.overlaySize.w;
     if (mode != 0u) {
-        gOutput[idx] = float4(debugView(mode, s, result, ratio, idx), s.hit ? 1.0f : 0.0f);
+        gOutput[idx] = float4(debugView(mode, s, result, factor, idx, id), tri);
     }
     else {
-        gOutput[idx] = float4(ratio, s.hit ? 1.0f : 0.0f);
+        gOutput[idx] = float4(factor, tri);
     }
 }

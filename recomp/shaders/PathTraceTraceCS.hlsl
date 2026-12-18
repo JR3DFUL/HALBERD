@@ -3,19 +3,17 @@
 //
 // halberd-recomp: path tracing, one path per internal pixel per frame.
 // Primary ray -> surface; a shadow ray toward a point of the sun's disc; a
-// cosine-weighted ray that either sees the sky or finds the surface the
-// bounce light comes from (lit by the sun, with its own shadow ray, and by
-// the sky). Surfaces the game lights itself (characters, whose shading moves
-// with them) only get the sun's shadows. Writes the G-buffer and the noisy
-// sun visibility and sky+bounce.
+// cosine-weighted ray that either leaves the scene (sky light) or finds the
+// surface the bounce light comes from, lit by the sun (with its own shadow
+// ray) and by ambient light, as the legacy RT64 (MIT, DarioSamo) gathers its
+// indirect light. Every surface gets all of it, characters too (their
+// history follows them: the capture gives each vertex's last position).
+// Writes the G-buffer, the noisy sun visibility and indirect light, and the
+// hit's last position and colour factor.
 // The four rays go through one traversal call in a loop (one copy of the
 // traversal code in the shader: fewer registers, more threads in flight).
 
 #include "PathTraceCommon.hlsli"
-
-float3 toLinear(float3 c) {
-    return c * c;  // the picture's colours are near gamma 2
-}
 
 #define STAGE_PRIMARY 0u
 #define STAGE_SUN 1u
@@ -41,17 +39,20 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     Surface s;
     s.hit = false;
     s.twoSided = false;
+    s.moving = false;
     s.material = 0u;
     s.depth = 0.0f;
     s.normal = -dir;
     s.albedo = float4(0.0f, 0.0f, 0.0f, 0.0f);
     float3 p = 0.0f;           // the primary hit, off the surface
     float3 ng = 0.0f;
+    float3 prevPos = 0.0f;
+    float3 factor = 1.0f;
+    uint primaryTri = 0xFFFFFFFFu;
     float sunVis = 0.0f;
-    float3 skyBounce = gParams.skyColor.rgb;
+    float3 indirect = gParams.skyColor.rgb;
     float3 bounceAlbedo = 0.0f;
     float bounceLight = 0.0f;  // n.l at the bounce
-    bool litByGame = false;    // the game lights it (characters): only the sun's shadows are traced
 
     uint stage = STAGE_PRIMARY;
     [loop]
@@ -68,13 +69,23 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             ng = (dot(ng, dir) > 0.0f) ? -ng : ng;
             float3 ns = normalize(at.normal);
             ns = (dot(ns, ng) < 0.0f) ? -ns : ns;
+            const uint word = gTriInfo[h.tri].w;
             s.hit = true;
-            s.twoSided = (gTriInfo[h.tri].w & PT_TRI_TWOSIDED) != 0u;
+            s.twoSided = (word & PT_TRI_TWOSIDED) != 0u;
+            s.moving = (word & PT_TRI_MOVING) != 0u;
             s.material = at.material;
             s.depth = mulCols(gParams.clipFromWorld, float4(pos, 1.0f)).w;
             s.normal = ns;
             s.albedo = surfaceAlbedo(at);
-            litByGame = (gMaterials[at.material].y & PT_MAT_LIT) != 0u;
+            factor = colourFactor(at);
+            // A dark see-through layer on it (the game's round shadow of a
+            // character, whose traced shadow stands in): lightened back.
+            if ((h.layerTri != 0xFFFFFFFFu) && (h.layerT <= h.t * (1.0f + PT_LAYER_DEPTH))) {
+                const float4 layer = surfaceAlbedo(triangleAttributes(h.layerTri, h.layerU, h.layerV));
+                factor /= max(1.0f - saturate(layer.a) * (1.0f - luminance(layer.rgb)), 0.25f);
+            }
+            prevPos = previousPosition(h.tri, h.u, h.v);
+            primaryTri = h.tri;
             const float offset = max(gParams.skyColor.w, h.t * 2e-4f);
             p = pos + ng * offset;
             // Next: a point of the sun's disc, if the sun is in front (of
@@ -98,21 +109,18 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
         else if (stage == STAGE_SUN) {
             sunVis = hit ? 0.0f : 1.0f;
         }
-        if (litByGame) {
-            break;  // the game's own lighting stands for the sky and bounce
-        }
         else if (stage == STAGE_SKY) {
             if (!hit) {
-                break;
+                break;  // the sky's light
             }
             const Attributes bt = triangleAttributes(h.tri, h.u, h.v);
             float3 bg = geometricNormal(h.tri);
             bg = (dot(bg, dir) > 0.0f) ? -bg : bg;
             float3 bn = normalize(bt.normal);
             bn = (dot(bn, bg) < 0.0f) ? -bn : bn;
-            bounceAlbedo = toLinear(surfaceAlbedo(bt).rgb);
+            bounceAlbedo = surfaceAlbedo(bt).rgb * gParams.bounceLight.w;
             bounceLight = max(dot(bn, sunDir), 0.0f);
-            skyBounce = bounceAlbedo * (gParams.sunColor.rgb * bounceLight + gParams.skyColor.rgb * gParams.tuning2.w) * gParams.tuning.y;
+            indirect = bounceAlbedo * (gParams.sunColor.rgb * bounceLight + gParams.bounceLight.rgb);
             if ((bounceLight > 0.0f) && (gParams.counts.z != 0u)) {
                 origin = origin + dir * h.t + bg * max(gParams.skyColor.w, h.t * 2e-4f);
                 dir = sunDir;
@@ -125,7 +133,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
         }
         else {  // STAGE_BOUNCE_SUN
             if (hit) {
-                skyBounce = bounceAlbedo * (gParams.skyColor.rgb * gParams.tuning2.w) * gParams.tuning.y;
+                indirect = bounceAlbedo * gParams.bounceLight.rgb;
             }
             break;
         }
@@ -142,5 +150,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     }
 
     gGBuffer[cur * pixelCount() + idx] = packSurface(s);
-    gNoisy[idx] = s.hit ? float4(sunVis, skyBounce) : float4(1.0f, gParams.skyColor.rgb);
+    gNoisy[idx] = s.hit ? float4(sunVis, indirect) : float4(1.0f, gParams.skyColor.rgb);
+    gAux[idx] = float4(prevPos, 0.0f);
+    gAux[pixelCount() + idx] = float4(s.hit ? float(primaryTri) : -1.0f, factor);
 }

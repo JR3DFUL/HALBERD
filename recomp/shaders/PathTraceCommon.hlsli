@@ -4,39 +4,49 @@
 // halberd-recomp: path tracing, what the compute passes share
 // (src/path_trace_render.cpp has the matching C++ side). The scene is a
 // two-wide BVH in storage buffers, traversed in software (no ray tracing
-// hardware needed). A pixel's "ratio" is how much its light differs from
-// open sunlight and sky: sun visibility, sky visibility and one bounce,
-// divided by the same light unshadowed. RT64's picture is multiplied by it.
+// hardware needed). Each pixel gets the light the path tracer finds there
+// (sun, an eye light, unshadowed ambient, sky and one bounce of sun and
+// ambient light, as the path-traced N64 renders of the legacy RT64 light a
+// scene) times how much brighter the surface's own colour is than the shade
+// the game put on it (the game's lights on lit surfaces; a vertex colour is
+// kept as the surface's colour). RT64's picture is multiplied by that factor.
 
 #define PT_GROUP 8
 
 #define PT_TRI_CUTOUT    0x80000000u  // in a triangle's material word
 #define PT_TRI_NOSHADOW  0x40000000u
 #define PT_TRI_TWOSIDED  0x20000000u
-#define PT_TRI_MATERIAL  0x1FFFFFFFu
+#define PT_TRI_MOVING    0x10000000u  // a vertex moved since the frame before (characters)
+#define PT_TRI_LAYER     0x08000000u  // a dark see-through layer (a round shadow): only primary rays note it
+#define PT_TRI_MATERIAL  0x07FFFFFFu
 
 #define PT_MAT_LIT 4u                 // Material::flags kLit
 
 #define PT_INF 1e30f
 
+// Light is in the picture's own (gamma) units, as the legacy RT64 lit its
+// picture: a surface's colour times the light it gets.
 struct Params {
     float4 worldFromClip[4];      // columns
     float4 clipFromWorld[4];
     float4 prevClipFromWorld[4];
     float4 sunDir;                // toward the sun, unit; w: tan of the sun disc's radius
-    float4 sunColor;              // grey (the ratio does not tint); w: sky ray length
-    float4 skyColor;              // grey; w: ray offset (world units)
+    float4 sunColor;              // sunlight; w: sky ray length
+    float4 skyColor;              // light from the sky (a ray that leaves the scene); w: ray offset (world units)
+    float4 ambient;               // light every surface gets, unshadowed; w: eye light (n.v)
+    float4 bounceLight;           // what lights a bounce surface besides the sun; w: bounce strength
+    float4 pictureWorldFromClip[4];  // the camera of the picture being lit (in between the last frame and this one)
+    float4 picture;               // x: where the picture stands between the last frame (0) and this one (1); y: upsampling on; z: how much of a factor above 1 is kept
     float4 viewport;              // N64 viewport: scale x, y, translate x, y (framebuffer pixels)
     float4 gameFromPixel;         // internal pixel centre -> framebuffer: x = .x + .z * px, y = .y + .w * py
-    float4 tuning;                // ambient floor, bounce strength, sun history alpha, sky history alpha
-    float4 tuning2;               // front-face sign, depth tolerance, normal power, sky light at a bounce
+    float4 tuning;                // darkest factor, exposure, sun history alpha, sky history alpha
+    float4 tuning2;               // front-face sign, depth tolerance, normal power, sky history alpha of moving surfaces
     uint4 size;                   // internal width, height, frame index, history valid
     uint4 counts;                 // nodes, triangles, bounce shadow rays, parity (current half of the ping-pong buffers)
     float4 windowRect;            // the internal grid in window pixels: x, y, width, height
     float4 overlayMap;            // window pixel -> framebuffer pixel for the overlay: x = .x + .z * wx, y = .y + .w * wy
     uint4 overlaySize;            // framebuffer width, height, mask present, debug view
-    float4 compose;               // gamma exponent, debug blend, lit left of this window x, largest ratio
-    float4 relight;               // scenery the game shaded beforehand: how much the sun's angle relights it (0-1), the angle its shading stands for (cosine)
+    float4 compose;               // light curve (exponent), debug blend, lit left of this window x, largest factor
 };
 
 float4 mulCols(float4 m[4], float4 v) {
@@ -108,6 +118,7 @@ float luminance(float3 c) {
 struct Surface {
     bool hit;
     bool twoSided;    // lit from either side (leaves, flat props)
+    bool moving;      // moved since the frame before (characters)
     uint material;
     float depth;      // clip w of the primary hit (linear depth)
     float3 normal;    // shading normal, toward the camera
@@ -115,7 +126,7 @@ struct Surface {
 };
 
 uint4 packSurface(Surface s) {
-    const uint flags = (s.hit ? 1u : 0u) | (s.twoSided ? 2u : 0u) | ((s.material & 0xFFFFFFu) << 8);
+    const uint flags = (s.hit ? 1u : 0u) | (s.twoSided ? 2u : 0u) | (s.moving ? 4u : 0u) | ((s.material & 0xFFFFFFu) << 8);
     return uint4(asuint(s.hit ? s.depth : 0.0f), packNormal(s.normal), packColor(s.albedo), flags);
 }
 
@@ -123,6 +134,7 @@ Surface unpackSurface(uint4 v) {
     Surface s;
     s.hit = (v.w & 1u) != 0;
     s.twoSided = (v.w & 2u) != 0;
+    s.moving = (v.w & 4u) != 0;
     s.material = v.w >> 8;
     s.depth = asfloat(v.x);
     s.normal = unpackNormal(v.y);
@@ -136,16 +148,22 @@ float sunCosine(Surface s, float3 sunDir) {
     return s.twoSided ? abs(c) : max(c, 0.0f);
 }
 
-// Internal pixel (centre at +0.5) -> framebuffer coordinates -> primary ray.
-void primaryRay(Params p, float2 pixel, out float3 origin, out float3 dir) {
+// Internal pixel (centre at +0.5) -> framebuffer coordinates -> a ray
+// through the camera worldFromClip (a column array) inverts.
+void cameraRay(Params p, float4 worldFromClip[4], float2 pixel, out float3 origin, out float3 dir) {
     const float2 game = p.gameFromPixel.xy + p.gameFromPixel.zw * pixel;
     const float2 ndc = float2((game.x - p.viewport.z) / p.viewport.x, (p.viewport.w - game.y) / p.viewport.y);
-    float4 nearPoint = mulCols(p.worldFromClip, float4(ndc, -1.0f, 1.0f));
-    float4 farPoint = mulCols(p.worldFromClip, float4(ndc, 1.0f, 1.0f));
+    float4 nearPoint = mulCols(worldFromClip, float4(ndc, -1.0f, 1.0f));
+    float4 farPoint = mulCols(worldFromClip, float4(ndc, 1.0f, 1.0f));
     nearPoint.xyz /= nearPoint.w;
     farPoint.xyz /= farPoint.w;
     origin = nearPoint.xyz;
     dir = normalize(farPoint.xyz - nearPoint.xyz);
+}
+
+// The traced frame's primary ray.
+void primaryRay(Params p, float2 pixel, out float3 origin, out float3 dir) {
+    cameraRay(p, p.worldFromClip, pixel, origin, dir);
 }
 
 // World position -> internal pixel coordinates (centre at +0.5) in the frame
@@ -168,15 +186,16 @@ ConstantBuffer<Params> gParams : register(b1);
 StructuredBuffer<float4> gNodes : register(t2);     // 4 per node: left min + ref, left max + count, right min + ref, right max + count
 StructuredBuffer<float4> gTris : register(t3);      // 3 per triangle: v0 + material word, edge 1 + capture order, edge 2
 StructuredBuffer<uint4> gTriInfo : register(t4);    // vertex indices, material word
-StructuredBuffer<float4> gVerts : register(t5);     // 2 per vertex: normal + colour, uv
-StructuredBuffer<uint4> gMaterials : register(t6);  // texture, flags, alpha_ref, colour
+StructuredBuffer<float4> gVerts : register(t5);     // 3 per vertex: normal + colour, uv, position the frame before
+StructuredBuffer<uint4> gMaterials : register(t6);  // 2 per material: texture, flags, alpha_ref, colour; shade
 StructuredBuffer<uint4> gTexInfo : register(t7);    // texel offset, width | height << 16, wrap s | wrap t << 8
 StructuredBuffer<uint> gTexels : register(t8);
 RWStructuredBuffer<uint4> gGBuffer : register(u9);   // 2 halves x pixels
 RWStructuredBuffer<float4> gNoisy : register(u10);   // pixels: sun visibility, sky + bounce
 RWStructuredBuffer<float4> gHistory : register(u11); // 2 halves x pixels x (sun visibility + sky, history lengths)
 RWStructuredBuffer<float4> gFilter : register(u12);  // 2 halves x pixels
-RWStructuredBuffer<float4> gOutput : register(u13);  // pixels: ratio, coverage (or the debug view)
+RWStructuredBuffer<float4> gOutput : register(u13);  // pixels: factor (or the debug view), the primary hit's triangle (-1: none)
+RWStructuredBuffer<float4> gAux : register(u14);     // 2 x pixels: the primary hit's place the frame before; its triangle, colour factor
 
 int wrapCoord(int x, int n, uint mode) {
     if (mode == 2u) {
@@ -223,8 +242,8 @@ struct Attributes {
 Attributes triangleAttributes(uint tri, float u, float v) {
     const uint4 info = gTriInfo[tri];
     const float w = 1.0f - u - v;
-    const float4 a0 = gVerts[info.x * 2], a1 = gVerts[info.y * 2], a2 = gVerts[info.z * 2];
-    const float2 t0 = gVerts[info.x * 2 + 1].xy, t1 = gVerts[info.y * 2 + 1].xy, t2 = gVerts[info.z * 2 + 1].xy;
+    const float4 a0 = gVerts[info.x * 3], a1 = gVerts[info.y * 3], a2 = gVerts[info.z * 3];
+    const float2 t0 = gVerts[info.x * 3 + 1].xy, t1 = gVerts[info.y * 3 + 1].xy, t2 = gVerts[info.z * 3 + 1].xy;
     Attributes r;
     r.normal = a0.xyz * w + a1.xyz * u + a2.xyz * v;
     r.uv = t0 * w + t1 * u + t2 * v;
@@ -236,28 +255,54 @@ Attributes triangleAttributes(uint tri, float u, float v) {
 // Alpha-tested texels below the material's threshold let rays through.
 bool isHole(uint tri, float u, float v) {
     const uint4 info = gTriInfo[tri];
-    const uint4 mat = gMaterials[info.w & PT_TRI_MATERIAL];
+    const uint4 mat = gMaterials[(info.w & PT_TRI_MATERIAL) * 2];
     if (mat.x == 0xFFFFFFFFu) {
         return false;
     }
     const float w = 1.0f - u - v;
-    const float2 uv = gVerts[info.x * 2 + 1].xy * w + gVerts[info.y * 2 + 1].xy * u + gVerts[info.z * 2 + 1].xy * v;
+    const float2 uv = gVerts[info.x * 3 + 1].xy * w + gVerts[info.y * 3 + 1].xy * u + gVerts[info.z * 3 + 1].xy * v;
     const float alpha = sampleTexture(mat.x, uv).a * unpackColor(mat.w).a;
     return alpha < asfloat(mat.z);
 }
 
-// Surface colour: texel x material colour x vertex colour (not for lit
-// surfaces, whose vertex colour is the game's shading).
+// The primary hit's place the frame before (the vertices' own motion).
+float3 previousPosition(uint tri, float u, float v) {
+    const uint4 info = gTriInfo[tri];
+    const float w = 1.0f - u - v;
+    return gVerts[info.x * 3 + 2].xyz * w + gVerts[info.y * 3 + 2].xyz * u + gVerts[info.z * 3 + 2].xyz * v;
+}
+
+bool isLit(uint material) {
+    return (gMaterials[material * 2].y & PT_MAT_LIT) != 0u;
+}
+
+// Surface colour: texel x material colour x vertex colour; a lit surface
+// has the game's lights without their direction in place of its vertex
+// colour (the game's shading).
 float4 surfaceAlbedo(Attributes at) {
-    const uint4 mat = gMaterials[at.material];
+    const uint4 mat = gMaterials[at.material * 2];
     float4 c = unpackColor(mat.w);
     if ((mat.y & PT_MAT_LIT) == 0u) {
         c *= at.color;
+    }
+    else {
+        c.rgb *= unpackColor(gMaterials[at.material * 2 + 1].x).rgb;
     }
     if (mat.x != 0xFFFFFFFFu) {
         c *= sampleTexture(mat.x, at.uv);
     }
     return c;
+}
+
+// How much brighter the surface is than the game drew it: its colour over
+// the shade the game lit it with (lit surfaces; 1 for the others).
+float3 colourFactor(Attributes at) {
+    const uint4 mat = gMaterials[at.material * 2];
+    if ((mat.y & PT_MAT_LIT) == 0u) {
+        return 1.0f;
+    }
+    const float3 own = unpackColor(gMaterials[at.material * 2 + 1].x).rgb;
+    return min(own / max(at.color.rgb, 1.0f / 64.0f), 4.0f);
 }
 
 struct Hit {
@@ -266,6 +311,11 @@ struct Hit {
     float u;
     float v;
     uint order;  // the triangle's place in the captured frame (drawing order)
+    // Primary rays: the nearest dark see-through layer met (layerTri ~0: none).
+    float layerT;
+    uint layerTri;
+    float layerU;
+    float layerV;
 };
 
 float2 slab(float3 bmin, float3 bmax, float3 origin, float3 invDir, float tmax) {
@@ -282,6 +332,9 @@ float2 slab(float3 bmin, float3 bmax, float3 origin, float3 invDir, float tmax) 
 // Hits this close (relative) are one surface drawn twice (a path over the
 // grass): the one drawn later wins, as on the game's screen.
 #define PT_TIE 1e-4f
+// A dark layer this far (relative) behind the surface still lies on it (the
+// game draws it as a decal over uneven ground).
+#define PT_LAYER_DEPTH 0.02f
 
 // Software BVH traversal. Returns tri = 0xFFFFFFFF on a miss.
 Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
@@ -295,9 +348,16 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
     best.u = 0.0f;
     best.v = 0.0f;
     best.order = 0u;
+    best.layerT = PT_INF;
+    best.layerTri = 0xFFFFFFFFu;
+    best.layerU = 0.0f;
+    best.layerV = 0.0f;
     if (gParams.counts.y == 0u) {
         return best;
     }
+    // How far past the nearest hit boxes are still opened (primary rays look
+    // for dark layers a little behind it).
+    const float slack = 1.0f + ((kind == PT_RAY_PRIMARY) ? PT_LAYER_DEPTH : PT_TIE);
     uint stack[32];
     uint sp = 0;
     uint node = 0;
@@ -307,7 +367,7 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
         const float4 lmax = gNodes[node * 4 + 1];
         const float4 rmin = gNodes[node * 4 + 2];
         const float4 rmax = gNodes[node * 4 + 3];
-        const float reach = best.t * (1.0f + PT_TIE);
+        const float reach = best.t * slack;
         const float2 tl = slab(lmin.xyz, lmax.xyz, origin, invDir, reach);
         const float2 tr = slab(rmin.xyz, rmax.xyz, origin, invDir, reach);
         bool hitL = tl.x <= tl.y;
@@ -321,6 +381,9 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
                 const float4 v0 = gTris[tri * 3 + 0];
                 const uint word = asuint(v0.w);
                 if ((kind == PT_RAY_SHADOW) && ((word & PT_TRI_NOSHADOW) != 0u)) {
+                    continue;
+                }
+                if (((word & PT_TRI_LAYER) != 0u) && (kind != PT_RAY_PRIMARY)) {
                     continue;
                 }
                 const float4 e1w = gTris[tri * 3 + 1];
@@ -346,6 +409,15 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
                     continue;
                 }
                 const float t = dot(e2, q) * inv;
+                if ((word & PT_TRI_LAYER) != 0u) {
+                    if ((t > 0.0f) && (t < best.layerT) && (t < best.t * (1.0f + PT_LAYER_DEPTH))) {
+                        best.layerT = t;
+                        best.layerTri = tri;
+                        best.layerU = u;
+                        best.layerV = v;
+                    }
+                    continue;
+                }
                 if ((t <= 0.0f) || (t >= best.t * (1.0f + PT_TIE))) {
                     continue;
                 }
@@ -366,8 +438,8 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
                 }
             }
         }
-        hitL = hitL && (asuint(lmax.w) == 0u) && (tl.x <= best.t * (1.0f + PT_TIE));
-        hitR = hitR && (asuint(rmax.w) == 0u) && (tr.x <= best.t * (1.0f + PT_TIE));
+        hitL = hitL && (asuint(lmax.w) == 0u) && (tl.x <= best.t * slack);
+        hitR = hitR && (asuint(rmax.w) == 0u) && (tr.x <= best.t * slack);
         if (hitL && hitR) {
             const bool leftFirst = tl.x <= tr.x;
             if (sp < 32u) {
