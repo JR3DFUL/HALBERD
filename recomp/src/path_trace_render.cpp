@@ -11,12 +11,19 @@
 //     new, and runs the compute passes on a queue and command list of its
 //     own, which it waits for: one path per internal pixel (primary ray, a
 //     shadow ray toward the sun's disc, a cosine ray for sky or one bounce),
-//     temporal accumulation (reprojected with the last frame's camera) and
-//     edge-aware a-trous passes, into storage buffers;
+//     temporal accumulation (reprojected with each vertex's last position)
+//     and edge-aware a-trous passes, into storage buffers. The light is
+//     summed as the legacy RT64 (MIT, DarioSamo) lights a level: sun, eye
+//     light, ambient, sky and bounce, in the picture's units;
 //   - two full-screen draws in RT64's own command list, over the game's 3D
 //     area of the swap chain image, multiply the picture by the result (the
-//     "ratio": light as traced / the same light unshadowed), where the game
-//     drew no 2D over it.
+//     light times the surface's colour over the game's shading of it),
+//     where the game drew no 2D over it. Each picture pixel casts its own
+//     ray and takes the factor from the traced pixels on its surface.
+//   - above the game's frame rate RT64 shows several pictures a frame, in
+//     between the last frame and this one: each is lit with the frame's
+//     light through the camera in between (composite()); tracing runs once
+//     a frame.
 // Rays are cast through the same mapping RT64 uses to put the game's
 // framebuffer in the window (VIRenderer::getViewportAndScissor, and the wider
 // projection of "expand"), so the light lines up with what RT64 drew. The
@@ -25,19 +32,20 @@
 // RT64's build_shader (CMakeLists.txt).
 //
 // Environment: HALBERD_PT_STATS=1 logs the time of each stage every 60
-// frames; HALBERD_PT_DEBUG=1..9 shows albedo, normals, ratio, sun
-// visibility, sky+bounce, depth, the unfiltered ratio, albedo over the
-// picture, or the picture lit on its left half only (before/after);
-// HALBERD_PT_SCALE=<0.1..1> fixes the internal resolution (part of the 3D
-// area's size); HALBERD_PT_BUDGET_MS (default 4) is the GPU time it is
-// lowered to fit; HALBERD_PT_FRONT=1/-1/0 is which winding primary rays see
-// the front of (0: both). The look: HALBERD_PT_SUN (sun over sky, 2.5),
-// HALBERD_PT_SUN_RADIUS (degrees, 2.5), HALBERD_PT_BOUNCE (0.5),
-// HALBERD_PT_FLOOR (darkest ratio, 0.25), HALBERD_PT_MAX (brightest, 1.3),
-// HALBERD_PT_SKY_LENGTH (sky rays, part of the scene's size, 0.35),
-// HALBERD_PT_RELIGHT (0-1, 1: scenery the game shaded beforehand also takes
-// the sun's angle) and HALBERD_PT_RELIGHT_REF (the angle its shading stands
-// for, as a cosine, 0.6).
+// frames; HALBERD_PT_DEBUG=1..13 shows albedo, normals, the factor, sun
+// visibility, indirect light, depth, the unfiltered factor, albedo over the
+// picture, the picture lit on its left half only (before/after), the colour
+// factor, moving (red) / lit (blue) / other (green) surfaces, the light, or
+// albedo x light; HALBERD_PT_SCALE=<0.1..1> fixes the internal resolution
+// (part of the 3D area's size); HALBERD_PT_BUDGET_MS (default 4) is the GPU
+// time it is lowered to fit; HALBERD_PT_FRONT=1/-1/0 is which winding
+// primary rays see the front of (0: both); HALBERD_PT_UPSAMPLE=0 upsamples
+// bilinearly. The look (see Gpu): HALBERD_PT_SUN, _SUN_RADIUS (degrees),
+// _AMBIENT, _EYE, _SKY, _SKY_TINT (how much of the backdrop's hue the sky
+// keeps), _TINT (how much the ambient leans toward it), _BOUNCE,
+// _BOUNCE_AMBIENT, _EXPOSURE, _CURVE (an exponent on the light), _FLOOR and
+// _MAX (the darkest and brightest factor), _SKY_LENGTH (sky rays, part of
+// the scene's size).
 
 #include <algorithm>
 #include <atomic>
@@ -136,7 +144,9 @@ std::unique_ptr<plume::RenderShader> make_shader(plume::RenderDevice* device, pl
 constexpr uint32_t kTriCutout = 0x80000000u;
 constexpr uint32_t kTriNoShadow = 0x40000000u;
 constexpr uint32_t kTriTwoSided = 0x20000000u;
-constexpr uint32_t kTriMaterial = 0x1FFFFFFFu;
+constexpr uint32_t kTriMoving = 0x10000000u;
+constexpr uint32_t kTriLayer = 0x08000000u;
+constexpr uint32_t kTriMaterial = 0x07FFFFFFu;
 
 // A captured frame, ready for the GPU (builder thread).
 struct Scene {
@@ -144,8 +154,8 @@ struct Scene {
     std::vector<float> nodes;          // 16 per node
     std::vector<float> tris;           // 12 per triangle (BVH order)
     std::vector<uint32_t> tri_info;    // 4 per triangle
-    std::vector<float> verts;          // 8 per vertex
-    std::vector<uint32_t> materials;   // 4 per material
+    std::vector<float> verts;          // 12 per vertex
+    std::vector<uint32_t> materials;   // 8 per material
     std::vector<uint32_t> tex_info;    // 4 per texture
     std::vector<uint32_t> texels;
     std::vector<uint32_t> overlay;     // the overlay mask, 4 pixels a word
@@ -316,19 +326,20 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame) {
         const bool textured = m.texture >= 0 && uint32_t(m.texture) < nt && tex_ok[m.texture];
         uint32_t alpha_ref;
         std::memcpy(&alpha_ref, &m.alpha_ref, 4);
-        scene->materials.insert(scene->materials.end(),
-                                {textured ? uint32_t(m.texture) : 0xFFFFFFFFu, m.flags, alpha_ref, m.color});
+        scene->materials.insert(scene->materials.end(), {textured ? uint32_t(m.texture) : 0xFFFFFFFFu, m.flags, alpha_ref,
+                                                         m.color, m.shade, 0u, 0u, 0u});
         mat_word[i] = i | ((m.flags & pt::kCutout) ? kTriCutout : 0u) | ((m.flags & pt::kNoShadow) ? kTriNoShadow : 0u) |
-                      ((m.flags & pt::kTwoSided) ? kTriTwoSided : 0u);
+                      ((m.flags & pt::kTwoSided) ? kTriTwoSided : 0u) | ((m.flags & pt::kLayer) ? kTriLayer : 0u);
     }
     if (nm == 0) {
-        scene->materials.insert(scene->materials.end(), {0xFFFFFFFFu, 0u, 0u, 0xFFFFFFFFu});
+        scene->materials.insert(scene->materials.end(), {0xFFFFFFFFu, 0u, 0u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u, 0u});
     }
 
-    scene->verts.resize(size_t(nv) * 8);
+    scene->verts.resize(size_t(nv) * 12);
+    std::vector<bool> moved(nv, false);
     for (uint32_t i = 0; i < nv; i++) {
         const pt::Vertex& v = f.vertices[i];
-        float* d = &scene->verts[size_t(i) * 8];
+        float* d = &scene->verts[size_t(i) * 12];
         float color;
         std::memcpy(&color, &v.color, 4);
         d[0] = v.normal[0];
@@ -338,6 +349,15 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame) {
         d[4] = v.uv[0];
         d[5] = v.uv[1];
         d[6] = d[7] = 0.0f;
+        bool finite = true;
+        for (int k = 0; k < 3; k++) {
+            finite = finite && std::isfinite(v.prev[k]);
+        }
+        for (int k = 0; k < 3; k++) {
+            d[8 + k] = finite ? v.prev[k] : v.pos[k];
+            moved[i] = moved[i] || (finite && std::fabs(v.prev[k] - v.pos[k]) > 1e-3f * (1.0f + std::fabs(v.pos[k])));
+        }
+        d[11] = 0.0f;
     }
 
     // Triangles worth tracing: valid indices, finite, with an area.
@@ -390,7 +410,8 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame) {
         const float* a = f.vertices[t.v[0]].pos;
         const float* b = f.vertices[t.v[1]].pos;
         const float* c = f.vertices[t.v[2]].pos;
-        const uint32_t word = nm != 0 ? mat_word[t.material] : 0u;
+        const uint32_t word = (nm != 0 ? mat_word[t.material] : 0u) |
+                              ((moved[t.v[0]] || moved[t.v[1]] || moved[t.v[2]]) ? kTriMoving : 0u);
         float wf;
         std::memcpy(&wf, &word, 4);
         float* d = &scene->tris[i * 12];
@@ -563,6 +584,10 @@ struct Params {
     float sun_dir[4];
     float sun_color[4];
     float sky_color[4];
+    float ambient[4];
+    float bounce_light[4];
+    float picture_world_from_clip[16];
+    float picture[4];
     float viewport[4];
     float game_from_pixel[4];
     float tuning[4];
@@ -573,7 +598,6 @@ struct Params {
     float overlay_map[4];
     uint32_t overlay_size[4];
     float compose[4];
-    float relight[4];
 };
 
 struct Buffer {
@@ -586,11 +610,20 @@ struct Level {
     float scale;
     bool bounce_shadow;
 };
-constexpr Level kLevels[] = {{0.5f, true}, {0.4f, true}, {0.33f, false}, {0.25f, false}};
+constexpr Level kLevels[] = {{0.66f, true}, {0.5f, true}, {0.4f, true}, {0.33f, false}};
 constexpr int kLevelCount = int(sizeof(kLevels) / sizeof(kLevels[0]));
+constexpr int kStartLevel = 1;
 constexpr uint32_t kMaxPixels = 1280 * 720;
 
 enum Query { kQueryStart, kQueryUpload, kQueryTrace, kQueryTemporal, kQueryFilter, kQueryCount };
+
+// Where RT64 put the game's 3D area in the swap chain image, and how its
+// pixels map back to the game's framebuffer.
+struct Mapping {
+    float rect[4];       // the 3D area in window pixels: x, y, width, height
+    float to_game[4];    // window -> framebuffer for the 3D: x = [0] + [2] * wx, y = [1] + [3] * wy
+    float to_overlay[4]; // window -> framebuffer for 2D (not widened)
+};
 
 struct Gpu {
     RT64::Application* app = nullptr;
@@ -613,7 +646,7 @@ struct Gpu {
     Buffer upload;
     std::unique_ptr<plume::RenderBuffer> params;  // upload heap
     // Per pixel.
-    Buffer gbuffer, noisy, history, filtered, output;
+    Buffer gbuffer, noisy, history, filtered, output, aux;
     uint32_t width = 0, height = 0;
     bool sets_dirty = true;
 
@@ -624,22 +657,43 @@ struct Gpu {
     bool history_valid = false;
     float prev_clip_from_world[16] = {};
     uint64_t prev_number = 0;
+    // The pictures of one game frame (above the game's frame rate RT64
+    // draws several, in between the frame before and this one): the light
+    // traced for the frame is carried to each through its camera.
+    bool traced = false;
+    bool camera_before_valid = false;
+    uint64_t traced_workload = 0;
+    int picture_index = 0;
+    float camera_before[16] = {};  // the frame before the traced one
+    float camera_now[16] = {};
+    Params last_params = {};
+    Mapping last_map = {};
 
-    int level = 0;
+    int level = kStartLevel;
     float fixed_scale = 0.0f;  // HALBERD_PT_SCALE
     double budget_ms = 4.0;
-    double gpu_avg = 0.0;
+    double gpu_window[32] = {};
     int gpu_samples = 0;
     int calm_frames = 0;
 
     bool stats = false;
     uint32_t debug_view = 0;
     float front_sign = 1.0f;
-    float sun_strength = 2.5f, sun_radius = 2.5f, bounce = 0.5f, ratio_floor = 0.25f, max_ratio = 1.3f, sky_length = 0.35f;
-    float relight = 1.0f, relight_ref = 0.6f;
+    // The look: the light the legacy RT64 puts on a sunny level as sm64rt
+    // sets it up (sun 0.8, ambient 0.2, eye light 0.1, sky 0.35 of the
+    // backdrop, bounce 0.7 lit by 0.3 of ambient besides the sun), in the
+    // picture's own units; here a softer sun, less bounce (the game's
+    // picture is bright already), a curve for contrast and eased
+    // brightening, chosen against a path-traced picture of 1-2.
+    float sun = 0.8f, sun_radius = 4.0f, ambient = 0.2f, eye = 0.1f, sky = 0.35f, bounce = 0.5f,
+          bounce_ambient = 0.3f, tint = 0.15f, sky_tint = 0.3f, exposure = 0.95f, curve = 1.3f, highlights = 0.5f,
+          factor_floor = 0.0f,
+          max_factor = 2.0f, sky_length = 0.35f;
     double stat_ms[kQueryCount] = {};
     double stat_wall = 0.0, stat_wait = 0.0, stat_build = 0.0;
-    int stat_frames = 0, stat_missed = 0, stat_older = 0, stat_ambiguous = 0;
+    int stat_frames = 0, stat_missed = 0, stat_older = 0, stat_ambiguous = 0, stat_between = 0;
+    bool upsample = true;  // HALBERD_PT_UPSAMPLE
+    Clock::time_point stat_since = Clock::now();
 };
 
 Gpu* g_gpu = nullptr;
@@ -671,7 +725,7 @@ bool create_pipelines(Gpu& g) {
     for (uint32_t i = 2; i <= 8; i++) {
         b.addStructuredBuffer(i);
     }
-    for (uint32_t i = 9; i <= 13; i++) {
+    for (uint32_t i = 9; i <= 14; i++) {
         b.addReadWriteStructuredBuffer(i);
     }
     b.end();
@@ -697,8 +751,9 @@ bool create_pipelines(Gpu& g) {
     plume::RenderDescriptorSetBuilder& cb = g.compose_builder;
     cb.begin();
     cb.addConstantBuffer(1);
-    cb.addStructuredBuffer(2);
-    cb.addStructuredBuffer(3);
+    for (uint32_t i = 2; i <= 6; i++) {
+        cb.addStructuredBuffer(i);
+    }
     cb.end();
     g.compose_set = cb.create(device);
     lb.begin();
@@ -752,18 +807,27 @@ bool init(RT64::Application* app) {
         return false;
     }
     g->stats = env_number("HALBERD_PT_STATS", 0) != 0;
-    g->debug_view = uint32_t(std::clamp(env_number("HALBERD_PT_DEBUG", 0), 0.0, 9.0));
+    g->debug_view = uint32_t(std::clamp(env_number("HALBERD_PT_DEBUG", 0), 0.0, 13.0));
     g->fixed_scale = float(std::clamp(env_number("HALBERD_PT_SCALE", 0), 0.0, 1.0));
     g->budget_ms = std::max(env_number("HALBERD_PT_BUDGET_MS", 4.0), 0.5);
     g->front_sign = float(std::clamp(env_number("HALBERD_PT_FRONT", 1), -1.0, 1.0));
-    g->sun_strength = float(env_number("HALBERD_PT_SUN", g->sun_strength));
-    g->sun_radius = float(env_number("HALBERD_PT_SUN_RADIUS", g->sun_radius));
-    g->bounce = float(env_number("HALBERD_PT_BOUNCE", g->bounce));
-    g->relight = float(env_number("HALBERD_PT_RELIGHT", g->relight));
-    g->relight_ref = float(env_number("HALBERD_PT_RELIGHT_REF", g->relight_ref));
-    g->ratio_floor = float(env_number("HALBERD_PT_FLOOR", g->ratio_floor));
-    g->max_ratio = float(env_number("HALBERD_PT_MAX", g->max_ratio));
-    g->sky_length = float(env_number("HALBERD_PT_SKY_LENGTH", g->sky_length));
+    g->upsample = env_number("HALBERD_PT_UPSAMPLE", 1) != 0;
+    auto knob = [](const char* name, float& v) { v = float(env_number(name, v)); };
+    knob("HALBERD_PT_SUN", g->sun);
+    knob("HALBERD_PT_SUN_RADIUS", g->sun_radius);
+    knob("HALBERD_PT_AMBIENT", g->ambient);
+    knob("HALBERD_PT_EYE", g->eye);
+    knob("HALBERD_PT_SKY", g->sky);
+    knob("HALBERD_PT_BOUNCE", g->bounce);
+    knob("HALBERD_PT_BOUNCE_AMBIENT", g->bounce_ambient);
+    knob("HALBERD_PT_TINT", g->tint);
+    knob("HALBERD_PT_SKY_TINT", g->sky_tint);
+    knob("HALBERD_PT_EXPOSURE", g->exposure);
+    knob("HALBERD_PT_CURVE", g->curve);
+    knob("HALBERD_PT_HIGHLIGHTS", g->highlights);
+    knob("HALBERD_PT_FLOOR", g->factor_floor);
+    knob("HALBERD_PT_MAX", g->max_factor);
+    knob("HALBERD_PT_SKY_LENGTH", g->sky_length);
     g->builder.start();
     g_gpu = g.release();
     fprintf(stdout, "[halberd] path tracing: on (%s)\n", g_gpu->vulkan ? "Vulkan" : "D3D12/Metal");
@@ -859,10 +923,14 @@ void update_sets(Gpu& g) {
     structured(s, 10, g.history, 16);
     structured(s, 11, g.filtered, 16);
     structured(s, 12, g.output, 16);
+    structured(s, 13, g.aux, 16);
     plume::RenderDescriptorSet* c = g.compose_set.get();
     c->setBuffer(0, g.params.get(), sizeof(Params));
     structured(c, 1, g.output, 16);
     structured(c, 2, g.overlay, 4);
+    structured(c, 3, g.tris, 16);
+    structured(c, 4, g.tri_info, 16);
+    structured(c, 5, g.verts, 16);
 }
 
 void invert(const float* m, float* out) {
@@ -893,13 +961,6 @@ void invert(const float* m, float* out) {
     }
 }
 
-// Where RT64 put the game's 3D area in the swap chain image, and how its
-// pixels map back to the game's framebuffer.
-struct Mapping {
-    float rect[4];       // the 3D area in window pixels: x, y, width, height
-    float to_game[4];    // window -> framebuffer for the 3D: x = [0] + [2] * wx, y = [1] + [3] * wy
-    float to_overlay[4]; // window -> framebuffer for 2D (not widened)
-};
 
 bool compute_mapping(Gpu& g, const RT64::VI& vi, const pt::Frame& f, plume::RenderFramebuffer* framebuffer, Mapping& m) {
     hlslpp::float2 res_scale;
@@ -1000,32 +1061,109 @@ float front_winding(const float* world_from_clip) {
     return (n[0] * fwd[0] + n[1] * fwd[1] + n[2] * fwd[2]) < 0.0f ? 1.0f : -1.0f;
 }
 
+// The GPU time of the traced frames (timestamps of our own passes only),
+// against the budget: a step down when the median of 32 is over it by a
+// quarter (a median: a frame that waited on RT64's own work counts once),
+// a step up after 480 frames under 45% of it. Each step is logged.
 void step_quality(Gpu& g, double gpu_ms) {
     if (g.fixed_scale > 0.0f) {
         return;
     }
-    g.gpu_avg += gpu_ms;
-    if (++g.gpu_samples < 16) {
+    g.gpu_window[g.gpu_samples] = gpu_ms;
+    if (++g.gpu_samples < int(std::size(g.gpu_window))) {
         return;
     }
-    const double avg = g.gpu_avg / g.gpu_samples;
-    g.gpu_avg = 0.0;
     g.gpu_samples = 0;
-    if (avg > g.budget_ms && g.level + 1 < kLevelCount) {
+    std::nth_element(std::begin(g.gpu_window), std::begin(g.gpu_window) + 16, std::end(g.gpu_window));
+    const double median = g.gpu_window[16];
+    const int before = g.level;
+    if (median > g.budget_ms * 1.25 && g.level + 1 < kLevelCount) {
         g.level++;
         g.calm_frames = 0;
-        if (g.stats) {
-            fprintf(stdout, "[halberd] path tracing: %.2f ms on the GPU, over %.1f: quality step %d (scale %.2f)\n", avg,
-                    g.budget_ms, g.level, kLevels[g.level].scale);
-        }
-    } else if (avg < g.budget_ms * 0.45 && g.level > 0) {
-        if ((g.calm_frames += 16) >= 480) {
+    } else if (median < g.budget_ms * 0.45 && g.level > 0) {
+        if ((g.calm_frames += int(std::size(g.gpu_window))) >= 480) {
             g.level--;
             g.calm_frames = 0;
         }
     } else {
         g.calm_frames = 0;
     }
+    if (g.level != before) {
+        fprintf(stdout, "[halberd] path tracing: %.2f ms on the GPU (budget %.1f): internal scale %.2f\n", median,
+                g.budget_ms, kLevels[g.level].scale);
+        fflush(stdout);
+    }
+}
+
+// Where the picture RT64 is about to show stands between the frame before
+// the traced one (0) and the traced one (1). Above the game's frame rate
+// RT64 draws `target / original` pictures a frame, each a step further
+// toward it, the last one it (workload queue: curFrameWeight); at the
+// game's rate every picture is the frame itself.
+float picture_weight(Gpu& g) {
+    uint32_t target, original;
+    {
+        RT64::SharedQueueResources& shared = *g.app->sharedQueueResources;
+        std::lock_guard lock(shared.configurationMutex);
+        target = shared.targetRate;
+        original = shared.viOriginalRate;
+    }
+    if (!g.camera_before_valid || original == 0 || target <= original) {
+        return 1.0f;
+    }
+    const float count = float(target) / float(original);
+    return std::clamp(float(g.picture_index + 1) / count, 0.0f, 1.0f);
+}
+
+// Lights the picture in RT64's list, over the 3D area: the traced light
+// carried to the picture's camera, upsampled along the scene's triangles
+// (PathTraceComposePS).
+void composite(Gpu& g, plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer, const Mapping& map) {
+    Params p = g.last_params;
+    const float weight = picture_weight(g);
+    float camera[16];
+    for (int i = 0; i < 16; i++) {
+        camera[i] = g.camera_before[i] + (g.camera_now[i] - g.camera_before[i]) * weight;
+    }
+    invert(camera, p.picture_world_from_clip);
+    p.picture[0] = weight;
+    p.picture[1] = g.upsample ? 1.0f : 0.0f;
+    void* mapped = g.params->map();
+    std::memcpy(mapped, &p, sizeof(p));
+    const plume::RenderRange written(0, sizeof(p));
+    g.params->unmap(0, &written);
+
+    if (g.vulkan) {
+        // Our queue's writes, made visible to the draws (Vulkan only; on
+        // D3D12 the buffer decays to common and is promoted on use).
+        list->barriers(plume::RenderBarrierStage::GRAPHICS,
+                       plume::RenderBufferBarrier(g.output.buffer.get(), plume::RenderBufferAccess::READ));
+    }
+    const plume::RenderViewport viewport(0.0f, 0.0f, float(framebuffer->getWidth()), float(framebuffer->getHeight()));
+    const plume::RenderRect scissor(int32_t(map.rect[0]), int32_t(map.rect[1]), int32_t(map.rect[0] + map.rect[2]),
+                                    int32_t(map.rect[1] + map.rect[3]));
+    list->setViewports(viewport);
+    list->setScissors(scissor);
+    list->setGraphicsPipelineLayout(g.compose_layout.get());
+    list->setGraphicsDescriptorSet(g.compose_set.get(), 0);
+    list->setVertexBuffers(0, nullptr, 0, nullptr);
+    uint32_t mode[4] = {0, 0, 0, 0};
+    if (g.debug_view != 0 && g.debug_view != 9) {
+        mode[0] = 2;
+        list->setPipeline(g.debug.get());
+        list->setGraphicsPushConstants(0, mode);
+        list->drawInstanced(3, 1, 0, 0);
+    } else {
+        list->setPipeline(g.darken.get());
+        list->setGraphicsPushConstants(0, mode);
+        list->drawInstanced(3, 1, 0, 0);
+        mode[0] = 1;
+        list->setPipeline(g.brighten.get());
+        list->setGraphicsPushConstants(0, mode);
+        list->drawInstanced(3, 1, 0, 0);
+    }
+    // Leave the full image as RT64's VI draw had it (the menu sets its own).
+    list->setScissors(plume::RenderRect(0, 0, int32_t(framebuffer->getWidth()), int32_t(framebuffer->getHeight())));
 }
 
 }  // namespace
@@ -1104,6 +1242,15 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
         skipped(g, "no 3D area (viewport) to light");
         return;
     }
+    // Another picture of the frame traced last (in between it and the one
+    // before, above the game's frame rate): the light is carried to it.
+    if (g.traced && workload == g.traced_workload && scene == g.scene &&
+        std::memcmp(&map, &g.last_map, sizeof(map)) == 0) {
+        g.picture_index++;
+        g.stat_between++;
+        composite(g, list, framebuffer, map);
+        return;
+    }
     const Level& level = kLevels[g.level];
     float scale = g.fixed_scale > 0.0f ? g.fixed_scale : level.scale;
     uint32_t w = std::max(8u, uint32_t(std::lround(map.rect[2] * scale)));
@@ -1120,6 +1267,7 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
         ensure(g, g.history, n * 4 * 16, plume::RenderBufferDesc::DefaultBuffer, rw);
         ensure(g, g.filtered, n * 2 * 16, plume::RenderBufferDesc::DefaultBuffer, rw);
         ensure(g, g.output, n * 16, plume::RenderBufferDesc::DefaultBuffer, rw);
+        ensure(g, g.aux, n * 2 * 16, plume::RenderBufferDesc::DefaultBuffer, rw);
         g.width = w;
         g.height = h;
         g.history_valid = false;
@@ -1152,17 +1300,28 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
     const float sun_radius = g.sun_radius * 3.14159265f / 180.0f;
     p.sun_dir[0] = sun[0] * sn, p.sun_dir[1] = sun[1] * sn, p.sun_dir[2] = sun[2] * sn;
     p.sun_dir[3] = std::tan(sun_radius);
-    // Grey light: the game's picture has its colours already, the ratio
-    // only says how much light a surface gets (bounce light alone is
-    // tinted, by the surface it comes off). The sun outshines the sky
-    // about as in daylight, so its shadows read as shadows.
+    // The sun has the hue of the game's own light, warmed as the legacy
+    // RT64's sun (0.8, 0.75, 0.65); the sky is the backdrop's colour, and
+    // the ambient light leans toward its hue.
     auto luma = [](const float* c) { return 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2]; };
-    const float sun_light = luma(f.sun_color) * g.sun_strength;
-    const float sky_light = std::max(luma(f.sky_color), 0.05f);
+    auto hue = [&](const float* c, float* out) {
+        const float l = std::max(luma(c), 1e-3f);
+        for (int i = 0; i < 3; i++) out[i] = c[i] / l;
+    };
+    float sun_hue[3], sky_hue[3];
+    hue(f.sun_color, sun_hue);
+    hue(f.sky_color, sky_hue);
+    const float warm[3] = {1.062f, 0.995f, 0.862f};
+    const float sky_luma = luma(f.sky_color);
     for (int i = 0; i < 3; i++) {
-        p.sun_color[i] = sun_light;
-        p.sky_color[i] = sky_light;
+        const float tinted = 1.0f + (std::min(sky_hue[i], 2.0f) - 1.0f) * g.tint;
+        p.sun_color[i] = g.sun * sun_hue[i] * warm[i];
+        p.sky_color[i] = g.sky * (sky_luma + (f.sky_color[i] - sky_luma) * g.sky_tint);
+        p.ambient[i] = g.ambient * tinted;
+        p.bounce_light[i] = g.bounce_ambient * tinted;
     }
+    p.ambient[3] = g.eye;
+    p.bounce_light[3] = g.bounce;
     p.sun_color[3] = scene->extent * g.sky_length;
     p.sky_color[3] = scene->extent * 2e-5f;
     std::memcpy(p.viewport, f.viewport, sizeof(p.viewport));
@@ -1174,14 +1333,14 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
     p.game_from_pixel[1] = map.to_game[1] + map.to_game[3] * map.rect[1];
     p.game_from_pixel[2] = map.to_game[2] * wpx;
     p.game_from_pixel[3] = map.to_game[3] * wpy;
-    p.tuning[0] = g.ratio_floor;
-    p.tuning[1] = g.bounce;
+    p.tuning[0] = g.factor_floor;
+    p.tuning[1] = g.exposure;
     p.tuning[2] = 0.2f;
     p.tuning[3] = 1.0f / 12.0f;
     p.tuning2[0] = g.front_sign == 0.0f ? 0.0f : g.front_sign * front_winding(p.world_from_clip);
     p.tuning2[1] = 0.02f;
     p.tuning2[2] = 16.0f;
-    p.tuning2[3] = 0.5f;
+    p.tuning2[3] = 1.0f / 6.0f;
     p.size[0] = w, p.size[1] = h, p.size[2] = uint32_t(g.frame_index), p.size[3] = continuous ? 1u : 0u;
     p.counts[0] = uint32_t(scene->nodes.size() / 16);
     p.counts[1] = uint32_t(scene->tris.size() / 12);
@@ -1192,12 +1351,11 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
     p.overlay_size[0] = f.fb_width, p.overlay_size[1] = f.fb_height;
     p.overlay_size[2] = scene->overlay.empty() ? 0u : 1u;
     p.overlay_size[3] = g.debug_view;
-    p.compose[0] = 1.0f / 2.2f;
+    p.compose[0] = g.curve;
+    p.picture[2] = g.highlights;
     p.compose[1] = g.debug_view == 8 ? 0.5f : 1.0f;
     p.compose[2] = g.debug_view == 9 ? map.rect[0] + map.rect[2] * 0.5f : 1e9f;
-    p.compose[3] = g.max_ratio;  // brightening stays subtle
-    p.relight[0] = g.relight;
-    p.relight[1] = g.relight_ref;
+    p.compose[3] = g.max_factor;
     p.overlay_size[3] = g.debug_view == 9 ? 0u : g.debug_view;
     void* mapped = g.params->map();
     std::memcpy(mapped, &p, sizeof(p));
@@ -1212,6 +1370,7 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
         {g.history.buffer.get(), plume::RenderBufferAccess::READ | plume::RenderBufferAccess::WRITE},
         {g.filtered.buffer.get(), plume::RenderBufferAccess::READ | plume::RenderBufferAccess::WRITE},
         {g.output.buffer.get(), plume::RenderBufferAccess::READ | plume::RenderBufferAccess::WRITE},
+        {g.aux.buffer.get(), plume::RenderBufferAccess::READ | plume::RenderBufferAccess::WRITE},
     };
     uint32_t pass[4] = {0, 0, 0, 0};
     cl->barriers(plume::RenderBarrierStage::COMPUTE, rw);
@@ -1254,38 +1413,15 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
     g.parity ^= 1u;
     g.frame_index++;
 
-    // Composite into RT64's list, over the 3D area.
-    if (g.vulkan) {
-        // Our queue's writes, made visible to the draws (Vulkan only; on
-        // D3D12 the buffer decays to common and is promoted on use).
-        list->barriers(plume::RenderBarrierStage::GRAPHICS,
-                       plume::RenderBufferBarrier(g.output.buffer.get(), plume::RenderBufferAccess::READ));
-    }
-    const plume::RenderViewport viewport(0.0f, 0.0f, float(framebuffer->getWidth()), float(framebuffer->getHeight()));
-    const plume::RenderRect scissor(int32_t(map.rect[0]), int32_t(map.rect[1]), int32_t(map.rect[0] + map.rect[2]),
-                                    int32_t(map.rect[1] + map.rect[3]));
-    list->setViewports(viewport);
-    list->setScissors(scissor);
-    list->setGraphicsPipelineLayout(g.compose_layout.get());
-    list->setGraphicsDescriptorSet(g.compose_set.get(), 0);
-    list->setVertexBuffers(0, nullptr, 0, nullptr);
-    uint32_t mode[4] = {0, 0, 0, 0};
-    if (g.debug_view != 0 && g.debug_view != 9) {
-        mode[0] = 2;
-        list->setPipeline(g.debug.get());
-        list->setGraphicsPushConstants(0, mode);
-        list->drawInstanced(3, 1, 0, 0);
-    } else {
-        list->setPipeline(g.darken.get());
-        list->setGraphicsPushConstants(0, mode);
-        list->drawInstanced(3, 1, 0, 0);
-        mode[0] = 1;
-        list->setPipeline(g.brighten.get());
-        list->setGraphicsPushConstants(0, mode);
-        list->drawInstanced(3, 1, 0, 0);
-    }
-    // Leave the full image as RT64's VI draw had it (the menu sets its own).
-    list->setScissors(plume::RenderRect(0, 0, int32_t(framebuffer->getWidth()), int32_t(framebuffer->getHeight())));
+    g.camera_before_valid = continuous;
+    std::memcpy(g.camera_before, continuous ? p.prev_clip_from_world : f.clip_from_world, sizeof(g.camera_before));
+    std::memcpy(g.camera_now, f.clip_from_world, sizeof(g.camera_now));
+    g.last_params = p;
+    g.last_map = map;
+    g.traced = true;
+    g.traced_workload = workload;
+    g.picture_index = 0;
+    composite(g, list, framebuffer, map);
 
     step_quality(g, gpu_ms);
     if (g.stats) {
@@ -1300,16 +1436,17 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
                     "[halberd] path tracing: %ux%u (scale %.2f), %zu triangles, %zu nodes, %zu textures; GPU ms: upload "
                     "%.2f, trace %.2f, temporal %.2f, filter %.2f; render() %.2f ms, waited %.2f ms for the scene, "
                     "built in %.2f ms (builder thread); %d presents without a scene, %d with an older one, %d told apart "
-                    "by workload\n",
+                    "by workload, %d in-between pictures; %.1f pictures/s lit\n",
                     w, h, g.fixed_scale > 0.0f ? g.fixed_scale : kLevels[g.level].scale, scene->tris.size() / 12,
                     scene->nodes.size() / 16, scene->tex_info.size() / 4, g.stat_ms[kQueryUpload] / n,
                     g.stat_ms[kQueryTrace] / n, g.stat_ms[kQueryTemporal] / n, g.stat_ms[kQueryFilter] / n,
                     g.stat_wall / n, g.stat_wait / n, g.stat_build / n, g.stat_missed, g.stat_older,
-                    g.stat_ambiguous);
+                    g.stat_ambiguous, g.stat_between, (n + g.stat_between) / std::max(ms_since(g.stat_since) / 1000.0, 1e-3));
             fflush(stdout);
             std::fill(std::begin(g.stat_ms), std::end(g.stat_ms), 0.0);
             g.stat_wall = g.stat_wait = g.stat_build = 0.0;
-            g.stat_frames = g.stat_missed = g.stat_older = g.stat_ambiguous = 0;
+            g.stat_frames = g.stat_missed = g.stat_older = g.stat_ambiguous = g.stat_between = 0;
+            g.stat_since = Clock::now();
         }
     }
 }

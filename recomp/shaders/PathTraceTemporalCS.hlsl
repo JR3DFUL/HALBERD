@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // halberd-recomp: path tracing, temporal accumulation. Each pixel's surface
-// is found in the last frame (last frame's clip_from_world); history whose
-// depth or normal does not match is dropped. Sun visibility keeps a short
-// history clamped to the pixel's neighbours (a moving shadow follows at once),
-// sky and bounce a longer one clamped to its neighbours' spread. History of
-// another colour of surface is dropped too: nothing trails a moving object.
+// is found in the last frame where it was then (its vertices' last positions
+// through last frame's clip_from_world: a walking character keeps its
+// history); history whose depth or normal does not match is dropped. Sun
+// visibility keeps a short history clamped to the pixel's neighbours (a
+// moving shadow follows at once), sky and bounce a longer one clamped to its
+// neighbours' spread (shorter on moving surfaces). History of another colour
+// of surface is dropped too: nothing trails a moving object.
 
 #include "PathTraceCommon.hlsli"
 
@@ -56,13 +58,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     float4 history = float4(noisy.x, skyMean);
     float2 lengths = float2(0.0f, 0.0f);
     if (gParams.size.w != 0u) {
-        float3 origin, dir;
-        primaryRay(gParams, float2(id) + 0.5f, origin, dir);
-        const float w0 = mulCols(gParams.clipFromWorld, float4(origin, 1.0f)).w;
-        const float wd = mulCols(gParams.clipFromWorld, float4(dir, 0.0f)).w;
-        const float t = (s.depth - w0) / wd;
-        const float3 world = origin + dir * t;
-        const float3 q = pixelFromWorld(gParams, gParams.prevClipFromWorld, world);
+        const float3 q = pixelFromWorld(gParams, gParams.prevClipFromWorld, gAux[idx].xyz);
         const float2 pp = q.xy - 0.5f;
         const float2 base = floor(pp);
         const float2 f = pp - base;
@@ -96,7 +92,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     history.x = clamp(history.x, sunMin, sunMax);
     history.yzw = clamp(history.yzw, skyMean - skyDev * 1.5f - 0.02f, skyMean + skyDev * 1.5f + 0.02f);
     const float aSun = max(1.0f / (lengths.x + 1.0f), gParams.tuning.z);
-    const float aSky = (lengths.y < 0.5f) ? 0.0f : max(1.0f / (lengths.y + 1.0f), gParams.tuning.w);
+    const float aSky = (lengths.y < 0.5f) ? 0.0f : max(1.0f / (lengths.y + 1.0f), s.moving ? gParams.tuning2.w : gParams.tuning.w);
     float4 acc;
     acc.x = lerp(history.x, noisy.x, aSun);
     acc.yzw = lerp(history.yzw, noisy.yzw, aSky);

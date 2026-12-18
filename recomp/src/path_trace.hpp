@@ -43,6 +43,8 @@ enum MaterialFlags : uint32_t {
     kTwoSided = 1u << 1,  // drawn without back-face culling
     kLit = 1u << 2,       // the game lights it (normals are real); else vertex colours are baked shading
     kNoShadow = 1u << 3,  // casts no shadow (translucent, decal)
+    kLayer = 1u << 4,     // a dark see-through layer over the scene (a round shadow): rays see through it,
+                          // the picture is lightened back where it lies (texel alpha x vertex alpha)
 };
 
 struct Material {
@@ -50,6 +52,9 @@ struct Material {
     uint32_t flags = 0;
     float alpha_ref = 0.5f;       // kCutout threshold, 0..1
     uint32_t color = 0xFFFFFFFF;  // constant colour the combiner multiplies in (prim/env), 0xAABBGGRR
+    uint32_t shade = 0xFFFFFFFF;  // kLit: the game's lights without their direction (ambient + 0.6 x each
+                                  // light), the surface's own colour under them; white when the combiner
+                                  // ignores the shade. 0xAABBGGRR
 };
 
 struct Vertex {
@@ -57,6 +62,7 @@ struct Vertex {
     float normal[3];  // world space, unit; the face normal where the game gives none
     float uv[2];      // texture coordinates in repeats of the texture (texel / size)
     uint32_t color;   // vertex colour (or the game's shade for lit ones), 0xAABBGGRR
+    float prev[3];    // world space the frame before (the same vertex of the same draw); pos when new
 };
 
 struct Triangle {
@@ -77,8 +83,9 @@ struct Frame {
     uint16_t fb_width = 320, fb_height = 240;  // the game's framebuffer as the VI shows it
     std::vector<uint8_t> overlay;      // fb_width * fb_height: 255 where 2D (or another view) is drawn over the scene
     float sun_dir[3] = {0.3f, 0.8f, 0.5f};  // world space, toward the sun, unit
-    float sun_color[3] = {1.0f, 0.95f, 0.85f};
-    float sky_color[3] = {0.55f, 0.65f, 0.8f};
+    float sun_color[3] = {1.0f, 0.95f, 0.85f};   // the hue of the game's own light (its directional light)
+    float sky_color[3] = {0.55f, 0.65f, 0.8f};   // the hue of the backdrop (2D drawn behind the scene), gamma
+    bool sky_found = false;                      // sky_color is the backdrop's (else the default)
 };
 
 // Display-list thread (send_dl), before RT64 reads the task: capture it.

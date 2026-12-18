@@ -577,21 +577,52 @@ RT64's own path tracer is not in its public code, so HALBERD has one
 ray tracing hardware needed). Each frame `src/path_trace_capture.cpp` walks
 the game's display lists as the RSP would (F3DEX2, S2DEX2) and rebuilds the
 3D scene in world space: geometry, textures with the combiner baked in, the
-camera, and which pixels 2D is drawn over. `src/path_trace_render.cpp`
-builds a BVH of it on a thread of its own and, on RT64's present thread,
-traces it in compute shaders (`shaders/PathTrace*.hlsl`, compiled with RT64's
-own shader build: SPIR-V, DXIL on Windows, Metal on macOS) on a queue of its
-own: per pixel one path, a soft shadow ray toward the sun, a sky or bounce
-ray, accumulated over frames and filtered. The result lights the picture
-RT64 drew (darker where the sun or sky is blocked, a little brighter with
-bounce light; scenery the game shaded beforehand also turns with the sun's
-angle, characters keep the game's own shading), lined up with it in every aspect and border setting; 2D and
-the sky are left as drawn. While it is on RT64 runs at the game's own frame
-rate (no in-between frames). It keeps itself within a GPU budget (4 ms) by
-lowering its internal resolution. Knobs (environment): `HALBERD_PT_STATS=1`
-(times per stage in the log), `HALBERD_PT_SUN`, `HALBERD_PT_FLOOR`,
-`HALBERD_PT_BOUNCE`, `HALBERD_PT_MAX`, `HALBERD_PT_RELIGHT`, `HALBERD_PT_BUDGET_MS`,
-`HALBERD_PT_DEBUG=1..9` (views; 9: left half lit, right half as drawn).
+camera, which pixels 2D is drawn over, the game's light, the colour of the
+backdrop drawn behind the scene, and where each vertex was the frame before
+(each vertex load is matched with the same load of the last frame).
+`src/path_trace_render.cpp` builds a BVH of it on a thread of its own and,
+on RT64's present thread, traces it in compute shaders
+(`shaders/PathTrace*.hlsl`, compiled with RT64's own shader build: SPIR-V,
+DXIL on Windows, Metal on macOS) on a queue of its own: per pixel one path,
+a soft shadow ray toward the sun and a ray that finds the sky or the surface
+light bounces off (lit by the sun, with its own shadow ray, and by ambient
+light), accumulated over frames (moving characters keep their history: it
+follows their vertices) and filtered.
+
+The light is put together as the legacy RT64 (DarioSamo's path tracer that
+sm64rt uses) lights a level, in the picture's own units: the sun (the hue of
+the game's light, warmed), an eye light, unshadowed ambient, the sky's light
+(the backdrop's colour) and the bounce. Every surface gets all of it,
+characters too. RT64's picture is multiplied by that light; a vertex colour
+stays part of the surface's colour, while on surfaces the game lights itself
+(characters, much of the scenery) the game's lighting is first divided out
+and replaced by the same lights without their direction (as sm64rt does with
+the N64 lights). The game's round shadows under characters (dark
+see-through layers) are taken back off, the traced shadows standing in for
+them. Each pixel of the picture is matched with the traced pixels that saw
+the same surface (its own ray is tested against their triangles), so the
+light keeps the picture's edges at a lower internal resolution, and is
+carried to RT64's in-between frames through the camera between the last two
+frames (the user's frame rate stays in effect; tracing runs once a game
+frame). 2D and the backdrop are left as drawn; it lines up with the picture
+in every aspect and border setting. It keeps itself within a GPU budget
+(`HALBERD_PT_BUDGET_MS`, 4 ms) by lowering its internal resolution (0.66,
+0.5 by default, 0.4, 0.33 of the 3D area; each step is logged).
+
+Knobs (environment): `HALBERD_PT_STATS=1` (times per stage, pictures per
+second), `HALBERD_PT_SCALE` (fixed internal resolution), the look:
+`HALBERD_PT_SUN` (0.8), `HALBERD_PT_SUN_RADIUS` (degrees, 4),
+`HALBERD_PT_AMBIENT` (0.2), `HALBERD_PT_EYE` (0.1), `HALBERD_PT_SKY` (0.35),
+`HALBERD_PT_SKY_TINT` (0.3), `HALBERD_PT_TINT` (0.15), `HALBERD_PT_BOUNCE`
+(0.5), `HALBERD_PT_BOUNCE_AMBIENT` (0.3), `HALBERD_PT_EXPOSURE` (0.95),
+`HALBERD_PT_CURVE` (1.3, an exponent on the light: contrast),
+`HALBERD_PT_HIGHLIGHTS` (0.5, how much brightening above the picture is
+kept), `HALBERD_PT_FLOOR`, `HALBERD_PT_MAX` (2), `HALBERD_PT_LAYERS=0`
+(keep the game's round shadows);
+`HALBERD_PT_UPSAMPLE=0` (plain bilinear), `HALBERD_PT_DEBUG=1..13` (views:
+1 albedo, 2 normals, 3 factor, 4 sun, 5 indirect, 6 depth, 7 unfiltered,
+8 albedo over the picture, 9 left half lit, 10 colour factor, 11 moving /
+lit / static, 12 light, 13 albedo x light).
 
 ### Enhancements
 

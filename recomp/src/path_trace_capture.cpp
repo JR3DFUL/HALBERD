@@ -20,10 +20,19 @@
 //     texel and the shade are used at all (evaluated with them at 0 and 1);
 //   - the scene: z-buffered, opaque or alpha-tested triangles drawn into the
 //     320-wide frame by the perspective view (projection x, y, w rows and
-//     viewport) that draws the most of them. What another view, a texture or
-//     fill rectangle or an S2DEX object draws after the scene started goes
-//     into the overlay mask (texture rectangles by their texels' alpha).
-// HALBERD_PT_STATS=1 logs counts and time every 60 frames;
+//     viewport) that draws the most of them, and dark see-through layers on
+//     it (round shadows, kLayer). What another view, a texture or fill
+//     rectangle or an S2DEX object draws after the scene started goes into
+//     the overlay mask (texture rectangles by their texels' alpha);
+//   - each vertex's world position the frame before: a G_VTX load is matched
+//     with the same load (address, and how many loads of it came before) of
+//     the last frame;
+//   - lit materials carry the game's lights without their direction (the
+//     tracer's stand-in for the shading it divides out); the light's colour
+//     and the backdrop's (what is drawn behind the scene before it starts,
+//     rectangles or another view's triangles) go with the frame.
+// HALBERD_PT_STATS=1 logs counts and time every 60 frames; HALBERD_PT_LAYERS=0
+// leaves the dark layers out (the game's round shadows stay);
 // HALBERD_PT_DUMP=<n>[,<n>...] ray-casts captured frame n on the CPU, mapped
 // to the window as RT64 maps the 4:3 picture, into HALBERD_PT_DUMP_DIR
 // (pt_<n>.ppm, its overlay pt_<n>_overlay.pgm): the alignment check.
@@ -398,6 +407,7 @@ inline uint32_t pack_abgr(const C4& c) {
 // -------------------------------------------------------------------- capture
 struct VtxSlot {
     float world[3];
+    float prev[3];    // world, the frame before (the same load of the same draw)
     float clip[4];
     float normal[3];  // world, unit (lit vertices)
     float st[2];      // S, T after G_TEXTURE's scale, s10.5 as floats
@@ -417,6 +427,7 @@ struct View {
     uint32_t color_image = 0;
     uint32_t scissor[4] = {};
     float sun[3] = {};
+    float sun_col[3] = {};
     uint32_t sun_count = 0;
 };
 
@@ -439,8 +450,15 @@ struct RectRecord {
     float ak, ac;           // coverage alpha = ak * texel alpha + ac
 };
 
+struct Backdrop {  // what is drawn behind the scene before it starts (a level's sky)
+    float sum[3] = {};
+    float area = 0;
+};
+
 struct CachedTexture {
     Texture tex;
+    float mean[4] = {};  // average texel (colour weighted by alpha), once asked for
+    bool mean_valid = false;
     uint64_t key = 0;
     uint64_t used = 0;
     uint32_t frame_stamp = 0;
@@ -483,6 +501,11 @@ private:
     void rect(float x0, float y0, float x1, float y1, int tile, float s0, float t0, float dsdx, float dtdy, bool flip,
               bool textured);
     void s2dex_object(uint8_t op, uint32_t addr);
+    const float* texture_mean(int slot);
+    void backdrop_rect(float area, int tile, bool textured);
+    void backdrop_triangle(const float xy[6], VtxSlot* const v[3]);
+    uint32_t lit_material();
+    bool dark_layer(bool two);
     void raster_overlay(int main_view, uint32_t scene_start);
     std::shared_ptr<Frame> take_frame();
 
@@ -532,6 +555,7 @@ private:
     uint32_t material_ = 0;
     uint32_t material_key_ = 0;  // changes whenever the material does (shared lit vertices)
     bool scene_ok_ = false;      // the draw state makes scene triangles
+    bool layer_ = false;         // ... of a dark see-through layer (kLayer)
     uint8_t tri_kind_ = 0;
     bool uses_shade_ = true;
     int mat_tile_ = 0;
@@ -543,6 +567,18 @@ private:
     std::vector<uint16_t> tri_view_;
     std::vector<TriRecord> tris_;
     std::vector<RectRecord> rects_;
+    Backdrop backdrop_;
+    uint32_t backdrop_key_ = 0;   // material_key_ of backdrop_texel_
+    C4 backdrop_texel_{1, 1, 1, 1};
+    bool scene_started_ = false;  // a scene triangle was drawn (later 2D is not backdrop)
+    // Vertex motion: each G_VTX load is known by its address and how many
+    // loads of that address came before it in the frame (one mesh drawn in
+    // several places); its vertices' world positions are kept for the next frame.
+    std::unordered_map<uint32_t, uint32_t> load_count_;
+    std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> loads_, prev_loads_;  // key -> offset, count
+    std::vector<float> load_pos_, prev_load_pos_;
+    uint64_t material_hash_ = 0;  // the drawn material's key in materials_
+    uint32_t lit_from_ = UINT32_MAX, lit_shade_ = 0, lit_result_ = 0;  // lit_material()'s last answer
     std::unordered_map<uint64_t, uint32_t> materials_;
     bool frame_target_ = false;  // the colour image is a 320-wide frame
     std::vector<uint32_t> remap_;
@@ -582,6 +618,10 @@ void Capturer::reset_frame() {
     f.sun_dir[1] = 0.8f;
     f.sun_dir[2] = 0.5f;
     normalize3(f.sun_dir);
+    const Frame defaults;
+    std::memcpy(f.sun_color, defaults.sun_color, sizeof(f.sun_color));
+    std::memcpy(f.sky_color, defaults.sky_color, sizeof(f.sky_color));
+    f.sky_found = false;
     std::fill(seg_, seg_ + 16, 0);
     mv_ = identity();
     proj_ = identity();
@@ -596,7 +636,15 @@ void Capturer::reset_frame() {
     tri_view_.clear();
     tris_.clear();
     rects_.clear();
+    backdrop_ = {};
+    scene_started_ = false;
+    lit_from_ = UINT32_MAX;
     materials_.clear();
+    loads_.swap(prev_loads_);
+    load_pos_.swap(prev_load_pos_);
+    loads_.clear();
+    load_pos_.clear();
+    load_count_.clear();
     frame_target_ = false;
     task_cimg_ = 0;
     frame_sc_[0] = frame_sc_[1] = UINT32_MAX;
@@ -669,6 +717,17 @@ void Capturer::load_vertices(uint32_t addr, int n, int v0) {
     if (lighting && lights_dirty_) update_lights();
     const float ss = float(tex_scale_s_) / 65536.0f, ts = float(tex_scale_t_) / 65536.0f;
     vtx_gen_++;
+    // This load in the frame before, if there was one.
+    const uint64_t key = (uint64_t(addr) << 20) ^ uint64_t(load_count_[addr]++);
+    const float* prev = nullptr;
+    uint32_t prev_n = 0;
+    if (auto it = prev_loads_.find(key); it != prev_loads_.end()) {
+        prev = &prev_load_pos_[it->second.first];
+        prev_n = it->second.second;
+    }
+    const uint32_t pos_at = uint32_t(load_pos_.size());
+    loads_[key] = {pos_at, uint32_t(std::max(n, 0))};
+    load_pos_.resize(load_pos_.size() + size_t(std::max(n, 0)) * 3, 0.0f);
     for (int i = 0; i < n; i++) {
         const int slot = v0 + i;
         if (slot < 0 || slot >= 64) continue;
@@ -679,6 +738,8 @@ void Capturer::load_vertices(uint32_t addr, int n, int v0) {
                     z = float(int16_t(rd16(rdram_, a + 4)));
         xform_point(mv_, x, y, z, v.world);
         xform4(mvp_, x, y, z, v.clip);
+        std::memcpy(&load_pos_[pos_at + uint32_t(i) * 3], v.world, sizeof(v.world));
+        std::memcpy(v.prev, (prev != nullptr && uint32_t(i) < prev_n) ? prev + i * 3 : v.world, sizeof(v.prev));
         v.st[0] = float(int16_t(rd16(rdram_, a + 8))) * ss;
         v.st[1] = float(int16_t(rd16(rdram_, a + 10))) * ts;
         const uint8_t c0 = rd8(rdram_, a + 12), c1 = rd8(rdram_, a + 13), c2 = rd8(rdram_, a + 14),
@@ -854,6 +915,18 @@ void Capturer::update_material() {
     const bool zbuf = (geom_ & kGZBuffer) != 0 && (om_l_ & kZCmp) != 0;
     scene_ok_ = frame_target_ && zbuf && !translucent && !decal && cycle < 2;
     tri_kind_ = scene_ok_ ? 0 : (translucent || decal) ? 2 : 1;
+    // A dark see-through layer on the scene (a character's round shadow)
+    // goes in too, marked: the tracer takes it back off the picture, its own
+    // shadows standing in for it.
+    layer_ = false;
+    static const bool layers_on = [] {
+        const char* v = std::getenv("HALBERD_PT_LAYERS");
+        return v == nullptr || std::strcmp(v, "0") != 0;
+    }();
+    if (layers_on && !scene_ok_ && frame_target_ && zbuf && blend_alpha && cycle < 2) {
+        layer_ = dark_layer(two);
+        scene_ok_ = layer_;
+    }
     if (!scene_ok_) {
         if (log_) {
             std::fprintf(stdout, "[halberd] pt: state kind %u: combine %08X %08X othermode %06X %08X geom %06X cimg %06X\n",
@@ -897,10 +970,12 @@ void Capturer::update_material() {
     }
     if ((geom_ & kGCullBack) == 0) mat.flags |= kTwoSided;
     if ((geom_ & kGLighting) != 0) mat.flags |= kLit;
+    if (layer_) mat.flags = (mat.flags & ~kCutout) | kLayer | kNoShadow;
 
     uint32_t ref_bits;
     std::memcpy(&ref_bits, &mat.alpha_ref, 4);
     const uint64_t key = mix(mix(uint64_t(uint32_t(mat.texture)) << 32 | mat.flags, ref_bits), mat.color);
+    material_hash_ = key;
     auto it = materials_.find(key);
     if (it != materials_.end()) {
         material_ = it->second;
@@ -919,6 +994,59 @@ void Capturer::update_material() {
                      tl.shifts, tl.shiftt, (om_h_ >> 14) & 3, prim_, env_, t0, t1, uses_shade_, mat.color, mat.flags);
     }
     materials_.emplace(key, material_);
+}
+
+// The frame material of a lit triangle: the one drawn, with the game's
+// lights as they stand without their direction for its shade (what the
+// surface looks like before the tracer's light is put on it).
+// Whether the drawn see-through state only darkens what is under it: its
+// colour (the combiner with the shade white, through its texture's average)
+// is near black.
+bool Capturer::dark_layer(bool two) {
+    CombIn in;
+    in.prim = unpack(prim_);
+    in.env = unpack(env_);
+    in.prim_lod = prim_lod_;
+    in.shade = {1, 1, 1, 1};
+    in.tex0 = in.tex1 = {1, 1, 1, 1};
+    const C4 white = eval_combiner(comb_, two, in);
+    in.tex0 = in.tex1 = {0, 0, 0, 1};
+    const C4 black = eval_combiner(comb_, two, in);
+    float rgb[3] = {white.r, white.g, white.b};
+    const bool textured = tex_on_ && (std::fabs(white.r - black.r) + std::fabs(white.g - black.g) + std::fabs(white.b - black.b) > 1e-3f);
+    if (textured) {
+        const float* m = texture_mean(texture_slot(tex_tile_, true));
+        rgb[0] = m[0], rgb[1] = m[1], rgb[2] = m[2];
+    }
+    return 0.299f * rgb[0] + 0.587f * rgb[1] + 0.114f * rgb[2] < 0.12f;
+}
+
+uint32_t Capturer::lit_material() {
+    if (lights_dirty_) update_lights();
+    uint32_t shade = 0xFFFFFFFFu;
+    if (uses_shade_) {
+        float c[3] = {ambient_[0], ambient_[1], ambient_[2]};
+        const int nl = std::clamp(num_lights_, 0, 7);
+        for (int l = 0; l < nl; l++) {
+            for (int k = 0; k < 3; k++) c[k] += 0.6f * light_col_[l][k];
+        }
+        auto q = [](float v) { return uint32_t(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
+        shade = q(c[0]) | (q(c[1]) << 8) | (q(c[2]) << 16) | 0xFF000000u;
+    }
+    if (lit_from_ == material_ && lit_shade_ == shade) return lit_result_;
+    lit_from_ = material_;
+    lit_shade_ = shade;
+    const uint64_t key = mix(material_hash_, 0x5000000000ull | shade);
+    if (auto it = materials_.find(key); it != materials_.end()) {
+        lit_result_ = it->second;
+        return lit_result_;
+    }
+    Material m = frame_->materials[material_];
+    m.shade = shade;
+    lit_result_ = uint32_t(frame_->materials.size());
+    frame_->materials.push_back(m);
+    materials_.emplace(key, lit_result_);
+    return lit_result_;
 }
 
 inline float tex_shift(float c, int sh) {
@@ -952,6 +1080,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
         r.xy[k * 2 + 1] = cv.vp[3] - cv.vp[1] * v[k]->clip[1] / w;
     }
     tris_.push_back(r);
+    if (!scene_started_ && tri_kind_ == 1 && r.valid) backdrop_triangle(r.xy, v);
 
     if (!scene_ok_ || !cv.perspective) return;
     View& vw = views_[view];
@@ -961,8 +1090,12 @@ void Capturer::triangle(int ia, int ib, int ic) {
         std::memcpy(vw.scissor, scissor_, sizeof(scissor_));
     }
     vw.scene_tris++;
+    scene_started_ = true;
     if ((geom_ & kGLighting) != 0 && num_lights_ > 0) {
-        for (int k = 0; k < 3; k++) vw.sun[k] += light_dir_[0][k];
+        for (int k = 0; k < 3; k++) {
+            vw.sun[k] += light_dir_[0][k];
+            vw.sun_col[k] += light_col_[0][k];
+        }
         vw.sun_count++;
     }
 
@@ -976,12 +1109,13 @@ void Capturer::triangle(int ia, int ib, int ic) {
     fn[1] = e1[2] * e2[0] - e1[0] * e2[2];
     fn[2] = e1[0] * e2[1] - e1[1] * e2[0];
     normalize3(fn);
-    const Material& mat = f.materials[material_];
+    const uint32_t mat_index = (geom_ & kGLighting) != 0 ? lit_material() : material_;
+    const Material& mat = f.materials[mat_index];
     const bool textured = mat.texture >= 0;
     const Tile& t = tiles_[mat_tile_];
     const float inv_w = 1.0f / float(mat_shape_.w), inv_h = 1.0f / float(mat_shape_.h);
     Triangle tri;
-    tri.material = material_;
+    tri.material = mat_index;
     for (int k = 0; k < 3; k++) {
         VtxSlot& s = *v[k];
         if (s.lit && s.out_key == material_key_) {
@@ -990,6 +1124,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
         }
         Vertex o;
         std::memcpy(o.pos, s.world, sizeof(o.pos));
+        std::memcpy(o.prev, s.prev, sizeof(o.prev));
         std::memcpy(o.normal, s.lit ? s.normal : fn, sizeof(o.normal));
         if (!textured) {
             o.uv[0] = o.uv[1] = 0.0f;
@@ -1112,6 +1247,12 @@ void Capturer::rect(float x0, float y0, float x1, float y1, int tile, float s0, 
     r.cx1 = std::min(x1, float(scissor_[2]) / 4.0f);
     r.cy1 = std::min(y1, float(scissor_[3]) / 4.0f);
     if (r.cx0 >= r.cx1 || r.cy0 >= r.cy1) return;
+    if (log_) {
+        std::fprintf(stdout, "[halberd] pt: rect %.1f %.1f %.1f %.1f seq %u started %d textured %d cycle %u om_l %08X cimg %06X\n",
+                     r.cx0, r.cy0, r.cx1, r.cy1, seq_, scene_started_, textured, (om_h_ >> 20) & 3, om_l_, cimg_addr_);
+        std::fflush(stdout);
+    }
+    if (!scene_started_ && textured) backdrop_rect((r.cx1 - r.cx0) * (r.cy1 - r.cy0), tile, true);
     r.slot = -1;
     r.ak = 0.0f;
     r.ac = 1.0f;
@@ -1154,6 +1295,101 @@ void Capturer::rect(float x0, float y0, float x1, float y1, int tile, float s0, 
         return;  // see-through: a translucent effect
     }
     rects_.push_back(r);
+}
+
+// A texture's average texel (colour weighted by alpha, and alpha).
+const float* Capturer::texture_mean(int slot) {
+    CachedTexture& c = cache_[slot];
+    if (!c.mean_valid) {
+        double sum[4] = {};
+        for (uint32_t t : c.tex.rgba) {
+            const double a = double(t >> 24) / 255.0;
+            for (int k = 0; k < 3; k++) sum[k] += double((t >> (8 * k)) & 0xFF) / 255.0 * a;
+            sum[3] += a;
+        }
+        const double n = std::max<double>(double(c.tex.rgba.size()), 1.0);
+        for (int k = 0; k < 3; k++) c.mean[k] = sum[3] > 0.0 ? float(sum[k] / sum[3]) : 0.0f;
+        c.mean[3] = float(sum[3] / n);
+        c.mean_valid = true;
+    }
+    return c.mean;
+}
+
+// A texture rectangle drawn before the scene: part of the backdrop, whose
+// colour stands for the sky's light.
+void Capturer::backdrop_rect(float area, int tile, bool textured) {
+    const uint32_t cycle = (om_h_ >> 20) & 3;
+    if (!textured || cycle == 3) return;
+    const float* m = texture_mean(texture_slot(tile, cycle != 2));
+    const float w = area * m[3];
+    for (int k = 0; k < 3; k++) backdrop_.sum[k] += m[k] * w;
+    backdrop_.area += w;
+}
+
+// A triangle drawn before the scene, not into it (a level's backdrop drawn
+// in 3D): its colour, by its area on screen.
+void Capturer::backdrop_triangle(const float xy[6], VtxSlot* const v[3]) {
+    // The triangle cut to the frame.
+    float poly[2][16];
+    int n = 3;
+    for (int k = 0; k < 6; k++) poly[0][k] = xy[k];
+    const float lim[4] = {0.0f, 0.0f, 320.0f, 240.0f};
+    for (int e = 0; e < 4 && n > 0; e++) {
+        const int axis = e & 1;
+        const bool low = e < 2;
+        const float* in = poly[e & 1];
+        float* out = poly[(e + 1) & 1];
+        int m = 0;
+        for (int i = 0; i < n && m < 7; i++) {
+            const float* a = &in[i * 2];
+            const float* b = &in[((i + 1) % n) * 2];
+            const bool ain = low ? a[axis] >= lim[e] : a[axis] <= lim[e];
+            const bool bin = low ? b[axis] >= lim[e] : b[axis] <= lim[e];
+            if (ain) {
+                out[m * 2] = a[0], out[m * 2 + 1] = a[1], m++;
+            }
+            if (ain != bin && m < 8) {
+                const float t = (lim[e] - a[axis]) / (b[axis] - a[axis]);
+                out[m * 2] = a[0] + (b[0] - a[0]) * t, out[m * 2 + 1] = a[1] + (b[1] - a[1]) * t, m++;
+            }
+        }
+        n = m;
+    }
+    float area = 0.0f;
+    for (int i = 0; i < n; i++) {
+        const float* a = &poly[0][i * 2];
+        const float* b = &poly[0][((i + 1) % n) * 2];
+        area += a[0] * b[1] - b[0] * a[1];
+    }
+    area = std::fabs(area) * 0.5f;
+    if (!(area > 0.0f)) return;
+    const uint32_t cycle = (om_h_ >> 20) & 3;
+    if (cycle >= 2) return;
+    if (backdrop_key_ != material_key_) {
+        backdrop_key_ = material_key_;
+        backdrop_texel_ = {1, 1, 1, 1};
+        if (tex_on_) {
+            const float* m = texture_mean(texture_slot(tex_tile_, false));
+            backdrop_texel_ = {m[0], m[1], m[2], 1.0f};
+        }
+    }
+    CombIn in;
+    in.prim = unpack(prim_);
+    in.env = unpack(env_);
+    in.prim_lod = prim_lod_;
+    in.tex0 = in.tex1 = backdrop_texel_;
+    in.shade = {0, 0, 0, 1};
+    for (int k = 0; k < 3; k++) {
+        const uint32_t c = v[k]->color;  // 0xAABBGGRR
+        in.shade.r += float(c & 0xFF) / 765.0f;
+        in.shade.g += float((c >> 8) & 0xFF) / 765.0f;
+        in.shade.b += float((c >> 16) & 0xFF) / 765.0f;
+    }
+    const C4 c = eval_combiner(comb_, cycle == 1, in);
+    backdrop_.sum[0] += c.r * area;
+    backdrop_.sum[1] += c.g * area;
+    backdrop_.sum[2] += c.b * area;
+    backdrop_.area += area;
 }
 
 void Capturer::s2dex_object(uint8_t op, uint32_t addr) {
@@ -1602,6 +1838,13 @@ void Capturer::finish() {
         float s[3] = {vw.sun[0], vw.sun[1], vw.sun[2]};
         normalize3(s);
         if (s[0] != 0 || s[1] != 0 || s[2] != 0) std::memcpy(f.sun_dir, s, sizeof(s));
+        const float c[3] = {vw.sun_col[0] / float(vw.sun_count), vw.sun_col[1] / float(vw.sun_count),
+                            vw.sun_col[2] / float(vw.sun_count)};
+        if (c[0] + c[1] + c[2] > 0.05f) std::memcpy(f.sun_color, c, sizeof(c));
+    }
+    if (backdrop_.area >= 0.1f * float(f.fb_width) * float(f.fb_height)) {
+        for (int k = 0; k < 3; k++) f.sky_color[k] = backdrop_.sum[k] / backdrop_.area;
+        f.sky_found = true;
     }
     std::memcpy(main_scissor_, vw.scissor, sizeof(main_scissor_));
 
@@ -1918,12 +2161,22 @@ void Capturer::run(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
     stats_.ms_sum += ms;
     stats_.ms_max = std::max(stats_.ms_max, ms);
     if (++stats_.frames == 60) {
+        size_t moved = 0, layers = 0;
+        for (const Vertex& v : done->vertices) {
+            moved += (v.prev[0] != v.pos[0] || v.prev[1] != v.pos[1] || v.prev[2] != v.pos[2]) ? 1 : 0;
+        }
+        for (const Triangle& t : done->triangles) {
+            layers += (done->materials[t.material].flags & kLayer) != 0 ? 1 : 0;
+        }
         std::fprintf(stdout,
-                     "[halberd] pt: frame %llu: %zu triangles, %zu vertices, %zu materials, %zu textures "
-                     "(%llu decoded, %zu cached), %zu views, %zu frames pooled; capture %.2f ms avg, %.2f ms max\n",
-                     static_cast<unsigned long long>(done->number), done->triangles.size(), done->vertices.size(),
+                     "[halberd] pt: frame %llu: %zu triangles (%zu in dark layers), %zu vertices (%zu moved), %zu materials, %zu textures "
+                     "(%llu decoded, %zu cached), %zu views, %zu frames pooled; light %.2f %.2f %.2f, sky %.2f %.2f "
+                     "%.2f (%s); capture %.2f ms avg, %.2f ms max\n",
+                     static_cast<unsigned long long>(done->number), done->triangles.size(), layers, done->vertices.size(), moved,
                      done->materials.size(), done->textures.size(), static_cast<unsigned long long>(stats_.decoded),
-                     cache_.size(), views_.size(), pool_.size(), stats_.ms_sum / 60.0, stats_.ms_max);
+                     cache_.size(), views_.size(), pool_.size(), done->sun_color[0], done->sun_color[1],
+                     done->sun_color[2], done->sky_color[0], done->sky_color[1], done->sky_color[2],
+                     done->sky_found ? "backdrop" : "default", stats_.ms_sum / 60.0, stats_.ms_max);
         std::fflush(stdout);
         stats_ = {};
     }

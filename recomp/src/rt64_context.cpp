@@ -233,8 +233,7 @@ RT64::UserConfiguration::RefreshRate refresh(halberd::RefreshMode v) {
     }
 }
 
-// A cutscene is being drawn, or path tracing is on (send_dl): RT64 keeps the
-// original refresh rate.
+// A cutscene is being drawn (send_dl): RT64 keeps the original refresh rate.
 bool g_original_rate = false;
 
 RT64::UserConfiguration::RefreshRate refresh_rate() {
@@ -595,10 +594,10 @@ public:
         // leaves Ripple Star, the glow around the planet came out of that as a
         // white sheet over half the picture or a thin line, changing from frame
         // to frame. So while a cutscene plays RT64 is set to the original
-        // rate, which leaves the matching out. So too while path tracing is
-        // on: it lights each picture with the scene of the frame drawn
-        // (path_trace_render.cpp), which an in-between frame has none of.
-        if (const bool original = halberd::cutscene_playing() || halberd::pt::enabled();
+        // rate, which leaves the matching out. (Path tracing lights the
+        // in-between frames too: path_trace_render.cpp carries the last
+        // frame's light over to them.)
+        if (const bool original = halberd::cutscene_playing();
             original != user_settings::g_original_rate) {
             user_settings::g_original_rate = original;
             app_->userConfig.refreshRate = user_settings::refresh_rate();
