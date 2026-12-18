@@ -218,6 +218,8 @@ namespace halberd {
     // Main thread, after SDL_Init and before the game boots.
     void input_open_connected_pads();
     void input_handle_event(const SDL_Event& event);
+    // Windows: Alt+Enter kept from DXGI (main.cpp), once RT64's swap chain is made.
+    void guard_alt_enter(uint32_t window_thread_id);
     void input_poll();
     bool input_get(int controller_num, uint16_t* buttons, float* x, float* y);
     void input_set_rumble(int controller_num, bool on);
