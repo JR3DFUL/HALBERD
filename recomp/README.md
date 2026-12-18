@@ -719,7 +719,14 @@ entry in `page_enhancements` (`src/menu.cpp`).
   player 2 goes in, else its door won (1-3's shafts led back to the
   castle wall). For five
   seconds after one player eats, touching the other gives them as much
-  health. A Kirby coming down onto the head of another standing still
+  health, with a kiss as in Kirby Super Star: both stand still and face
+  each other, lean in on one foot with rounded lips (the start of the
+  game's own teeter at a ledge, animation 0x20017 and its face 0x20018,
+  from the idle action `func_8016CA8C_ovl3`) while the mouthful's pop and
+  Bumper Crop Bump's fruit chirp (sounds 0xE5 and 0xF1) play together, and
+  after 0.7 s the health moves with its sparkle and both are idle again.
+  One in the air or busy is waited for while they touch; something in a
+  mouth (or one inside the other) shares at once, as before. A Kirby coming down onto the head of another standing still
   rides it, as in Kirby's Return to Dream Land: to the game it stands on
   the ground there (its collision commit, `func_801529C0_ovl3`, is
   followed by putting it at the carrier's place on the path, on top of
