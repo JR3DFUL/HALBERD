@@ -897,7 +897,7 @@ scaling; renderer: graphics API, buffering and colour precision, marked
 "restart", and path tracing, below), **Enhancements** (see
 Enhancements and Patches), **Audio** (volume), **Controls** (stick,
 deadzone, rumble, keyboard player, re-paired at once; the stick working
-the D-pad), **General** (version, data folder). At the bottom: Resume on the
+the D-pad; the Buttons table, below), **General** (version, data folder). At the bottom: Resume on the
 left; Restart (lit when a change waits for it; HALBERD quits as usual and
 starts itself again with the same command line, `src/restart.cpp`) and
 Quit together on the right. Resolution, widescreen shape, frame rate and window size are lists of
@@ -907,11 +907,22 @@ other change takes effect while the game runs: RT64 options are applied on
 the graphics thread the way a configuration update is, volume and
 controller options at once. When the menu closes, the settings that
 changed are written to `settings.toml` -- only those lines, so comments and
-everything else in the file stay. Key and button remapping stays in
-`settings.toml`.
+everything else in the file stay.
 
-Mouse, keyboard (arrows, Enter or X to choose, C back, A / S switch pages)
-and controller (D-pad or stick, A, B, L / R) all work. While the menu is
+Remapping: the Controls page's Buttons table lists each N64 control (A
+(jump), B (inhale), Z, Start, L, R, D-pad, C and stick directions) with its
+keys and controller inputs. Choose a cell (click, or Enter / A) and press a
+key, or a controller button, trigger or stick direction: it replaces the
+cell's binding and leaves any other row of that column it was on (the
+footer says which). Esc or Back cancels, Backspace clears (right-click or Y
+on a cell clears it too); "Reset to defaults" restores the table. Changes
+apply at once and are saved to `[keyboard]` / `[controller]` when the menu
+closes; the press that answers a cell reaches neither the menu nor the
+game, and Esc and the other hotkeys without a modifier cannot be bound.
+
+Mouse, keyboard (arrows, Enter or the game's A key to choose, its B key
+back, its L / R keys switch pages: X, C, A, S unless rebound) and
+controller (D-pad or stick, A, B, L / R) all work. While the menu is
 open the game keeps running but sees no keyboard or controller input, so
 pause the game first (START) if Kirby is in danger.
 
@@ -933,7 +944,7 @@ the menu at start (for tests).
 Defaults (same as the native port): Return = START, X / C / Z = A / B / Z,
 arrows = D-pad (**this moves Kirby**), WASD = stick, I J K L = C up / left /
 down / right, A / S = L / R. Keys are physical positions named after the US
-layout. Remap in `[keyboard]`.
+layout. Remap on the menu's Controls page or in `[keyboard]`.
 
 Escape (or a controller's Back / Select / View button) opens the in-game
 menu (below). F11 or Alt+Enter toggles fullscreen, Ctrl+Q quits (as does
@@ -947,8 +958,8 @@ START.
 Any controller SDL knows as a game controller works (Xbox, PlayStation,
 Switch Pro and most others; more mappings can go in `gamecontrollerdb.txt`
 in the data directory). Defaults: A = A, X = B, Start, LB/RB = L/R, either
-trigger = Z, D-pad, left stick; right stick and Y / B = C buttons. Remap in
-`[controller]`.
+trigger = Z, D-pad, left stick; right stick and Y / B = C buttons. Remap on
+the menu's Controls page or in `[controller]`.
 
 Controllers play on N64 ports 1-4: each takes the lowest free port the
 keyboard does not play on when it connects (hotplug) and keeps it until

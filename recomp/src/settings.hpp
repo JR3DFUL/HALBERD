@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,7 @@ struct PadInput {
     enum class Kind : uint8_t { Button, AxisPositive, AxisNegative };
     Kind kind = Kind::Button;
     int index = 0;  // SDL_GameControllerButton or SDL_GameControllerAxis
+    bool operator==(const PadInput&) const = default;
 };
 
 // A key combination: modifier mask (kMod*) plus an SDL scancode.
@@ -132,12 +134,19 @@ const Settings& settings();
 
 // The in-game menu (menu.cpp) changes the scalar settings in place, one
 // field at a time, on RT64's present thread; other threads read them as
-// before. Lists (key bindings, hotkeys) are never changed at run time.
+// before. Of the lists, only the bindings ([keyboard] keys, [controller]
+// pad) change at run time: the menu changes them holding bindings_mutex(),
+// which other threads hold while they read them. Hotkeys never change.
 Settings& settings_for_menu();
+std::mutex& bindings_mutex();
+
+// The built-in defaults.
+const Settings& default_settings();
 
 // Writes the settings that differ between `before` and `after` into `file`,
-// replacing only those `key = value` lines (comments and everything else
-// stay), adding a key under its section if the file lacks it. Writes the
+// replacing only those `key = value` lines (a list over several lines too;
+// comments and everything else stay), adding a key under its section if
+// the file lacks it. Writes the
 // defaults first if the file does not exist. False with `why` on failure.
 bool save_settings_changes(const std::filesystem::path& file, const Settings& before, const Settings& after,
                            std::string& why);
