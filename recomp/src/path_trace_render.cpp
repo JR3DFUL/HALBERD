@@ -987,15 +987,15 @@ float front_winding(const float* world_from_clip) {
             out[r] = v[r] / v[3];
         }
     };
-    float o[3], px[3], py[3], far[3];
+    float o[3], px[3], py[3], far_point[3];
     unproject(0, 0, 0, o);
     unproject(0.1f, 0, 0, px);
     unproject(0, 0.1f, 0, py);
-    unproject(0, 0, 1, far);
+    unproject(0, 0, 1, far_point);
     const float e1[3] = {px[0] - o[0], px[1] - o[1], px[2] - o[2]};
     const float e2[3] = {py[0] - o[0], py[1] - o[1], py[2] - o[2]};
     const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
-    const float fwd[3] = {far[0] - o[0], far[1] - o[1], far[2] - o[2]};
+    const float fwd[3] = {far_point[0] - o[0], far_point[1] - o[1], far_point[2] - o[2]};
     // A counter-clockwise screen triangle faces the camera: its normal points back along the view.
     return (n[0] * fwd[0] + n[1] * fwd[1] + n[2] * fwd[2]) < 0.0f ? 1.0f : -1.0f;
 }
