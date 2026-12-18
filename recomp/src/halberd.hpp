@@ -337,6 +337,8 @@ namespace halberd {
     void coop_around_scene_model(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80152DB8_ovl6, func_80152EA8_ovl6
     void coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_8015170C_ovl6 and kin
     void coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80154D60_ovl6
+    void coop_around_title(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // func_80151CEC_ovl4
+    void coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_800AB2C0
     // Power stars between the players (coop.cpp, "power stars").
     void coop_bind_stars(recomp_func_t* combine);
     void coop_around_model_is(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);       // func_800AA888

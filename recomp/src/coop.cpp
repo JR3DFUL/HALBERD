@@ -4560,6 +4560,147 @@ void halberd::coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp
     for (int k = 0; k < n; k++) draw_partner(rdram, ctx, original, gobj, slot, right, away, width * scale, k, people[k]);
 }
 
+// ---------------------------------------------------------------- title
+//
+// The title screen (func_80151CEC_ovl4(1), ovl4_1.c) has Kirby in the
+// middle of the game's cast (func_80151338_ovl4, case 4: model 0x20007,
+// animations 0x2009B and 0x2009C, drawn by func_800AB2C0). With co-op on, a
+// Kirby for each further controller port the game counts
+// (gValidControllerCount and contChannelMap; input.cpp adds a port plugged
+// in later, so this follows it) stands beside him, drawn as the story
+// cutscenes draw the partners (draw_copy): his model, in that port's
+// player's colours, at kTitlePlaces, in his own animation a few frames
+// behind the one before (his pose from a short history of it).
+
+namespace {
+
+constexpr uint32_t kTitleKirby = 0x20007;
+constexpr uint32_t kModelIdOf = 0x800E02D0;  // D_800E02D0: per object, the model it was given (func_800A9864)
+constexpr uint32_t kControllerCount = 0x80048E98, kControllerPorts = 0x80048E9C;  // gValidControllerCount, contChannelMap
+// From Kirby (x to the right, z to the camera): the cast stands 75 apart,
+// Waddle Dee, Adeleine, Kirby, Dedede, Ribbon (above the ground), and
+// Dedede's cape fills the gap on Kirby's right. So, a step back: in the gap
+// on his left, between Waddle Dee and Adeleine, past Ribbon.
+struct TitlePlace {
+    float dx, dz;
+};
+constexpr TitlePlace kTitlePlaces[kPlayers - 1] = {{-38.0f, -30.0f}, {-112.0f, -30.0f}, {192.0f, -30.0f}};
+constexpr int kTitleLag = 3;  // draws each Kirby is behind the one before (his loop is about 12)
+constexpr uint32_t kPoseWords[] = {0x1C, 0x20, 0x24, 0x2C, 0x30, 0x34, 0x38, 0x40, 0x44, 0x48};  // a DObj's pos, angle, scale
+constexpr int kPoseWordCount = static_cast<int>(std::size(kPoseWords));
+constexpr int kPoseDObjs = 48, kPoseHistory = 32;
+
+struct Title {
+    bool on = false;      // the title screen runs
+    int shown = -1;       // Kirbys drawn (trace)
+    uint32_t root = 0;    // whose poses these are
+    int frames = 0;       // poses recorded
+    std::array<std::array<uint32_t, kPoseDObjs * kPoseWordCount>, kPoseHistory> poses{};
+    std::array<int, kPoseHistory> parts{};
+} g_title;
+
+// The model copies and palettes made before may be stale (a new screen's
+// models): as for a cutscene.
+void title_forget() {
+    std::fill(std::begin(g.palette_src), std::end(g.palette_src), 0u);
+    for (auto& m : g.models) m = {};
+    g_title.root = 0;
+    g_title.frames = 0;
+}
+
+// A model's DObjs, in draw order (as FreshMatrices walks them).
+int pose_parts(uint8_t* rdram, uint32_t root, uint32_t out[kPoseDObjs]) {
+    int n = 0, depth = 0;
+    uint32_t stack[64];
+    stack[depth++] = root;
+    while (depth > 0 && n < kPoseDObjs) {
+        const uint32_t d = stack[--depth];
+        if (d == 0 || (d & 0x00FFFFFF) >= 0x00800000) continue;
+        out[n++] = d;
+        const uint32_t child = word(rdram, d + kDObjFirstChild), next = word(rdram, d + kDObjNext);
+        if (next != 0 && depth < 64 && d != root) stack[depth++] = next;
+        if (child != 0 && depth < 64) stack[depth++] = child;
+    }
+    return n;
+}
+
+void pose_read(uint8_t* rdram, const uint32_t* parts, int n, uint32_t* to) {
+    for (int i = 0; i < n; i++) {
+        for (int w = 0; w < kPoseWordCount; w++) to[i * kPoseWordCount + w] = word(rdram, parts[i] + kPoseWords[w]);
+    }
+}
+void pose_write(uint8_t* rdram, const uint32_t* parts, int n, const uint32_t* from) {
+    for (int i = 0; i < n; i++) {
+        for (int w = 0; w < kPoseWordCount; w++) word(rdram, parts[i] + kPoseWords[w]) = from[i * kPoseWordCount + w];
+    }
+}
+
+// The players beside Kirby: each counted port's but the first's.
+int title_people(uint8_t* rdram, int out[kPlayers - 1]) {
+    const int32_t count = static_cast<int32_t>(word(rdram, kControllerCount));
+    int n = 0;
+    for (int32_t i = 0; i < count && i < kPlayers; i++) {
+        const int port = static_cast<int8_t>(byte_at(rdram, kControllerPorts + static_cast<uint32_t>(i)));
+        if (port > 0 && port < kPlayers && n < kPlayers - 1) out[n++] = port;
+    }
+    std::sort(out, out + n);
+    return n;
+}
+
+} // namespace
+
+// func_80151CEC_ovl4(mode): the logos (0) or the title screen (1), which
+// returns when they are over.
+void halberd::coop_around_title(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const bool title = static_cast<int32_t>(ctx->r4) == 1;
+    if (title) title_forget();
+    g_title.on = title;
+    g_title.shown = -1;
+    original(rdram, ctx);
+    g_title.on = false;
+    if (title) title_forget();
+}
+
+// func_800AB2C0(gobj): a model's draw; on the title screen, Kirby's with
+// the other players' beside him.
+void halberd::coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
+    original(rdram, ctx);
+    if (!g_title.on || !settings().coop || gobj == 0 || (gobj & 0x00FFFFFF) >= 0x00800000) return;
+    const uint32_t slot = word(rdram, gobj + kGObjObjId);
+    if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kTitleKirby) return;
+    const uint32_t root = word(rdram, gobj + kGObjDObj);
+    if (root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
+    uint32_t parts[kPoseDObjs];
+    const int n = pose_parts(rdram, root, parts);
+    if (root != g_title.root) {
+        g_title.root = root;
+        g_title.frames = 0;
+    }
+    const int now = g_title.frames % kPoseHistory;
+    pose_read(rdram, parts, n, g_title.poses[now].data());
+    g_title.parts[now] = n;
+    g_title.frames++;
+    int people[kPlayers - 1];
+    const int shown = title_people(rdram, people);
+    if (shown != g_title.shown) {
+        g_title.shown = shown;
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: title: %d Kirby%s beside Kirby\n", shown, shown == 1 ? "" : "s");
+            fflush(stdout);
+        }
+    }
+    for (int k = 0; k < shown; k++) {
+        // Its pose kTitleLag draws behind the one before (the oldest kept, early on).
+        const int back = std::min(kTitleLag * (k + 1), g_title.frames - 1);
+        const int then = (g_title.frames - 1 - back) % kPoseHistory;
+        const bool lag = back > 0 && g_title.parts[then] == n;
+        if (lag) pose_write(rdram, parts, n, g_title.poses[then].data());
+        draw_copy(rdram, ctx, original, gobj, slot, people[k], kTitlePlaces[k].dx, kTitlePlaces[k].dz);
+        if (lag) pose_write(rdram, parts, n, g_title.poses[now].data());
+    }
+}
+
 // ---------------------------------------------------------------- power stars
 //
 // The power star (job 0x1F, kind 6; yakulib.c's reqDumpStarTrk and
