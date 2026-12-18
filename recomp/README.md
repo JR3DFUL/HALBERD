@@ -724,9 +724,10 @@ entry in `page_enhancements` (`src/menu.cpp`).
   Kirby is drawn once more beside himself as the partner, behind him and
   to his left in the picture, in the partner's colours (its matrices made
   anew for the second draw, as a second draw in a frame would otherwise
-  share them); a partner put on the lead's spot (a room's start, a boss's
-  arena, a flight back) is drawn at that place too until the two are apart
-  (not two players walking past each other), and the story cutscenes (ovl6,
+  share them); a partner put on the lead's spot (joining, a room's start, a
+  boss's arena, a flight back) steps out of it by itself, behind the lead
+  along the path, as if its player pushed the stick for a moment, and the
+  story cutscenes (ovl6,
   Kirby's own models there: bank 4's 2-5 and 0x58) show Keeby beside
   Kirby once player 2 has played and not dropped out. The partner flies back
   when far apart (450 units) as well as off screen, and the camera never

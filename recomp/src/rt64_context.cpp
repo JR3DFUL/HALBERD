@@ -457,7 +457,10 @@ public:
             return;
         }
 
-        app_->setFullScreen(cur_config.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
+        // Window mode is SDL's alone (create_window, halberd::toggle_fullscreen):
+        // RT64's setFullScreen restyles the window itself on Windows and keeps
+        // the size it had then as the one to return to, behind SDL's back,
+        // so a later Alt+Enter did not come back to a window.
         user_settings::apply_user_settings(app_.get(), user_settings::Stage::AfterSetup);
 
         const auto& desc = app_->device->getDescription();
@@ -477,9 +480,6 @@ public:
                        const ultramodern::renderer::GraphicsConfig& new_config) override {
         if (old_config == new_config) {
             return false;
-        }
-        if (new_config.wm_option != old_config.wm_option) {
-            app_->setFullScreen(new_config.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
         }
         apply_user_config(app_.get(), new_config);
         user_settings::apply_user_settings(app_.get(), user_settings::Stage::ConfigUpdate);
