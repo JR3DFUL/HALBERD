@@ -131,6 +131,8 @@ constexpr uint32_t kDisplayListHead = 0x8004A3D0;  // gDisplayListHeads[0]
 constexpr uint32_t kGoalPrizes = 0x801F4D68;  // D_801F4D68_ovl10[7]: the goal game's prizes (ovl10)
 constexpr uint32_t kGoalState = 0x800E9C60;   // D_800E9C60, per object: the goal game's step for a Kirby
 constexpr int kGoalWait = 300;                // frames the first to land waits for the others
+constexpr uint32_t kGoalPrizeGone = 0x800E9AA0;     // D_800E9AA0, per prize: sent away (its clean-up)
+constexpr uint32_t kGoalPrizeSparkle = 0x800EA520;  // D_800EA520, per prize: its sparkle (a particle)
 constexpr float kPartnerSide = 6.0f;       // how far to Kirby's left a partner is drawn (times its place)
 constexpr uint32_t kGObjFlags = 0x44;      // bit 0: not drawn
 constexpr uint32_t kShadowFlags = 0x20;    // (byte) bit 0: not drawn
@@ -388,6 +390,9 @@ struct Coop {
     uint32_t goal_end = 0xFFFFFFFF;  // the level-end object the first to finish made
     uint32_t goal_prizes[7] = {};
     bool goal_prizes_restore = false;
+    int goal_taken[7] = {};        // each prize: the place (+1) of the Kirby that landed on it
+    uint32_t goal_hidden[7] = {};  // prizes out of a Kirby's clean-up loop, until it sleeps
+    bool goal_hiding = false;
     uint32_t boss_hp_bits = 0;  // and what it was made
     uint32_t boss_slot = 0;     // the last boss whose bar started (for the test aid)
     int boss_bar_frame = -1;
@@ -4005,6 +4010,18 @@ void halberd::coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recom
 // kGoalWait frames) before the prizes are given out and sent away, only
 // one level-end object is made, and the prize list a partner's start
 // clears is put back.
+// A prize a Kirby lands on is its own: the others do not land on it
+// (func_801F0EC8_ovl10) and do not send it away with the rest (their
+// clean-up loop, right after their prize display's request_track_general
+// up to their ohSleep, runs with it out of the list), so each holds its
+// own up; a partner's runs as the partner's, held up over it. The game
+// gives a prize's sparkle back when it is landed on and again when it is
+// sent away (single player never sends away the one landed on): with a
+// partner that freed one particle and its DObj twice, the free lists ran
+// in a circle, and as the screen went black the room's objects were taken
+// down in a loop that never ended (func_80009DF4 giving back AObjs). The
+// sparkle is given back at the landing and forgotten (func_800FF1CC(NULL)
+// does nothing).
 
 namespace {
 // Whether this area is the goal room's game (the area's kind,
@@ -4013,14 +4030,75 @@ bool goal_room(uint8_t* rdram) {
     const uint32_t area = word(rdram, 0x801290D8);
     return area != 0 && (area & 0x00FFFFFF) < 0x00800000 && half(rdram, area + 0x16) == 3;
 }
+
+// The place of the goal Kirby running now (in its turn it is slot 0); -1
+// if this is not a Kirby's process.
+int goal_kirby(uint8_t* rdram) {
+    const uint32_t cur = word(rdram, kOmCurrentObj);
+    if (cur == 0 || word(rdram, cur + kGObjObjId) != 0 || word(rdram, kJobKind) != kKirbyJob) return -1;
+    return g.swapped ? g.in : 0;
+}
+
+// Test aid: HALBERD_COOP_TEST_GOAL=<prize>[,<prize>...]: the Kirby in
+// place 0, 1, ... lands on that prize (0-6) as it starts to fall, if the
+// prize is there for it.
+int goal_test_prize(uint8_t* rdram, int me) {
+    const char* t = std::getenv("HALBERD_COOP_TEST_GOAL");
+    for (int i = 0; i < me && t != nullptr; i++) {
+        t = std::strchr(t, ',');
+        if (t != nullptr) t++;
+    }
+    if (t == nullptr || *t < '0' || *t > '6') return 8;
+    const uint32_t prize = static_cast<uint32_t>(*t - '0');
+    return word(rdram, kGoalPrizes + 4 * prize) != 0 ? static_cast<int>(prize) : 8;
+}
 }  // namespace
 
 void halberd::coop_around_goal_game(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (settings().coop && g.swapped) {
         for (uint32_t i = 0; i < 7; i++) g.goal_prizes[i] = word(rdram, kGoalPrizes + 4 * i);
         g.goal_prizes_restore = true;
+    } else if (!g.swapped) {  // the lead's: a new game
+        for (int& t : g.goal_taken) t = 0;
     }
     original(rdram, ctx);
+}
+
+// func_801F0EC8_ovl10: the prize under a falling Kirby (0-6; 8 none).
+void halberd::coop_around_goal_hit(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const int me = goal_kirby(rdram);
+    if (!settings().coop || me < 0) {
+        original(rdram, ctx);
+        return;
+    }
+    // Another Kirby's, or being sent away: not there for this one.
+    uint32_t out[7] = {};
+    for (uint32_t i = 0; i < 7; i++) {
+        const uint32_t s = word(rdram, kGoalPrizes + 4 * i);
+        if (s != 0 && s < kSlots && (g.goal_taken[i] != 0 || word(rdram, kGoalPrizeGone + 4 * s) != 0)) {
+            out[i] = s;
+            word(rdram, kGoalPrizes + 4 * i) = 0;
+        }
+    }
+    original(rdram, ctx);
+    if (static_cast<int32_t>(ctx->r2) == 8) ctx->r2 = goal_test_prize(rdram, me);
+    for (uint32_t i = 0; i < 7; i++) {
+        if (out[i] != 0) word(rdram, kGoalPrizes + 4 * i) = out[i];
+    }
+    const int32_t t = static_cast<int32_t>(ctx->r2);
+    if (t < 0 || t >= 7) return;
+    const uint32_t s = word(rdram, kGoalPrizes + 4 * static_cast<uint32_t>(t));
+    g.goal_taken[t] = me + 1;
+    if (s != 0 && s < kSlots) {
+        const uint32_t sparkle = word(rdram, kGoalPrizeSparkle + 4 * s);
+        if (sparkle != 0 && g_free_shadow != nullptr) call(rdram, ctx, g_free_shadow, sparkle);
+        word(rdram, kGoalPrizeSparkle + 4 * s) = 0;  // (the game's give-back right after finds none)
+        if (me != 0) word(rdram, kParentOf + 4 * s) = kSlotOf[me];  // held up over the partner
+    }
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: goal: place %d lands on prize %d (slot %02X)\n", me, t, s);
+        fflush(stdout);
+    }
 }
 
 // func_800AF27C: a process waits for its animation to end; the goal game
@@ -4042,16 +4120,44 @@ void halberd::coop_around_anim_wait(uint8_t* rdram, recomp_context* ctx, recomp_
 }
 
 // request_track_general(job, from, to): the goal game's level end (job
-// 0x28) is made once; the other Kirbys to finish get the same one.
+// 0x28) is made once; the other Kirbys to finish get the same one. A
+// Kirby's prize display (job 0x29, state 6) comes right before its
+// clean-up loop: the prizes the others landed on leave the list until it
+// sleeps (coop_around_sleep).
 void halberd::coop_around_request_track(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const bool level_end = settings().coop && any_active() && ctx->r4 == 0x28 && ctx->r5 == 0x1E && ctx->r6 == 0x4F &&
                            goal_room(rdram);
+    if (settings().coop && ctx->r4 == 0x29 && ctx->r5 == 0x1E && ctx->r6 == 0x50 && word(rdram, kGoalState) == 6 &&
+        goal_room(rdram)) {
+        if (const int me = goal_kirby(rdram); me >= 0) {
+            for (uint32_t i = 0; i < 7; i++) {
+                const uint32_t s = word(rdram, kGoalPrizes + 4 * i);
+                if (s != 0 && g.goal_taken[i] != 0 && g.goal_taken[i] != me + 1) {
+                    g.goal_hidden[i] = s;
+                    g.goal_hiding = true;
+                    word(rdram, kGoalPrizes + 4 * i) = 0;
+                }
+            }
+        }
+    }
     if (level_end && g.goal_end < kSlots && word(rdram, kJobKind + 4 * g.goal_end) == 0x28) {
         ctx->r2 = static_cast<gpr>(static_cast<int32_t>(g.goal_end));
         return;
     }
     original(rdram, ctx);
     if (level_end) g.goal_end = static_cast<uint32_t>(ctx->r2);
+}
+
+// ohSleep(frames): after a clean-up loop, its prizes are put back.
+void halberd::coop_around_sleep(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (g.goal_hiding) {
+        g.goal_hiding = false;
+        for (uint32_t i = 0; i < 7; i++) {
+            if (g.goal_hidden[i] != 0 && word(rdram, kGoalPrizes + 4 * i) == 0) word(rdram, kGoalPrizes + 4 * i) = g.goal_hidden[i];
+            g.goal_hidden[i] = 0;
+        }
+    }
+    original(rdram, ctx);
 }
 
 // func_80156050_ovl3: Kirby's action 0x46, going into a door. In a
