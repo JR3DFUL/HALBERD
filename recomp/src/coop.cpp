@@ -353,6 +353,8 @@ struct Coop {
     std::vector<uint16_t> hud_box;
     uint16_t hud_band[26] = {};  // the health bar's own colour by line, behind the pips (draw_quarter_pip)
     bool final_down = false;  // all down: the game's own death, a life lost
+    bool life_lost = false;   // that death ended the room: it starts again (life_lost())
+    uint32_t played = 0;      // the people who played in this level (by bit), but for those who dropped out
     // While Kirbys go down, the level's song and its end (see "lives").
     bool song_pending = false;  // the level's song comes back after the death music
     uint32_t song = 0;
@@ -1119,6 +1121,18 @@ uint32_t keeby_palette(uint8_t* rdram, uint32_t src, int person) {
     return dst;
 }
 
+// Whether the TLUT a G_SETTIMG at `at` sets loads 16 colours (its
+// G_LOADTLUT, a few commands on, counts them): only those are copied. The
+// stone form's rock has 256, drawn black from a 16-colour copy.
+bool tlut_16(uint8_t* rdram, uint32_t at) {
+    for (uint32_t k = 1; k <= 6; k++) {
+        const uint32_t w0 = word(rdram, at + 8 * k), w1 = word(rdram, at + 8 * k + 4);
+        if ((w0 >> 24) == 0xF0) return ((w1 >> 14) & 0x3FF) < 16;  // G_LOADTLUT: colours - 1
+        if ((w0 >> 24) == 0xDF || (w0 >> 24) == 0xFD) break;
+    }
+    return true;
+}
+
 uint32_t model_sum(uint8_t* rdram, uint32_t src) {
     uint32_t sum = 0;
     for (uint32_t i = 0; i < 64; i += 4) sum = sum * 31 + word(rdram, src + i);
@@ -1172,7 +1186,7 @@ uint32_t keeby_copy(uint8_t* rdram, uint32_t src, bool own, int person) {
     std::memcpy(rdram + (dst & 0x00FFFFFF), rdram + (src & 0x00FFFFFF), kKeebyModelBytes);
     for (uint32_t o = 0; o + 8 <= kKeebyModelBytes; o += 8) {
         const uint32_t w0 = word(rdram, dst + o), w1 = word(rdram, dst + o + 4);
-        if (w0 == 0xFD100000) {  // G_SETTIMG RGBA 16-bit, width 1: a TLUT load
+        if (w0 == 0xFD100000 && tlut_16(rdram, dst + o)) {  // G_SETTIMG RGBA 16-bit, width 1: a TLUT load
             const uint32_t pal = keeby_palette(rdram, w1, person);
             if (pal != 0) {
                 word(rdram, dst + o + 4) = (w1 & 0xFF000000) == 0x80000000 ? pal : (pal & 0x00FFFFFF);
@@ -1234,7 +1248,7 @@ void keeby_emitted(uint8_t* rdram, uint32_t from, uint32_t to, int depth, int pe
     for (uint32_t a = from; a + 8 <= to; a += 8) {
         const uint32_t w0 = word(rdram, a), w1 = word(rdram, a + 4);
         const uint32_t op = w0 >> 24;
-        if (w0 == 0xFD100000) {
+        if (w0 == 0xFD100000 && tlut_16(rdram, a)) {
             const uint32_t pal = keeby_palette(rdram, w1, person);
             if (pal != 0) word(rdram, a + 4) = (w1 & 0xFF000000) == 0x80000000 ? pal : (pal & 0x00FFFFFF);
         } else if (w0 == 0xFA000000 || w0 == 0xFB000000) {
@@ -3329,6 +3343,32 @@ void respawn(uint8_t* rdram, recomp_context* ctx, int i) {
     }
 }
 
+// A life lost (everyone down: the game's own death): the room starts again
+// with player 1's Kirby as the game's player, whoever led before (else
+// player 2 stayed the lead, player 1 out), and the others who played in
+// the level join it again.
+void life_lost(uint8_t* rdram, recomp_context* ctx) {
+    g.life_lost = false;
+    g.final_down = false;
+    g.share = {};  // (the lead's health back to full is no meal to share)
+    for (Kirby& k : g.k) k.hp_seen = -1.0f;
+    if (lead_person() != 0) {
+        g.k[0].person = 0;
+        halberd::input_set_lead(0);
+        g.hud_split = 0;
+    }
+    g.lead_back = 0;
+    for (int person = 1; person < kPlayers; person++) {
+        bool in = false;
+        for_partners([&](int i) { in = in || (g.k[i].active && g.k[i].person == person); });
+        if (!in && (g.played & (1u << person)) != 0) join(rdram, ctx, person);
+    }
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: a life lost: player A leads, the others back (played %X)\n", g.played);
+        fflush(stdout);
+    }
+}
+
 void trace_frame(uint8_t* rdram) {
     for_partners([&](int i) {
         if (!alive(rdram, i)) return;
@@ -3401,6 +3441,11 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     star_test_aids(rdram, in_level);
     const bool p1 = word(rdram, kJobKind) == kKirbyJob;
     if (g.stutter > 0) g.stutter--;
+    if (g.final_down && word(rdram, kLevelEndKindAt) != 1) g.life_lost = true;
+    if (!settings().coop || !in_level) {
+        g.life_lost = false;
+        g.played = 0;
+    }
     if (!settings().coop || !in_level || !p1) {
         for_partners([&](int i) {
             if (g.k[i].active) despawn(rdram, ctx, i, settings().coop ? "not in a level" : "co-op turned off");
@@ -3416,6 +3461,11 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     update_camera_shift(rdram);
+    if (g.life_lost && word(rdram, kLevelEndKindAt) == 1 && health(rdram, 0) >= 2.0f) life_lost(rdram, ctx);
+    g.played |= 1u << lead_person();
+    for_partners([&](int i) {
+        if (g.k[i].active && g.k[i].person >= 0) g.played |= 1u << g.k[i].person;
+    });
     // A partner took a boss's crystal (it ran as the partner's then): the
     // lead holds it up too, and the others beside it.
     if (g.pose_lead_pending) {
@@ -3496,7 +3546,12 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         bool in = lead_person() == person;
         for_partners([&](int i) { in = in || (g.k[i].active && g.k[i].person == person); });
         if (in) continue;
-        if ((who.pad.pressed & 0x1000) != 0 && who.cooldown == 0) {
+        // Test aid: HALBERD_COOP_TEST_JOIN_Y=<height>: player 2 joins once the lead is that high (once).
+        static bool test_joined = false;
+        const char* tj = person == 1 && !test_joined ? std::getenv("HALBERD_COOP_TEST_JOIN_Y") : nullptr;
+        const bool test_join = tj != nullptr && word_float(rdram, kPosY) >= std::strtof(tj, nullptr) && word_float(rdram, kPosY) < 9999.0f;
+        if (((who.pad.pressed & 0x1000) != 0 || test_join) && who.cooldown == 0) {
+            test_joined = test_joined || test_join;
             join(rdram, ctx, person);
             who.start_held = 0;
         }
@@ -3518,6 +3573,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         who.start_held = (who.pad.held & 0x1000) ? who.start_held + 1 : 0;
         if (who.start_held >= 60) {  // two seconds
             scene_partner_left(p.person);
+            if (p.person >= 0) g.played &= ~(1u << p.person);
             despawn(rdram, ctx, i, "dropped out");
             return;
         }
@@ -3580,10 +3636,14 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
             skip();
             return;
         }
+        const bool fresh = g.k[i].fresh_windows > 0;
         enter(rdram, i);
         ride_pad(rdram, i);
         original(rdram, ctx);
         leave(rdram);
+        // Its first windows: on the lead's spot (plyInit puts it at the height
+        // of its piece of path's end, func_800F88C8: in a tall room, the top).
+        if (fresh && alive(rdram, i)) catch_up(rdram, i);
         if (g.k[i].active && g.k[i].person > 0) keeby_slot(rdram, kSlotOf[i], true, g.k[i].person);
         return;
     }
@@ -4118,6 +4178,30 @@ void halberd::coop_around_sleep_forever(uint8_t* rdram, recomp_context* ctx, rec
     if (const int i = in_down(rdram); i >= 0) {
         g.k[i].down.done = true;
         if (g_trace) fprintf(stdout, "[halberd] co-op trace: down: death over\n");
+    }
+    original(rdram, ctx);
+}
+
+// func_800B1E08(bit, process, slot): a slot's process held or let go with
+// its hold flags (D_800DD8D0), as when the world is held for Kirby's death
+// (func_8011DA34: slots 4-0x49). A slot keeps its process pointers after
+// the process ended, and a partner made in the level can get that memory
+// for its own processes: the last Kirby's death then held its animation
+// (it stood still in the spotlight). Only the slot's own process is held.
+// A Kirby's process is only held through its own slot while co-op plays.
+void halberd::coop_around_hold_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t proc = static_cast<uint32_t>(ctx->r5), slot = static_cast<uint32_t>(ctx->r6);
+    const uint32_t owner = (proc >> 24) == 0x80 ? word(rdram, proc + kProcGObj) : 0;
+    const uint32_t at = (owner >> 24) == 0x80 ? word(rdram, owner + kGObjObjId) : kSlots;
+    if (settings().coop && (any_active() || any_down() || g.final_down) && slot < kSlots && at < kSlots &&
+        owner != word(rdram, kGObjOf + 4 * slot) && word(rdram, kGObjOf + 4 * at) == owner && word(rdram, kJobKind + 4 * at) == kKirbyJob) {
+        static int traced = 0;
+        if (g_trace && traced < 8) {
+            traced++;
+            fprintf(stdout, "[halberd] co-op trace: slot %02X's old process %08X (a Kirby's now) left alone\n", slot, proc);
+            fflush(stdout);
+        }
+        ctx->r5 = 0;
     }
     original(rdram, ctx);
 }
