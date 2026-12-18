@@ -670,13 +670,12 @@ entry in `page_enhancements` (`src/menu.cpp`).
   (gKirbyState, the collision lists) in the rows it never draws, and RT64
   writes depth back to RDRAM.
 - Co-op (experimental; `coop`, default false): in a level, START on
-  controller 2 drops in a second Kirby, drawn as Keeby (yellow), with half
-  of player 1's health (rounded down; when no one has two to give, it
-  starts with one of its own); holding START
+  controller 2 drops in a second Kirby, drawn as Keeby (yellow), with 3
+  health, taking none from anyone (coming back after going down too);
+  holding START
   for two seconds drops out. Controllers 3 and 4 drop in a third and a
   fourth Kirby the same way, green and blue, each in an object slot of its own (0x6F, 0x6E, 0x6D) with
-  its own copy of the player globals, taking half the healthiest Kirby's
-  health; everything below holds for each partner (the camera leans
+  its own copy of the player globals, also with 3 health; everything below holds for each partner (the camera leans
   toward the partners' middle, a boss's health grows with each player, only
   all down costs a life, the lead going down hands slot 0 to a Kirby
   playing on, any Kirby can inhale any other (a partner holds one in its
