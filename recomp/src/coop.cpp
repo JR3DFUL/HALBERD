@@ -456,6 +456,8 @@ void smooch_begin(uint8_t* rdram, const recomp_context* ctx, int giver, int take
 void smooch_cancel(uint8_t* rdram);
 bool smooching(uint8_t* rdram, int i);
 bool in_ride(int place);  // riding or carrying (piggyback, below)
+bool riding(int place);
+bool ride_pair(int a, int b);
 
 // ---------------------------------------------------------------- places
 // Helpers by place: `for_partners` runs f(i) for places 1-3.
@@ -2113,7 +2115,8 @@ void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
                 const uint32_t e = kHitLists[l]->entries + kHitStride * i;
                 const uint32_t owner = word(rdram, e);
                 const uint32_t a = kirby_behind(rdram, owner, kirbies, n);
-                if (a == kSlots || a == d || !ability_attack(rdram, l, i) || (word(rdram, e + 0x10) & 0x40000000u) != 0) {
+                if (a == kSlots || a == d || !ability_attack(rdram, l, i) || (word(rdram, e + 0x10) & 0x40000000u) != 0 ||
+                    ride_pair(place_of_slot(a), place_of_slot(d))) {  // (not a rider and its carrier: "ride")
                     continue;
                 }
                 // The attack as an enemy's entry: id, (grab bits), damage,
@@ -2318,6 +2321,7 @@ bool gulp_inhaling(uint8_t* rdram, int i) {
 // gulp and the spit leave numberInhaling as it was, so a Kirby that has
 // inhaled anything kept a count until it inhaled again.)
 bool gulp_catchable(uint8_t* rdram, int i) {
+    if (riding(i)) return false;  // on another's head ("ride")
     const uint8_t action = static_cast<uint8_t>(ks_get(rdram, i, kKirbyAction, 1));
     const uint32_t counts = ks_get(rdram, i, kNumberInhaling, 4);
     const bool pulling = action == kInhaleAction && (counts >> 16) != (counts & 0xFFFF);
@@ -5045,7 +5049,7 @@ void give_power(uint8_t* rdram, const recomp_context* ctx, int i, uint32_t power
 }
 
 // Test aid: HALBERD_COOP_TEST_P2="<frame>:<buttons>[:<frames held>[:<stick x>]],...": controller
-// 2 pressed that many level frames after a level starts (buttons A B Z START L R CU CD CL CR DD,
+// 2 pressed that many level frames after a level starts (buttons A B Z START L R CU CD CL CR DD DU,
 // joined with '+'; stick x from -1 to 1). HALBERD_COOP_TEST_P3, _P4: controllers 3 and 4.
 int g_test_frame = -1;  // level frames since the level started (-1: not in one)
 
@@ -5058,7 +5062,7 @@ void test_p2_input(int person, uint16_t& buttons, float& x) {
         const char* name;
         uint16_t bit;
     } kButtons[] = {{"START", 0x1000}, {"A", 0x8000}, {"B", 0x4000}, {"Z", 0x2000}, {"L", 0x20},    {"R", 0x10},
-                    {"CU", 0x08},      {"CD", 0x04},  {"CL", 0x02},  {"CR", 0x01},  {"DD", 0x0400}};
+                    {"CU", 0x08},      {"CD", 0x04},  {"CL", 0x02},  {"CR", 0x01},  {"DD", 0x0400}, {"DU", 0x0800}};
     for (const char* p = script; *p != '\0';) {
         char* end = nullptr;
         const long at = std::strtol(p, &end, 10);
@@ -5352,12 +5356,13 @@ void halberd::coop_around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_
 // ground's jump, func_80151160_ovl3) and B inhales or uses the ability
 // where it stands; its stick and d-pad do nothing meanwhile (down stays
 // for a swallow). It is drawn on the carrier's head as the carrier is
-// drawn (coop_around_draw). It is let go, to fall as off a ledge, when it
-// does anything else (a jump, a hurt) or meets a ceiling, when the
-// carrier is hurt, caught, goes down, takes a door or a scene, swims or
-// gets something in its mouth, when either leaves or flies back, and in a
-// new room. Kept by person (swap_roles trades places); a Kirby rides or
-// carries one at most.
+// drawn (coop_around_draw). The carrier does all it does with it on top
+// (its inhale, a mouthful, the spit, the swallow, its ability), and nobody
+// inhales a rider (gulp_catchable). It is let go, to fall as off a ledge,
+// when it does anything else (a jump, a hurt) or meets a ceiling, when the
+// carrier is hurt, caught, goes down, takes a door or a scene or swims,
+// when either leaves or flies back, and in a new room. Kept by person
+// (swap_roles trades places); a Kirby rides or carries one at most.
 
 namespace {
 
@@ -5373,28 +5378,36 @@ constexpr float kRideReach = 16.0f;   // across: the rider's middle this near th
 constexpr float kRideWindow = 4.0f;   // its feet come down through the carrier's top, this much either way
 constexpr float kRideStill = 0.25f;   // the carrier's speed along the path under this: standing still
 constexpr int kRideAgain = 15;        // frames after a ride before the rider lands on a head again
-constexpr float kRideSettle = 0.01f;  // the rider's speed down while on a head
+constexpr float kRideSettle = 0.01f;  // the rider's speed down as it lands on a head
+constexpr int kRideResume = 900;      // frames a door or scene may take before the ride is taken up again
+constexpr float kRideResumeReach = 64.0f;  // and how near the two must be then (a partner starts on the lead's spot)
 constexpr uint32_t kOnGround = 0x800E8920;   // D_800E8920, per slot
 constexpr uint32_t kInWater = 0x800E8AE0;    // D_800E8AE0, per slot: & 6 in water
 constexpr uint32_t kPathSpeed = 0x800E64D0;  // D_800E64D0, per slot: speed along the path
 constexpr uint32_t kKsCeiling = 0x8012E8A4;  // gKirbyState.ceilingCollisionNext
 // gKirbyState.action. Riding: standing (1; 0 before a first move),
-// landing (7), the swallow (0x10), a star taken out, held up, thrown
-// (0x11-0x13), the inhale (0x18), the spit or the float's last puff
-// (0x19), the ability (0x1A). Landing on a head from a jump (5), a fall
-// (6, 8) or the float (9). Carrying from standing or landing; not while
-// bumped, hurt, out (0x15-0x17), swimming (0x1B), in a crystal's pose, a
-// door (0x1C, 0x1D) or a scene (0x1F).
-constexpr uint8_t kRideActions[] = {0, 1, 7, 0x10, 0x11, 0x12, 0x13, 0x18, 0x19, 0x1A};
+// landing (7), crouching (0xE: down as an ability ends), the swallow
+// (0x10), a star taken out, held up, thrown (0x11-0x13), the inhale
+// (0x18), the spit or the float's last puff (0x19), the ability (0x1A).
+// Landing on a head from a jump (5), a fall (6, 8) or the float (9).
+// Carrying from standing or landing; not while bumped, hurt, out
+// (0x15-0x17), swimming (0x1B), in a crystal's pose, a door (0x1C, 0x1D)
+// or a scene (0x1F).
+constexpr uint8_t kRideActions[] = {0, 1, 7, 0xE, 0x10, 0x11, 0x12, 0x13, 0x18, 0x19, 0x1A};
 constexpr uint8_t kLandActions[] = {5, 6, 8, 9};
 constexpr uint8_t kCarryStart[] = {0, 1, 7};
 constexpr uint8_t kCarryNot[] = {0x15, 0x16, 0x17, 0x1B, 0x1C, 0x1D, 0x1F};
+constexpr uint8_t kRideAbility = 0x1A;  // using its ability (B, func_80151448_ovl3)
+constexpr uint8_t kRideDoor = 0x1D;  // the carrier going into a door (func_80156050_ovl3)
+const char* const kRideDoorWhy = "the carrier's door or scene";
 
 struct Ride {
     int carrier = -1;  // the person it rides on; -1 none
     uint32_t gobj = 0, carrier_gobj = 0;  // their objects then
     int again = 0;     // frames before it lands on a head again
     int frames = 0;
+    int resume = -1;   // let go for a door or a scene: back on this person's head in the room after
+    int resume_frames = 0;
 };
 Ride g_ride[kPlayers];               // by the rider's person
 bool g_ride_on = false;              // rides this frame (a room playing, no scene)
@@ -5443,6 +5456,12 @@ uint8_t ride_byte(uint8_t* rdram, int p, uint32_t address) {
     return b != nullptr ? *b : 0;
 }
 
+// Kirby at place p rides on another's head.
+bool riding(int p) {
+    const int person = place_person(p);
+    return person >= 0 && g_ride[person].carrier >= 0;
+}
+
 bool carrying(int person) {
     for (const Ride& r : g_ride) {
         if (r.carrier == person) return true;
@@ -5450,17 +5469,26 @@ bool carrying(int person) {
     return false;
 }
 
+// Kirbys at places a and b: one rides on the other.
+bool ride_pair(int a, int b) {
+    const int pa = a >= 0 && a < kPlayers ? place_person(a) : -1, pb = b >= 0 && b < kPlayers ? place_person(b) : -1;
+    return pa >= 0 && pb >= 0 && (g_ride[pa].carrier == pb || g_ride[pb].carrier == pa);
+}
+
 bool in_ride(int place) {
     const int person = place_person(place);
     return person >= 0 && (g_ride[person].carrier >= 0 || carrying(person));
 }
 
-void ride_end(int person, const char* why) {
+// `resume`: a door, a scene or a room change: the same ride again after it.
+void ride_end(int person, const char* why, bool resume = false) {
     Ride& r = g_ride[person];
     if (r.carrier < 0) return;
-    fprintf(stdout, "[halberd] co-op: player %c gets off player %c (%s, %d frames)\n", 'A' + person, 'A' + r.carrier, why,
-            r.frames);
+    fprintf(stdout, "[halberd] co-op: player %c gets off player %c (%s, %d frames)%s\n", 'A' + person, 'A' + r.carrier, why,
+            r.frames, resume ? ", until the next room" : "");
     fflush(stdout);
+    r.resume = resume ? r.carrier : -1;
+    r.resume_frames = resume ? kRideResume : 0;
     r.carrier = -1;
     r.again = kRideAgain;
 }
@@ -5482,7 +5510,7 @@ float ride_height(uint8_t* rdram, uint32_t gobj) {
 }
 
 // The rider, in its turn (slot 0, its globals in place): on carrier c.
-void ride_pin(uint8_t* rdram, int c) {
+void ride_pin(uint8_t* rdram, int c, bool landing = false) {
     const uint32_t cs = ride_slot(c);
     const float height = ride_height(rdram, ride_gobj(rdram, c));
     float foot[3], d[3];
@@ -5505,10 +5533,15 @@ void ride_pin(uint8_t* rdram, int c) {
     for (int k = 0; k < 3; k++) word(rdram, kPosOf[k]) = float_bits(foot[k]);
     for (uint32_t a : kRailNodes) word(rdram, a) = word(rdram, a + 4 * cs);
     for (uint32_t a : kVelocities) word(rdram, a) = 0;
-    word(rdram, kVelocities[1]) = float_bits(-kRideSettle);  // coming down: the float's handler (func_80170D88_ovl3) lands too
+    // Landing on it: coming down, so the float's handler (func_80170D88_ovl3)
+    // lands too. After that no speed: the actions' handlers take ground with
+    // speed for a landing (func_80121658: zero it, the thud 0x149).
+    if (landing) word(rdram, kVelocities[1]) = float_bits(-kRideSettle);
     word(rdram, kPathSpeed) = 0;
     word(rdram, kOnGround) = 1;
-    for (uint32_t a : {kFacing, kHeading, kAngleY}) word(rdram, a) = word(rdram, a + 4 * cs);
+    if (byte_at(rdram, kKirbyAction) != kRideAbility) {  // (its ability turns and aims it as it likes)
+        for (uint32_t a : {kFacing, kHeading, kAngleY}) word(rdram, a) = word(rdram, a + 4 * cs);
+    }
 }
 
 // Why rider r (in its turn) on carrier c is let go; nullptr: it rides on.
@@ -5519,12 +5552,11 @@ const char* ride_lets_go(uint8_t* rdram, int c) {
     if (word(rdram, kKsCeiling) != 0) return "a ceiling";
     const uint32_t cs = ride_slot(c);
     const uint8_t carrier = ride_byte(rdram, c, kKirbyAction);
-    if (listed(kCarryNot, carrier)) return carrier >= 0x15 && carrier <= 0x17 ? "the carrier was hurt" : "the carrier's move";
-    if (ride_byte(rdram, c, kKsMouth) != 0) return "the carrier's mouth is full";
-    if ((word(rdram, kInWater + 4 * cs) & 6) != 0 || is_scene_action(word(rdram, kActionOf + 4 * cs)) ||
-        ride_byte(rdram, c, kKsScripted) != 0) {
-        return "the carrier's water or scene";
+    if (carrier == kRideDoor || is_scene_action(word(rdram, kActionOf + 4 * cs)) || ride_byte(rdram, c, kKsScripted) != 0) {
+        return kRideDoorWhy;  // (a door's walk in, func_8012209C, is scripted before its action)
     }
+    if (listed(kCarryNot, carrier)) return carrier >= 0x15 && carrier <= 0x17 ? "the carrier was hurt" : "the carrier's move";
+    if ((word(rdram, kInWater + 4 * cs) & 6) != 0) return "the carrier swims";
     return nullptr;
 }
 
@@ -5533,9 +5565,8 @@ const char* ride_lets_go(uint8_t* rdram, int c) {
 bool ride_lands(uint8_t* rdram, int c) {
     const uint32_t cs = ride_slot(c);
     if (word(rdram, kOnGround + 4 * cs) == 0 || !(std::fabs(word_float(rdram, kPathSpeed + 4 * cs)) < kRideStill) ||
-        !listed(kCarryStart, ride_byte(rdram, c, kKirbyAction)) || ride_byte(rdram, c, kKsMouth) != 0 ||
-        ride_byte(rdram, c, kKsScripted) != 0 || (word(rdram, kInWater + 4 * cs) & 6) != 0 ||
-        is_scene_action(word(rdram, kActionOf + 4 * cs))) {
+        !listed(kCarryStart, ride_byte(rdram, c, kKirbyAction)) || ride_byte(rdram, c, kKsScripted) != 0 ||
+        (word(rdram, kInWater + 4 * cs) & 6) != 0 || is_scene_action(word(rdram, kActionOf + 4 * cs))) {
         return false;
     }
     const float dx = word_float(rdram, kPosX) - word_float(rdram, kPosX + 4 * cs);
@@ -5559,12 +5590,39 @@ void ride_turn(uint8_t* rdram) {
                 fprintf(stdout, "[halberd] co-op trace: ride: let go, action %u, carrier's %u\n", byte_at(rdram, kKirbyAction),
                         c < 0 ? 0u : ride_byte(rdram, c, kKirbyAction));
             }
-            ride_end(person, why);
+            ride_end(person, why, why == kRideDoorWhy || !g_ride_on);
             return;
         }
         ride_pin(rdram, c);
         me.frames++;
         return;
+    }
+    // The same ride again in the room after a door or a scene: the rider
+    // standing on the ground near its carrier (a partner is put on the
+    // lead's spot).
+    if (me.resume >= 0 && g_ride_on && g_ride_free[person] && listed(kCarryStart, byte_at(rdram, kKirbyAction)) &&
+        word(rdram, kOnGround) != 0) {
+        const int c = ride_place(me.resume);
+        if (c >= 0 && c != r && g_ride_free[me.resume] && !carrying(me.resume) && g_ride[me.resume].carrier < 0 &&
+            ride_lets_go(rdram, c) == nullptr) {
+            const uint32_t cs = ride_slot(c);
+            const float dx = word_float(rdram, kPosX) - word_float(rdram, kPosX + 4 * cs);
+            const float dy = word_float(rdram, kPosY) - word_float(rdram, kPosY + 4 * cs);
+            const float dz = word_float(rdram, kPosZ) - word_float(rdram, kPosZ + 4 * cs);
+            if (dx * dx + dz * dz < kRideResumeReach * kRideResumeReach && std::fabs(dy) < kRideResumeReach) {
+                me.carrier = me.resume;
+                me.resume = -1;
+                me.gobj = ride_gobj(rdram, r);
+                me.carrier_gobj = ride_gobj(rdram, c);
+                me.frames = 0;
+                word(rdram, kKsTurning) &= ~1u;
+                word(rdram, kKsTurnDirection) = 0;
+                ride_pin(rdram, c);
+                fprintf(stdout, "[halberd] co-op: player %c rides on player %c again\n", 'A' + person, 'A' + me.carrier);
+                fflush(stdout);
+                return;
+            }
+        }
     }
     // Landing: in the air, coming down, from a jump, a fall or the float.
     if (!g_ride_on || !g_ride_free[person] || me.again > 0 || carrying(person) || word(rdram, kOnGround) != 0 ||
@@ -5582,7 +5640,7 @@ void ride_turn(uint8_t* rdram) {
         // no speed along the path (so it lands standing, func_8016F240_ovl3), no turn
         word(rdram, kKsTurning) &= ~1u;
         word(rdram, kKsTurnDirection) = 0;
-        ride_pin(rdram, c);
+        ride_pin(rdram, c, true);
         fprintf(stdout, "[halberd] co-op: player %c rides on player %c\n", 'A' + person, 'A' + other);
         fflush(stdout);
         return;
@@ -5605,14 +5663,27 @@ void update_ride(uint8_t* rdram) {
     for (int person = 0; person < kPlayers; person++) {
         Ride& r = g_ride[person];
         if (r.again > 0) r.again--;
+        if (r.resume >= 0) {  // waiting for the next room (ride_turn takes it up)
+            const int rp = ride_place(person);
+            const Person& who = g.people[person];
+            // (its player moves it: its stick, A or B)
+            if (--r.resume_frames <= 0 || (g_ride_on && g_ride_free[person] && (who.own || (who.pad.pressed & 0xC000) != 0))) {
+                if (g_trace) fprintf(stdout, "[halberd] co-op trace: ride: player %c does not ride again\n", 'A' + person);
+                r.resume = -1;
+            } else if (rp > 0 && g.k[rp].stacked) {  // a partner put on the lead's spot stays for it (step_out)
+                g.k[rp].stacked = false;
+                g.people[person].step = 0.0f;
+            }
+        }
         if (r.carrier < 0) continue;
         const int rp = ride_place(person), cp = ride_place(r.carrier);
         if (rp < 0 || cp < 0 || ride_gobj(rdram, rp) != r.gobj || ride_gobj(rdram, cp) != r.carrier_gobj) {
-            ride_end(person, "gone");
+            ride_end(person, "gone", !g_ride_on);
             continue;
         }
         if (!g_ride_free[person] || !g_ride_free[r.carrier]) {
-            ride_end(person, !g_ride_on ? "a new room or a scene" : !g_ride_free[r.carrier] ? "the carrier is not its own" : "not its own");
+            ride_end(person, !g_ride_on ? "a new room or a scene" : !g_ride_free[r.carrier] ? "the carrier is not its own" : "not its own",
+                     !g_ride_on);
             continue;
         }
         if (rp != 0) g.k[rp].offscreen_frames = g.k[rp].far_frames = 0;  // on its carrier: it goes where that goes
@@ -5631,7 +5702,7 @@ void update_ride(uint8_t* rdram) {
 // mouth). In a partner's window its controller was written for it.
 void ride_pad(uint8_t* rdram, int p) {
     const int person = place_person(p);
-    if (person < 0 || g_ride[person].carrier < 0) return;
+    if (person < 0 || g_ride[person].carrier < 0 || ride_byte(rdram, p, kKirbyAction) == kRideAbility) return;  // (an ability aims with it)
     const uint16_t keep = ride_byte(rdram, p, kKsMouth) == 1 ? 0xF4FF : 0xF0FF;
     auto mask = [&](uint32_t pad) {
         for (uint32_t h = 0; h < 4; h++) half(rdram, pad + 2 * h) &= keep;
