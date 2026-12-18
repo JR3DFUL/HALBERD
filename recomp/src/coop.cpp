@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // halberd-recomp: co-op (experimental). Up to three more Kirbys for
-// controllers 2-4, drawn in Kirby & the Amazing Mirror's colours (player 2
-// yellow as Keeby, player 3 red, player 4 green): START in a level drops
+// controllers 2-4, drawn in their own colours (player 2
+// yellow as Keeby, player 3 green, player 4 blue): START in a level drops
 // in, holding START for two seconds drops out, and each Kirby has its own
 // health ([enhancements] coop). As in Kirby's Return to Dream Land, the
 // camera stays with player 1 and a partner off screen for a second is
@@ -200,13 +200,13 @@ constexpr uint32_t kPanelX[2] = {228, 264};
 // The ability box with its white frame, in the HUD picture (x, y, w, h);
 // its halves meet at line 23, the panels' middle.
 constexpr uint32_t kBoxX = 220, kBoxY = 0, kBoxW = 76, kBoxH = 47, kBoxMiddle = 23;
-// Each player's colour (Kirby & the Amazing Mirror's four): player 1
-// Kirby's pink, player 2 Keeby's yellow, player 3 red, player 4 green.
+// Each player's colour: player 1 Kirby's pink, player 2 Keeby's yellow,
+// player 3 green, player 4 blue.
 struct Rgb {
     float r, g, b;
 };
 constexpr Rgb kPlayerColour[kPlayers] = {
-    {1.00f, 0.55f, 0.74f}, {1.00f, 0.86f, 0.20f}, {1.00f, 0.22f, 0.20f}, {0.36f, 0.88f, 0.30f}};
+    {1.00f, 0.55f, 0.74f}, {1.00f, 0.86f, 0.20f}, {0.36f, 0.88f, 0.30f}, {0.30f, 0.58f, 1.00f}};
 // A partner's model (gSegment4StartArray[slot], which the draw sets as
 // segment 4: every list and vertex of the model is reached through it) is
 // drawn from a copy in its player's colours, above the game's 8 MB.
@@ -894,7 +894,7 @@ void set_partner_health(int i, float hp) {
 // ---------------------------------------------------------------- colours
 //
 // Players 2-4 are drawn in their colours: player 2 as Keeby (yellow),
-// player 3 red, player 4 green. Their models are drawn from copies whose
+// player 3 green, player 4 blue. Their models are drawn from copies whose
 // skin palettes and colours are recoloured (player 1 is the game's own).
 
 uint16_t rgba(float r, float g, float b, uint16_t alpha);
@@ -914,13 +914,13 @@ void keeby(float& r, float& g, float& b) {
     g += ((r + g) * 0.5f - g) * k;
     b -= b * 0.5f * k;
 }
-// Players 3 and 4: the pink's hue (about 345-360 degrees) turned to red or
-// green, more saturated (`grey`: what is left of its greyness) and scaled
+// Players 3 and 4: the pink's hue (about 335-360 degrees) turned to green or
+// blue, more saturated (`grey`: what is left of its greyness) and scaled
 // in brightness; other reddish colours partly.
 struct Turn {
     float hue, grey, value;
 };
-constexpr Turn kTurn[kPlayers] = {{0.0f, 1.0f, 1.0f}, {0.0f, 1.0f, 1.0f}, {3.0f, 0.35f, 1.0f}, {115.0f, 0.55f, 0.85f}};
+constexpr Turn kTurn[kPlayers] = {{0.0f, 1.0f, 1.0f}, {0.0f, 1.0f, 1.0f}, {115.0f, 0.55f, 0.85f}, {250.0f, 0.5f, 0.95f}};
 void turn(float& r, float& g, float& b, const Turn& t) {
     const float k = b >= g ? 1.0f : 0.35f;
     const float hi = std::max({r, g, b}), lo = std::min({r, g, b});

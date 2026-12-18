@@ -532,7 +532,7 @@ one-line summary of the settings in effect.
 | section | settings |
 |---|---|
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
-| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_upscale` (0: off, 2-6: textures enlarged that many times with xBRZ the first time they are drawn, through RT64's texture dump and replacements; kept in `textures/` in the data directory, so later sessions load them at once; `src/texture_upscale.cpp`); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second and the game's own frames per second, and a log line every ten seconds, below) |
+| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_upscale` (0: off, 2-6: textures enlarged that many times with xBRZ the first time they are drawn, through RT64's texture dump and replacements; kept in `textures/` in the data directory, so later sessions load them at once; `src/texture_upscale.cpp`); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second and the game's own frames per second, and a log line every ten seconds, below); `path_tracing` (false: path traced sun and sky light over the game's picture, below) |
 | `[audio]` | `volume` (0-100, default 100) |
 | `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false) with `kirby_speed` (1.0-3.0, default 1.5); `menus_4_3` (true: widescreen only while a level is played); `remove_black_border` (false); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
 | `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
@@ -569,6 +569,29 @@ the log gets a line every ten seconds: pictures presented per second, the
 game's frames per second and the share shown the usual number of VIs,
 and RT64's game rate, target and display rate (target 0 while a cutscene
 plays: RT64 at `original`, above).
+
+### Path tracing
+
+RT64's own path tracer is not in its public code, so HALBERD has one
+(`[graphics] path_tracing`, Graphics > Renderer > Path tracing; any GPU, no
+ray tracing hardware needed). Each frame `src/path_trace_capture.cpp` walks
+the game's display lists as the RSP would (F3DEX2, S2DEX2) and rebuilds the
+3D scene in world space: geometry, textures with the combiner baked in, the
+camera, and which pixels 2D is drawn over. `src/path_trace_render.cpp`
+builds a BVH of it on a thread of its own and, on RT64's present thread,
+traces it in compute shaders (`shaders/PathTrace*.hlsl`, compiled with RT64's
+own shader build: SPIR-V, DXIL on Windows, Metal on macOS) on a queue of its
+own: per pixel one path, a soft shadow ray toward the sun, a sky or bounce
+ray, accumulated over frames and filtered. The result lights the picture
+RT64 drew (darker where the sun or sky is blocked, a little brighter with
+bounce light; scenery the game shaded beforehand also turns with the sun's
+angle, characters keep the game's own shading), lined up with it in every aspect and border setting; 2D and
+the sky are left as drawn. While it is on RT64 runs at the game's own frame
+rate (no in-between frames). It keeps itself within a GPU budget (4 ms) by
+lowering its internal resolution. Knobs (environment): `HALBERD_PT_STATS=1`
+(times per stage in the log), `HALBERD_PT_SUN`, `HALBERD_PT_FLOOR`,
+`HALBERD_PT_BOUNCE`, `HALBERD_PT_MAX`, `HALBERD_PT_RELIGHT`, `HALBERD_PT_BUDGET_MS`,
+`HALBERD_PT_DEBUG=1..9` (views; 9: left half lit, right half as drawn).
 
 ### Enhancements
 
@@ -642,8 +665,7 @@ entry in `page_enhancements` (`src/menu.cpp`).
   controller 2 drops in a second Kirby, drawn as Keeby (yellow), with half
   of player 1's health (rounded down; at least one to give); holding START
   for two seconds drops out. Controllers 3 and 4 drop in a third and a
-  fourth Kirby the same way, red and green (Kirby & the Amazing Mirror's
-  four colours), each in an object slot of its own (0x6F, 0x6E, 0x6D) with
+  fourth Kirby the same way, green and blue, each in an object slot of its own (0x6F, 0x6E, 0x6D) with
   its own copy of the player globals, taking half the healthiest Kirby's
   health; everything below holds for each partner (the camera leans
   toward the partners' middle, a boss's health grows with each player, only
@@ -832,8 +854,7 @@ close just the list. Pages: **Graphics** (display: fullscreen, window size,
 resolution, supersampling, MSAA, frame rate, vsync, show FPS; textures: 3D
 and 2D filter, distant-texture detail, xBRZ upscaling, 2D upscaling, screen
 scaling; renderer: graphics API, buffering and colour precision, marked
-"restart", and the switch for RT64's path tracer, which has no effect yet:
-the public RT64 does not include its path tracer), **Enhancements** (see
+"restart", and path tracing, below), **Enhancements** (see
 Enhancements and Patches), **Audio** (volume), **Controls** (stick,
 deadzone, rumble, keyboard player, re-paired at once; the stick working
 the D-pad), **General** (version, data folder). At the bottom: Resume on the

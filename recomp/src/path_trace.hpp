@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -65,6 +66,7 @@ struct Triangle {
 
 struct Frame {
     uint64_t number = 0;               // counts captured frames
+    uint32_t color_image = 0;          // physical address (& 0x3FFFFFF) of the colour image (G_SETCIMG) the scene is drawn into
     std::vector<Vertex> vertices;
     std::vector<Triangle> triangles;   // the main view's z-buffered 3D scene
     std::vector<Material> materials;
@@ -83,20 +85,43 @@ struct Frame {
 void capture(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data);
 // Present thread (menu_render.cpp's draw hook), after RT64 drew the picture.
 void render(RT64::Application* app, plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer);
+// Present thread, as RT64 ends (the draw hook's deinit): frees what render() made.
+void shutdown();
 
 bool enabled();  // [graphics] path_tracing
 
-// The last whole frame captured, handed from the display-list thread to the
-// present thread.
+// The last whole frames captured (newest first), handed from the display-list
+// thread to the present thread. The display-list thread may be several
+// frames ahead of the picture RT64 presents: render() picks the one drawn
+// into the colour image shown (drawn_into()).
+inline constexpr int kFrameHistory = 8;
 inline std::mutex g_frame_mutex;
-inline std::shared_ptr<const Frame> g_frame;
+inline std::condition_variable g_frame_cv;  // notified by publish()
+inline std::shared_ptr<const Frame> g_frames[kFrameHistory];
 inline void publish(std::shared_ptr<const Frame> frame) {
-    std::lock_guard lock(g_frame_mutex);
-    g_frame = std::move(frame);
+    {
+        std::lock_guard lock(g_frame_mutex);
+        for (int i = kFrameHistory - 1; i > 0; i--) {
+            g_frames[i] = std::move(g_frames[i - 1]);
+        }
+        g_frames[0] = std::move(frame);
+    }
+    g_frame_cv.notify_all();
 }
 inline std::shared_ptr<const Frame> latest() {
     std::lock_guard lock(g_frame_mutex);
-    return g_frame;
+    return g_frames[0];
+}
+// The kept frames drawn into colour image `address` (& 0x3FFFFFF), newest first.
+inline std::vector<std::shared_ptr<const Frame>> drawn_into(uint32_t address) {
+    std::lock_guard lock(g_frame_mutex);
+    std::vector<std::shared_ptr<const Frame>> found;
+    for (const auto& f : g_frames) {
+        if (f != nullptr && f->color_image == (address & 0x3FFFFFF)) {
+            found.push_back(f);
+        }
+    }
+    return found;
 }
 
 }  // namespace halberd::pt
