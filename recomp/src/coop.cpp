@@ -313,7 +313,9 @@ struct Kirby {
     int offscreen_frames = 0;
     int far_frames = 0;
     int fresh_windows = 0;  // windows left in which it starts at the lead's spot
-    bool stacked = false;   // put on the lead's spot (a start, catch_up) and not yet apart (scene_stack_shift)
+    bool stacked = false;   // put on the lead's spot (a start, catch_up): steps out of it (step_out)
+    int step_frames = 0;
+    float step_best = 0.0f;
     uint32_t target[5] = {};  // where the door on its piece of path leads (coop_around_door_target)
     bool target_set = false;
     Gulp gulp;  // it is held by another Kirby
@@ -325,6 +327,8 @@ struct Kirby {
 // Who plays: each person's controller, read once a frame.
 struct Person {
     Pad pad;
+    float step = 0.0f;   // step_out: the stick pushed for it while it does not move itself
+    bool own = false;    // its controller moves it (this frame)
     int start_held = 0;
     int cooldown = 0;
 };
@@ -421,7 +425,7 @@ void keeby_slot(uint8_t* rdram, uint32_t slot, bool own, int person);  // colour
 void scene_frame(uint8_t* rdram);  // scenes, below
 bool scene_holds(uint8_t* rdram, int i);
 bool scene_hides(uint8_t* rdram, int i);
-void scene_stack_shift(uint8_t* rdram, int i, uint32_t dobj);
+void step_out(uint8_t* rdram);
 void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj);
 void scene_partner_left(int person);
 void test_p2_input(uint16_t& buttons, float& x);  // power stars, below (a test aid)
@@ -729,7 +733,13 @@ void update_pads() {
             x = y = 0.0f;
         }
         if (person == 1) test_p2_input(buttons, x);
-        Pad& p = g.people[person].pad;
+        Person& who = g.people[person];
+        who.own = x != 0.0f || y != 0.0f || (buttons & 0x0F00) != 0;
+        if (!who.own && who.step != 0.0f) {  // as if its player pushed the stick (step_out)
+            x = who.step;
+            buttons |= who.step < 0.0f ? 0x0200 : 0x0100;  // L_JPAD / R_JPAD, as the stick gives them
+        }
+        Pad& p = who.pad;
         p.pressed = buttons & ~p.held;
         p.released = p.held & ~buttons;
         // the game's auto-repeat (contpad.c): on a change, then every 4 frames after 15
@@ -782,6 +792,8 @@ void spawn(uint8_t* rdram, recomp_context* ctx, int i, int person) {
     g.body_palettes.fill(0);
     p.fresh_windows = 30;  // its first frames: update and processes, plyInit among them
     p.stacked = true;
+    p.step_frames = 0;
+    p.step_best = 0.0f;
     bool others = false;
     for_partners([&](int o) { others = others || (o != i && alive(rdram, o)); });
     if (!others) {  // the first (or a new room): the camera starts on the lead
@@ -845,6 +857,8 @@ void catch_up(uint8_t* rdram, int i) {
     g.k[i].offscreen_frames = 0;
     g.k[i].far_frames = 0;
     g.k[i].stacked = true;
+    g.k[i].step_frames = 0;
+    g.k[i].step_best = 0.0f;
 }
 
 // Whether a slot's position is in the picture, by the game's own view x
@@ -2420,9 +2434,9 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                 u.frames = 0;
                 u.hit = false;
                 // It flies itself, tumbling, in the star's place (the star
-                // is not drawn).
+                // is not drawn); shown once it is there (kFlying), not
+                // where it was caught.
                 u.yaw = facing_back(rdram, h);
-                gulp_show_model(rdram, u.victim_gobj, true);
                 set_victim_scale(rdram, v, u.scale);
                 if (g_trace) {
                     fprintf(stdout, "[halberd] co-op trace: gulp: spat (mouthful %d, star hit word %08X)\n", mouthful,
@@ -2463,6 +2477,7 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                     const float p[3] = {u.at[0], u.at[1] - kTumbleDrop, u.at[2]};
                     gulp_victim_at(rdram, v, p, true);  // (the camera leans its way)
                     victim_anim(rdram, ctx, v, kTumbleAnim, u.yaw);
+                    gulp_show_model(rdram, u.victim_gobj, true);
                 }
             }
             if (stopped || ++u.frames > kFlyMost || going_down(h) || holder_fell(h)) {
@@ -2962,6 +2977,7 @@ void trace_frame(uint8_t* rdram) {
 void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     if (g.k[0].person < 0) g.k[0].person = 0;
     update_pads();
+    step_out(rdram);
     update_targets(rdram);
     scene_frame(rdram);
     if (g_trace) {  // the lead's actions and the game state, as they change
@@ -3291,7 +3307,6 @@ void halberd::coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_
             word(rdram, dobj + kDObjPosX) = float_bits(word_float(rdram, dobj + kDObjPosX) + kPoseSide[i] * kWinSide * rx / rlen);
             word(rdram, dobj + kDObjPosZ) = float_bits(word_float(rdram, dobj + kDObjPosZ) + kPoseSide[i] * kWinSide * rz / rlen);
         }
-        scene_stack_shift(rdram, i, dobj);  // on the lead's spot: where a scene's copy stands
     }
     // A model linked at absolute addresses (the goal room's) is drawn from
     // its parts' display lists, not through segment 4: those that are in the
@@ -3787,7 +3802,6 @@ struct ScenePlace {
 };
 constexpr ScenePlace kScenePlaces[kPlayers - 1] = {{1.0f, 0.9f}, {-1.0f, 0.9f}, {2.0f, 1.7f}};
 constexpr float kSceneWidth = 30.0f;     // Kirby's width in a level
-constexpr float kStackNear = 8.0f, kStackFar = 48.0f;  // a partner on the lead's spot: fully, not at all
 constexpr float kCutsceneWidth = 160.0f; // and in the cutscenes (their models are bigger)
 
 struct Scene {
@@ -3997,31 +4011,62 @@ void scene_frame(uint8_t* rdram) {
     });
 }
 
-// Partner i put on the lead's spot (as a room starts, a level or a boss's
-// arena; after a scene, or a flight back: g.k[i].stacked) is drawn where a
-// scene's copy stands, fading to its own place as the two part: never
-// inside the lead. Once apart it is drawn where it is, so two players
-// walking past each other are not pushed aside. Adds to the root of its
-// model while it is drawn (coop_around_draw).
-void scene_stack_shift(uint8_t* rdram, int i, uint32_t dobj) {
-    if (!scenes_on() || g.pose || dobj == 0 || i < 1 || !g.k[i].stacked) return;
-    float d2 = 0.0f;
-    for (uint32_t k = 0; k < 3; k++) {
-        const float d = word_float(rdram, kPosOf[k] + 4 * kSlotOf[i]) - word_float(rdram, kPosOf[k]);
-        d2 += d * d;
+// Partner i put on the lead's spot (as it joins, a room starts, a boss's
+// arena; after a scene, or a flight back: g.k[i].stacked) steps out of it
+// by itself, as if its player walked: behind the lead along the path
+// (player 3 ahead, player 4 further behind), until it stands clear, its
+// player takes over, or it gets no further (a wall). Its stick is set for
+// those frames (after update_pads), so it moves as the game moves it.
+constexpr float kStepOut = 16.0f;  // it walks on about as far again before it stops
+constexpr int kStepOutStall = 10, kStepOutStart = 120;  // frames without getting further (before it starts)
+void step_out(uint8_t* rdram) {
+    bool stepping[kPlayers] = {};
+    for_partners([&](int i) {
+        if (g.k[i].stacked && g.k[i].person >= 0) stepping[g.k[i].person] = true;
+    });
+    for (int person = 0; person < kPlayers; person++) {
+        if (!stepping[person]) g.people[person].step = 0.0f;  // (the lead, or one that stopped)
     }
-    const float d = std::sqrt(d2);
-    if (!std::isfinite(d) || d >= kStackFar) {
-        g.k[i].stacked = false;
-        return;
-    }
-    const float w = std::clamp((kStackFar - d) / (kStackFar - kStackNear), 0.0f, 1.0f);
-    float right[2] = {word_float(rdram, kViewProjection), word_float(rdram, kViewProjection + 4 * 8)};
-    float away[2] = {word_float(rdram, kViewProjection + 4 * 3), word_float(rdram, kViewProjection + 4 * 11)};
-    if (!unit(right[0], right[1]) || !unit(away[0], away[1])) return;
-    const ScenePlace& p = kScenePlaces[i - 1];
-    word(rdram, dobj + kDObjPosX) = float_bits(word_float(rdram, dobj + kDObjPosX) + w * (-p.side * right[0] + p.back * away[0]) * kSceneWidth);
-    word(rdram, dobj + kDObjPosZ) = float_bits(word_float(rdram, dobj + kDObjPosZ) + w * (-p.side * right[1] + p.back * away[1]) * kSceneWidth);
+    for_partners([&](int i) {
+        Kirby& k = g.k[i];
+        if (!k.stacked) return;
+        if (k.fresh_windows > 0 || !alive(rdram, i)) return;  // still being set up on the lead's spot
+        Person& who = g.people[k.person < 0 ? 0 : k.person];
+        if (k.gulp.phase != Gulp::kNone || k.ret.active || going_down(i)) {  // not its own to move
+            k.stacked = false;
+            who.step = 0.0f;
+            return;
+        }
+        float d2 = 0.0f;
+        for (uint32_t c = 0; c < 3; c += 2) {
+            const float d = word_float(rdram, kPosOf[c] + 4 * kSlotOf[i]) - word_float(rdram, kPosOf[c]);
+            d2 += d * d;
+        }
+        const float d = std::sqrt(d2);
+        if (d > k.step_best + 1.0f) {
+            k.step_best = d;
+            k.step_frames = 0;
+        }
+        const float want = kStepOut * (i == 3 ? 2.0f : 1.0f);
+        const bool own = who.own;  // its player moves it
+        const float th = word_float(rdram, kHeading);  // the lead's facing on the ground
+        float right[2] = {word_float(rdram, kViewProjection), word_float(rdram, kViewProjection + 4 * 8)};
+        if (own || g.pose || !std::isfinite(d) || d >= want || ++k.step_frames > (k.step_best > 0.0f ? kStepOutStall : kStepOutStart) ||
+            !std::isfinite(th) || !unit(right[0], right[1])) {
+            k.stacked = false;
+            who.step = 0.0f;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: player %d stepped out %.1f (%s)\n", k.person + 1, d,
+                        own ? "its player moved" : d >= want ? "clear" : "no further");
+                fflush(stdout);
+            }
+            return;
+        }
+        const float ahead = std::sin(th) * right[0] + std::cos(th) * right[1];  // the lead's facing, on screen
+        float way = ahead >= 0.0f ? -1.0f : 1.0f;                               // behind it
+        if (i == 2) way = -way;
+        who.step = way * 0.45f;
+    });
 }
 
 // Whether the object manager leaves partner i out (held in a scene), and
