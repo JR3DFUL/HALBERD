@@ -671,7 +671,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   writes depth back to RDRAM.
 - Co-op (experimental; `coop`, default false): in a level, START on
   controller 2 drops in a second Kirby, drawn as Keeby (yellow), with 3
-  health, taking none from anyone (coming back after going down too);
+  health, multiplayer's starting health: a Kirby with more drops to 3
+  (player 1's 6 split between the two), one with less keeps it (coming
+  back after going down too);
   holding START
   for two seconds drops out. Controllers 3 and 4 drop in a third and a
   fourth Kirby the same way, green and blue, each in an object slot of its own (0x6F, 0x6E, 0x6D) with
@@ -717,7 +719,16 @@ entry in `page_enhancements` (`src/menu.cpp`).
   player 2 goes in, else its door won (1-3's shafts led back to the
   castle wall). For five
   seconds after one player eats, touching the other gives them as much
-  health. A Kirby inhaling with the other in front of it (100 units)
+  health. A Kirby coming down onto the head of another standing still
+  rides it, as in Kirby's Return to Dream Land: to the game it stands on
+  the ground there (its collision commit, `func_801529C0_ovl3`, is
+  followed by putting it at the carrier's place on the path, on top of
+  the carrier's body as its model is posed, puffed up in the float
+  included), so the game's own landing, standing and fidgets play, it
+  moves and faces with the carrier, its stick does nothing, B inhales or
+  uses its ability up there and A jumps off; it falls off when it is hurt,
+  or when the carrier is hurt, caught, goes down, takes a door or a scene,
+  swims or gets something in its mouth. A Kirby inhaling with the other in front of it (100 units)
   catches it as it would an enemy: it is pulled in and held, its
   controller with it (a caught lead is made the partner first), and the
   game's own star for no power (`func_801BBFE4_ovl7`) stands in for it in
