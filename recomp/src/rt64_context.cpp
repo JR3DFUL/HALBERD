@@ -465,8 +465,7 @@ public:
                 api_name(app_->chosenGraphicsAPI), desc.name.c_str());
         fflush(stdout);
         halberd::note_renderer_ready(api_name(app_->chosenGraphicsAPI), desc.name);
-        halberd::menu_set_renderer_info(api_name(app_->chosenGraphicsAPI), desc.name,
-                                        app_->device->getCapabilities().raytracing);
+        halberd::menu_set_renderer_info(api_name(app_->chosenGraphicsAPI), desc.name);
         halberd::menu_render_attach(app_.get());
     }
 
@@ -775,9 +774,6 @@ public:
         }
         if (changes & halberd::kMenuChangeVsync) {
             app_->swapChain->setVsyncEnabled(halberd::settings().vsync);
-        }
-        if ((changes & halberd::kMenuChangeRaytracing) && app_->device->getCapabilities().raytracing) {
-            app_->workloadQueue->rtEnabled = halberd::menu_raytracing_wanted();
         }
         fprintf(stdout, "[halberd] menu: applied changes (0x%x)\n", changes);
         fflush(stdout);

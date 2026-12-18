@@ -112,6 +112,9 @@ display_buffering = "triple"
 # Show the frame rate in the top left corner: pictures shown per second,
 # and the game's own frames per second.
 show_fps = false
+# Path tracing: ray traced sun and sky shadows and bounce light on top of
+# the game's picture (any GPU; HALBERD's own, RT64 has none yet).
+path_tracing = false
 
 [audio]
 # Volume in percent: 0 (mute) to 100 (full).
@@ -640,6 +643,7 @@ private:
         get_enum(g, "color_format", s_.color_format, kColorNames);
         get_enum(g, "display_buffering", s_.display_buffering, kBufferingNames);
         get_bool(g, "show_fps", s_.show_fps);
+        get_bool(g, "path_tracing", s_.path_tracing);
 
         if (s_.supersampling > 1 && s_.resolution == ResolutionMode::Window) {
             problem(find(g, "supersampling"),
@@ -1015,6 +1019,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.display_buffering != b.display_buffering, "graphics", "display_buffering",
         quoted(enum_name(kBufferingNames, b.display_buffering)));
     add(a.show_fps != b.show_fps, "graphics", "show_fps", boolean(b.show_fps));
+    add(a.path_tracing != b.path_tracing, "graphics", "path_tracing", boolean(b.path_tracing));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
     add(a.kirby_speed_enabled != b.kirby_speed_enabled, "enhancements", "kirby_speed_enabled",
         boolean(b.kirby_speed_enabled));

@@ -27,14 +27,12 @@ std::atomic<bool> g_open{false};
 std::atomic<bool> g_popup_open{false};  // a drop-down list is open (present thread -> main thread)
 std::atomic<uint32_t> g_changes{0};
 std::atomic<int> g_fullscreen_request{-1};  // -1 none, 0 windowed, 1 fullscreen
-std::atomic<bool> g_raytracing{false};
 std::atomic<int> g_window_w{1};
 std::atomic<int> g_window_h{1};
 
 std::mutex g_info_mutex;
 std::string g_api_name = "?";
 std::string g_device_name = "?";
-bool g_can_raytrace = false;
 
 // Input for ImGui, queued on the main thread and handed over on the present
 // thread at the start of each menu frame (ImGui is not thread safe).
@@ -468,11 +466,9 @@ void page_graphics(halberd::Settings& s) {
         texture_rows(s);
     }
     section("Renderer");
-    bool can_rt = false;
     std::string info;
     {
         std::lock_guard lock{g_info_mutex};
-        can_rt = g_can_raytrace;
         info = g_api_name + ", " + g_device_name;
     }
     if (Rows rows{"##renderer"}) {
@@ -485,14 +481,8 @@ void page_graphics(halberd::Settings& s) {
         static const char* const kColor[] = {"Automatic", "Standard", "High precision"};
         row("Color precision", true);
         enum_combo("##color", s.color_format, kColor, 3);
-        bool rt = g_raytracing.load();
         row("Path tracing (beta)");
-        ImGui::BeginDisabled(!can_rt);
-        if (ImGui::Checkbox("##rt", &rt)) {
-            g_raytracing.store(rt);
-            mark(halberd::kMenuChangeRaytracing);
-        }
-        ImGui::EndDisabled();
+        ImGui::Checkbox("##rt", &s.path_tracing);
     }
     hint(info.c_str());
 }
@@ -892,15 +882,10 @@ uint32_t halberd::menu_take_changes() {
     return g_changes.exchange(0);
 }
 
-bool halberd::menu_raytracing_wanted() {
-    return g_raytracing.load();
-}
-
-void halberd::menu_set_renderer_info(const std::string& api, const std::string& device, bool raytracing) {
+void halberd::menu_set_renderer_info(const std::string& api, const std::string& device) {
     std::lock_guard lock{g_info_mutex};
     g_api_name = api;
     g_device_name = device;
-    g_can_raytrace = raytracing;
 }
 
 ImDrawData* halberd::menu_build_frame(int width, int height) {
