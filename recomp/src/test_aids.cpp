@@ -29,6 +29,9 @@
 //   dispatches the stage (state 15) after the warp it sets D_800BE4FC = 1
 //   ("enter at D_800BE534") and D_800BE534 = <area>. Dark Star area 2 is
 //   the final boss (7-1@2, as the game's own boss-battle mode does).
+//   HALBERD_WARP=<world>-<stage>@<area>.<entrance> enters at that entrance
+//   (a door's way in: D_800BE4FC = 2 with D_800BE52C..D_800BE538, as
+//   func_800F9438 sets them), for a room whose entrance 0 is not a way in.
 //
 // * HALBERD_WARP=state:<n>: the first time game_tick is about to dispatch
 //   game state 11 (the planet select, i.e. right after a file was started
@@ -58,6 +61,9 @@ constexpr uint32_t D_800D6B9C = 0x800D6B9C;  // chosen stage, 0-based
 constexpr uint32_t gGameState = 0x800BE4F0;  // game_tick's state
 constexpr uint32_t D_800BE4FC = 0x800BE4FC;  // stage entry: 1 = enter at area D_800BE534
 constexpr uint32_t D_800BE534 = 0x800BE534;  // area to enter
+constexpr uint32_t D_800BE52C = 0x800BE52C;  // (D_800BE4FC 2) world, stage, area, entrance
+constexpr uint32_t D_800BE530 = 0x800BE530;
+constexpr uint32_t D_800BE538 = 0x800BE538;
 
 // Stages per world (D_800BE560 in the ROM: 4,5,5,5,5,4,1).
 constexpr int kStagesPerWorld[7] = {4, 5, 5, 5, 5, 4, 1};
@@ -69,6 +75,7 @@ struct Warp {
     int stage = 0;  // 0-based
     int state = -1; // HALBERD_WARP=state:<n>
     int area = -1;  // HALBERD_WARP=<w>-<s>@<area>
+    int entrance = -1;  // HALBERD_WARP=<w>-<s>@<area>.<entrance>
     std::atomic<int> phase{0};  // 0 = world pending, 1 = stage pending, 2 = done
 };
 
@@ -86,15 +93,16 @@ Warp& warp() {
                 w.phase.store(2);  // no planet/stage warp
                 fprintf(stdout, "[halberd] HALBERD_WARP: test aid on, first planet select becomes game state %d\n",
                         state);
-            } else if (int area = -1, n = std::sscanf(e, "%d-%d@%d%c", &world, &stage, &area, &tail);
-                       (n == 2 || (n == 3 && area >= 0 && area < 16)) && world >= 1 && world <= 7 &&
-                       stage >= 1 && stage <= kStagesPerWorld[world - 1]) {
+            } else if (int area = -1, entrance = -1, n = std::sscanf(e, "%d-%d@%d.%d%c", &world, &stage, &area, &entrance, &tail);
+                       (n == 2 || ((n == 3 || (n == 4 && entrance >= 0 && entrance < 32)) && area >= 0 && area < 16)) &&
+                       world >= 1 && world <= 7 && stage >= 1 && stage <= kStagesPerWorld[world - 1]) {
                 w.enabled = true;
                 w.world = world - 1;
                 w.stage = stage - 1;
-                w.area = n == 3 ? area : -1;
+                w.area = n >= 3 ? area : -1;
+                w.entrance = n == 4 ? entrance : -1;
                 fprintf(stdout, "[halberd] HALBERD_WARP: test aid on, first planet select goes to %d-%d area %d\n",
-                        world, stage, n == 3 ? area : 0);
+                        world, stage, n >= 3 ? area : 0);
             } else {
                 fprintf(stderr, "[halberd] HALBERD_WARP=\"%s\" ignored: want state:<1-34> or <world>-<stage>, "
                                 "world 1-7, stage 1-%d (Pop Star 1-4, Rock..Shiver Star 1-5, Ripple Star 1-4, "
@@ -163,8 +171,13 @@ extern "C" void halberd_test_state_hook(uint8_t* rdram) {
     uint32_t* state = reinterpret_cast<uint32_t*>(rdram + (gGameState - kRdramBase));
     if (w.area >= 0) {
         if (w.phase.load() == 2 && *state == 15 && !done.exchange(true)) {
-            write_w(rdram, D_800BE4FC, 1);
+            write_w(rdram, D_800BE4FC, w.entrance >= 0 ? 2 : 1);
             write_w(rdram, D_800BE534, static_cast<uint32_t>(w.area));
+            if (w.entrance >= 0) {
+                write_w(rdram, D_800BE52C, static_cast<uint32_t>(w.world));
+                write_w(rdram, D_800BE530, static_cast<uint32_t>(w.stage));
+                write_w(rdram, D_800BE538, static_cast<uint32_t>(w.entrance));
+            }
             fprintf(stdout, "[halberd] HALBERD_WARP: entering area %d\n", w.area);
             fflush(stdout);
         }

@@ -332,6 +332,7 @@ namespace halberd {
     void coop_around_down_skip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // (see coop.cpp)
     void coop_around_bgm_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // auSetBGMVolume
     void coop_around_sleep_forever(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // curObjSleepForever
+    void coop_around_hold_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800B1E08
     void coop_around_contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80110150/B00/FD4
     void coop_around_request_job(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // request_job
     void coop_around_scene_model(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80152DB8_ovl6, func_80152EA8_ovl6

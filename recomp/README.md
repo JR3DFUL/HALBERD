@@ -744,7 +744,14 @@ entry in `page_enhancements` (`src/menu.cpp`).
   it back. If it was player 1's Kirby, player 2's takes its place as the
   game's player, controllers swapped, until player A comes back (then A
   leads again) or the level ends. Only both going down costs a life (the
-  game's own death, whole). A partner that goes into a door leads through
+  game's own death, whole); the room then starts again with player 1's
+  Kirby leading and the others who played in the level back beside it,
+  and the last Kirby's death animation plays (the game's world hold,
+  `func_8011DA34`, reaches processes through stale per-slot pointers, and
+  a partner made mid-level may own that memory: `func_800B1E08` leaves a
+  Kirby's process alone unless the slot is its own). A new partner starts
+  on the lead's spot, not at the height `plyInit` gives it (its piece of
+  path's end, the top of 2-1's rising-sand room). A partner that goes into a door leads through
   it (its door state is in its copy of the player globals). Each frame a
   Kirby is on a piece of path ending in a door, that door's room goes to
   the next-room globals (`func_800F9438`); player 2's is put back unless
@@ -836,8 +843,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   when far apart (450 units) as well as off screen, and the camera never
   leans more than 120 units from the lead; in a boss fight (the boss bar
   up, the boss standing) the camera is at the plain midpoint and nobody
-  flies back. The stone form's rock is tinted, not made yellow (only
-  colours with as much blue as green, Kirby's pink, are). The game's own HUD is split while they
+  flies back. Only 16-colour palettes are recoloured (only colours with as
+  much blue as green, Kirby's pink, are made the player's): the stone
+  form's rock has 256 and keeps its own (a 16-colour copy drew it black). The game's own HUD is split while they
   play: the health row holds both players' pips at half height, player 1's
   pink and player 2's yellow (the HUD theme's pictures, recoloured; empty
   slots the game's slot shape at half height, darkened line by line as the
