@@ -234,12 +234,14 @@ add_executable(halberd-recomp
     src/patches.cpp
     src/restart.cpp
     src/frame_margins.cpp
+    src/path_trace_capture.cpp
     src/input.cpp
     src/input_script.cpp
     src/test_aids.cpp
     src/rom_picker.cpp
     src/menu.cpp
     src/menu_render.cpp
+    src/path_trace_render.cpp
     src/audio.cpp
     src/rsp_ucode.cpp
     src/rsp_interp.cpp
@@ -250,6 +252,52 @@ add_executable(halberd-recomp
     # library leaves to the command-line tools (unmodified source).
     "${N64MODERNRUNTIME_DIR}/N64Recomp/src/config.cpp"
 )
+
+# ---------------------------------------------------------------- shaders
+# Path tracing's shaders (shaders/, src/path_trace_render.cpp), compiled as
+# RT64 compiles its own: its build_shader() runs RT64's DXC (SPIR-V
+# everywhere, DXIL on Windows, Metal on macOS) and file_to_c makes C arrays
+# of them. The DXC variables it reads are RT64's directory's, so they are
+# set again here the way RT64 sets them.
+if (WIN32)
+    set(DXC "${RT64_DIR}/src/contrib/dxc/bin/x64/dxc.exe")
+elseif (APPLE)
+    if (CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+        find_library(ZLIB_LIBRARY NAMES z)
+        get_filename_component(ZLIB_PATH ${ZLIB_LIBRARY} DIRECTORY)
+        set(DXC "DYLD_LIBRARY_PATH=${RT64_DIR}/src/contrib/dxc/lib/x64:${ZLIB_PATH}" "${RT64_DIR}/src/contrib/dxc/bin/x64/dxc-macos")
+    else()
+        set(DXC "DYLD_LIBRARY_PATH=${RT64_DIR}/src/contrib/dxc/lib/arm64:${ZLIB_PATH}" "${RT64_DIR}/src/contrib/dxc/bin/arm64/dxc-macos")
+    endif()
+else()
+    if (CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+        set(DXC "LD_LIBRARY_PATH=${RT64_DIR}/src/contrib/dxc/lib/x64" "${RT64_DIR}/src/contrib/dxc/bin/x64/dxc-linux")
+    else()
+        set(DXC "LD_LIBRARY_PATH=${RT64_DIR}/src/contrib/dxc/lib/arm64" "${RT64_DIR}/src/contrib/dxc/bin/arm64/dxc-linux")
+    endif()
+endif()
+set(DXC_DXIL_OPTS "-Wno-ignored-attributes")
+set(DXC_SPV_OPTS "-spirv" "-fspv-target-env=vulkan1.0" "-fvk-use-dx-layout")
+set(HALBERD_DXC_CS_OPTS "-E" "CSMain" "-T" "cs_6_3")
+set(HALBERD_DXC_VS_OPTS "-E" "VSMain" "-T" "vs_6_3" "-fvk-invert-y")
+set(HALBERD_DXC_PS_OPTS "-E" "PSMain" "-T" "ps_6_3")
+# -> <build>/halberd_shaders/<name>.hlsl.{spirv,dxil,metal}.h, <name>Blob{SPIRV,DXIL,MSL}
+function(halberd_shader name)
+    build_shader(halberd-recomp "shaders/${name}.hlsl" "${ARGN}" "halberd_shaders/${name}.hlsl")
+    # build_shader() only knows the .hlsl itself.
+    set(out "${CMAKE_BINARY_DIR}/halberd_shaders/${name}.hlsl")
+    set(common "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PathTraceCommon.hlsli")
+    add_custom_command(OUTPUT "${out}.spv" APPEND DEPENDS "${common}")
+    if (WIN32)
+        add_custom_command(OUTPUT "${out}.dxil" APPEND DEPENDS "${common}")
+    endif()
+endfunction()
+halberd_shader(PathTraceTraceCS ${HALBERD_DXC_CS_OPTS})
+halberd_shader(PathTraceTemporalCS ${HALBERD_DXC_CS_OPTS})
+halberd_shader(PathTraceFilterCS ${HALBERD_DXC_CS_OPTS})
+halberd_shader(PathTraceComposeVS ${HALBERD_DXC_VS_OPTS})
+halberd_shader(PathTraceComposePS ${HALBERD_DXC_PS_OPTS})
+target_include_directories(halberd-recomp PRIVATE "${CMAKE_BINARY_DIR}")
 
 if (CMAKE_SYSTEM_NAME MATCHES "Linux")
     # Must match how RT64 was built (its headers depend on it).

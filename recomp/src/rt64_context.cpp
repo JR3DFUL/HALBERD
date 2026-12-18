@@ -33,6 +33,7 @@
 
 #include "halberd.hpp"
 #include "menu.hpp"
+#include "path_trace.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -232,11 +233,12 @@ RT64::UserConfiguration::RefreshRate refresh(halberd::RefreshMode v) {
     }
 }
 
-// A cutscene is being drawn (send_dl): RT64 keeps the original refresh rate.
-bool g_cutscene_rate = false;
+// A cutscene is being drawn, or path tracing is on (send_dl): RT64 keeps the
+// original refresh rate.
+bool g_original_rate = false;
 
 RT64::UserConfiguration::RefreshRate refresh_rate() {
-    return g_cutscene_rate ? RT64::UserConfiguration::RefreshRate::Original : refresh(halberd::settings().refresh_rate);
+    return g_original_rate ? RT64::UserConfiguration::RefreshRate::Original : refresh(halberd::settings().refresh_rate);
 }
 
 RT64::UserConfiguration::InternalColorFormat color_format(halberd::ColorFormat v) {
@@ -581,6 +583,9 @@ public:
         app_->state->rsp->reset();
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         uint32_t start = zoomed != 0 ? zoomed : dl;
+        if (halberd::pt::enabled()) {
+            halberd::pt::capture(rdram_, start, task->t.ucode_data & 0x3FFFFFF);  // (path_trace_capture.cpp)
+        }
         const uint32_t guarded = halberd::interp_guard(rdram_, start);  // (interp_guard.cpp)
         halberd::texture_upscale_gfx(app_.get());                        // (texture_upscale.cpp)
         // Above the original refresh rate RT64 also matches each frame's
@@ -589,9 +594,12 @@ public:
         // leaves Ripple Star, the glow around the planet came out of that as a
         // white sheet over half the picture or a thin line, changing from frame
         // to frame. So while a cutscene plays RT64 is set to the original
-        // rate, which leaves the matching out.
-        if (const bool cutscene = halberd::cutscene_playing(); cutscene != user_settings::g_cutscene_rate) {
-            user_settings::g_cutscene_rate = cutscene;
+        // rate, which leaves the matching out. So too while path tracing is
+        // on: it lights each picture with the scene of the frame drawn
+        // (path_trace_render.cpp), which an in-between frame has none of.
+        if (const bool original = halberd::cutscene_playing() || halberd::pt::enabled();
+            original != user_settings::g_original_rate) {
+            user_settings::g_original_rate = original;
             app_->userConfig.refreshRate = user_settings::refresh_rate();
             app_->updateUserConfig(false);
         }
