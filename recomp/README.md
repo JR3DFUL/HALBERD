@@ -772,9 +772,13 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the carrier's body as its model is posed, puffed up in the float
   included), so the game's own landing, standing and fidgets play, it
   moves and faces with the carrier, its stick does nothing, B inhales or
-  uses its ability up there and A jumps off; it falls off when it is hurt,
-  or when the carrier is hurt, caught, goes down, takes a door or a scene,
-  swims or gets something in its mouth. A Kirby inhaling with the other in front of it (100 units)
+  uses its ability up there (while that runs it turns and aims with its
+  own stick, both ways) and A jumps off. The carrier inhales, spits,
+  swallows and uses any ability with it on top, and nobody can inhale a
+  rider; it falls off when it is hurt, or when the carrier is hurt,
+  caught, goes down or swims. Through a door or a scene the two are
+  apart, and in the next room the rider is back on the same head unless
+  its player moves first. A Kirby inhaling with the other in front of it (100 units)
   catches it as it would an enemy: it is pulled in and held, its
   controller with it (a caught lead is made the partner first), and the
   game's own star for no power (`func_801BBFE4_ovl7`) stands in for it in
