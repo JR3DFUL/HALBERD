@@ -685,7 +685,14 @@ entry in `page_enhancements` (`src/menu.cpp`).
   ability box are split in quadrants (players 1 and 2 left, 3 and 4 right:
   six pips at half size each way over the bar's own bands, the empty slots
   the game's shape at half size darkened as the bar's are, and the ability
-  combiner at half size tinted in each player's colour). The camera follows a point between the two,
+  combiner at half size tinted in each player's colour). The colours are
+  the game's own for its four Kirbys in the minigames (model 0x300B8,
+  texture animation 0x300B0 started at the player's colour: how many
+  players before them picked the same character in the select): body
+  palettes 0x303A3-0x303A9, arm and foot colours, read from the ROM
+  through the game's bank tables; a partner's model is a copy with Kirby's
+  own palette entries and colours replaced (other skin colours follow the
+  nearest), and the HUD tints are its arms' colours. The camera follows a point between the two,
   nearer the lead (30% of the way; `func_800FA5C0`, its focus); with either
   off screen for half a second (by
   the game's own view x projection) the partner flies back to the lead as
