@@ -246,6 +246,8 @@ constexpr Wrap kWraps[] = {
     {"func_801F0050_ovl10", nullptr, halberd::coop_around_goal_game},  // the goal room's game
     {"func_800AF27C", nullptr, halberd::coop_around_anim_wait},
     {"request_track_general", nullptr, halberd::coop_around_request_track},
+    {"func_801F0EC8_ovl10", nullptr, halberd::coop_around_goal_hit},  // the goal game's prize under a Kirby
+    {"ohSleep", nullptr, halberd::coop_around_sleep},
     {"func_8011DA34", nullptr, halberd::coop_around_down_skip},
     {"func_800A7EB4", nullptr, halberd::coop_around_down_skip},
     {"auFunc80020C88", nullptr, halberd::coop_around_down_skip},

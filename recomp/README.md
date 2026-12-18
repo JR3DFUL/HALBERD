@@ -794,6 +794,12 @@ entry in `page_enhancements` (`src/menu.cpp`).
   partner is made with an empty mouth, not with a copy of the lead's.
   In the goal room's game each player dives; the first to land
   waits for the other before the prizes go, and the level ends once.
+  A prize one Kirby lands on is its own: no other lands on it or sends it
+  away with the rest, and each holds its own up (a partner's runs as the
+  partner's). The game gives a prize's sparkle back when it is landed on
+  and again when it is sent away; with two players that freed a particle
+  twice and the game hung for good as the screen went black, so the
+  sparkle is given back once, at the landing (`func_801F0EC8_ovl10`).
   Taking a boss's crystal, both hold it up and dance, side by side
   (`func_8011E438`, run again for the other at the lead's place; the
   crystal runs as player 2's once player 2 touches it, so then the lead
