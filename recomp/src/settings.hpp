@@ -94,6 +94,7 @@ struct Settings {
     // [enhancements]  (each on its own; the menu lists them with the user's patches)
     bool kirby_speed_enabled = false;
     double kirby_speed = 1.5;           // multiple of Kirby's own speed, 1 to 3 (game_code.cpp)
+    bool infinite_flight = false;       // with kirby_speed_enabled: puffed up, Kirby never tires (game_code.cpp)
     bool menus_4_3 = true;              // widescreen only in levels; menus and cutscenes at 4:3
     bool coop = false;                  // a second Kirby on controller 2 (coop.cpp)
     int coop_boss_scale = 100;          // co-op: % of a boss's own health added per extra player
@@ -152,6 +153,7 @@ const char* default_settings_text();
 
 // Kirby's speed multiple in effect: 1 unless the enhancement is on.
 double kirby_speed_now();
+bool infinite_flight_now();
 
 // One line describing the settings in effect, for the startup log.
 std::string settings_summary();

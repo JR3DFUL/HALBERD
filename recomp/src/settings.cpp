@@ -124,11 +124,14 @@ volume = 100
 # Each enhancement is off or on by itself; the menu (Esc) lists them with
 # the patches from the patches folder, and changes them while playing.
 #
-# Kirby's speed along the path (walking, running, flying, sliding), as a
-# multiple of the original: 1.0 to 3.0. Only Kirby: enemies, platforms and
-# the rest of the game keep their pace.
+# Kirby's movement (kirby_speed_enabled turns these on): kirby_speed, his
+# speed along the path (walking, running, flying, sliding) as a multiple of
+# the original, 1.0 to 3.0 (only Kirby: enemies, platforms and the rest of
+# the game keep their pace); infinite_flight, puffed up he never tires and
+# sinks, and lets the air out only when told.
 kirby_speed_enabled = false
 kirby_speed = 1.5
+infinite_flight = false
 # Widescreen is aspect_ratio in [graphics]; enemies and objects in the extra
 # width act as they would on screen. menus_4_3: menus, the level select and
 # cutscenes stay at the game's 4:3 (their pictures are made for it).
@@ -702,6 +705,7 @@ private:
             s_.kirby_speed_enabled = s_.kirby_speed != 1.0;
         }
         get_bool(e, "kirby_speed_enabled", s_.kirby_speed_enabled);
+        get_bool(e, "infinite_flight", s_.infinite_flight);
         known_.insert("enhancements.widescreen_objects");  // older files: now always on
         get_bool(e, "menus_4_3", s_.menus_4_3);
         get_bool(e, "coop", s_.coop);
@@ -1024,6 +1028,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.kirby_speed_enabled != b.kirby_speed_enabled, "enhancements", "kirby_speed_enabled",
         boolean(b.kirby_speed_enabled));
     add(a.kirby_speed != b.kirby_speed, "enhancements", "kirby_speed", float_text(b.kirby_speed));
+    add(a.infinite_flight != b.infinite_flight, "enhancements", "infinite_flight", boolean(b.infinite_flight));
     add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
         boolean(b.remove_black_border));
     add(a.menus_4_3 != b.menus_4_3, "enhancements", "menus_4_3", boolean(b.menus_4_3));
@@ -1170,6 +1175,10 @@ std::string hotkey_list(const std::vector<Hotkey>& keys) {
 
 double kirby_speed_now() {
     return g_settings.kirby_speed_enabled ? g_settings.kirby_speed : 1.0;
+}
+
+bool infinite_flight_now() {
+    return g_settings.kirby_speed_enabled && g_settings.infinite_flight;
 }
 
 std::string settings_summary() {
