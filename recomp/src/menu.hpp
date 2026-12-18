@@ -34,7 +34,8 @@ bool menu_open();
 void menu_set_open(bool open);
 // Opens/closes the menu on its hotkey or a controller's Back button, and
 // while it is open hands keyboard, mouse and controller events to it.
-// True if the event was the menu toggle (nothing else should act on it).
+// True if the event was the menu toggle, or a press taken for a key or
+// button binding (nothing else should act on it).
 bool menu_handle_event(const SDL_Event& event);
 // A fullscreen change made in the menu: true once, with the wanted state.
 bool menu_take_fullscreen_request(bool& fullscreen);

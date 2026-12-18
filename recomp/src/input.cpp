@@ -6,7 +6,8 @@
 //
 // Bindings, the keyboard's port, the stick dead zone and the number of
 // ports the game sees all come from settings.toml ([input], [keyboard],
-// [controller], [hotkeys]; see settings.cpp for the defaults).
+// [controller], [hotkeys]; see settings.cpp for the defaults). The menu's
+// Controls page rebinds keys and controller inputs while the game runs.
 //
 // Ports. The keyboard plays on [input] keyboard_port (default 1). Each
 // controller takes the lowest free port the keyboard does not play on when
@@ -425,6 +426,7 @@ void halberd::input_poll() {
     // While the in-game menu is open, the keyboard and controllers work the
     // menu, and the game sees nothing pressed.
     const bool menu = menu_open();
+    std::unique_lock bindings{bindings_mutex()};  // the menu rebinds them
     const int kb = keyboard_port_index();
     int numkeys = 0;
     const Uint8* keys = SDL_GetKeyboardState(&numkeys);
@@ -463,6 +465,7 @@ void halberd::input_poll() {
             out.y += y;
         }
     }
+    bindings.unlock();
 
     if (script_enabled()) {
         ScriptOutput so = script_sample(g_game_frames.load());

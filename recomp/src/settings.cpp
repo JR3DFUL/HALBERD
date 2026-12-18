@@ -170,7 +170,8 @@ connected_ports = "auto"
 # "Space", "Left Shift", "Up", "Keypad 8", "F5", ... (the names of
 # https://wiki.libsdl.org/SDL2/SDL_Scancode; letters and symbols name the
 # key in that position on a US keyboard). [] leaves a control unbound; a key
-# may drive several controls.
+# may drive several controls. The menu's Controls page (Esc) sets them too,
+# as it does [controller]'s.
 a = ["X"]
 b = ["C"]
 z = ["Z"]
@@ -889,6 +890,16 @@ Settings& settings_for_menu() {
     return g_settings;
 }
 
+std::mutex& bindings_mutex() {
+    static std::mutex m;
+    return m;
+}
+
+const Settings& default_settings() {
+    static const Settings d = make_defaults();
+    return d;
+}
+
 const char* default_settings_text() {
     return kDefaultSettings;
 }
@@ -969,6 +980,32 @@ std::string quoted(const char* s) {
     return std::string("\"") + s + "\"";
 }
 
+// A list of names as a TOML array of strings: ["X", "Left Shift"].
+std::string name_list(const std::vector<std::string>& names) {
+    std::string t = "[";
+    for (const std::string& n : names) {
+        t += t.size() > 1 ? ", \"" : "\"";
+        for (char c : n) {
+            if (c == '"' || c == '\\') t += '\\';
+            t += c;
+        }
+        t += '"';
+    }
+    return t + "]";
+}
+
+std::string key_list(const std::vector<int>& keys) {
+    std::vector<std::string> names;
+    for (int sc : keys) names.emplace_back(SDL_GetScancodeName(static_cast<SDL_Scancode>(sc)));
+    return name_list(names);
+}
+
+std::string pad_list(const std::vector<PadInput>& inputs) {
+    std::vector<std::string> names;
+    for (const PadInput& in : inputs) names.push_back(pad_input_name(in));
+    return name_list(names);
+}
+
 // A float that stays a float in TOML ("2.0", not "2").
 std::string float_text(double v) {
     std::string t = fmt_double(v);
@@ -1045,6 +1082,10 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.axis_threshold != b.axis_threshold, "controller", "axis_threshold", fmt_double(b.axis_threshold));
     add(a.rumble != b.rumble, "controller", "rumble", fmt_double(b.rumble));
     add(a.stick_as_dpad != b.stick_as_dpad, "controller", "stick_as_dpad", boolean(b.stick_as_dpad));
+    for (int c = 0; c < kControlCount; c++) {
+        add(a.keys[c] != b.keys[c], "keyboard", kControlNames[c], key_list(b.keys[c]));
+        add(a.pad[c] != b.pad[c], "controller", kControlNames[c], pad_list(b.pad[c]));
+    }
     for (const auto& [name, on] : b.patches) {
         bool was = false;
         bool listed = false;
@@ -1061,8 +1102,43 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     return out;
 }
 
-// "key = value" lines are matched by key within their [section]; anything
-// else in the file is kept as it is.
+// The value that starts on line `first` after column `from` can go on over
+// more lines (a list written one name per line): the line it ends on, and
+// that line's comment ("# ...", or empty).
+struct ValueEnd {
+    size_t line;
+    std::string comment;
+};
+ValueEnd value_end(const std::vector<std::string>& lines, size_t first, size_t from, size_t limit) {
+    int depth = 0;
+    for (size_t l = first; l < limit; l++, from = 0) {
+        const std::string& t = lines[l];
+        std::string comment;
+        for (size_t k = from; k < t.size(); k++) {
+            const char ch = t[k];
+            if (ch == '"' || ch == '\'') {
+                for (k++; k < t.size() && t[k] != ch; k++) {
+                    if (ch == '"' && t[k] == '\\') k++;
+                }
+            } else if (ch == '#') {
+                comment = t.substr(k);
+                break;
+            } else if (ch == '[' || ch == '{') {
+                depth++;
+            } else if (ch == ']' || ch == '}') {
+                depth--;
+            }
+        }
+        if (depth <= 0) {
+            return {l, comment};
+        }
+    }
+    return {first, ""};  // never closed: leave the rest alone
+}
+
+// "key = value" lines are matched by key within their [section] and
+// replaced, keeping a comment at the end of the line; anything else in the
+// file is kept as it is.
 void apply_change(std::vector<std::string>& lines, const Change& c) {
     const std::string header = std::string("[") + c.section + "]";
     const std::string line = c.key + " = " + c.value;
@@ -1089,12 +1165,16 @@ void apply_change(std::vector<std::string>& lines, const Change& c) {
         if (t.empty() || t[0] == '#') {
             continue;
         }
-        last = i;
-        size_t eq = t.find('=');
-        if (eq != std::string::npos && trim(t.substr(0, eq)) == c.key) {
-            lines[i] = line;
+        const size_t eq = lines[i].find('=');
+        const ValueEnd ve = eq == std::string::npos ? ValueEnd{i, ""} : value_end(lines, i, eq + 1, end);
+        if (eq != std::string::npos && trim(lines[i].substr(0, eq)) == c.key) {
+            lines[i] = ve.comment.empty() ? line : line + "  " + ve.comment;
+            lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(i + 1),
+                        lines.begin() + static_cast<std::ptrdiff_t>(ve.line + 1));
             return;
         }
+        last = ve.line;
+        i = ve.line;
     }
     lines.insert(lines.begin() + static_cast<std::ptrdiff_t>(last + 1), line);
 }
