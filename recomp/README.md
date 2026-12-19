@@ -717,7 +717,10 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the tracker is part of the HUD's picture and shows and hides with the
   HUD (cutscenes, the goal room, boss intros), in widescreen and beside
   co-op's split HUD alike.
-- Co-op (experimental; `coop`, default false): in a level, START on
+- Co-op (`coop`, default false). **Experimental: a large and still buggy
+  feature set** -- the game was made for one Kirby, and what follows is
+  how each part of it was taught about up to four, with what was and
+  wasn't verified. In a level, START on
   controller 2 drops in a second Kirby, drawn as Keeby (yellow), with 3
   health, multiplayer's starting health: a Kirby with more drops to 3
   (player 1's 6 split between the two), one with less keeps it (coming
