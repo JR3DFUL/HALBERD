@@ -893,7 +893,17 @@ entry in `page_enhancements` (`src/menu.cpp`).
   does, slot 0 and 0x6F traded for its calls, except for its checks
   against the players' hit lists (`func_80110150`, `func_80110B00`,
   `func_80110FD4`), which run untraded; after a hit (a catch, a blow) the
-  rest of that call is the game's own. Tested in 1-1 (its first enemy,
+  rest of that call is the game's own. An enemy catching a Kirby
+  (`func_80169430_ovl3`: 1-1's Waddle Doo sitting on, lifting and throwing
+  or swallowing him, and the other enemies' and bosses' grabs) resets the
+  caught Kirby's own action and ability (its player globals put in place
+  for the call: a partner caught mid Fire dash by an enemy going for the
+  lead was left dashing, and the lead reset), and goes for the one it holds
+  until it lets go; a caught partner does not fly back. A Kirby left hidden
+  for no co-op reason is shown again and, if still caught, let go by the
+  game's own `func_8016BD24_ovl3`: a partner after a second, a caught one
+  once the enemy holding it has gone or left its hold, else after five
+  seconds (`HALBERD_COOP_TEST_HIDE=<frame>` hides player 2 to try it). Tested in 1-1 (its first enemy,
   going for player 2, turns back past player 1 to it; either player
   inhales it) and 1-4 (Whispy Woods turns to the one it chose). Helpers
   are untested with two players, and of the bosses only Whispy Woods
