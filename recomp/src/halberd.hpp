@@ -357,6 +357,7 @@ namespace halberd {
     void coop_around_sleep_forever(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // curObjSleepForever
     void coop_around_hold_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800B1E08
     void coop_around_contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80110150/B00/FD4
+    void coop_around_show(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800AFBB4: an object shown or hidden
     void coop_around_request_job(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // request_job
     void coop_around_scene_model(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80152DB8_ovl6, func_80152EA8_ovl6
     void coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_8015170C_ovl6 and kin

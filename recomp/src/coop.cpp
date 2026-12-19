@@ -2701,6 +2701,10 @@ constexpr float kTumbleDrop = 12.0f;  // its feet below the star's middle
 // shows there, struggling (the heavy hit's knocked-up pose, again and
 // again); once out, a star still about goes quietly (func_801AC33C_ovl7, as
 // a thrown star combined goes), so none is left lying or flying.
+// Held up, its feet this far below the star's middle: on the holder's
+// raised arms (the star sits about 58 above the holder's feet, scale 0.85;
+// a Kirby is about 28 tall, kRideHeight).
+constexpr float kHeldDrop = 28.0f;
 constexpr uint32_t kStarUpdate = 0x800DF150;  // D_800DF150, per slot: an object's update ("power stars": kUpdateOf)
 constexpr uint32_t kStarHeldUp = 0x801A9930;  // func_801A9930_ovl7: a thing held up
 constexpr uint32_t kStarQuiet = 0x801AC33C;   // func_801AC33C_ovl7 (a process): it goes without a burst
@@ -3042,6 +3046,7 @@ int32_t gulp_mouth_star(uint8_t* rdram, recomp_context* ctx, int h) {
     if (star > 0 && static_cast<uint32_t>(star) < kSlots && word(rdram, kJobKind + 4 * star) == kStarJob) {
         word(rdram, kCatchArg + 4 * star) = 1;
         call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * star), kInMouth);
+        gulp_show_model(rdram, word(rdram, kGObjOf + 4 * star), false);  // (never drawn: coop_around_show)
     } else {
         star = -1;
     }
@@ -3215,7 +3220,7 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                 gulp_show_model(rdram, u.star_gobj, false);
                 float p[3];
                 for (int k = 0; k < 3; k++) p[k] = word_float(rdram, kPosOf[k] + 4 * u.star);
-                p[1] -= kTumbleDrop;
+                p[1] -= kHeldDrop;
                 gulp_victim_at(rdram, v, p, true);
                 const float th = word_float(rdram, kHeading + 4 * kSlotOf[h]);
                 victim_anim(rdram, ctx, v, kPulledAnim, std::isfinite(th) ? th : 0.0f);
@@ -4226,6 +4231,21 @@ void halberd::coop_bind_friendly_fire(recomp_func_t* overlap, recomp_func_t* hur
 void halberd::coop_gulp_bind(recomp_func_t* dump_star, recomp_func_t* assign_process) {
     g_dump_star = dump_star;
     g_assign_process = assign_process;
+}
+
+// func_800AFBB4(shown, gobj): an object drawn or not. The gulp's stand-in
+// star (the dump star, drawn as a star block) stays hidden whatever its own
+// processes ask (held up, func_801AA344_ovl7; spat or thrown,
+// func_801AA914_ovl7): the caught Kirby shows in its place ("gulp").
+void halberd::coop_around_show(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (settings().coop && static_cast<uint32_t>(ctx->r4) != 0) {
+        const uint32_t gobj = static_cast<uint32_t>(ctx->r5);
+        for_partners([&](int v) {
+            const Gulp& u = g.k[v].gulp;
+            if (u.phase != Gulp::kNone && u.star_gobj != 0 && u.star_gobj == gobj) ctx->r4 = 0;
+        });
+    }
+    original(rdram, ctx);
 }
 
 void halberd::coop_gulp_anim_bind(recomp_func_t* anim_set, recomp_func_t* anim_step) {
