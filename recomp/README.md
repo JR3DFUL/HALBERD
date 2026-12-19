@@ -846,7 +846,12 @@ entry in `page_enhancements` (`src/menu.cpp`).
   (`func_80174C10_ovl3`): knocked up while pulled in, tumbling over in the
   star's place while it flies (the star is not drawn), then it falls and
   lands. Only an enemy hit hurts it (the star's hit word: a wall writes 1,
-  `func_80199A38_ovl7`). Any Kirby that has inhaled before can be caught
+  `func_80199A38_ovl7`). The star flies 60 frames, out of the picture
+  (the camera stays with the lead), so the one inside comes out where it
+  was last in the picture, on the path, and the star flies on empty;
+  over a pit it comes out where the star last had ground under it (the
+  level's collision cast straight down, `func_80104958`, as the ground
+  shadows do). Before, it came out off screen and flew back. Any Kirby that has inhaled before can be caught
   (the inhale counts the catch tested are only kept during an inhale), and
   START held by a new lead (player 1 coming back) does not pause the game.
   A Kirby going into a door with another in its mouth goes in with its
