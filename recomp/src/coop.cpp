@@ -5339,8 +5339,8 @@ void halberd::coop_around_sleep(uint8_t* rdram, recomp_context* ctx, recomp_func
 namespace {
 constexpr uint32_t kAObjHead = 0x8004A79C;   // gAObjHead: the pool's free list (AObj.next at 0)
 constexpr uint32_t kAObjSize = 0x24;
-constexpr uint32_t kSpareAObjs = 0x80A26000;  // up to 0x80A40000: after border_zoom's depth buffer (0x80A00000, 0x25800 bytes), before the Keeby palettes
-constexpr uint32_t kSpareAObjsEnd = 0x80A40000;
+constexpr uint32_t kSpareAObjs = 0x80A26000;  // after border_zoom's depth buffer (0x80A00000, 0x25800 bytes)
+constexpr uint32_t kSpareAObjsEnd = 0x80A30000;  // 1137 AObjs; game_code.cpp's sky ring follows (to 0x80A3E000)
 constexpr uint32_t kAObjBatch = 64;
 uint32_t g_spare_aobjs = 0;  // given to the pool since its init
 }  // namespace

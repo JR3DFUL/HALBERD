@@ -675,7 +675,18 @@ entry in `page_enhancements` (`src/menu.cpp`).
   which made it wider than the world and slide faster than it as the
   camera turned; while it is drawn, each layer that spans the screen is
   squeezed by the same factor (its x scale and position, around the
-  middle), so after the stretch it is its own size and reaches the sides. `menus_4_3` (default true): everything but a level
+  middle), so after the stretch it is its own size and reaches the sides.
+  Above the game's frame rate the sky is drawn otherwise: RT64 never
+  interpolates texture rectangles, so between game frames the sky stood
+  still while the world moved, and jittered against it at 30 Hz as the
+  camera tilted or turned. So with `refresh_rate` above `original` each
+  layer's rectangles are drawn as triangles (F3DEX2, an orthographic
+  projection, `G_TP_PERSP`) under one matrix in an RT64 matrix group, its
+  offset kept continuous across the game's wraps: RT64 moves the layer
+  smoothly between frames. The game draws the layers a margin past the
+  sky's rect (in widescreen, out to the widened sides, at their own size)
+  and the RDP scissor keeps the rect (`game_code.cpp`, `sky::draw`).
+  `menus_4_3` (default true): everything but a level
   being played (`gGameState` 15: title, file select, world and level
   select, cutscenes, theater) is shown at 4:3, since those screens mix 3D
   that RT64 widens with 2D laid out for 4:3; RT64's aspect is switched when
