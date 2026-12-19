@@ -805,9 +805,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   with only the carried Kirby's parts, Dedede's drawn out of sight so the
   feet keep their colour), after hopping on with the lead as a stack on
   its head; in Waddle Dee's minecart, sled and log raft (4-2's second
-  area, 5-1's third, 3-2's fourth: kinds 6, 5, 4) in a vehicle of its own
-  behind the lead's, a vehicle's length back the way it goes, so the cart
-  becomes a train and the raft a longer raft. Everyone aboard steers
+  area, 5-1's third, 3-2's fourth: kinds 6, 5, 4) the same way, stacked
+  on the head of the Kirby in the one vehicle (that Kirby drawn again in
+  its pose for each). Everyone aboard steers
   (buttons ORed, the d-pad and stick of whoever pushes furthest, the lead
   first on a tie); a swap of places trades only who plays which; the
   lead's pit or death is everyone's; a new room (the ride's end) brings
