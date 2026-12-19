@@ -145,7 +145,7 @@ crystal_tracker = true
 # percent of its own for each player after the first (100: two players
 # give it twice the health; 50: one and a half times; 0: as for one).
 # coop_friendly_fire: a Kirby's copy-ability attacks hurt the other Kirby
-# (not the inhale, the air puff or a spat star).
+# (not the inhale, the air puff or a spat star; a spat or thrown Kirby does).
 coop = false
 coop_boss_scale = 100
 coop_friendly_fire = false
