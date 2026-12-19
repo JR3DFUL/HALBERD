@@ -292,6 +292,7 @@ struct Return {
     uint32_t rail[std::size(kRailArrays)] = {};  // that spot on the path (kRailArrays)
     std::array<uint8_t, kPositionStateSize> state{};  // and its idea of it (gPositionState)
     bool pose = false;     // it holds up the boss's crystal as it lands
+    bool seat = false;     // to its seat on a helper's ride ("dedede"): it rides from when it lands
 };
 
 // A partner inhaled by another Kirby (see "gulp"): one per partner place,
@@ -503,9 +504,12 @@ bool smooching(uint8_t* rdram, int i);
 bool in_ride(int place);  // riding or carrying (piggyback, below)
 bool riding(int place);
 bool ride_pair(int a, int b);
-void update_dedede(uint8_t* rdram);  // King Dedede, below
+void update_dedede(uint8_t* rdram, const recomp_context* ctx);  // King Dedede, below
 bool dedede_carries(uint8_t* rdram);
 bool dedede_aboard(int place);
+bool dedede_seat_at(uint8_t* rdram, int i, float out[3]);
+void dedede_seated(int i);
+bool lead_boards(uint8_t* rdram);
 void dedede_pad(uint8_t* rdram);
 bool dedede_swap(uint8_t* rdram, int i);
 void dedede_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_t gobj);
@@ -1795,11 +1799,13 @@ void show_partner(uint8_t* rdram, int i, bool shown) {
     }
 }
 
-// Where flight r heads now: place r.to as it is (or the spot it flies to),
-// or the spot saved in r.
-void flight_target(uint8_t* rdram, const Return& r, float out[3]) {
+// Where Kirby i's flight heads now: its seat on a helper's ride, place
+// r.to as it is (or the spot it flies to), or the spot saved in r.
+void flight_target(uint8_t* rdram, int i, float out[3]) {
+    const Return& r = g.k[i].ret;
+    if (r.seat && dedede_seat_at(rdram, i, out)) return;  // (the ride over: to place r.to, the lead)
     if (r.to > 0 && g.k[r.to].ret.active && g.k[r.to].ret.to < 0) {
-        flight_target(rdram, g.k[r.to].ret, out);
+        flight_target(rdram, r.to, out);
         return;
     }
     for (int k = 0; k < 3; k++) {
@@ -1818,9 +1824,10 @@ void end_return(uint8_t* rdram, const recomp_context* ctx, int i, bool arrived);
 // `to` (set down by it, as it is when they arrive), or with `to` -1 to the
 // spot `spot_rail` / `spot_state` (kRailArrays, gPositionState). Nearer
 // than kFlyNear it is only set there. `pose`: it holds up the boss's
-// crystal as it lands.
+// crystal as it lands. `seat`: to its seat on a helper's ride instead
+// (dedede_seat_at), where it rides from when it lands (dedede_seated).
 void start_flight(uint8_t* rdram, const recomp_context* ctx, int i, int to, bool pose = false,
-                  const uint32_t* spot_rail = nullptr, const uint8_t* spot_state = nullptr) {
+                  const uint32_t* spot_rail = nullptr, const uint8_t* spot_state = nullptr, bool seat = false) {
     Return& r = g.k[i].ret;
     r = {};
     r.to = to;
@@ -1831,7 +1838,8 @@ void start_flight(uint8_t* rdram, const recomp_context* ctx, int i, int to, bool
     }
     const uint32_t slot = kSlotOf[i];
     float d2 = 0.0f, target[3];
-    flight_target(rdram, r, target);
+    r.seat = seat;
+    flight_target(rdram, i, target);
     for (int k = 0; k < 3; k++) {
         r.from[k] = word_float(rdram, kPosOf[k] + 4 * slot);
         d2 += (r.from[k] - target[k]) * (r.from[k] - target[k]);
@@ -1855,7 +1863,7 @@ void start_flight(uint8_t* rdram, const recomp_context* ctx, int i, int to, bool
     flyback_star_place(rdram, r.star, r.from, 0);
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: player %d flies %s (%.0f units, %d frames)\n", std::max(0, g.k[i].person) + 1,
-                to == 0 ? "back to the lead" : to > 0 ? "to a partner" : "to its spot", d, r.frames);
+                r.seat ? "to its seat" : to == 0 ? "back to the lead" : to > 0 ? "to a partner" : "to its spot", d, r.frames);
         fflush(stdout);
     }
 }
@@ -1875,6 +1883,11 @@ void end_return(uint8_t* rdram, const recomp_context* ctx, int i, bool arrived) 
     if (done.sparkle != 0 && g_effect_end != nullptr) call(rdram, ctx, g_effect_end, done.sparkle);
     if (done.star != 0) flyback_star_remove(rdram, ctx, done.star);
     const uint32_t slot = kSlotOf[i];
+    float seat[3];
+    if (done.seat && i != 0 && dedede_seat_at(rdram, i, seat)) {  // seated: drawn on the ride from now on
+        dedede_seated(i);
+        return;
+    }
     if (done.to < 0) {  // its spot: on the path there, with its idea of it
         for (size_t k = 0; k < std::size(kRailArrays); k++) word(rdram, kRailArrays[k] + 4 * slot) = done.rail[k];
         for (uint32_t a : kVelocities) word(rdram, a + 4 * slot) = 0;
@@ -1915,7 +1928,7 @@ void update_return(uint8_t* rdram, const recomp_context* ctx, int i) {
     const float t = std::min(1.0f, static_cast<float>(r.frame) / static_cast<float>(r.frames));
     const float e = t * t * (3.0f - 2.0f * t);
     float pos[3], target[3];
-    flight_target(rdram, r, target);
+    flight_target(rdram, i, target);
     for (int k = 0; k < 3; k++) {
         pos[k] = r.from[k] + (target[k] - r.from[k]) * e;
         word(rdram, kPosOf[k] + 4 * kSlotOf[i]) = float_bits(pos[k]);  // (the camera follows it)
@@ -4590,7 +4603,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     update_ride(rdram);
     update_targets(rdram);
     scene_frame(rdram);
-    update_dedede(rdram);
+    update_dedede(rdram, ctx);
     if (g_trace) {  // the lead's actions and the game state, as they change
         static uint32_t seen = ~0u;
         const uint32_t now = (word(rdram, 0x800BE508) << 24) | (word(rdram, kGameState) << 16) |
@@ -4812,6 +4825,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         if (boss && !on_screen(rdram, 0)) p.offscreen_frames = 0;
         if (held(i) || holding(i) || word(rdram, kCaught + 4 * slot) != 0 || g.door_in != 0) p.far_frames = p.offscreen_frames = 0;
         if (goal_room(rdram)) p.far_frames = p.offscreen_frames = 0;  // (its own camera; each walks in from off screen)
+        if (lead_boards(rdram)) p.far_frames = p.offscreen_frames = 0;  // (it flies to its seat once the lead sits, "dedede")
         if (p.far_frames > 15 || p.offscreen_frames > (boss ? kBossOffscreen : 15)) {  // either off screen, or far apart, for half a second
             p.far_frames = 0;
             p.offscreen_frames = 0;
@@ -6121,7 +6135,7 @@ void scene_frame(uint8_t* rdram) {
     if (g.door_in == 1 && lead_in_scene(rdram)) g.door_in = 2;
     if (g.door_in == 2 && !lead_in_scene(rdram) && word(rdram, kLevelEndKindAt) == 1) g.door_in = 0;  // (no room change after all)
     const bool scene = in_level && scenes_on() && word(rdram, kJobKind) == kKirbyJob && !going_down(0) && lead_in_scene(rdram) &&
-                       g.door_in == 0;
+                       g.door_in == 0 && !lead_boards(rdram);  // (getting on a helper's ride: the partners stay out, "dedede")
     for_partners([&](int i) {
         Kirby& p = g.k[i];
         if (scene && alive(rdram, i) && !going_down(i) && !p.ret.active && !held(i) && riding(i)) {  // on a head: drawn there ("ride")
@@ -8197,27 +8211,33 @@ void halberd::coop_around_ground(uint8_t* rdram, recomp_context* ctx, recomp_fun
 // vehicles, whose helper slots were the lead's). So only the lead is
 // carried (a partner starts as plain Kirby, coop_around_area_kind) and
 // every partner playing rides along, its object held by the lead (no
-// falls, collisions or hits; enemies go for the lead) and hidden:
+// falls, collisions or hits; enemies go for the lead) and hidden. While
+// the lead gets on (Kirby's own move, actions 0x4B-0x4E: not a scene for
+// the partners, scene_frame) the partners stay where they are, in play;
+// once it sits each flies to its seat as a star (start_return, as a
+// partner flies back) and sits from when the star lands, a joining one
+// too; the stack is in the order they sat, each easing down a place when
+// one below gets off:
 //   - Dedede: coming in through the door, Kirby's MapIn ends in action
 //     0x4B (func_8015882C_ovl3, then func_8022E58C_ovl19): helper 7 is a
 //     Kirby hopping on, helper 8 Dedede running in, and Kirby's own object
 //     becomes Dedede carrying Kirby (model 0x20069, D_800D6FB2 = 2: the
 //     actions of ovl19_3.c, steered by gKirbyController) until the area's
-//     end. The partners hop on with the lead, stacked on its head (the
-//     lead's model, then helper 7's, drawn again a Kirby higher for each),
-//     then ride stacked on the carried Kirby (the lead's model drawn again
-//     with only DObj 5 and its parts; those above it only place it, and
+//     end. The partners ride stacked on the carried Kirby (the lead's
+//     model drawn again with only DObj 5 and its parts; those above it only place it, and
 //     Dedede's others are drawn out of sight below, so what their lists set
 //     up for Kirby's feet stays set), each 8 units behind the one below so
 //     the stack leans back (as piggyback);
-//   - the vehicles: the lead's own object becomes the vehicle (models
+//   - the vehicles: Kirby gets on (0x4C log raft, 0x4D minecart, 0x4E sled:
+//     func_80158924 / 80158C40 / 80158DB4_ovl3), then his own object
+//     becomes the vehicle (models
 //     0x20064-0x20066, D_800D6FB2 = 1: ovl19_2.c) with Waddle Dee in slot 1
 //     and the riding Kirby in slot 2 (helpers 1 and 0); the partners ride
 //     stacked on that Kirby's head (helper 0 drawn again for each, in its
 //     pose), leaning back as on Dedede;
 //   - a helper's scripted move in a level (helper.c claims Kirby at a node:
 //     Dedede's launch platform in 3-3 and the like, actions 0x4F-0x51): the
-//     partners ride along stacked on the lead's head; a lead that rode on a
+//     partners fly onto the lead's head and ride along; a lead that rode on a
 //     partner's head is first put at its feet (else it hangs there,
 //     scripted, and the move never starts);
 // always in the rider's colours and own light: the game's riding poses and
@@ -8225,10 +8245,9 @@ void halberd::coop_around_ground(uint8_t* rdram, recomp_context* ctx, recomp_fun
 // whoever pushes furthest, the lead first on a tie, START the lead's own);
 // a swap of places trades only who plays which (with health and ability);
 // the lead's pit or death is everyone's (the game's own); piggyback and
-// health sharing stand down meanwhile. A rider joining is put aboard after
-// its first frame; one leaving is just gone. A new room (the ride's end)
-// brings everyone along as any does (respawn); a ride over without one
-// (the lead down) sets each down by the lead.
+// health sharing stand down meanwhile. One leaving is just gone. A new
+// room (the ride's end) brings everyone along as any does (respawn); a ride
+// over without one (the lead down) flies each back to the lead.
 
 namespace {
 
@@ -8240,11 +8259,11 @@ constexpr uint32_t kDededeModel = 0x20069;      // Dedede carrying Kirby (func_8
 constexpr uint32_t kKirbyModel = 0x20007;
 constexpr uint32_t kHelperJob = 0x13;
 constexpr uint32_t kGetOn = 0x4B;               // Kirby's action: Dedede comes for him (func_8015882C_ovl3)
+constexpr uint32_t kGetOnLast = 0x4E;           // to 0x4E: onto the log raft, minecart, sled (func_80158924 / 80158C40 / 80158DB4_ovl3)
 // Kirby's scripted moves with a helper in a level (helper.c claims him at a
 // node: func_8021F0A4 / 80222038 / 80222CE0_ovl19), onto Dedede's launch
 // platform (3-3's fourth area) and the like, to the next area.
 constexpr uint32_t kHelperSceneFirst = 0x4F, kHelperSceneLast = 0x51;  // func_80159164 / 80159BA0 / 8015A144_ovl3
-constexpr uint32_t kHopSlot = 1, kHopHelper = 7; // helper 7, Kirby hopping on (func_8022D5F8_ovl19)
 constexpr uint32_t kSeatSlot = 2, kSeatHelper = 0;  // the vehicle's Kirby (func_80227690_ovl19)
 // The vehicles (minecart, sled, log raft: func_80223200 / 802248C0 / 802260FC_ovl19).
 constexpr uint32_t kVehicleModels[] = {0x20064, 0x20065, 0x20066};
@@ -8253,7 +8272,8 @@ constexpr uint32_t kDObjParent = 0x14, kDObjFlags = 0x54;  // flags: 1 its own l
 constexpr float kStackStep = 25.0f;             // a rider above the Kirby below it
 constexpr float kStackBack = 8.0f;              // and behind it, so a stack leans back (as piggyback's, kRideBack)
 constexpr float kPartsAway = 100000.0f;         // how far below Dedede's parts are drawn for a rider (model units)
-constexpr float kRiderBase = 50.0f;             // the carried Kirby above the lead's feet, about (a rider object's place: beyond a kiss's reach)
+constexpr float kRiderBase = 50.0f;             // the carried Kirby above Dedede's feet, about
+constexpr float kLevelEase = 0.25f;             // of the way to its place in the stack each frame
 constexpr uint16_t kDirections = 0x0F00, kStartButton = 0x1000;
 constexpr uint32_t kKsPending = 0x8012E7CC;     // gKirbyState.abilityState: the scripted move a helper set (byte)
 
@@ -8262,9 +8282,13 @@ struct Dedede {
     bool boarding = false;           // Dedede comes for the lead (action 0x4B), or launches it (0x4F): the partners on its head
     bool scene = false;              // boarding for a helper's scene (kHelperSceneFirst-Last), not Dedede's ride
     int lead_on = -1;                // the place the lead rode on (piggyback) last frame
+    bool seats = false;              // the partners fly to their seats (the lead sits, or a helper's scene has it)
     bool aboard[kPlayers] = {};      // by place: a partner riding
     uint32_t gobj[kPlayers] = {};    // its object then
     int person[kPlayers] = {};       // and who plays it (trace)
+    int order[kPlayers] = {};        // when it sat (the stack is in that order)
+    int sat = 0;                     // (the count)
+    float level[kPlayers] = {};      // its place in the stack, 1 on, as drawn (easing)
     Pad pad;                         // everyone aboard's controllers in one
     int steering = -1;               // whose d-pad and stick (trace)
 } g_dedede;
@@ -8295,6 +8319,37 @@ int vehicle_of(uint32_t model) {
         if (kVehicleModels[v] == model) return v;
     }
     return -1;
+}
+
+// The lead getting on a helper's ride: Kirby's own move ("Kirby gets on";
+// Dedede's object is the lead's from when he runs in).
+bool lead_boards(uint8_t* rdram) {
+    const uint32_t action = word(rdram, kFuncOf), model = word(rdram, kModelIdOf);
+    if (!halberd::settings().coop || g.swapped || word(rdram, kGameState) != kStateInLevel || word(rdram, kJobKind) != kKirbyJob) return false;
+    if (action == kGetOn) return half(rdram, kHelperMode) == kDededeArea;
+    return action > kGetOn && action <= kGetOnLast && model >= kKirbyModel && model <= kKirbyModel + 2;
+}
+
+// A rider's place in the stack, 1 on: in the order they sat.
+int rider_rank(int i) {
+    int n = 1;
+    for_partners([&](int j) {
+        if (j != i && g_dedede.aboard[j] && g_dedede.order[j] < g_dedede.order[i]) n++;
+    });
+    return n;
+}
+
+// The place a partner flying to its seat lands in: above those riding and
+// those landing first.
+int flight_rank(int i) {
+    const Return& r = g.k[i].ret;
+    int n = 1;
+    for_partners([&](int j) {
+        const Return& o = g.k[j].ret;
+        const int left = o.frames - o.frame, mine = r.frames - r.frame;
+        if (j != i && (g_dedede.aboard[j] || (o.active && o.seat && (left < mine || (left == mine && j < i))))) n++;
+    });
+    return n;
 }
 
 // Everyone aboard's controllers as one (the game's auto-repeat, as update_pads).
@@ -8346,16 +8401,56 @@ void dedede_steer() {
 
 // Where rider `n` (1 on) is drawn from the Kirby it rides on: a Kirby up
 // and a little back (the way the lead's model faces) each.
-void rider_offset(uint8_t* rdram, int n, float out[3]) {
+void rider_offset(uint8_t* rdram, float n, float out[3]) {
     const uint32_t root = word(rdram, word(rdram, kGObjOf) + kGObjDObj);
     const float yaw = root != 0 ? word_float(rdram, root + kDObjAngleY) : 0.0f;
-    out[0] = -std::sin(yaw) * kStackBack * static_cast<float>(n);
-    out[1] = kStackStep * static_cast<float>(n);
-    out[2] = -std::cos(yaw) * kStackBack * static_cast<float>(n);
+    out[0] = -std::sin(yaw) * kStackBack * n;
+    out[1] = kStackStep * n;
+    out[2] = -std::cos(yaw) * kStackBack * n;
+}
+
+// Where the stack stands: the vehicle's Kirby, the Kirby Dedede carries,
+// or (a helper's scene) the lead.
+bool stack_foot(uint8_t* rdram, float out[3]) {
+    const Dedede& d = g_dedede;
+    if (d.mode == 0) return false;
+    for (int k = 0; k < 3; k++) out[k] = word_float(rdram, kPosOf[k]);
+    const uint32_t seat = word(rdram, kGObjOf + 4 * kSeatSlot);
+    const uint32_t root = d.mode == kVehicleActions && helper_is(rdram, kSeatSlot, seat, kSeatHelper) ? word(rdram, seat + kGObjDObj) : 0;
+    if (root != 0 && (root & 0x00FFFFFF) < 0x00800000) {
+        for (uint32_t k = 0; k < 3; k++) out[k] = word_float(rdram, root + kDObjPosX + 4 * k);
+    } else if (!d.boarding) {
+        out[1] += kRiderBase;
+    }
+    return std::isfinite(out[0] + out[1] + out[2]);
+}
+
+// Where partner i's seat is now (flying there: start_return), if it is to
+// have one.
+bool dedede_seat_at(uint8_t* rdram, int i, float out[3]) {
+    float foot[3], at[3];
+    if (!g_dedede.seats || g.swapped || i <= 0 || i >= kPlayers || !playing(rdram, i) || !stack_foot(rdram, foot)) return false;
+    rider_offset(rdram, static_cast<float>(flight_rank(i)), at);
+    for (int k = 0; k < 3; k++) out[k] = foot[k] + at[k];
+    return true;
+}
+
+// Its star landed there: it rides.
+void dedede_seated(int i) {
+    Dedede& d = g_dedede;
+    Kirby& k = g.k[i];
+    d.aboard[i] = true;
+    d.gobj[i] = k.gobj;
+    d.person[i] = k.person;
+    d.order[i] = ++d.sat;
+    d.level[i] = static_cast<float>(rider_rank(i));
+    k.fresh_windows = 0;
+    fprintf(stdout, "[halberd] co-op: player %d rides %s\n", k.person + 1, helper_name(d.mode));
+    fflush(stdout);
 }
 
 // Once a frame (coop_frame, after the scenes): who rides, where each is.
-void update_dedede(uint8_t* rdram) {
+void update_dedede(uint8_t* rdram, const recomp_context* ctx) {
     Dedede& d = g_dedede;
     const uint16_t actions = half(rdram, kHelperMode + 2);
     const uint32_t model = word(rdram, kModelIdOf);
@@ -8406,6 +8501,8 @@ void update_dedede(uint8_t* rdram) {
         fflush(stdout);
     }
     d.mode = mode;
+    // Seats once the lead sits (Dedede coming for it: not yet), or a helper's scene has it.
+    d.seats = mode != 0 && !(boarding && !d.scene);
     if (mode != 0) {
         for (int p = 0; p < kPlayers; p++) {
             if (in_ride(p)) ride_end(place_person(p), helper_name(mode));
@@ -8413,42 +8510,47 @@ void update_dedede(uint8_t* rdram) {
         g_ride_on = false;  // no piggyback meanwhile ("ride")
         g.share.frames = 0;
     }
-    int n = 0;
     for_partners([&](int i) {
         Kirby& k = g.k[i];
+        const uint32_t slot = kSlotOf[i];
         // after its first frame (its start ran: kFreshWindows less some), and out of its own door
-        const bool can = mode != 0 && playing(rdram, i) && !held(i) && !k.ret.active && !k.globals.empty() && k.fresh_windows < 30 &&
-                         !(boarding && is_scene_action(word(rdram, kFuncOf + 4 * kSlotOf[i])) && !d.aboard[i]);
+        const bool can = d.seats && playing(rdram, i) && !held(i) && !k.globals.empty() && k.fresh_windows < 30 &&
+                         !(is_scene_action(word(rdram, kFuncOf + 4 * slot)) && !d.aboard[i]);
         if (d.aboard[i] && (!can || k.gobj != d.gobj[i])) {
             d.aboard[i] = false;
-            if (alive(rdram, i) && k.gobj == d.gobj[i]) {  // set down by the lead (it steps out)
-                show_partner(rdram, i, true);
-                catch_up(rdram, i);
-            }
+            if (playing(rdram, i) && k.gobj == d.gobj[i] && !k.ret.active) start_return(rdram, ctx, i);  // back to the lead as a star
             fprintf(stdout, "[halberd] co-op: player %d gets off %s\n", d.person[i] + 1, was);
             fflush(stdout);
         }
         if (can && !d.aboard[i]) {
-            d.aboard[i] = true;
-            d.gobj[i] = k.gobj;
-            d.person[i] = k.person;
-            k.fresh_windows = 0;
-            fprintf(stdout, "[halberd] co-op: player %d rides %s\n", k.person + 1, helper_name(mode));
-            fflush(stdout);
+            Return& r = k.ret;
+            float to[3];
+            if (!r.active) {
+                start_flight(rdram, ctx, i, 0, false, nullptr, nullptr, true);  // to its seat as a star
+            } else if (!r.seat && r.to == 0) {  // on its way back to the lead: to its seat, from where it is
+                r.seat = true;
+                if (dedede_seat_at(rdram, i, to)) {
+                    float d2 = 0.0f;
+                    for (int c = 0; c < 3; c++) {
+                        r.from[c] = word_float(rdram, kPosOf[c] + 4 * slot);
+                        d2 += (to[c] - r.from[c]) * (to[c] - r.from[c]);
+                    }
+                    r.frame = 0;
+                    r.frames = std::isfinite(d2) ? std::clamp(static_cast<int>(std::sqrt(d2) / 15.0f), 12, 40) : 12;
+                }
+            }
         }
         if (!d.aboard[i]) return;
         // Held by the lead (its own idea of it too), placed where it is drawn.
-        n++;
-        const uint32_t slot = kSlotOf[i];
+        d.level[i] += (static_cast<float>(rider_rank(i)) - d.level[i]) * kLevelEase;
         for (uint32_t a : kRailArrays) copy_slot_word(rdram, a, 0, slot);
         for (uint32_t a : kVelocities) word(rdram, a + 4 * slot) = 0;
         set_bytes(rdram, i, kPositionState, kPositionStateSize, kPositionState);
-        float at[3];
-        rider_offset(rdram, n, at);
-        if (!boarding) at[1] += kRiderBase;
-        for (int c = 0; c < 3; c++) {
-            for (uint32_t a : {kPosOf[c], kPosOf[c] + (kCurPosX - kPosX)}) {
-                word(rdram, a + 4 * slot) = float_bits(word_float(rdram, a + 4 * slot) + at[c]);
+        float foot[3], at[3];
+        if (stack_foot(rdram, foot)) {
+            rider_offset(rdram, d.level[i], at);
+            for (int c = 0; c < 3; c++) {
+                for (uint32_t a : {kPosOf[c], kPosOf[c] + (kCurPosX - kPosX)}) word(rdram, a + 4 * slot) = float_bits(foot[c] + at[c]);
             }
         }
         show_partner(rdram, i, false);
@@ -8498,12 +8600,10 @@ void draw_riders(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint3
     if (root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
     uint32_t pos[3];
     for (uint32_t k = 0; k < 3; k++) pos[k] = word(rdram, root + kDObjPosX + 4 * k);
-    int n = 0;
     for_partners([&](int i) {
         if (!g_dedede.aboard[i]) return;
-        n++;
         float at[3];
-        rider_offset(rdram, n, at);
+        rider_offset(rdram, g_dedede.level[i], at);
         for (uint32_t k = 0; k < 3; k++) {
             float p;
             std::memcpy(&p, &pos[k], sizeof(p));
@@ -8517,24 +8617,20 @@ void draw_riders(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint3
 }
 
 // After a Kirby's draw (coop_around_draw): the riders. The lead's model
-// (Dedede's carried Kirby alone; the lead itself as Dedede comes for it),
-// helper 7 hopping on, a vehicle's Kirby.
+// (Dedede's carried Kirby alone; the lead itself in a helper's scene), a
+// vehicle's Kirby.
 void dedede_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_t gobj) {
     const Dedede& d = g_dedede;
     bool any = false;
     for_partners([&](int i) { any = any || d.aboard[i]; });
     if (d.mode == 0 || g.swapped || gobj == 0 || !any) return;
     if (gobj != word(rdram, kGObjOf)) {
-        if (d.mode == kDededeActions && helper_is(rdram, kHopSlot, gobj, kHopHelper)) {
-            draw_riders(rdram, ctx, draw, gobj, kHopSlot);
-        } else if (d.mode == kVehicleActions && helper_is(rdram, kSeatSlot, gobj, kSeatHelper)) {
-            draw_riders(rdram, ctx, draw, gobj, kSeatSlot);
-        }
+        if (d.mode == kVehicleActions && helper_is(rdram, kSeatSlot, gobj, kSeatHelper)) draw_riders(rdram, ctx, draw, gobj, kSeatSlot);
         return;
     }
     const uint32_t model = word(rdram, kModelIdOf);
     if (d.mode == kVehicleActions) return;
-    if (model >= kKirbyModel && model <= kKirbyModel + 2) {  // Dedede comes for it: the lead stands, the others on its head
+    if (model >= kKirbyModel && model <= kKirbyModel + 2) {  // a helper's scene: the lead walks, the others on its head
         draw_riders(rdram, ctx, draw, gobj, 0);
         return;
     }
