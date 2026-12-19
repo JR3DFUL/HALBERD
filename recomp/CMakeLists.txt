@@ -228,6 +228,7 @@ add_executable(halberd-recomp
     src/s2dex_bg_copy.cpp
     src/texture_filter.cpp
     src/coop.cpp
+    src/crystal_tracker.cpp
     src/border_zoom.cpp
     src/interp_guard.cpp
     src/texture_upscale.cpp

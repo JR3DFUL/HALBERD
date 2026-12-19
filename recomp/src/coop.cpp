@@ -1145,40 +1145,46 @@ uint32_t recolour_rgba8(uint32_t w1, int person) {
     return (c(r) << 24) | (c(gg) << 16) | (c(b) << 8) | (w1 & 0xFF);
 }
 
-// A player's copy of a 16-colour palette (the body texture's TLUT), if it
-// holds skin colours; 0 if it does not.
-uint32_t keeby_palette(uint8_t* rdram, uint32_t src, int person) {
+// A player's copy of a palette of 16 or 32 colours (a texture's TLUT: the
+// body's 16; the needle form's spikes load 32, their first 16 Kirby's
+// pink), if it holds skin colours; 0 if it does not. A copy of 32 takes two
+// slots (the second marked 1).
+uint32_t keeby_palette(uint8_t* rdram, uint32_t src, int person, uint32_t colours) {
     src &= 0x00FFFFFF;
-    if (src + 32 > 0x00800000 || (src & 1) != 0) return 0;
+    const uint32_t slots = colours > 16 ? 2 : 1;
+    if (colours > 32 || src + 2 * colours > 0x00800000 || (src & 1) != 0) return 0;
+    const uint32_t key = slots > 1 ? src | 0x80000000u : src;
     for (uint32_t i = 0; i < kKeebyPaletteSlots; i++) {
-        if (g.palette_src[i] == src && g.palette_person[i] == person) return kKeebyPalettes + 32 * i;
+        if (g.palette_src[i] == key && g.palette_person[i] == person) return kKeebyPalettes + 32 * i;
     }
     int skin = 0;
-    for (uint32_t i = 0; i < 16; i++) {
+    for (uint32_t i = 0; i < colours; i++) {
         const uint16_t px = half(rdram, 0x80000000u | (src + 2 * i));
         if (recolour_5551(px, person) != px) skin++;
     }
     if (skin < 3) return 0;
     uint32_t slot = 0;
-    while (slot < kKeebyPaletteSlots && g.palette_src[slot] != 0) slot++;
-    if (slot == kKeebyPaletteSlots) slot = 0;
-    g.palette_src[slot] = src;
+    while (slot + slots <= kKeebyPaletteSlots && (g.palette_src[slot] != 0 || (slots > 1 && g.palette_src[slot + 1] != 0))) slot++;
+    if (slot + slots > kKeebyPaletteSlots) slot = 0;
+    g.palette_src[slot] = key;
     g.palette_person[slot] = person;
+    if (slots > 1) g.palette_src[slot + 1] = 1, g.palette_person[slot + 1] = person;
     const uint32_t dst = kKeebyPalettes + 32 * slot;
-    for (uint32_t i = 0; i < 16; i++) half(rdram, dst + 2 * i) = recolour_5551(half(rdram, 0x80000000u | (src + 2 * i)), person);
+    for (uint32_t i = 0; i < colours; i++) half(rdram, dst + 2 * i) = recolour_5551(half(rdram, 0x80000000u | (src + 2 * i)), person);
     return dst;
 }
 
-// Whether the TLUT a G_SETTIMG at `at` sets loads 16 colours (its
-// G_LOADTLUT, a few commands on, counts them): only those are copied. The
-// stone form's rock has 256, drawn black from a 16-colour copy.
-bool tlut_16(uint8_t* rdram, uint32_t at) {
+// How many colours the TLUT a G_SETTIMG at `at` sets loads (its
+// G_LOADTLUT, a few commands on, counts them; 16 if none): only up to 32
+// are copied. The stone form's rock (like the ice form) loads 64, the
+// forms' own colours, and keeps its own grey (a 16-colour copy drew it black).
+uint32_t tlut_colours(uint8_t* rdram, uint32_t at) {
     for (uint32_t k = 1; k <= 6; k++) {
         const uint32_t w0 = word(rdram, at + 8 * k), w1 = word(rdram, at + 8 * k + 4);
-        if ((w0 >> 24) == 0xF0) return ((w1 >> 14) & 0x3FF) < 16;  // G_LOADTLUT: colours - 1
+        if ((w0 >> 24) == 0xF0) return ((w1 >> 14) & 0x3FF) + 1;  // G_LOADTLUT: colours - 1
         if ((w0 >> 24) == 0xDF || (w0 >> 24) == 0xFD) break;
     }
-    return true;
+    return 16;
 }
 
 uint32_t model_sum(uint8_t* rdram, uint32_t src) {
@@ -1234,8 +1240,8 @@ uint32_t keeby_copy(uint8_t* rdram, uint32_t src, bool own, int person) {
     std::memcpy(rdram + (dst & 0x00FFFFFF), rdram + (src & 0x00FFFFFF), kKeebyModelBytes);
     for (uint32_t o = 0; o + 8 <= kKeebyModelBytes; o += 8) {
         const uint32_t w0 = word(rdram, dst + o), w1 = word(rdram, dst + o + 4);
-        if (w0 == 0xFD100000 && tlut_16(rdram, dst + o)) {  // G_SETTIMG RGBA 16-bit, width 1: a TLUT load
-            const uint32_t pal = keeby_palette(rdram, w1, person);
+        if (w0 == 0xFD100000) {  // G_SETTIMG RGBA 16-bit, width 1: a TLUT load
+            const uint32_t pal = keeby_palette(rdram, w1, person, tlut_colours(rdram, dst + o));
             if (pal != 0) {
                 word(rdram, dst + o + 4) = (w1 & 0xFF000000) == 0x80000000 ? pal : (pal & 0x00FFFFFF);
                 if (own && !is_body_palette(w1)) {
@@ -1296,8 +1302,8 @@ void keeby_emitted(uint8_t* rdram, uint32_t from, uint32_t to, int depth, int pe
     for (uint32_t a = from; a + 8 <= to; a += 8) {
         const uint32_t w0 = word(rdram, a), w1 = word(rdram, a + 4);
         const uint32_t op = w0 >> 24;
-        if (w0 == 0xFD100000 && tlut_16(rdram, a)) {
-            const uint32_t pal = keeby_palette(rdram, w1, person);
+        if (w0 == 0xFD100000) {
+            const uint32_t pal = keeby_palette(rdram, w1, person, tlut_colours(rdram, a));
             if (pal != 0) word(rdram, a + 4) = (w1 & 0xFF000000) == 0x80000000 ? pal : (pal & 0x00FFFFFF);
         } else if (w0 == 0xFA000000 || w0 == 0xFB000000) {
             word(rdram, a + 4) = recolour_rgba8(w1, person);

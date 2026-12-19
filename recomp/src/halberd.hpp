@@ -297,6 +297,11 @@ namespace halberd {
     void register_game_code();
     recomp_func_t* game_code_entrypoint();
 
+    // ------------------------------------------------------------ crystal_tracker.cpp
+    // [enhancements] crystal_tracker: the level's crystal shards in the HUD's
+    // lives box, under the lives (wraps draw_kirby_lives).
+    void crystal_tracker_around_lives(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+
     // ------------------------------------------------------------ coop.cpp
     // [enhancements] coop: up to three more Kirbys on controllers 2-4 (see coop.cpp).
     void coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,
