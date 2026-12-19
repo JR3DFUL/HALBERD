@@ -110,7 +110,7 @@ void print_usage(FILE* out) {
 "  KIRBY_ROM            ROM path when none is given on the command line\n"
 "  HALBERD_NO_DIALOGS=1 never open a window to ask for the ROM or show an error\n"
 "\n"
-"default keys (remap in settings.toml): Return=START  X/C/Z=A/B/Z\n"
+"default keys (remap on the menu's Controls page): Return=START  X/C/Z=A/B/Z\n"
 "      arrows=D-pad (moves Kirby)  WASD=stick  I/J/K/L=C up/left/down/right\n"
 "      A/S=L/R   F11 or Alt+Enter=fullscreen   Ctrl+Q=quit\n"
 "\n"

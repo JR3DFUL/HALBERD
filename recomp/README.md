@@ -91,8 +91,8 @@ each with `recomplauncher.json`, `README.txt` (`dist/README.txt`: how to
 play), `COPYING` and `licenses/` at the top. `recomplauncher.json` is
 RecompLauncher's manifest: the player picks the ROM on the launcher's setup
 screen (`.z64`/`.v64`/`.n64`, checked by its cartridge ID `K4`), the
-launcher starts the program with `--rom=<that file>`, saves are
-`{data}/saves`. It validates against RecompLauncher's published schema.
+launcher starts the program with `--rom=<that file>`, and it backs up
+`{data}/saves` and `{data}/settings.toml`. It validates against RecompLauncher's published schema.
 
 Neither the ROM nor anything generated from it is part of a download: the
 program recompiles the game from the player's own ROM each time it starts,
