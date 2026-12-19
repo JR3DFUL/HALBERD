@@ -353,6 +353,9 @@ namespace halberd {
     void coop_around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801A9930_ovl7
     // Piggyback (coop.cpp, "ride"): func_801529C0_ovl3, Kirby's collision commit.
     void coop_around_ground(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+    // An enemy catching a Kirby (coop.cpp, "caught"): func_80169430_ovl3; func_8016BD24_ovl3 lets go.
+    void coop_bind_caught(recomp_func_t* let_go);
+    void coop_around_caught(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 
     // Names a code address inside the recompiled code ("func+0x1C"), for
     // crash reports; false if the address is not in it. No allocation.

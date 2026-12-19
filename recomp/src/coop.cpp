@@ -2990,6 +2990,7 @@ struct Target {
     bool boss = false;         // a boss, or made by one
     bool chosen = false;       // among two or more (else the lead alone played: it chooses again)
     int repick = -1;           // the frame a boss chooses again
+    uint32_t holds = kNoSlot;  // the Kirby it caught and holds ("caught")
 };
 std::array<Target, kSlots> g_targets;
 int g_target_frames = 0;
@@ -3077,8 +3078,10 @@ void trace_target(uint8_t* rdram, uint32_t slot, const char* what) {
 }
 
 // The Kirby an enemy goes for (slot 0 or a partner's), chosen on its first run.
+bool holds_kirby(uint8_t* rdram, uint32_t slot);  // ("caught")
 uint32_t enemy_target(uint8_t* rdram, uint32_t slot, uint32_t gobj, int depth) {
     Target& t = g_targets[slot];
+    if (t.gobj == gobj && holds_kirby(rdram, slot)) return t.holds;  // the one it holds
     if (t.gobj != gobj) {
         const uint32_t job = word(rdram, kJobKind + 4 * slot);
         t = {};
@@ -3126,7 +3129,7 @@ uint32_t runs_as(uint8_t* rdram, uint32_t gobj) {
     if (slot == 0 || slot >= kSlots || word(rdram, kGObjOf + 4 * slot) != gobj) return 0;
     if (!enemy_job(word(rdram, kJobKind + 4 * slot)) || kirbys(rdram, slot)) return 0;
     const uint32_t kirby = enemy_target(rdram, slot, gobj, 0);
-    if (kirby == 0 || (g_targets[slot].boss && !boss_fight(rdram))) return 0;
+    if (kirby == 0 || (g_targets[slot].boss && !boss_fight(rdram) && g_targets[slot].holds != kirby)) return 0;
     uint32_t partners[kPartnersMost];
     const int n = target_partners(rdram, partners);
     for (int i = 0; i < n; i++) {
@@ -3212,7 +3215,164 @@ void update_targets(uint8_t* rdram) {
     fflush(stdout);
 }
 
+// ---------------------------------------------------------------- caught
+//
+// An enemy catching a Kirby, func_80169430_ovl3(slot, ...) (1-1's Waddle
+// Doo sitting on him, lifting and throwing him, swallowing him; the grabs
+// of ovl9, ovl14 and ovl15), sets up the caught Kirby by its slot but stops its action and
+// ends its ability's effects through gKirbyState: the player globals of
+// whichever Kirby the enemy's call runs as. So the call runs with the
+// caught Kirby's own globals in place (else a partner caught by an enemy
+// going for the lead kept its action, a Fire dash say, and the lead's was
+// reset instead). While it holds a Kirby the enemy goes for that one
+// ("targets"), as it means it by slot 0 (the Waddle Doo spits out the one
+// it swallowed once D_800E98E0[0] says he is inside); and a caught
+// partner does not fly back to the lead.
+//
+// Safety net: a Kirby left hidden (its GObj not drawn) with no co-op reason
+// (a gulp, a flight back, a scene) is shown again, and let go as the game
+// lets Kirby go (func_8016BD24_ovl3: falling, its own process, hit by
+// enemies again) if still caught: a partner after a second; a caught one
+// soon after the enemy holding it is gone or has left its hold (hit by
+// another Kirby, which a lone Kirby inside it cannot do), else after a few
+// seconds.
+
+constexpr uint32_t kCaught = 0x800E8760;     // D_800E8760, per slot: caught by an enemy (until func_8016BD24_ovl3)
+constexpr uint32_t kCaughtHow = 0x800EA520;  // D_800EA520, per slot: the catch; high byte 0 for a Kirby
+constexpr uint32_t kLetGoFall = 1;           // func_8016BD24_ovl3(1): let go falling
+constexpr uint32_t kScriptedFirst = 0x46, kScriptedLast = 0x55;  // Kirby's scripted moves (plydemo.c, "scenes")
+constexpr int kHiddenMost = 30;   // frames a partner stays hidden for no reason
+constexpr int kHeldMost = 150;    // inside an enemy still in its hold
+constexpr int kLeftHold = 10;     // after the enemy holding it left its hold, or went
+
+recomp_func_t* g_let_go = nullptr;  // func_8016BD24_ovl3(how), for omCurrentObj
+
+struct Caught {
+    int hidden = 0;            // frames hidden for no co-op reason
+    uint32_t by = kNoSlot;     // the enemy holding it, its object, its action when first seen holding
+    uint32_t by_gobj = 0;
+    uint32_t by_action = 0;
+    int left = 0;              // frames since the enemy left that action, or went
+};
+Caught g_caught[kPlayers];  // by place
+
+// The enemy in `slot` still holds the Kirby it caught (else it forgets it).
+bool holds_kirby(uint8_t* rdram, uint32_t slot) {
+    Target& t = g_targets[slot];
+    if (t.holds == kNoSlot) return false;
+    const int i = partner_of_slot(t.holds);
+    const bool there = t.holds == 0 ? word(rdram, kJobKind) == kKirbyJob : i != 0 && alive(rdram, i);
+    if (there && word(rdram, kCaught + 4 * t.holds) != 0 && word(rdram, kParentOf + 4 * t.holds) == slot) return true;
+    t.holds = kNoSlot;
+    return false;
+}
+
+// Kirby i let go by the game's own function, as the enemy's hold ends.
+void let_go(uint8_t* rdram, recomp_context* ctx, int i) {
+    const uint32_t s = kSlotOf[i];
+    if (g_let_go == nullptr || word(rdram, kCaught + 4 * s) == 0 || (word(rdram, kCaughtHow + 4 * s) & 0xFF00u) != 0) return;
+    const uint32_t current = word(rdram, kOmCurrentObj);
+    if (i != 0) enter(rdram, i);
+    word(rdram, kOmCurrentObj) = word(rdram, kGObjOf);  // (the partner's, in slot 0 now)
+    call(rdram, ctx, g_let_go, kLetGoFall);
+    word(rdram, kOmCurrentObj) = current;
+    if (i != 0) leave(rdram);
+}
+
+// Once a level frame (coop_frame): the safety net above. Test aid:
+// HALBERD_COOP_TEST_HIDE=<frame>: the first partner's model hidden then, for no reason.
+void update_caught(uint8_t* rdram, recomp_context* ctx) {
+    static const int hide_at = [] {
+        const char* t = std::getenv("HALBERD_COOP_TEST_HIDE");
+        return t != nullptr ? std::atoi(t) : -1;
+    }();
+    if (g.frames == hide_at && playing(rdram, 1)) word(rdram, g.k[1].gobj + kGObjFlags) |= 1u;
+    if (static_cast<int32_t>(word(rdram, kPauseObj)) > 0) return;  // (paused)
+    for (int i = 0; i < kPlayers; i++) {
+        Caught& c = g_caught[i];
+        const uint32_t s = kSlotOf[i];
+        const bool in = i == 0 ? word(rdram, kJobKind) == kKirbyJob && !going_down(0) : playing(rdram, i);
+        const uint32_t gobj = in ? word(rdram, kGObjOf + 4 * s) : 0;
+        const bool caught = in && word(rdram, kCaught + 4 * s) != 0;
+        const uint32_t by = caught ? word(rdram, kParentOf + 4 * s) : kNoSlot;
+        const uint32_t by_gobj = by < kSlots ? word(rdram, kGObjOf + 4 * by) : 0;
+        const bool by_enemy = by_gobj != 0 && enemy_job(word(rdram, kJobKind + 4 * by));
+        if (by != c.by || (by_enemy && by_gobj != c.by_gobj)) {  // a new hold (or none)
+            c.by = by;
+            c.by_gobj = by_gobj;
+            c.by_action = by_enemy ? word(rdram, kFuncOf + 4 * by) : 0;
+            c.left = 0;
+        }
+        if (caught && (!by_enemy || word(rdram, kFuncOf + 4 * by) != c.by_action)) c.left++;
+        const uint32_t action = in ? word(rdram, kFuncOf + 4 * s) : 0;
+        const bool reason = i == 0 ? !caught
+                                   : g.k[i].ret.active || held(i) || scene_hides(rdram, i) || smooching(rdram, i) ||
+                                         g.k[i].fresh_windows > 0 || (action >= kScriptedFirst && action <= kScriptedLast);
+        if (gobj == 0 || (word(rdram, gobj + kGObjFlags) & 1u) == 0 || reason) {
+            c.hidden = 0;
+            continue;
+        }
+        c.hidden++;
+        const bool stuck = caught ? (c.left > kLeftHold || c.hidden > kHeldMost) : c.hidden > kHiddenMost;
+        if (!stuck) continue;
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: caught: %s hidden %d frames%s, shown again%s\n", kirby_name(s), c.hidden,
+                    !caught ? "" : !by_enemy ? " (its holder gone)" : c.left > kLeftHold ? " (its holder left its hold)" : " (held too long)",
+                    caught ? " and let go" : "");
+            fflush(stdout);
+        }
+        word(rdram, gobj + kGObjFlags) &= ~1u;
+        if (i != 0) show_partner(rdram, i, true);
+        if (caught) let_go(rdram, ctx, i);
+        c = {};
+    }
+}
+
 } // namespace
+
+void halberd::coop_bind_caught(recomp_func_t* let_go) {
+    g_let_go = let_go;
+}
+
+// func_80169430_ovl3(slot, kind, ..., action): an enemy (omCurrentObj)
+// catches the Kirby in `slot` ("caught").
+void halberd::coop_around_caught(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t slot = static_cast<uint32_t>(ctx->r4);
+    const int32_t how = static_cast<int32_t>(ctx->r7);  // (its action in D_80196910_ovl3)
+    // whose player globals are in place: the lead's, or a partner's in its
+    // turn or in an enemy's call run as it; and the caught Kirby's place
+    const int live = g.swapped ? g.in : g_view.on ? partner_of_slot(g_view.partner) : 0;
+    const int caught = slot == 0 ? live : (live != 0 && slot == kSlotOf[live]) ? 0 : partner_of_slot(slot) != 0 ? partner_of_slot(slot) : -1;
+    if (!any_active() || caught < 0 || (ctx->r5 & 0xFF) != 0) {  // (not a Kirby: no gKirbyState)
+        original(rdram, ctx);
+        return;
+    }
+    if (caught != live) {
+        if (live != 0) swap_globals(rdram, g.k[live]);
+        if (caught != 0) swap_globals(rdram, g.k[caught]);
+    }
+    original(rdram, ctx);
+    if (caught != live) {
+        if (caught != 0) swap_globals(rdram, g.k[caught]);
+        if (live != 0) swap_globals(rdram, g.k[live]);
+    }
+    const uint32_t current = word(rdram, kOmCurrentObj);
+    const uint32_t by = current != 0 ? word(rdram, current + kGObjObjId) : kNoSlot;
+    if (by < kSlots && word(rdram, kGObjOf + 4 * by) == current && enemy_job(word(rdram, kJobKind + 4 * by))) {
+        Target& t = g_targets[by];
+        if (t.gobj != current) {
+            t = {};
+            t.gobj = current;
+            t.boss = word(rdram, kJobKind + 4 * by) == kMinibossJob || word(rdram, kJobKind + 4 * by) == kBossJob;
+        }
+        t.holds = kSlotOf[caught];
+    }
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: caught: enemy %02X caught %s (action %d)%s\n", by < kSlots ? by : 0xFFu,
+                kirby_name(kSlotOf[caught]), how, caught != live ? ", with its own globals" : "");
+        fflush(stdout);
+    }
+}
 
 void halberd::coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,
                         recomp_func_t* hud_picture, recomp_func_t* draw_pip, recomp_func_t* change_hp,
@@ -3526,6 +3686,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     update_gulp(rdram, ctx);
+    update_caught(rdram, ctx);
     undo_level_end(rdram);
     for (int i = 0; i < kPlayers; i++) {
         if (going_down(i)) update_down(rdram, ctx, i);
@@ -3595,7 +3756,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         const bool too_far = dx * dx + dy * dy + dz * dz > kFarApart * kFarApart || !std::isfinite(dx + dy + dz);
         p.far_frames = too_far ? p.far_frames + 1 : 0;
         p.offscreen_frames = (on_screen(rdram, slot) && on_screen(rdram, 0)) ? 0 : p.offscreen_frames + 1;
-        if (boss_fight(rdram) || held(i) || holding(i)) p.far_frames = p.offscreen_frames = 0;
+        if (boss_fight(rdram) || held(i) || holding(i) || word(rdram, kCaught + 4 * slot) != 0) p.far_frames = p.offscreen_frames = 0;
         if (p.far_frames > 15 || p.offscreen_frames > 15) {  // either off screen, or far apart, for half a second
             p.far_frames = 0;
             p.offscreen_frames = 0;
