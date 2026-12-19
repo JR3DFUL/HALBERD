@@ -218,11 +218,16 @@ Rgb kPlayerColour[kPlayers] = {
 // segment 4: every list and vertex of the model is reached through it) is
 // drawn from a copy in its player's colours, above the game's 8 MB.
 constexpr uint32_t kModelOf = 0x800DF4D0;
-constexpr uint32_t kKeebyPalettes = 0x80A40000;  // 32 bytes each
-constexpr uint32_t kKeebyPaletteSlots = 24;
 constexpr uint32_t kKeebyModels = 0x80A40400;    // kKeebyModelCopies copies
 constexpr uint32_t kKeebyModelBytes = 0x10000;
 constexpr uint32_t kKeebyModelCopies = 11;        // up to 0x80AF0400, below border_zoom's area (0x80B00000)
+// Their palettes, 32 bytes each, after them (and the fly-back stars'
+// copies). A cutscene's Kirby models hold up to six skin palettes each
+// (their faces), for three players.
+constexpr uint32_t kKeebyPalettes = 0x80AF8000;
+constexpr uint32_t kKeebyPaletteSlots = 128;
+static_assert(kKeebyPalettes >= kKeebyModels + kKeebyModelBytes * kKeebyModelCopies);
+static_assert(kKeebyPalettes + 32 * kKeebyPaletteSlots <= 0x80B00000);
 
 // ---------------------------------------------------------------- RDRAM
 // N64Recomp keeps RDRAM as native-endian 32-bit words (byte address ^ 3).
@@ -426,6 +431,7 @@ struct Coop {
     int stutter = 0;  // frames in which nothing runs
     uint32_t palette_src[kKeebyPaletteSlots] = {};
     int palette_person[kKeebyPaletteSlots] = {};
+    uint32_t palette_sum[kKeebyPaletteSlots] = {};  // of the colours it was made from
     // Model copies: source, a checksum of its start (a model cache entry
     // can be reused for another model), whose colours, last use.
     struct ModelCopy {
@@ -1000,7 +1006,7 @@ constexpr uint32_t kBanks = 0x800D0184;  // D_800D0184: struct BankHeader* by ba
 constexpr uint32_t kBankImages = 0x08, kBankAnims = 0x10;  // its tables: offsets, then their ROM base
 constexpr uint32_t kMinigamePalettes[kPlayers] = {0x303A3, 0x303A5, 0x303A7, 0x303A9};
 constexpr uint32_t kMinigameColours = 0x300B0;
-constexpr uint32_t kRomScratch = kKeebyPalettes + 32 * kKeebyPaletteSlots;  // 0x100 bytes
+constexpr uint32_t kRomScratch = 0x80A40000;  // 0x100 bytes, before the model copies
 static_assert(kRomScratch + 0x100 <= kKeebyModels);
 
 uint16_t rgba(float r, float g, float b, uint16_t alpha);
@@ -1165,17 +1171,33 @@ uint32_t recolour_rgba8(uint32_t w1, int person) {
     return (c(r) << 24) | (c(gg) << 16) | (c(b) << 8) | (w1 & 0xFF);
 }
 
-// A player's copy of a palette of 16 or 32 colours (a texture's TLUT: the
+// A player's copy of a palette of up to 32 colours (a texture's TLUT: the
 // body's 16; the needle form's spikes load 32, their first 16 Kirby's
 // pink), if it holds skin colours; 0 if it does not. A copy of 32 takes two
-// slots (the second marked 1).
+// slots (the second marked 1). Copies are kept by source, colours and
+// player: one whose source now holds other colours (a cutscene's next
+// model loaded where the last was) is made again in its place. Slots are
+// never taken from a copy in use: with none free, the palette is left as
+// it is (keeby_copy makes room first).
+uint32_t palette_sum(uint8_t* rdram, uint32_t src, uint32_t colours) {
+    uint32_t sum = colours;
+    for (uint32_t i = 0; i < colours; i++) sum = sum * 31 + half(rdram, 0x80000000u | (src + 2 * i));
+    return sum;
+}
+
 uint32_t keeby_palette(uint8_t* rdram, uint32_t src, int person, uint32_t colours) {
     src &= 0x00FFFFFF;
     const uint32_t slots = colours > 16 ? 2 : 1;
     if (colours > 32 || src + 2 * colours > 0x00800000 || (src & 1) != 0) return 0;
     const uint32_t key = slots > 1 ? src | 0x80000000u : src;
+    const uint32_t sum = palette_sum(rdram, src, colours);
+    uint32_t slot = kKeebyPaletteSlots;
     for (uint32_t i = 0; i < kKeebyPaletteSlots; i++) {
-        if (g.palette_src[i] == key && g.palette_person[i] == person) return kKeebyPalettes + 32 * i;
+        if (g.palette_src[i] == key && g.palette_person[i] == person) {
+            if (g.palette_sum[i] == sum) return kKeebyPalettes + 32 * i;
+            slot = i;  // other colours there now
+            break;
+        }
     }
     int skin = 0;
     for (uint32_t i = 0; i < colours; i++) {
@@ -1183,15 +1205,35 @@ uint32_t keeby_palette(uint8_t* rdram, uint32_t src, int person, uint32_t colour
         if (recolour_5551(px, person) != px) skin++;
     }
     if (skin < 3) return 0;
-    uint32_t slot = 0;
-    while (slot + slots <= kKeebyPaletteSlots && (g.palette_src[slot] != 0 || (slots > 1 && g.palette_src[slot + 1] != 0))) slot++;
-    if (slot + slots > kKeebyPaletteSlots) slot = 0;
+    if (slot == kKeebyPaletteSlots) {
+        slot = 0;
+        while (slot + slots <= kKeebyPaletteSlots && (g.palette_src[slot] != 0 || (slots > 1 && g.palette_src[slot + 1] != 0))) slot++;
+        if (slot + slots > kKeebyPaletteSlots) return 0;
+    }
     g.palette_src[slot] = key;
     g.palette_person[slot] = person;
+    g.palette_sum[slot] = sum;
     if (slots > 1) g.palette_src[slot + 1] = 1, g.palette_person[slot + 1] = person;
     const uint32_t dst = kKeebyPalettes + 32 * slot;
     for (uint32_t i = 0; i < colours; i++) half(rdram, dst + 2 * i) = recolour_5551(half(rdram, 0x80000000u | (src + 2 * i)), person);
     return dst;
+}
+
+// Palette slots free; with fewer than kPaletteRoom, every palette and model
+// copy is forgotten (made again as they are next drawn), as a cutscene's
+// start does: before a model is copied, so its palettes never take the
+// slots of copies in use.
+constexpr uint32_t kPaletteRoom = 16;
+void palette_room() {
+    uint32_t unused = 0;
+    for (uint32_t p : g.palette_src) unused += p == 0 ? 1 : 0;
+    if (unused >= kPaletteRoom) return;
+    std::fill(std::begin(g.palette_src), std::end(g.palette_src), 0u);
+    for (auto& m : g.models) m = {};
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: palette copies full, all made again\n");
+        fflush(stdout);
+    }
 }
 
 // How many colours the TLUT a G_SETTIMG at `at` sets loads (its
@@ -1252,6 +1294,7 @@ uint32_t keeby_copy(uint8_t* rdram, uint32_t src, bool own, int person) {
         if (word(rdram, src + o) == 0xFD100000 && is_body_palette(word(rdram, src + o + 4))) body = true;
     }
     if (!body) return 0;
+    palette_room();
     uint32_t slot = 0;
     for (uint32_t i = 1; i < kKeebyModelCopies; i++) {
         if (g.models[i].used < g.models[slot].used) slot = i;

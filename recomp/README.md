@@ -1023,7 +1023,13 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the needle form's spikes (a 32-colour palette, its first 16 Kirby's
   pink), so they are in the player's colour: the stone
   form's rock loads 64 (as the ice form does) and keeps its own grey (a
-  16-colour copy drew it black). The game's own HUD is split while they
+  16-colour copy drew it black). The recoloured palettes are kept by
+  source, colours and player in 128 slots (a cutscene's Kirby models hold
+  up to six skin palettes each, their faces, so three players took more
+  than the 24 there were, and the last one made took the first slot, which
+  player 2's body was drawn from: player 2 came out white); when fewer
+  than 16 are free, every palette and model copy is made again, and none
+  in use is ever given to another. The game's own HUD is split while they
   play: the health row holds both players' pips at half height, player 1's
   pink and player 2's yellow (the HUD theme's pictures, recoloured; empty
   slots the game's slot shape at half height, darkened line by line as the
