@@ -7099,8 +7099,11 @@ void halberd::coop_around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_
 // where it stands; its stick and d-pad do nothing meanwhile (down stays
 // for a swallow). It is drawn on the carrier's head as the carrier is
 // drawn (coop_around_draw), a little behind the Kirby under it, so a
-// stack leans back; from the frame it lands it sits as Kirby does on King
-// Dedede's back (that ride's model and animation). The carrier does all it
+// stack leans back (a Kirby comes down onto a stack's top where it is
+// drawn), its seat easing to the top of the Kirby under it as that one is
+// posed (a crouch, a landing, a mouthful, the float); from the frame it
+// lands it sits as Kirby does on King Dedede's back (that ride's model and
+// animation). The carrier does all it
 // does with it on top (its inhale, a mouthful, the spit, the swallow, its
 // ability; its float tires sooner for each Kirby on it), one with
 // something in its mouth (an enemy, a star, another Kirby) carries as any
@@ -7122,13 +7125,16 @@ constexpr float kRideHeight = 28.0f;  // the rider's feet above the carrier's (K
 // times the body's scale (measured: its top rises that much with the
 // scale; about 28 standing, 38 puffed up, at the root's 0.2).
 constexpr float kBodyDrop = 110.0f, kBodyGrowth = 150.0f;
-constexpr float kRideReach = 16.0f;   // across: the rider's middle this near the carrier's
+constexpr float kBodyRadius = 40.0f;  // and squashed (a crouch, a landing: the body lower, scaled under 1) its top that much times the scale above its parent
+constexpr float kRideReach = 24.0f;   // along the path: the rider's middle this near the carrier's as drawn (its head and back)
 constexpr float kRideWindow = 4.0f;   // its feet come down through the carrier's top, this much either way
 constexpr float kRideStill = 0.25f;   // the carrier's speed along the path under this: standing still
 constexpr int kRideAgain = 15;        // frames after a ride before the rider lands on a head again
 constexpr float kRideSettle = 0.01f;  // the rider's speed down as it lands on a head
 constexpr int kRideThrough = 900;     // frames a door, a scene or a new room may take before the ride is over
+constexpr int kThroughSettle = 8;     // frames the room may play before a rider still not standing is stood up
 constexpr int kThroughPlaying = 60;   // and frames the room may play before the two do (else it is over)
+constexpr float kSeatEase = 0.3f;     // of the way to the carrier's top each frame (a crouch, a mouthful, a landing's squash)
 constexpr float kRideBack = 8.0f;     // a rider drawn this far behind the Kirby under it (the way it faces)
 constexpr uint32_t kFloatTimer = 0x8012E7DC;  // gKirbyState.floatTimer: the float's frames left (func_80170D88_ovl3)
 constexpr uint32_t kTiredAt = 0x3C;   // its tired flap starts at exactly this count
@@ -7181,6 +7187,7 @@ struct Ride {
     bool through = false;  // through a door, a scene or into a new room: on the head as drawn, held
     int through_frames = 0;
     int through_playing = 0;  // frames the room has played since
+    float seat = -1.0f;  // its feet above its carrier's, eased toward the top of the carrier as posed (update_ride); <0 unset
     uint32_t pose = 0;  // the rider's GObj while it has the Dedede ride's model (ride_process)
 };
 Ride g_ride[kPlayers];               // by the rider's person
@@ -7287,6 +7294,7 @@ void ride_end(int person, const char* why) {
     fflush(stdout);
     r.carrier = -1;
     r.through = false;
+    r.seat = -1.0f;
     r.again = kRideAgain;
 }
 
@@ -7303,16 +7311,19 @@ float ride_height(uint8_t* rdram, uint32_t gobj) {
     const uint32_t root = at(gobj, kGObjDObj), pivot = at(at(root, kDObjFirstChild), kDObjFirstChild);
     const uint32_t middle = at(at(pivot, kDObjFirstChild), kDObjNext), body = at(middle, kDObjFirstChild);
     if (body == 0 || word(rdram, body + kDObjDisplayList) == 0) return kRideHeight;
+    const float sy = word_float(rdram, body + kDObjScale + 4);
     const float h = word_float(rdram, root + kDObjScale + 4) *
-                    (word_float(rdram, pivot + kDObjPosY) + word_float(rdram, middle + kDObjPosY) - kBodyDrop +
-                     kBodyGrowth * word_float(rdram, body + kDObjScale + 4));
-    return h > 0.5f * kRideHeight && h < 2.0f * kRideHeight ? h : kRideHeight;
+                    (word_float(rdram, pivot + kDObjPosY) + word_float(rdram, middle + kDObjPosY) +
+                     std::max(kBodyRadius * sy, kBodyGrowth * sy - kBodyDrop));
+    return h > 0.25f * kRideHeight && h < 2.0f * kRideHeight ? h : kRideHeight;
 }
 
 // The rider, in its turn (slot 0, its globals in place): on carrier c.
 void ride_pin(uint8_t* rdram, int c, bool landing = false) {
     const uint32_t cs = ride_slot(c);
-    const float height = ride_height(rdram, ride_gobj(rdram, c));
+    const int person = place_person(g.swapped ? g.in : 0);
+    const float seat = person >= 0 ? g_ride[person].seat : -1.0f;
+    const float height = seat >= 0.0f ? seat : ride_height(rdram, ride_gobj(rdram, c));
     float foot[3], d[3];
     for (int k = 0; k < 3; k++) {
         foot[k] = word_float(rdram, kPosOf[k] + 4 * cs) + (k == 1 ? height : 0.0f);
@@ -7364,20 +7375,51 @@ const char* ride_lets_go(uint8_t* rdram, int c) {
     return nullptr;
 }
 
-// Rider r (in its turn) comes down through carrier c's top, near enough
-// across, with c standing still on the ground.
-bool ride_lands(uint8_t* rdram, int c) {
+// Where the Kirby at place p is drawn across (x, z): its place, and for
+// a rider that far behind as its stack leans (ride_draw; a partner's
+// small shift to the side, mostly away from the camera, left out).
+void ride_drawn_at(uint8_t* rdram, int p, float& x, float& z) {
+    const uint32_t sl = ride_slot(p);
+    x = word_float(rdram, kPosX + 4 * sl);
+    z = word_float(rdram, kPosZ + 4 * sl);
+    const int person = place_person(p);
+    int depth = 0;
+    if (person >= 0) ride_bottom(person, &depth);
+    if (depth > 0) {
+        const float yaw = word_float(rdram, kAngleY + 4 * sl);
+        x -= static_cast<float>(depth) * kRideBack * std::sin(yaw);
+        z -= static_cast<float>(depth) * kRideBack * std::cos(yaw);
+    }
+}
+
+// Rider r (in its turn) comes down through carrier c's top as c is drawn
+// (the top of a stack: its top rider, behind as the stack leans), near
+// enough across as both are drawn, with c standing still on the ground.
+bool ride_lands(uint8_t* rdram, int r, int c) {
     const uint32_t cs = ride_slot(c);
     if (word(rdram, kOnGround + 4 * cs) == 0 || !(std::fabs(word_float(rdram, kPathSpeed + 4 * cs)) < kRideStill) ||
         !listed(kCarryStart, ride_byte(rdram, c, kKirbyAction)) || ride_byte(rdram, c, kKsScripted) != 0 ||
         (word(rdram, kInWater + 4 * cs) & 6) != 0 || is_scene_action(word(rdram, kActionOf + 4 * cs))) {
         return false;
     }
-    const float dx = word_float(rdram, kPosX) - word_float(rdram, kPosX + 4 * cs);
-    const float dz = word_float(rdram, kPosZ) - word_float(rdram, kPosZ + 4 * cs);
-    const float top = word_float(rdram, kPosY + 4 * cs) + kRideHeight;
+    float rx, rz, cx, cz;
+    ride_drawn_at(rdram, r, rx, rz);
+    ride_drawn_at(rdram, c, cx, cz);
+    const float across = std::sqrt((rx - cx) * (rx - cx) + (rz - cz) * (rz - cz));
+    const float top = word_float(rdram, kPosY + 4 * cs) + ride_height(rdram, ride_gobj(rdram, c));
     const float before = word_float(rdram, kCurPosY), now = word_float(rdram, kPosY);
-    return dx * dx + dz * dz < kRideReach * kRideReach && before >= top - kRideWindow && now <= top + kRideWindow;
+    const bool through = before >= top - kRideWindow && now <= top + kRideWindow;
+    if (g_trace && through && across < 3.0f * kRideReach) {
+        const float yaw = word_float(rdram, kAngleY + 4 * cs), fx = std::sin(yaw), fz = std::cos(yaw);
+        const float ahead = (rx - cx) * fx + (rz - cz) * fz, aside = (rx - cx) * fz - (rz - cz) * fx;
+        const float px = word_float(rdram, kPosX) - word_float(rdram, kPosX + 4 * cs), pz = word_float(rdram, kPosZ) - word_float(rdram, kPosZ + 4 * cs);
+        fprintf(stdout,
+                "[halberd] co-op trace: ride: player %c comes down on player %c's top as drawn: %.1f across (%.1f ahead, %.1f aside; "
+                "%.1f catches)%s; from its place on the path %.1f\n",
+                'A' + place_person(r), 'A' + place_person(c), across, ahead, aside, kRideReach, across < kRideReach ? "" : ", missed",
+                std::sqrt(px * px + pz * pz));
+    }
+    return through && across < kRideReach;
 }
 
 // The rider in its turn, standing on a head or coming down onto it from a
@@ -7470,7 +7512,7 @@ void ride_turn(uint8_t* rdram, const recomp_context* ctx) {
     }
     for (int c = 0; c < kPlayers; c++) {
         const int other = c == r ? -1 : place_person(c);
-        if (other < 0 || !g_ride_free[other] || carrying(other) || g_ride[other].through || !ride_lands(rdram, c)) continue;
+        if (other < 0 || !g_ride_free[other] || carrying(other) || g_ride[other].through || !ride_lands(rdram, r, c)) continue;
         me.carrier = other;
         me.gobj = ride_gobj(rdram, r);
         me.carrier_gobj = ride_gobj(rdram, c);
@@ -7525,6 +7567,10 @@ void update_ride(uint8_t* rdram) {
         }
         if (r.carrier < 0) continue;
         const int rp = ride_place(person), cp = ride_place(r.carrier);
+        if (cp >= 0) {  // the seat eases to the carrier's top as it is posed now
+            const float top = ride_height(rdram, ride_gobj(rdram, cp));
+            r.seat = r.seat < 0.0f ? top : r.seat + (top - r.seat) * kSeatEase;
+        }
         if (!g_ride_on && rooms && !r.through) {  // the lead's door or scene: the ride goes through it
             r.through = true;
             r.through_frames = kRideThrough;
@@ -7547,10 +7593,13 @@ void update_ride(uint8_t* rdram) {
                 g.k[rp].offscreen_frames = g.k[rp].far_frames = 0;
             }
             // The room plays: a rider sitting since its start, its walk out
-            // left undone, stands (idle, as set_kirby_action_1(0, 1); its
-            // thread stays held while it sits, ride_process).
+            // left undone (or still not standing a few frames on, a new
+            // room's fall from its entry), stands (idle, as
+            // set_kirby_action_1(0, 1); its thread stays held while it
+            // sits, ride_process), so the same ride goes on.
             if (g_ride_on && rp >= 0 && r.pose != 0 && r.pose == ride_gobj(rdram, rp) && (rp == 0 || g.k[rp].fresh_windows == 0) &&
-                (is_scene_action(word(rdram, kActionOf + 4 * kSlotOf[rp])) || ks_get(rdram, rp, kKsScripted, 1) != 0)) {
+                (is_scene_action(word(rdram, kActionOf + 4 * kSlotOf[rp])) || ks_get(rdram, rp, kKsScripted, 1) != 0 ||
+                 (r.through_playing > kThroughSettle && !ride_sits(static_cast<uint8_t>(ks_get(rdram, rp, kKirbyAction, 1)))))) {
                 const uint32_t action = ks_get(rdram, rp, kKirbyAction, 1);
                 ks_set(rdram, rp, kKsActionChange, 4, 0);
                 ks_set(rdram, rp, kKsPrevAction, 1, action);
@@ -7709,7 +7758,8 @@ void ride_draw(uint8_t* rdram, uint32_t gobj, bool before) {
     const float yaw = word_float(rdram, carrier + kDObjAngleY);
     for (int k = n - 1; k >= 0; k--) {
         const int below = ride_place(chain[k]);
-        at[1] += ride_height(rdram, below >= 0 ? ride_gobj(rdram, below) : 0);
+        const float seat = g_ride[k == 0 ? person : chain[k - 1]].seat;  // (the rider at this level's)
+        at[1] += seat >= 0.0f ? seat : ride_height(rdram, below >= 0 ? ride_gobj(rdram, below) : 0);
         at[0] -= kRideBack * std::sin(yaw);
         at[2] -= kRideBack * std::cos(yaw);
     }
