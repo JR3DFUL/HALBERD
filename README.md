@@ -20,11 +20,16 @@ graphics, sound or text, and no code generated from the ROM.
 
 ## How to play
 
-1. Double-click the one-click file for your system in this folder:
-   **`Play HALBERD.bat`** (Windows), **`Play HALBERD.command`** (Mac) or
-   **`play-halberd.sh`** (Linux). The first time, it installs what
-   building needs (it asks first), builds HALBERD and starts it -- that
-   takes a while once; after that it starts HALBERD straight away.
+1. Get HALBERD one of these ways:
+   - a portable download from the releases (Windows zip, Linux tarball or
+     AppImage, macOS app), or through
+     [RecompLauncher](https://recomplauncher.com), which installs it and
+     asks for your ROM on its setup screen;
+   - or double-click the one-click file for your system in this folder:
+     **`Play HALBERD.bat`** (Windows), **`Play HALBERD.command`** (Mac) or
+     **`play-halberd.sh`** (Linux). The first time, it installs what
+     building needs (it asks first), builds HALBERD and starts it -- that
+     takes a while once; after that it starts HALBERD straight away.
 2. HALBERD asks for your ROM (a `.z64`, `.v64` or `.n64` file of the USA
    release, or a `.zip` holding one) and checks it; after that it
    remembers it. You can also pass the ROM on the command line, or put it
@@ -32,22 +37,73 @@ graphics, sound or text, and no code generated from the ROM.
 3. Play. Keyboard: arrow keys = D-pad (**this is what moves Kirby**),
    X / C / Z = A / B / Z, Return = START, W A S D = stick,
    I J K L = C buttons, A / S = L / R; F11 or Alt+Enter = fullscreen,
-   Ctrl+Q = quit. **Escape** (or a controller's Back button) opens the
-   settings menu: graphics, higher frame rates, an FPS counter,
-   enhancements (Kirby's speed, widescreen, no black border, co-op, and
-   your own GameShark-style patches from the `patches` folder), audio and
-   controls, changed while you play. **Co-op** (experimental, switch it on
-   in Enhancements): in a level, press START on a second controller to drop
-   in a second Kirby for half of player 1's health (hold START to drop
-   out). One Kirby going down doesn't end the level, only both. Controllers (Xbox,
-   PlayStation, Switch Pro, ...) work too, up to four players.
+   Ctrl+Q = quit. Controllers (Xbox, PlayStation, Switch Pro, ...) work
+   too, up to four. **Escape** (or a controller's Back button) opens the
+   settings menu, where everything changes while you play.
 
-Saves and `settings.toml` (window, graphics, audio, key and controller
-mapping, every option commented) live in the data folder:
-`~/.local/share/halberd-recomp` on Linux, `%APPDATA%\halberd-recomp` on
-Windows, `~/Library/Application Support/halberd-recomp` on macOS -- or
+Saves and `settings.toml` (every option, commented) live in the data
+folder: `~/.local/share/halberd-recomp` on Linux,
+`%APPDATA%\halberd-recomp` on Windows,
+`~/Library/Application Support/halberd-recomp` on macOS -- or
 `halberd-data/` next to the program if you put a file named `portable.txt`
-there. Details: [`recomp/README.md`](recomp/README.md).
+there (RecompLauncher keeps them in the game's own folder). Details:
+[`recomp/README.md`](recomp/README.md).
+
+## What's in the menu
+
+- **Graphics**: resolution and supersampling, MSAA, widescreen (the world,
+  menus and level select, with objects kept active past the old 4:3
+  edges), frame rates above 30 with RT64's in-between frames, texture
+  filtering (N64 three-point, bilinear, nearest; 2D images separately),
+  **xBRZ texture upscaling** (2x-6x, kept on disk after the first time),
+  an FPS counter, and **path tracing (beta)**: ray traced sun and sky light,
+  soft shadows and one coloured bounce over the game's picture, in the
+  style of DarioSamo's RT64 ray tracing.
+- **Enhancements**: Kirby's movement (speed, infinite flight), no black
+  border, a **crystal tracker** (the level's three shards under the lives
+  counter), co-op (below), and your own GameShark-style patches from the
+  `patches` folder.
+- **Audio** and **Controls**: volumes; a remapping table for every N64
+  button with a Keyboard and a Controller column (pick a cell, press the
+  key or button), stick deadzone, rumble.
+
+## Co-op (experimental)
+
+> **Co-op is a large, experimental and still buggy feature set.** The game
+> was made for one Kirby, and co-op teaches every part of it about up to
+> four. Expect rough edges, and please report what you find (the level,
+> what happened, and `halberd.log` from the data folder).
+
+Switch it on in the menu's Enhancements. Then:
+
+- **Up to four players**, each in Kirby 64's own minigame colours (pink,
+  yellow, green, blue), with a split HUD. Every connected controller joins
+  when a level starts; in a level, START on a controller joins, and holding
+  START for two seconds leaves (players 2-4 can't open the menu). Everyone
+  starts with 3 health; one Kirby going down doesn't end the level (the
+  death song plays, then the level's music carries on where it was), only
+  all of them.
+- **Together**: a shared camera; a Kirby left off screen flies back as a
+  star with a twinkle; doors take everyone along; partners appear on the
+  title screen, the stage select's cast and in cutscenes (Theater too).
+- **Kirby's Return to Dream Land / Super Star touches**: piggyback by
+  landing on a standing Kirby's head (stacks lean back, ride through doors,
+  the carrier's float tires faster); after eating, a kiss shares health
+  (and the invincibility candy); inhale another player and spit them as a
+  star or swallow them for their health and ability; throw or spit
+  ability stars into each other to combine powers.
+- **The game's helpers**: everyone rides Dedede (stacked, all steering),
+  Waddle Dee's minecart, sled and raft (a vehicle each); bosses get more
+  health per player (a setting), and enemies pick a random Kirby.
+- **Settings**: boss health per extra player, friendly fire, partners in
+  cutscenes.
+
+Known rough spots: real controllers beyond two have had little testing
+(`halberd.log` says why a START didn't join), some helper and boss scenes
+were only tested in part, and odd placements can still happen after
+teleports -- see the co-op paragraph in
+[`recomp/README.md`](recomp/README.md) for every detail and what was and
+wasn't verified.
 
 ## Status
 
@@ -56,11 +112,10 @@ endings with the credits, all cutscenes, the menus and the minigames were
 run without a crash or a hang -- see [`recomp/COVERAGE.md`](recomp/COVERAGE.md)
 for every target and what "run" means there. Audio, saves, settings and
 controllers work. Windows (x64) and macOS (Apple silicon) build, start and
-run the recompiler in CI, but the game itself has only been played on
-Linux, and only with
-software rendering -- reports from real GPUs, Windows PCs and Macs are
-welcome. Known gaps are listed under "Other platforms" and "Status" in
-[`recomp/README.md`](recomp/README.md).
+run the recompiler in CI, and the game has been played on Windows with an
+RTX 3080; the automated runs use Linux with software rendering, so reports
+from more GPUs, Windows PCs and Macs are welcome. Known gaps are listed
+under "Other platforms" and "Status" in [`recomp/README.md`](recomp/README.md).
 
 ## Build from source
 
@@ -81,7 +136,8 @@ and Homebrew (macOS), Python 3 and CMake -- step by step in
 
 `build.sh` fetches the pinned dependencies and builds. The result holds
 nothing from the game, so it can be shared as it is
-(`recomp/tools/package.py` makes the portable download).
+(`recomp/tools/package.py` makes the portable download, with the
+`recomplauncher.json` manifest RecompLauncher reads).
 
 ## About
 
