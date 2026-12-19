@@ -473,6 +473,11 @@ bool dedede_aboard(int place);
 void dedede_pad(uint8_t* rdram);
 bool dedede_swap(uint8_t* rdram, int i);
 void dedede_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_t gobj);
+void start_frame(uint8_t* rdram, recomp_context* ctx);  // start, below
+void start_out(int person, bool out);
+void start_refused(int person, int cooldown);
+bool start_shows(uint8_t* rdram, int person);
+void select_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj);
 
 // ---------------------------------------------------------------- places
 // Helpers by place: `for_partners` runs f(i) for places 1-3.
@@ -3818,6 +3823,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     for_partners([&](int i) {
         if (g.k[i].ret.active) update_return(rdram, ctx, i);  // on its way back to the lead
     });
+    start_frame(rdram, ctx);  // a level's start: everyone in
     // START joins (or comes back), for a player not in the game.
     for (int person = 0; person < kPlayers; person++) {
         Person& who = g.people[person];
@@ -3831,7 +3837,10 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         if (((who.pad.pressed & 0x1000) != 0 || test_join) && who.cooldown == 0) {
             test_joined = test_joined || test_join;
             join(rdram, ctx, person);
+            start_out(person, false);
             who.start_held = 0;
+        } else if ((who.pad.pressed & 0x1000) != 0) {
+            start_refused(person, who.cooldown);
         }
     }
     for_partners([&](int i) {
@@ -3852,6 +3861,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         if (who.start_held >= 60) {  // two seconds
             scene_partner_left(p.person);
             if (p.person >= 0) g.played &= ~(1u << p.person);
+            start_out(p.person, true);
             despawn(rdram, ctx, i, "dropped out");
             return;
         }
@@ -4994,7 +5004,7 @@ void halberd::coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_f
     forget();
     if (g_trace) {
         int n = 0;
-        for (int p = 1; p < kPlayers; p++) n += (g_scene.seen[p] || p <= g_scene_test_partners) ? 1 : 0;
+        for (int p = 1; p < kPlayers; p++) n += (g_scene.seen[p] || p <= g_scene_test_partners || start_shows(rdram, p)) ? 1 : 0;
         fprintf(stdout, "[halberd] co-op trace: cutscene %d (%d partner%s beside Kirby)\n", static_cast<int32_t>(ctx->r4), n,
                 n == 1 ? "" : "s");
         fflush(stdout);
@@ -5013,7 +5023,7 @@ void halberd::coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp
     if (slot >= kSlots || !scenes_on() || !is_kirby_model(g_scene.model[slot])) return;
     int people[kPlayers - 1], n = 0;
     for (int p = 1; p < kPlayers; p++) {
-        if (g_scene.seen[p] || p <= g_scene_test_partners) people[n++] = p;
+        if (g_scene.seen[p] || p <= g_scene_test_partners || start_shows(rdram, p)) people[n++] = p;
     }
     if (n == 0) return;
     if (g_trace && g_scene.drawn[slot] == 0) {
@@ -5143,6 +5153,7 @@ void halberd::coop_around_title(uint8_t* rdram, recomp_context* ctx, recomp_func
 void halberd::coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     original(rdram, ctx);
+    select_draw(rdram, ctx, original, gobj);  // (the stage select's Kirby: "start")
     if (!g_title.on || !settings().coop || gobj == 0 || (gobj & 0x00FFFFFF) >= 0x00800000) return;
     const uint32_t slot = word(rdram, gobj + kGObjObjId);
     if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kTitleKirby) return;
@@ -5175,6 +5186,202 @@ void halberd::coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp
         if (lag) pose_write(rdram, parts, n, g_title.poses[then].data());
         draw_copy(rdram, ctx, original, gobj, slot, people[k], kTitlePlaces[k].dx, kTitlePlaces[k].dz);
         if (lag) pose_write(rdram, parts, n, g_title.poses[now].data());
+    }
+}
+
+// ---------------------------------------------------------------- start
+//
+// With co-op on, a level starts in co-op: when the game starts playing a
+// level (func_800F6AD4(0), game_tick's state 15: a stage picked, the next
+// one, the room again after a lost life; not a door to the next area,
+// D_800BE4F8 2 after the last), each player on a controller port the game
+// counts (as the title does; port 1, the keyboard's, always) who is not in
+// joins at once, as START would (join: everyone at 3 health), in the
+// level's first frames, where a new room brings the partners back. A
+// player who dropped out (holding START) stays out, level after level,
+// until START again. The story cutscenes and the Theater's movies
+// (func_80154D60_ovl6, state 21 or 34) show the same players beside Kirby.
+
+namespace {
+
+constexpr uint32_t kLevelEndNextArea = 2;  // D_800BE4F8 after a level's run: a door to the next area
+
+struct Start {
+    bool pending = false;         // a level's run started: the players join (start_frame)
+    uint32_t last_end = 0;        // D_800BE4F8 after the last run
+    bool out[kPlayers] = {};      // by person: dropped out by hand
+    uint16_t raw[kPlayers] = {};  // by port: its buttons last frame, counted by the game or not
+} g_start;
+
+// The ports the game counts, as a mask by person.
+uint32_t ports_in_use(uint8_t* rdram) {
+    uint32_t mask = 1;
+    const int32_t count = static_cast<int32_t>(word(rdram, kControllerCount));
+    for (int32_t i = 0; i < count && i < kPlayers; i++) {
+        const int port = static_cast<int8_t>(byte_at(rdram, kControllerPorts + static_cast<uint32_t>(i)));
+        if (port >= 0 && port < kPlayers) mask |= 1u << port;
+    }
+    return mask;
+}
+
+void start_frame(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t ports = ports_in_use(rdram);
+    // START on a port the game does not count never reaches co-op (its
+    // player's pad reads nothing): say so.
+    for (int port = 0; port < kPlayers; port++) {
+        const uint16_t raw = halberd::input_port_buttons(port);
+        const bool press = (raw & 0x1000) != 0 && (g_start.raw[port] & 0x1000) == 0;
+        g_start.raw[port] = raw;
+        uint16_t b = 0;
+        float x = 0.0f, y = 0.0f;
+        if (!press || halberd::input_get_player(port, &b, &x, &y)) continue;
+        std::string counted;
+        for (int p = 0; p < kPlayers; p++) {
+            if ((ports & (1u << p)) != 0) counted += (counted.empty() ? "" : " ") + std::to_string(p + 1);
+        }
+        fprintf(stdout, "[halberd] co-op: START on port %d: player %d not joined: the port is not connected for the game "
+                        "(it has ports %s; [input] connected_ports)\n", port + 1, port + 1, counted.c_str());
+        fflush(stdout);
+    }
+    if (!g_start.pending) return;
+    g_start.pending = false;
+    int joined = 0;
+    for (int person = 0; person < kPlayers; person++) {
+        if ((ports & (1u << person)) == 0 || g_start.out[person]) continue;
+        bool in = lead_person() == person;
+        for_partners([&](int i) { in = in || (g.k[i].active && g.k[i].person == person); });
+        if (in) continue;
+        join(rdram, ctx, person);
+        g.people[person].start_held = 0;
+        joined++;
+    }
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: start: ports 0x%X, %d joined, out", ports, joined);
+        for (int person = 0; person < kPlayers; person++) {
+            if (g_start.out[person]) fprintf(stdout, " %d", person + 1);
+        }
+        fprintf(stdout, "\n");
+        fflush(stdout);
+    }
+}
+
+void start_out(int person, bool out) {
+    if (person >= 0 && person < kPlayers) g_start.out[person] = out;
+}
+
+// START from a player not in the game that brings no one in (the START
+// block, coop_frame); a full house or a taken slot says so in join.
+void start_refused(int person, int cooldown) {
+    fprintf(stdout, "[halberd] co-op: START on port %d: player %d not joined: it just left or went down (again in %d frames)\n",
+            person + 1, person + 1, cooldown);
+    fflush(stdout);
+}
+
+// Player `person` (2-4) beside Kirby in the story cutscenes and the Theater.
+bool start_shows(uint8_t* rdram, int person) {
+    return halberd::settings().coop && person > 0 && person < kPlayers && (ports_in_use(rdram) & (1u << person)) != 0 &&
+           !g_start.out[person];
+}
+
+// The stage select (state 12, ovl4_2.c): once a stage is picked the camera
+// pulls back from Adeleine's sketchbook to the cast around it
+// (func_80152E38_ovl4: Kirby is model 0x300B8, the minigames' Kirby, who
+// waves, animation 0x30116). The players who will start the stage stand
+// beside him, as in a cutscene (draw_partner), each in his pose a few
+// draws behind the one before (as on the title).
+constexpr uint32_t kStateStageSelect = 12;
+constexpr uint32_t kSelectKirby = 0x300B8;
+constexpr uint32_t kCurrentCamera = 0x8004A7C8;  // omCurrentCamera: the camera drawing (its Camera: eye, at)
+constexpr float kSelectWidth = 100.0f;           // Kirby's width there
+// Kirby is at the picture's right edge, Dedede behind him and the stump
+// with the book to his left: one at his left, one behind him, one behind
+// the first (as kScenePlaces: to the left in the picture, away).
+constexpr ScenePlace kSelectPlaces[kPlayers - 1] = {{0.9f, 0.9f}, {-0.5f, 1.9f}, {1.2f, 2.1f}};
+
+struct Select {
+    uint32_t root = 0;  // whose poses these are
+    int frames = 0;
+    int shown = -1;     // (trace)
+    std::array<std::array<uint32_t, kPoseDObjs * kPoseWordCount>, kPoseHistory> poses{};
+    std::array<int, kPoseHistory> parts{};
+} g_select;
+
+void select_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj) {
+    if (!halberd::settings().coop || word(rdram, kGameState) != kStateStageSelect || gobj == 0 ||
+        (gobj & 0x00FFFFFF) >= 0x00800000) return;
+    const uint32_t slot = word(rdram, gobj + kGObjObjId);
+    if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kSelectKirby) return;
+    const uint32_t root = word(rdram, gobj + kGObjDObj);
+    if (root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
+    if (root != g_select.root) {  // a new stage select: its models are new memory
+        g_select.root = root;
+        g_select.frames = 0;
+        g_select.shown = -1;
+        std::fill(std::begin(g.palette_src), std::end(g.palette_src), 0u);
+        for (auto& m : g.models) m = {};
+    }
+    uint32_t parts[kPoseDObjs];
+    const int n = pose_parts(rdram, root, parts);
+    const int now = g_select.frames % kPoseHistory;
+    pose_read(rdram, parts, n, g_select.poses[now].data());
+    g_select.parts[now] = n;
+    g_select.frames++;
+    int people[kPlayers - 1], shown = 0;
+    for (int p = 1; p < kPlayers; p++) {
+        if (start_shows(rdram, p)) people[shown++] = p;
+    }
+    if (g_trace && shown != g_select.shown) {
+        g_select.shown = shown;
+        fprintf(stdout, "[halberd] co-op trace: stage select: %d Kirby%s beside Kirby\n", shown, shown == 1 ? "" : "s");
+        fflush(stdout);
+    }
+    const uint32_t camera = word(rdram, kCurrentCamera);
+    const uint32_t cam = camera != 0 && (camera & 0x00FFFFFF) < 0x00800000 ? word(rdram, camera + kGObjDObj) : 0;
+    if (shown == 0 || cam == 0 || (cam & 0x00FFFFFF) >= 0x00800000) return;
+    float away[2] = {word_float(rdram, cam + kCameraAt) - word_float(rdram, cam + kCameraEye),
+                     word_float(rdram, cam + kCameraAt + 8) - word_float(rdram, cam + kCameraEye + 8)};
+    const float down = word_float(rdram, cam + kCameraEye + 4) - word_float(rdram, cam + kCameraAt + 4);
+    // (not while it still looks down at the book: they would show at its edge)
+    if (!(std::sqrt(away[0] * away[0] + away[1] * away[1]) > down) || !unit(away[0], away[1])) return;
+    const float right[2] = {-away[1], away[0]};
+    for (int k = 0; k < shown; k++) {
+        const int back = std::min(kTitleLag * (k + 1), g_select.frames - 1);
+        const int then = (g_select.frames - 1 - back) % kPoseHistory;
+        const bool lag = back > 0 && g_select.parts[then] == n;
+        if (lag) pose_write(rdram, parts, n, g_select.poses[then].data());
+        const ScenePlace& p = kSelectPlaces[k];
+        draw_copy(rdram, ctx, original, gobj, slot, people[k], (-p.side * right[0] + p.back * away[0]) * kSelectWidth,
+                  (-p.side * right[1] + p.back * away[1]) * kSelectWidth);
+        if (lag) pose_write(rdram, parts, n, g_select.poses[now].data());
+    }
+}
+
+} // namespace
+
+// func_800F6AD4(mode): a level's run (a room, until it changes level or
+// area or Kirby is out); mode 0 the game's, 1 a demo.
+void halberd::coop_around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const bool play = static_cast<int32_t>(ctx->r4) == 0;
+    g_start.pending = play && settings().coop && g_start.last_end != kLevelEndNextArea;
+    original(rdram, ctx);
+    g_start.pending = false;
+    if (!play) return;
+    g_start.last_end = word(rdram, kLevelEndKindAt);
+    // Out of the level (not to its next area) with player 2-4 leading:
+    // player 1 leads again, in the menus (the game's controller) and the
+    // next level, the one led as a partner in its place.
+    if (g_start.last_end != kLevelEndNextArea && lead_person() != 0) {
+        for_partners([&](int i) {
+            if (g.k[i].person == 0) g.k[i].person = lead_person();
+        });
+        g.k[0].person = 0;
+        g.lead_back = 0;
+        g.hud_split = 0;
+        halberd::input_set_lead(0);
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: start: player 1 leads again\n");
+            fflush(stdout);
+        }
     }
 }
 

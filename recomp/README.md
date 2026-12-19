@@ -874,7 +874,23 @@ entry in `page_enhancements` (`src/menu.cpp`).
   beside the game's own in that player's colours: his model, animation
   (each a few frames behind the one before) and draw again (`func_800AB2C0`),
   in the gaps of the cast (player 2 at his left, 3 beyond Adeleine, 4 past
-  Ribbon); the file select has no Kirby. The partner flies back
+  Ribbon); the file select and the planet select have no Kirby. The
+  stage select has him once a stage is picked (the camera pulls back from
+  the sketchbook to the cast around it: model 0x300B8, the minigames'
+  Kirby, waving): the players who will start the stage stand at his left
+  and behind him, each a few frames behind the one before. With co-op on
+  a level starts in co-op: when the game starts playing one
+  (`func_800F6AD4(0)`: a stage picked, the next, the room again after a
+  lost life; not a door to the next area) everyone on a port the game
+  counts who is not in joins at once, as with START (3 health each); a
+  player who dropped out (holding START) stays out, level after level,
+  until START again. Those players are also beside Kirby in the story
+  cutscenes and the Theater's movies (`func_80154D60_ovl6`, states 21 and
+  34) without having played. Leaving a level (not for its next area)
+  with player 2-4 leading gives player 1 the lead (the menus' controller)
+  back. START on a port in a level that brings no one in says why in the
+  log (the port not connected for the game, just left, no free place).
+  The partner flies back
   when far apart (450 units) as well as off screen, and the camera never
   leans more than 120 units from the lead; in a boss fight (the boss bar
   up, the boss standing) the camera is at the plain midpoint and nobody
