@@ -774,8 +774,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   that player's colour: only drawn, on an object with no update or move
   (`D_800DD8D0` bits 8 and 4) and no process of its own, from a copy of
   the model whose list lights it (the model is untextured; its colour is
-  the lights': an ambient in the player's colour and the game's white star
-  light) and puts the game's lights back after it, gone when the partner
+  the lights': an ambient and a light in a solid version of the player's
+  colour, and a white glint that whitens a facet or two) and puts the
+  game's lights back after it, gone when the partner
   lands; one climbing a vine or
   a ladder, action 0xD, lets go there and falls, or its climb would pull
   it back onto its vine), a pit costs one

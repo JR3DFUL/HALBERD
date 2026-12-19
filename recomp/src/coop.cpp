@@ -7041,18 +7041,21 @@ constexpr uint32_t kTurnY = 0x800E41D0, kTurnX = 0x800E4010, kTurnZ = 0x800E4390
 constexpr uint32_t kScaleOf[3] = {0x800E4550, 0x800E4710, 0x800E48D0};  // gEntitiesScale*Array
 constexpr uint32_t kSpeeds[] = {0x800E64D0, 0x800E6690, 0x800E3210, 0x800E3750};  // across and up, and their changes
 constexpr uint32_t kGameLight = 0x800BE550, kGameAmbient = 0x800BE548;  // the lights every draw goes back to
-// The star's lights: an ambient in the player's colour, deepened (its
-// palest channel taken down) so the facets in shade read as that colour,
-// and the game's white star light (D_801C27E8_ovl7's), from above and to
-// the left, so the facets turned to it show white as the star turns.
-constexpr float kStarDeepen = 0.6f;
-constexpr int8_t kStarLightDir[3] = {-60, 90, 40};
+// The star's lights (the model is lit only): an ambient and a light in its
+// player's colour (kStarColour, the HUD colour made solid), which shade
+// its facets in that colour, and a white glint from the side, which turns
+// the one or two facets facing it white as the star turns.
+constexpr uint8_t kStarColour[kPlayers][3] = {{0xFF, 0x50, 0xA0}, {0xFF, 0xF0, 0x00}, {0x40, 0xE0, 0x20}, {0x30, 0x70, 0xFF}};
+constexpr float kStarAmbientShare = 0.7f, kStarLightShare = 0.5f;
+constexpr int8_t kStarLightDir[3] = {0, 100, 80};
+constexpr uint8_t kStarGlint = 0xFF;
+constexpr int8_t kStarGlintDir[3] = {120, 40, -40};
 // The copies, one a player, after the Keeby models and below 0x80AF8000
 // (the Keeby palette copies). The model takes the first kStarModelBytes of
 // a copy (it is 0x508); the lists and lights added sit after it.
 constexpr uint32_t kStarCopies = 0x80AF0400, kStarCopyBytes = 0x1000, kStarModelBytes = 0xE00;
 constexpr uint32_t kStarSetLights = kStarModelBytes, kStarGameLights = kStarModelBytes + 0x30;
-constexpr uint32_t kStarLight = kStarModelBytes + 0x60, kStarAmbient = kStarModelBytes + 0x70;
+constexpr uint32_t kStarLight = kStarModelBytes + 0x60, kStarAmbient = kStarModelBytes + 0x70, kStarGlintLight = kStarModelBytes + 0x80;
 static_assert(kStarCopies >= kKeebyModels + kKeebyModelBytes * kKeebyModelCopies);
 static_assert(kStarCopies + kStarCopyBytes * kPlayers <= 0x80AF8000);
 
@@ -7095,29 +7098,37 @@ uint32_t flyback_star_copy(uint8_t* rdram, uint32_t model, uint32_t list, int pe
         word(rdram, copy + at) = w0;
         word(rdram, copy + at + 4) = w1;
     };
-    constexpr uint32_t kNumLights1 = 0xDB020000, kOne = 24;  // gSPNumLights(1) (F3DEX2: NUML(1))
-    constexpr uint32_t kLight1 = 0xDC08060A, kLight2 = 0xDC08090A;  // gSPLight(l, 1), gSPLight(a, 2)
+    constexpr uint32_t kNumLights = 0xDB020000;  // gSPNumLights (F3DEX2: NUML(n) = n * 24)
+    constexpr uint32_t kLight1 = 0xDC08060A, kLight2 = 0xDC08090A, kLight3 = 0xDC080C0A;  // gSPLight(l, 1 / 2 / 3)
     put(kStarSetLights, 0xE7000000, 0);
-    put(kStarSetLights + 8, kNumLights1, kOne);
+    put(kStarSetLights + 8, kNumLights, 2 * 24);
     put(kStarSetLights + 16, kLight1, copy + kStarLight);
-    put(kStarSetLights + 24, kLight2, copy + kStarAmbient);
-    put(kStarSetLights + 32, 0xDF000000, 0);
-    put(kStarGameLights, kNumLights1, kOne);
+    put(kStarSetLights + 24, kLight2, copy + kStarGlintLight);
+    put(kStarSetLights + 32, kLight3, copy + kStarAmbient);
+    put(kStarSetLights + 40, 0xDF000000, 0);
+    put(kStarGameLights, kNumLights, 1 * 24);  // (the game's own: one light and the ambient)
     put(kStarGameLights + 8, kLight1, kGameLight);
     put(kStarGameLights + 16, kLight2, kGameAmbient);
     put(kStarGameLights + 24, 0xDF000000, 0);
     put(first, 0xDE000000, copy + kStarSetLights);  // G_DL, called
     put(end, 0xDE010000, copy + kStarGameLights);   // G_DL, branched to
-    const Rgb& c = kPlayerColour[std::clamp(person, 0, kPlayers - 1)];
-    const float lo = kStarDeepen * std::min({c.r, c.g, c.b}), span = std::max(std::max({c.r, c.g, c.b}) - lo, 1e-3f);
-    auto channel = [&](float v) { return static_cast<uint32_t>(std::lround(255.0f * std::clamp((v - lo) / span, 0.0f, 1.0f))); };
-    const uint32_t ambient = (channel(c.r) << 24) | (channel(c.g) << 16) | (channel(c.b) << 8);
-    put(kStarAmbient, ambient, ambient);  // colour, copy
+    const uint8_t* c = kStarColour[std::clamp(person, 0, kPlayers - 1)];
+    auto colour = [&](float share) {
+        uint32_t w = 0;
+        for (int k = 0; k < 3; k++) w |= static_cast<uint32_t>(std::clamp(std::lround(c[k] * share), 0L, 255L)) << (24 - 8 * k);
+        return w;
+    };
+    auto dir = [](const int8_t* d) {
+        return (static_cast<uint32_t>(static_cast<uint8_t>(d[0])) << 24) | (static_cast<uint32_t>(static_cast<uint8_t>(d[1])) << 16) |
+               (static_cast<uint32_t>(static_cast<uint8_t>(d[2])) << 8);
+    };
+    put(kStarAmbient, colour(kStarAmbientShare), colour(kStarAmbientShare));  // colour, copy
     put(kStarAmbient + 8, 0, 0);
-    put(kStarLight, 0xFFFFFF00, 0xFFFFFF00);
-    put(kStarLight + 8, (static_cast<uint32_t>(static_cast<uint8_t>(kStarLightDir[0])) << 24) |
-                            (static_cast<uint32_t>(static_cast<uint8_t>(kStarLightDir[1])) << 16) |
-                            (static_cast<uint32_t>(static_cast<uint8_t>(kStarLightDir[2])) << 8), 0);
+    put(kStarLight, colour(kStarLightShare), colour(kStarLightShare));
+    put(kStarLight + 8, dir(kStarLightDir), 0);
+    const uint32_t glint = kStarGlint * 0x01010100u;
+    put(kStarGlintLight, glint, glint);
+    put(kStarGlintLight + 8, dir(kStarGlintDir), 0);
     return copy;
 }
 
