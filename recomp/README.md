@@ -742,8 +742,14 @@ entry in `page_enhancements` (`src/menu.cpp`).
   a second, the camera gliding over to the one left) without what would end the level (the
   world held, the screen dark, the level's end; `coop_around_death` and
   the wraps after it), then goes in the game's usual enemy death puff
-  (`func_800FD754` kind 0) and the level's song comes back; START brings
-  it back. If it was player 1's Kirby, player 2's takes its place as the
+  (`func_800FD754` kind 0); START brings it back. The death music
+  interrupts the level's song without restarting it: it plays on a second
+  sequence player made in the synthesizer's unused slot while the level's
+  (whatever it plays, a boss's too) is held, its clock, voices and volume
+  changes all standing, and when the death music ends the song carries on
+  from the sample it stopped at; a song change the game asks for meanwhile
+  (a new room's, the game's own death when all are down) wins (coop.cpp,
+  "music"). If it was player 1's Kirby, player 2's takes its place as the
   game's player, controllers swapped, until player A comes back (then A
   leads again) or the level ends. Only both going down costs a life (the
   game's own death, whole); the room then starts again with player 1's

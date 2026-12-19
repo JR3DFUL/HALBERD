@@ -75,6 +75,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <random>
 #include <string>
 #include <thread>
@@ -1977,7 +1978,8 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
 // Joining (and coming back after going down) gives a Kirby 3 health,
 // multiplayer's starting health, and brings anyone above 3 down to it. A Kirby that goes down while another plays on (Down)
 // goes through the game's own death -- its animation and cry, the death
-// music a little quieter -- without what would end the level (the world
+// music a little quieter, interrupting the level's song (see "music") --
+// without what would end the level (the world
 // held, the screen dark, the level's end), then goes in the puff enemies
 // go in. If it was the lead, a Kirby playing on takes its place at once.
 // When all are down the game's own death runs whole: that costs a life.
@@ -1991,6 +1993,278 @@ constexpr uint32_t kBgmVolume = 0x7800;         // the game's music volume
 constexpr uint32_t kDownBgmVolume = 0x5400;     // the death music while the others play on
 constexpr int kDownShown = 90;                  // frames of the death animation (the game's wait before its fade)
 constexpr int kSongBackAfter = 60;              // and then of the death music
+
+// ---------------------------------------------------------------- music
+//
+// The death music of a down interrupts the level's song, which then
+// carries on from where it was. Kirby 64 has one BGM player
+// (auCreatePlayers makes one: auBGMPlayers[0], the synthesizer's n_seqp1);
+// the synthesizer has room for a second sequence player (n_seqp2, unused).
+// The death music plays on one made there (func_800296C0 with player 0's
+// configuration, in RDRAM above the game's 8 MB), while player 0 is held:
+//   - its event handler (func_8002901C) is not run: its clock stands and
+//     its events wait;
+//   - its voices are not mixed (n_alEnvmixerPull): sounding notes stand
+//     where they are, sample, envelope and all;
+//   - its volume changes (alCSPSetVol) wait.
+// When the death music is over all three go on: the song carries on from
+// the sample it stopped at. A song change the game asks for meanwhile
+// (auBGMPlayerStatus[0] set: a new room's song, the level's end, the
+// game's own death when all are down, the pause menu's quit) wins: the death
+// music stops, player 0's held notes are silenced and it runs again for the
+// change. A second down meanwhile starts the death music again. All of it
+// runs on the audio thread, before each audio frame (alAudioFrame); the
+// game only asks (music_interrupt).
+
+constexpr uint32_t kNSyn = 0x8003FB14;          // n_syn: +8 n_seqp2, +0x2C curSamples
+constexpr uint32_t kBgmPlayer = 0x80096478;     // auBGMPlayers[0]
+constexpr uint32_t kBgmStatus = 0x80096488;     // auBGMPlayerStatus: 1, 2 a song change on its way
+constexpr uint32_t kBgmVolumeNow = 0x80096494;  // auBGMVolume[0] (f32)
+constexpr uint32_t kSeqBank = 0x80096470;       // auSeqBank
+constexpr uint32_t kSeqFile = 0x80096474;       // auSeqFile: each sequence's ROM offset and length from +4
+constexpr uint32_t kSongPriority = 0x80096480;  // auGlobalSongPriority (byte)
+constexpr uint32_t kMaxEvents = 0x800964AD;     // auCurrentSettings: maxEvents, maxVoices[0] (bytes)
+constexpr uint32_t kMaxVoices = 0x800964AF;
+constexpr uint32_t kSongIds = 0x800BFFC0;       // D_800BFFC0: play_music's song -> sequence (s16)
+// A sequence player (func_800296C0's): +0x10 node.samplesLeft, +0x34 state
+// (AL_STOPPED 0, AL_PLAYING 1), +0x6C vAllocHead (voice states, the
+// N_ALVoice at +4), +0x7C its oscillator callbacks. A voice's N_PVoice is
+// at +8; a N_PVoice's N_ALVoice at +8.
+constexpr uint32_t kMusicArea = 0x80EF0000;     // 32 KB free between border_zoom's copies and interp_guard's list
+constexpr uint32_t kMusicHeap = kMusicArea;              // ALHeap
+constexpr uint32_t kMusicConfig = kMusicArea + 0x10;     // ALSeqpConfig
+constexpr uint32_t kJingle = kMusicArea + 0x40;          // the second player (0x88 bytes)
+constexpr uint32_t kJingleSeq = kMusicArea + 0x100;      // its ALCSeq (0xF8)
+constexpr uint32_t kMusicHeapBase = kMusicArea + 0x200;  // its channels, voices and events
+constexpr uint32_t kMusicHeapBytes = 0x1E00;
+constexpr uint32_t kJingleData = kMusicArea + 0x2000;    // the death music's sequence
+constexpr uint32_t kJingleDataBytes = 0x6000;
+constexpr int32_t kHeldCall = 16666;   // us to a held player's next call
+constexpr int kJingleLongest = 1200;   // audio frames: the death music is over by then whatever it says
+
+struct Music {
+    std::atomic<int> asked{0};         // the death music asked for (begin_down)
+    std::atomic<bool> release{false};  // let the level's song go on (out of a level)
+    int seen = 0;
+    bool made = false;    // the second player is in the synthesizer
+    bool failed = false;  // it cannot be (said once)
+    std::atomic<bool> held{false};  // the level's player is held
+    uint32_t held_player = 0;
+    int32_t held_next = 0;  // samples to its next event when held
+    std::array<uint32_t, 32> held_voices{};
+    int held_count = 0;
+    std::mutex vol_lock;
+    bool vol_waits = false;  // a volume asked for it meanwhile
+    int32_t vol = 0;
+    bool restart = false;  // the death music to start (again)
+    bool stopping = false;
+    bool playing = false, started = false;
+    int frames = 0;
+    int32_t jingle_vol = -1;
+};
+Music g_music;
+
+recomp_func_t* g_seqp_new = nullptr;       // func_800296C0(player, config): alCSPNew
+recomp_func_t* g_seqp_bank = nullptr;      // func_8002CEC0(player, bank): alCSPSetBank
+recomp_func_t* g_rom_read = nullptr;       // auRomRead(rom, ram, size)
+recomp_func_t* g_cseq_new = nullptr;       // alCSeqNew(seq, data)
+recomp_func_t* g_seqp_seq = nullptr;       // alCSPSetSeq(player, seq)
+recomp_func_t* g_seqp_play = nullptr;      // alCSPPlay(player)
+recomp_func_t* g_seqp_stop = nullptr;      // func_8002D180(player): alCSPStop
+recomp_func_t* g_seqp_vol = nullptr;       // alCSPSetVol(player, volume)
+recomp_func_t* g_seqp_priority = nullptr;  // n_alCSPSetChlPriority(player, channel, priority)
+recomp_func_t* g_voice_vol = nullptr;      // n_alSynSetVol(voice, volume, us)
+
+// The game side: a down's death music.
+void music_interrupt() {
+    g_music.asked.fetch_add(1);
+}
+void music_release() {
+    if (g_music.held.load(std::memory_order_relaxed)) g_music.release.store(true);
+}
+
+void music_trace(uint8_t* rdram, const char* what) {
+    if (!g_trace) return;
+    const uint32_t syn = word(rdram, kNSyn);
+    fprintf(stdout, "[halberd] co-op trace: music: %s (sample %u)\n", what, syn != 0 ? word(rdram, syn + 0x2C) : 0u);
+    fflush(stdout);
+}
+
+bool music_bound() {
+    return g_seqp_new != nullptr && g_seqp_bank != nullptr && g_rom_read != nullptr && g_cseq_new != nullptr &&
+           g_seqp_seq != nullptr && g_seqp_play != nullptr && g_seqp_stop != nullptr && g_seqp_vol != nullptr &&
+           g_seqp_priority != nullptr && g_voice_vol != nullptr;
+}
+
+// The second player, made in the synthesizer as auCreatePlayers makes the first.
+bool music_make(uint8_t* rdram, const recomp_context* ctx) {
+    Music& m = g_music;
+    const uint32_t syn = word(rdram, kNSyn), first = word(rdram, kBgmPlayer);
+    const uint32_t voices = byte_at(rdram, kMaxVoices), events = byte_at(rdram, kMaxEvents), channels = 16;
+    auto align = [](uint32_t n) { return (n + 15) & ~15u; };
+    const uint32_t need = align(channels * 0x18) + align(voices * 0x38) + align(events * 0x1C);
+    if (!music_bound() || syn == 0 || first == 0 || word(rdram, syn + 8) != 0 || need > kMusicHeapBytes) {
+        if (!m.failed) fprintf(stdout, "[halberd] co-op: no second music player (heap %u bytes); the level's song goes on\n", need);
+        m.failed = true;
+        return false;
+    }
+    for (uint32_t a = kMusicArea; a < kJingleData; a += 4) word(rdram, a) = 0;
+    word(rdram, kMusicHeap) = kMusicHeapBase;  // base, cur, len, count
+    word(rdram, kMusicHeap + 4) = kMusicHeapBase;
+    word(rdram, kMusicHeap + 8) = kMusicHeapBytes;
+    word(rdram, kMusicConfig) = voices;
+    word(rdram, kMusicConfig + 4) = events;
+    byte_at(rdram, kMusicConfig + 8) = channels;
+    word(rdram, kMusicConfig + 0xC) = kMusicHeap;
+    for (uint32_t k = 0; k < 3; k++) word(rdram, kMusicConfig + 0x10 + 4 * k) = word(rdram, first + 0x7C + 4 * k);
+    call(rdram, ctx, g_seqp_new, kJingle, kMusicConfig);
+    call(rdram, ctx, g_seqp_bank, kJingle, word(rdram, kSeqBank));
+    m.made = true;
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: music: second player made (%u voices of %u, %u events, heap %u bytes)\n", voices,
+                byte_at(rdram, 0x800964AA), events, need);
+        fflush(stdout);
+    }
+    return true;
+}
+
+// The death music from its start (the player stopped).
+void music_start(uint8_t* rdram, const recomp_context* ctx) {
+    Music& m = g_music;
+    const int32_t id = static_cast<int16_t>(half(rdram, kSongIds + 2 * kDeathSong));
+    const uint32_t file = word(rdram, kSeqFile);
+    const uint32_t len = file != 0 && id >= 0 ? word(rdram, file + 8 + 8 * id) : 0;
+    if (file == 0 || id < 0 || id >= static_cast<int16_t>(half(rdram, file + 2)) || len == 0 || len > kJingleDataBytes) {
+        music_trace(rdram, "no death music");
+        m.playing = false;
+        return;
+    }
+    call(rdram, ctx, g_rom_read, word(rdram, file + 4 + 8 * id), kJingleData, len);
+    call(rdram, ctx, g_cseq_new, kJingleSeq, kJingleData);
+    call(rdram, ctx, g_seqp_seq, kJingle, kJingleSeq);
+    call(rdram, ctx, g_seqp_play, kJingle);
+    for (uint32_t ch = 0; ch < 16; ch++) call(rdram, ctx, g_seqp_priority, kJingle, ch, byte_at(rdram, kSongPriority));
+    m.playing = true;
+    m.started = false;
+    m.frames = 0;
+    m.jingle_vol = -1;
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: music: death music (sequence %d, %u bytes)\n", id, len);
+        fflush(stdout);
+    }
+}
+
+void music_stop_jingle(uint8_t* rdram, const recomp_context* ctx) {
+    Music& m = g_music;
+    if (m.made && word(rdram, kJingle + 0x34) != 0) call(rdram, ctx, g_seqp_stop, kJingle);
+    m.playing = m.restart = m.stopping = false;
+}
+
+void music_hold(uint8_t* rdram) {
+    Music& m = g_music;
+    const uint32_t p = word(rdram, kBgmPlayer);
+    m.held_player = p;
+    m.held_next = std::max<int32_t>(0, static_cast<int32_t>(word(rdram, p + 0x10) - word(rdram, word(rdram, kNSyn) + 0x2C)));
+    m.held_count = 0;
+    for (uint32_t vs = word(rdram, p + 0x6C); vs != 0 && m.held_count < static_cast<int>(m.held_voices.size()); vs = word(rdram, vs)) {
+        m.held_voices[m.held_count++] = vs + 4;
+    }
+    {
+        std::lock_guard<std::mutex> lock(m.vol_lock);
+        m.vol_waits = false;
+        m.held.store(true);
+    }
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: music: level's song held (%d voices, next event in %d samples; sample %u)\n",
+                m.held_count, m.held_next, word(rdram, word(rdram, kNSyn) + 0x2C));
+        fflush(stdout);
+    }
+}
+
+// Player 0 goes on; `silence`: its held notes are cut first (a song change).
+void music_let_go(uint8_t* rdram, const recomp_context* ctx, bool silence, const char* why) {
+    Music& m = g_music;
+    const uint32_t p = m.held_player;
+    int kept = 0;  // voices still its own (another player may have taken one meanwhile)
+    for (int v = 0; v < m.held_count; v++) {
+        const uint32_t voice = m.held_voices[v], pvoice = word(rdram, voice + 8);
+        if (pvoice == 0 || word(rdram, pvoice + 8) != voice) continue;
+        kept++;
+        if (silence) call(rdram, ctx, g_voice_vol, voice, 0, 1000);
+    }
+    word(rdram, p + 0x10) = word(rdram, word(rdram, kNSyn) + 0x2C) + m.held_next;  // its next event as far off as when held
+    bool vol_waits = false;
+    int32_t vol = 0;
+    {
+        std::lock_guard<std::mutex> lock(m.vol_lock);
+        m.held.store(false);
+        vol_waits = m.vol_waits;
+        vol = m.vol;
+        m.vol_waits = false;
+    }
+    if (vol_waits) call(rdram, ctx, g_seqp_vol, p, static_cast<uint32_t>(vol));
+    if (vol_waits && g_trace) fprintf(stdout, "[halberd] co-op trace: music: the song's volume %d, asked while held\n", vol);
+    if (g_trace) fprintf(stdout, "[halberd] co-op trace: music: %d of %d held voices kept\n", kept, m.held_count);
+    music_trace(rdram, why);
+}
+
+// Before each audio frame (audio thread).
+void music_step(uint8_t* rdram, const recomp_context* ctx) {
+    Music& m = g_music;
+    const int asked = m.asked.load();
+    const bool release = m.release.exchange(false);
+    if (!m.made && !m.held.load(std::memory_order_relaxed) && asked == m.seen) return;  // nothing of ours (single player)
+    const uint32_t syn = word(rdram, kNSyn);
+    if (syn == 0) return;
+    if (m.made && word(rdram, syn + 8) != kJingle) {  // the synthesizer was made again (an audio restart): ours went with it
+        m.made = m.playing = m.restart = m.stopping = false;
+        m.held.store(false);
+        music_trace(rdram, "audio restarted");
+    }
+    const uint32_t status_at = word(rdram, kBgmStatus);
+    const uint8_t status = status_at != 0 ? byte_at(rdram, status_at) : 0;
+    const bool change = status == 1 || status == 2;  // the game's own song change on its way
+    if (m.held.load(std::memory_order_relaxed) && (change || release)) {
+        music_stop_jingle(rdram, ctx);
+        music_let_go(rdram, ctx, change, change ? "the game's song change wins" : "out of the level: the song goes on");
+    }
+    if (asked != m.seen) {
+        m.seen = asked;
+        if (!change && (m.made || music_make(rdram, ctx))) {
+            if (!m.held.load(std::memory_order_relaxed)) music_hold(rdram);
+            m.restart = true;
+        }
+    }
+    if (!m.made) return;
+    const uint32_t state = word(rdram, kJingle + 0x34);
+    if (m.restart) {
+        if (state != 0) {
+            if (!m.stopping) call(rdram, ctx, g_seqp_stop, kJingle);
+            m.stopping = true;
+        } else {
+            m.restart = m.stopping = false;
+            music_start(rdram, ctx);
+        }
+    } else if (m.playing) {
+        if (state == 1) m.started = true;
+        if ((m.started && state == 0) || ++m.frames > kJingleLongest) {
+            music_stop_jingle(rdram, ctx);
+            if (m.held.load(std::memory_order_relaxed)) music_let_go(rdram, ctx, false, "death music over: the song goes on");
+        }
+    }
+    if (m.playing) {  // as loud as the level's music now (the pause menu's, a fade), a little quieter
+        const float now = word_float(rdram, kBgmVolumeNow);
+        const int32_t vol = std::clamp(static_cast<int32_t>(now * kDownBgmVolume / kBgmVolume), 0, 0x7FFF);
+        if (vol != m.jingle_vol) {
+            m.jingle_vol = vol;
+            call(rdram, ctx, g_seqp_vol, kJingle, static_cast<uint32_t>(vol));
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: music: death music volume %d (sample %u)\n", vol, word(rdram, syn + 0x2C));
+                fflush(stdout);
+            }
+        }
+    }
+}
 
 // The place of the Kirby the game is running if it is going down; -1 if not.
 int in_down(uint8_t* rdram) {
@@ -2028,10 +2302,7 @@ void begin_down(uint8_t* rdram, const recomp_context* ctx, int i, uint32_t gobj,
         call(rdram, ctx, g_rect_colour, 0, 0, 0);
         call(rdram, ctx, g_spawn_rect, 0x80, static_cast<uint32_t>(-6), 0);  // fading out over ~20 frames
     }
-    if (!anim && g_bgm_volume != nullptr && g_play_music != nullptr) {  // (the death plays it itself)
-        call(rdram, ctx, g_bgm_volume, 0, kDownBgmVolume);
-        call(rdram, ctx, g_play_music, 0, kDeathSong);
-    }
+    music_interrupt();  // the death music (the death's own play_music is left out)
     const int person = g.k[i].person < 0 ? 0 : g.k[i].person;
     fprintf(stdout, "[halberd] co-op: player %c is down\n", 'A' + person);
     if (g_trace) fprintf(stdout, "[halberd] co-op trace: down: place %d anim %d gobj %08X song %u\n", i, anim, gobj, g.song);
@@ -2137,8 +2408,8 @@ void update_down(uint8_t* rdram, recomp_context* ctx, int i) {
     }
 }
 
-// Once all downs are over: the level's song again, after a while (unless
-// something else plays now).
+// Once all downs are over, after a while: the death music's time is over
+// (the level's song carries on by itself when it ends, see "music").
 void update_song(uint8_t* rdram, recomp_context* ctx) {
     if (!g.song_pending || any_down()) return;
     if (g.final_down) {
@@ -2146,13 +2417,9 @@ void update_song(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     if (++g.song_wait < kSongBackAfter) return;
-    if (g_bgm_volume != nullptr && g_play_music != nullptr) {
-        call(rdram, ctx, g_bgm_volume, 0, kBgmVolume);
-        if (word(rdram, kSongNow) == kDeathSong && g.song != kDeathSong) call(rdram, ctx, g_play_music, 0, g.song);
-        if (g_trace) {
-            fprintf(stdout, "[halberd] co-op trace: song %u again (was %u)\n", g.song, word(rdram, kSongNow));
-            fflush(stdout);
-        }
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: downs over (song %u, now %u)\n", g.song, word(rdram, kSongNow));
+        fflush(stdout);
     }
     g.song_pending = false;
     g.song_wait = 0;
@@ -4084,6 +4351,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         g.cam_shift[0] = g.cam_shift[1] = g.cam_shift[2] = 0.0f;
         for (Kirby& p : g.k) p.down = {};
         g.song_pending = false;
+        if (!settings().coop || !in_level) music_release();
         g.final_down = false;
         if (lead_person() != 0 && (!settings().coop || !in_level)) {
             g.k[0].person = 0;  // the controllers back as they were for the next level
@@ -4270,6 +4538,21 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
                 ks_set(rdram, i, kKsCandyLeft, 2, kCandyFrames);
             }
             ks_set(rdram, i, kKsCandyTaken, 4, ks_get(rdram, i, kKsCandyTaken, 4) & ~1u);
+        }
+    }
+    // Test aid: HALBERD_COOP_TEST_DOWN=<frame>:<place>[,...]: that partner
+    // loses its last health then, as a pit takes it (down at once).
+    if (const char* t = std::getenv("HALBERD_COOP_TEST_DOWN"); t != nullptr) {
+        for (const char* p = t; *p != '\0'; p += *p == ',') {
+            char* end = nullptr;
+            const long at = std::strtol(p, &end, 10);
+            const int i = *end == ':' ? std::clamp(static_cast<int>(std::strtol(end + 1, &end, 10)), 1, kPlayers - 1) : 1;
+            if (end == p) break;
+            p = end;
+            if (at == g.frames && playing(rdram, i) && !going_down(i)) {
+                set_partner_health(i, 0.0f);
+                begin_down(rdram, ctx, i, word(rdram, kGObjOf + 4 * kSlotOf[i]), false);
+            }
         }
     }
     if (g_trace && g.frames % 30 == 0) trace_frame(rdram);
@@ -5104,11 +5387,90 @@ void halberd::coop_around_down_skip(uint8_t* rdram, recomp_context* ctx, recomp_
     original(rdram, ctx);
 }
 
-// auSetBGMVolume(player, volume): the death music a little quieter.
+// auSetBGMVolume(player, volume): a down's death leaves the level's song
+// as it is (its death music plays on a player of its own, see "music").
 void halberd::coop_around_bgm_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (in_down(rdram) >= 0 && ctx->r4 == 0) {
-        ctx->r5 = kDownBgmVolume;
-        if (g_trace) fprintf(stdout, "[halberd] co-op trace: down: death music volume\n");
+        if (g_trace) fprintf(stdout, "[halberd] co-op trace: down: the level's song's volume left as it is\n");
+        return;
+    }
+    original(rdram, ctx);
+}
+
+// play_music(player, song): a down's death plays no song (begin_down has
+// the death music interrupt the level's).
+void halberd::coop_around_play_music(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (static_cast<uint32_t>(ctx->r5) == kDeathSong && in_down(rdram) >= 0) {
+        ctx->r2 = 0;
+        return;
+    }
+    if (g_trace && settings().coop) {
+        const uint32_t syn = word(rdram, kNSyn);
+        fprintf(stdout, "[halberd] co-op trace: music: play_music(%u, %d) (was %d; sample %u)\n", static_cast<uint32_t>(ctx->r4),
+                static_cast<int32_t>(ctx->r5), static_cast<int32_t>(word(rdram, kSongNow)), syn != 0 ? word(rdram, syn + 0x2C) : 0u);
+        fflush(stdout);
+    }
+    original(rdram, ctx);
+}
+
+void halberd::coop_bind_music(recomp_func_t* seqp_new, recomp_func_t* seqp_bank, recomp_func_t* rom_read,
+                              recomp_func_t* cseq_new, recomp_func_t* seqp_seq, recomp_func_t* seqp_play,
+                              recomp_func_t* seqp_stop, recomp_func_t* seqp_vol, recomp_func_t* seqp_priority,
+                              recomp_func_t* voice_vol) {
+    g_seqp_new = seqp_new;
+    g_seqp_bank = seqp_bank;
+    g_rom_read = rom_read;
+    g_cseq_new = cseq_new;
+    g_seqp_seq = seqp_seq;
+    g_seqp_play = seqp_play;
+    g_seqp_stop = seqp_stop;
+    g_seqp_vol = seqp_vol;
+    g_seqp_priority = seqp_priority;
+    g_voice_vol = voice_vol;
+}
+
+// alAudioFrame: the death music and the level's song held or let go, before
+// each audio frame (see "music").
+void halberd::coop_around_audio_frame(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    music_step(rdram, ctx);
+    original(rdram, ctx);
+}
+
+// func_8002901C(player): a sequence player's event handler; it returns the
+// microseconds to its next call. The level's player held: not run.
+void halberd::coop_around_seq_handler(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (g_music.held.load(std::memory_order_relaxed) && static_cast<uint32_t>(ctx->r4) == g_music.held_player) {
+        ctx->r2 = kHeldCall;
+        return;
+    }
+    original(rdram, ctx);
+}
+
+// n_alEnvmixerPull(pvoice, offset, cmd): one voice's mix. The level's
+// player held: its voices are left out (they stand as they are).
+void halberd::coop_around_voice_pull(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (g_music.held.load(std::memory_order_relaxed)) {
+        const uint32_t voice = word(rdram, static_cast<uint32_t>(ctx->r4) + 8);
+        for (int v = 0; v < g_music.held_count; v++) {
+            if (g_music.held_voices[v] == voice) {
+                ctx->r2 = ctx->r6;
+                return;
+            }
+        }
+    }
+    original(rdram, ctx);
+}
+
+// alCSPSetVol(player, volume): one for the level's player while it is held
+// waits until it goes on.
+void halberd::coop_around_seq_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (g_music.held.load()) {
+        std::lock_guard<std::mutex> lock(g_music.vol_lock);
+        if (g_music.held.load() && static_cast<uint32_t>(ctx->r4) == g_music.held_player) {
+            g_music.vol = static_cast<int16_t>(ctx->r5);
+            g_music.vol_waits = true;
+            return;
+        }
     }
     original(rdram, ctx);
 }

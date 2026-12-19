@@ -272,6 +272,11 @@ constexpr Wrap kWraps[] = {
     {"func_800BB498", nullptr, halberd::coop_around_down_skip},
     {"func_800BB468", nullptr, halberd::coop_around_down_skip},
     {"auSetBGMVolume", nullptr, halberd::coop_around_bgm_volume},
+    {"play_music", nullptr, halberd::coop_around_play_music},  // (a down's death music, see coop.cpp's "music")
+    {"alAudioFrame", nullptr, halberd::coop_around_audio_frame},
+    {"func_8002901C", nullptr, halberd::coop_around_seq_handler},  // a sequence player's event handler
+    {"n_alEnvmixerPull", nullptr, halberd::coop_around_voice_pull},
+    {"alCSPSetVol", nullptr, halberd::coop_around_seq_volume},
     {"curObjSleepForever", nullptr, halberd::coop_around_sleep_forever},
     {"func_800B1E08", nullptr, halberd::coop_around_hold_process},  // an object's process held or let go (by its slot)
     {"func_80110150", nullptr, halberd::coop_around_contact},  // an object's checks against the players' hit lists (enemies, power stars)
@@ -1191,6 +1196,12 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     halberd::coop_bind_star_mix(only_func_at(0x801BC27C));  // func_801BC27C_ovl7, reqMixStarTrk
     halberd::coop_bind_caught(only_func_at(0x8016BD24));  // func_8016BD24_ovl3: Kirby let go by an enemy
     halberd::coop_bind_ride(only_func_at(0x800A9760));  // func_800A9760: an object's model (piggyback)
+    // func_800296C0 (alCSPNew), func_8002CEC0 (alCSPSetBank), auRomRead, alCSeqNew, alCSPSetSeq, alCSPPlay,
+    // func_8002D180 (alCSPStop), alCSPSetVol, n_alCSPSetChlPriority, n_alSynSetVol
+    halberd::coop_bind_music(only_func_at(0x800296C0), only_func_at(0x8002CEC0), only_func_at(0x8001E724),
+                             only_func_at(0x80025B74), only_func_at(0x8002CD60), only_func_at(0x8002D0A0),
+                             only_func_at(0x8002D180), only_func_at(0x8002CF00), only_func_at(0x800232B0),
+                             only_func_at(0x8002D250));
     if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr ||
         g_func_HS64_PerspectiveF == nullptr) {
         why = "a function the hooks call is missing from the symbol file";
