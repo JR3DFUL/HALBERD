@@ -283,6 +283,7 @@ constexpr Wrap kWraps[] = {
     {"func_801A9930_ovl7", nullptr, halberd::coop_around_held},  // a held thing's update: a held-up star a thrown star met
     {"func_801529C0_ovl3", nullptr, halberd::coop_around_ground},  // Kirby's collision commit: a rider on a head (piggyback)
     {"func_80169430_ovl3", nullptr, halberd::coop_around_caught},  // an enemy catches a Kirby
+    {"func_800F8560", nullptr, halberd::coop_around_area_kind},  // the area's kind: a partner's start in a Dedede area is a plain one
 };
 
 // Game functions the hook functions call, resolved when the code is built.

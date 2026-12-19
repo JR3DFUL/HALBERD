@@ -356,6 +356,8 @@ namespace halberd {
     // An enemy catching a Kirby (coop.cpp, "caught"): func_80169430_ovl3; func_8016BD24_ovl3 lets go.
     void coop_bind_caught(recomp_func_t* let_go);
     void coop_around_caught(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+    // King Dedede (coop.cpp, "dedede"): func_800F8560, the area's kind.
+    void coop_around_area_kind(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 
     // Names a code address inside the recompiled code ("func+0x1C"), for
     // crash reports; false if the address is not in it. No allocation.

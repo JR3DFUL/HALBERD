@@ -751,8 +751,18 @@ entry in `page_enhancements` (`src/menu.cpp`).
   a partner made mid-level may own that memory: `func_800B1E08` leaves a
   Kirby's process alone unless the slot is its own). A new partner starts
   on the lead's spot, not at the height `plyInit` gives it (its piece of
-  path's end, the top of 2-1's rising-sand room). A partner that goes into a door leads through
-  it (its door state is in its copy of the player globals). Each frame a
+  path's end, the top of 2-1's rising-sand room). Where King Dedede
+  carries Kirby (2-2's sixth area, 4-4's and 5-4's third: the area's kind
+  8, `func_800F8560`) only the lead becomes Dedede (a partner starting
+  there is plain Kirby; before, each became one and stood invisible and
+  frozen), and every partner rides on top, stacked on the carried Kirby's
+  head: held there (no falls or hits), drawn as the lead's model again
+  with only the carried Kirby's parts, in its colours, so in the game's
+  own riding pose. Everyone aboard steers him (buttons ORed, the d-pad and
+  stick of whoever pushes furthest, the lead first on a tie); a swap of
+  places on him trades only who plays which; a new room (the ride's end)
+  brings everyone along as any does. A partner that goes into a door leads
+  through it (its door state is in its copy of the player globals). Each frame a
   Kirby is on a piece of path ending in a door, that door's room goes to
   the next-room globals (`func_800F9438`); player 2's is put back unless
   player 2 goes in, else its door won (1-3's shafts led back to the
