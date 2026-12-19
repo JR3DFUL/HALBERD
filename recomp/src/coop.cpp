@@ -305,7 +305,7 @@ struct Gulp {
     int frames = 0;
     float from[3] = {};
     float scale[3] = {1.0f, 1.0f, 1.0f};  // its model's, before
-    float hp = 0.0f;           // its health when caught (the gulp gives it)
+    float hp = 0.0f;           // the health the gulp gives (gulp_begin)
     uint32_t power = 0;        // its power, which the star carries (the gulp gives it)
     bool swallowing = false;   // the holder swallowing it (the gulp, or its star told to go)
     bool hit = false;          // the star hit an enemy
@@ -2806,9 +2806,11 @@ void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
 //     D_800E83E0, which func_80110E94 sets for a player shot that hit; a
 //     wall sets 1).
 //   - Down swallows it (func_80170794_ovl3): the gulp adds gKirbyState.unk84
-//     to the holder's health (func_801708A0_ovl3), which holds the other's
-//     health, and unkD 7 ends the star; the other goes down (START brings
-//     it back).
+//     to the holder's health (func_801708A0_ovl3), which holds the health
+//     the gulp gives, and unkD 7 ends the star. The other loses one health
+//     and comes back out hurt; at its last health, or with friendly fire
+//     on, the gulp gives all its health and it goes down (START brings it
+//     back).
 //   - Its power goes with it into a swallow: it is recorded as an inhaled
 //     enemy's (firstInhale, func_801A9268_ovl7), so the inhale's end makes
 //     it the mouthful's (currentInhale, func_8011E1E8) and the swallow gives
@@ -3109,7 +3111,11 @@ void gulp_begin(uint8_t* rdram, int h, int v) {
     u.phase = Gulp::kPull;
     u.holder = h;
     u.victim_gobj = g.k[v].gobj;
-    u.hp = health(rdram, v);
+    // A swallow takes one health and the Kirby comes back out, hurt; with
+    // friendly fire, or at its last health, it takes all and the Kirby goes
+    // down (the swallow branch of update_held).
+    const float hp = health(rdram, v);
+    u.hp = halberd::settings().coop_friendly_fire || !(hp > 1.0f) ? hp : 1.0f;
     for (int k = 0; k < 3; k++) u.from[k] = word_float(rdram, kPosOf[k] + 4 * slot);
     const uint32_t d = victim_dobj(rdram, v);
     for (int k = 0; d != 0 && k < 3; k++) u.scale[k] = word_float(rdram, d + kDObjScale + 4 * k);
@@ -3367,9 +3373,12 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                     gulp_let_out(rdram, ctx, v, Out::kByHolder, false);
                     return;
                 }
-                // Swallowed: the holder has its health and power (the gulp),
-                // the partner goes down without it.
+                // Swallowed: the holder has its health (all of it, or one)
+                // and power (the gulp); the partner loses its power and goes
+                // down, or comes back out by the holder hurt (one health, the
+                // game's own hurt and knockback, as from a spit into an enemy).
                 if (u.power != 0) gulp_take_power(rdram, v);
+                const bool down = halberd::settings().coop_friendly_fire || !(health(rdram, v) > 1.0f);
                 const uint32_t power = ks_get(rdram, h, kKsAbility, 4);
                 if (power != 0) {
                     fprintf(stdout, "[halberd] co-op: player %c swallowed player %c (health now %.1f, power %u)\n", person_letter(h),
@@ -3383,6 +3392,13 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                             power, ks_get(rdram, v, kKsAbility, 4));
                 }
                 fflush(stdout);
+                if (!down) {
+                    fprintf(stdout, "[halberd] co-op: player %c comes back out, hurt\n", person_letter(v));
+                    fflush(stdout);
+                    u.facing = word_float(rdram, kFacing + 4 * kSlotOf[h]) < 0.0f ? 1.0f : -1.0f;  // (knocked out ahead of the holder)
+                    gulp_let_out(rdram, ctx, v, Out::kByHolder, true);
+                    return;
+                }
                 const uint32_t gobj = u.victim_gobj;
                 u = {};
                 set_partner_health(v, 0.0f);
