@@ -299,6 +299,7 @@ constexpr Wrap kWraps[] = {
     {"func_80152C84_ovl6", nullptr, halberd::coop_around_scene_draw},
     {"func_80151CEC_ovl4", nullptr, halberd::coop_around_title},       // the logos or the title screen (co-op: the players' Kirbys)
     {"func_800AB2C0", nullptr, halberd::coop_around_title_draw},       // a model's draw (the title's Kirby among them)
+    {"func_800AB314", nullptr, halberd::coop_around_gameover_draw},   // a model's draw (the game over's cast among them)
     {"func_800F6AD4", nullptr, halberd::coop_around_level_run},       // a level's run (co-op: everyone in at its start)
     // (power stars; their hit tests are coop_around_contact's, above)
     {"func_800AA888", nullptr, halberd::coop_around_model_is},       // Kirby's model is that one
