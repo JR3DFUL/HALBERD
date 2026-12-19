@@ -273,6 +273,13 @@ struct Pad {
 };
 
 // A Kirby going down while another plays on (see "lives").
+// A place a Kirby stood on in this room (see "footing").
+struct Footing {
+    uint32_t area = ~0u;  // D_800BE508 then (~0: none)
+    uint32_t rail[std::size(kRailArrays)] = {};
+    std::array<uint8_t, kPositionStateSize> state{};
+};
+
 struct Down {
     bool active = false;
     uint32_t gobj = 0;    // the Kirby going down
@@ -343,6 +350,8 @@ struct Kirby {
     // any place
     Down down;
     float hp_seen = -1.0f;  // its health last frame (-1: not yet)
+    Footing footing[2];      // where it last stood: [0] lately, [1] the one before ("footing")
+    int footing_frames = 0;
 };
 
 // Who plays: each person's controller, read once a frame.
@@ -2882,6 +2891,7 @@ constexpr uint32_t kStarHeldUp = 0x801A9930;  // func_801A9930_ovl7: a thing hel
 constexpr uint32_t kStarQuiet = 0x801AC33C;   // func_801AC33C_ovl7 (a process): it goes without a burst
 constexpr uint32_t kDObjAngleX = 0x30, kDObjAngleY = 0x34;
 constexpr uint8_t kFallAction = 6;  // func_8016EF5C_ovl3, Kirby in the air
+constexpr uint8_t kLongFallAction = 8;  // in the air a long way (4-2's start)
 constexpr int kFlyMost = 150;  // a star that never ends lets its passenger out anyway
 enum class Out { kByHolder, kAtStar, kWhereCaught };
 constexpr uint32_t kRailNodes[4] = {0x800E5F90, 0x800E6150, 0x800E6BD0, 0x800E6D90};
@@ -2918,6 +2928,63 @@ float ks_float(uint8_t* rdram, int i, uint32_t address) {
     float f;
     std::memcpy(&f, &b, sizeof(f));
     return f;
+}
+
+// ---------------------------------------------------------------- footing
+//
+// A pit brings a Kirby back by another (lives), as a star. One in the air
+// may be over that pit (4-3's gaps, floated across), or on its own way
+// back: then it comes back to where that one last stood instead (or to its
+// own), so it does not drop straight back in. Each Kirby's footing is kept
+// every kFootingFrames standing frames; the older of the last two is used.
+constexpr uint32_t kAreaNow = 0x800BE508;  // D_800BE508, the room
+constexpr uint8_t kJumpAction = 5, kFloatingAction = 9, kClimbingAction = 10;
+constexpr int kFootingFrames = 20;
+bool in_air(uint8_t* rdram, int i) {
+    const uint8_t a = static_cast<uint8_t>(ks_get(rdram, i, kKirbyAction, 1));
+    return a == kJumpAction || a == kFallAction || a == kLongFallAction || a == kFloatingAction;
+}
+void keep_footing(uint8_t* rdram) {
+    for (int i = 0; i < kPlayers; i++) {
+        Kirby& k = g.k[i];
+        if (i == 0 ? word(rdram, kJobKind) != kKirbyJob : !k.active || k.fresh_windows > 0 || k.globals.empty() || held(i)) continue;
+        if (k.ret.active || going_down(i) || in_air(rdram, i) || ks_get(rdram, i, kKirbyAction, 1) == kClimbingAction) continue;
+        if (k.footing[0].area == word(rdram, kAreaNow) && ++k.footing_frames < kFootingFrames) continue;
+        k.footing_frames = 0;
+        k.footing[1] = k.footing[0];
+        Footing& f = k.footing[0];
+        f.area = word(rdram, kAreaNow);
+        for (size_t r = 0; r < std::size(kRailArrays); r++) f.rail[r] = word(rdram, kRailArrays[r] + 4 * kSlotOf[i]);
+        for (uint32_t b = 0; b < kPositionStateSize; b++) f.state[b] = *global_byte(rdram, i, kPositionState + b);
+    }
+}
+void forget_footing() {
+    for (Kirby& k : g.k) {
+        for (Footing& f : k.footing) f.area = ~0u;
+        k.footing_frames = 0;
+    }
+}
+// Kirby i out of a pit: to Kirby `to` (as it is when it lands) if that one
+// stands, else to that one's footing or its own.
+void pit_flight(uint8_t* rdram, const recomp_context* ctx, int i, int to) {
+    if (!in_air(rdram, to) && !g.k[to].ret.active && !going_down(to)) {
+        start_flight(rdram, ctx, i, to);
+        return;
+    }
+    for (const int k : {to, i}) {
+        for (const int n : {1, 0}) {
+            const Footing& f = g.k[k].footing[n];
+            if (f.area != word(rdram, kAreaNow)) continue;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: player %d out of a pit: to where player %d stood\n",
+                        std::max(0, g.k[i].person) + 1, std::max(0, g.k[k].person) + 1);
+                fflush(stdout);
+            }
+            start_flight(rdram, ctx, i, -1, false, f.rail, f.state.data());
+            return;
+        }
+    }
+    start_flight(rdram, ctx, i, to);
 }
 // The health holder h's gulp would give, less what the one held brought;
 // and its power, recorded for a swallow (the one held was all its inhale
@@ -4673,6 +4740,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     if (!settings().coop || !in_level || !p1) {
         end_return(rdram, ctx, 0, in_level && p1);  // the lead's flight (a pit): set down (co-op off), or gone with the level
+        forget_footing();
         for_partners([&](int i) {
             if (g.k[i].active) despawn(rdram, ctx, i, settings().coop ? "not in a level" : "co-op turned off");
         });
@@ -4753,18 +4821,21 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         if (going_down(i)) update_down(rdram, ctx, i);
     }
     update_song(rdram, ctx);
+    keep_footing(rdram);
     if (g.lead_fell) {  // a pit for the lead with a partner playing: one health, back to the partner (as a star)
         g.lead_fell = false;
-        int i = first_playing(rdram, true);
-        for_partners([&](int p) {
-            if (playing(rdram, p) && !held(p) && (g.k[i].ret.active || i == 0) && !g.k[p].ret.active) i = p;  // (one not on its way itself)
-        });
+        int i = 0;  // one standing, else one not on its way itself, else any
+        for (int pass = 0; pass < 3 && i == 0; pass++) {
+            for_partners([&](int p) {
+                if (i == 0 && playing(rdram, p) && !held(p) && (pass > 1 || !g.k[p].ret.active) && (pass > 0 || !in_air(rdram, p))) i = p;
+            });
+        }
         if (i != 0 && !g.k[0].ret.active) {
-            if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, -1.0f);
-            if (g.k[i].ret.active && g.k[i].ret.to == 0) {
-                lead_to_partner(rdram, i);  // (all on their way to it: by one, out of sight)
+            if (health(rdram, 0) <= 1.0f) {
+                begin_down(rdram, ctx, 0, word(rdram, kGObjOf), false);  // (its last health went meanwhile)
             } else {
-                start_flight(rdram, ctx, 0, i);
+                if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, -1.0f);
+                pit_flight(rdram, ctx, 0, i);
             }
         }
     }
@@ -4777,6 +4848,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     });
     if (respawned) g.door_in = 0;  // the new room: everyone comes out of its door with the lead (scene_frame)
     if (respawned) end_return(rdram, ctx, 0, false);  // (the lead made anew too)
+    if (respawned) forget_footing();
     if (respawned) return;
     for (int i = 0; i < kPlayers; i++) {
         if (g.k[i].ret.active) update_return(rdram, ctx, i);  // on its way as a star (the lead too, from a pit)
@@ -4812,7 +4884,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
                 return;
             }
             set_partner_health(i, hp);
-            start_flight(rdram, ctx, i, 0);  // out of the pit to the lead, as a star
+            pit_flight(rdram, ctx, i, 0);  // out of the pit to the lead, as a star
             return;
         }
         Person& who = g.people[p.person < 0 ? 0 : p.person];
@@ -4842,7 +4914,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         if (held(i) || holding(i) || word(rdram, kCaught + 4 * slot) != 0 || g.door_in != 0) p.far_frames = p.offscreen_frames = 0;
         if (goal_room(rdram)) p.far_frames = p.offscreen_frames = 0;  // (its own camera; each walks in from off screen)
         if (lead_boards(rdram)) p.far_frames = p.offscreen_frames = 0;  // (it flies to its seat once the lead sits, "dedede")
-        if (p.far_frames > 15 || p.offscreen_frames > (boss ? kBossOffscreen : 15)) {  // either off screen, or far apart, for half a second
+        if ((p.far_frames > 15 || p.offscreen_frames > (boss ? kBossOffscreen : 15)) && !in_air(rdram, 0)) {  // either off screen, or far apart, for half a second (once the lead stands: not over a gap)
             p.far_frames = 0;
             p.offscreen_frames = 0;
             start_return(rdram, ctx, i);
@@ -4947,10 +5019,20 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
         }
         rail_check(rdram, i);  // (on a piece of this room's path)
         const bool fresh = g.k[i].fresh_windows > 0;
+        // A new Kirby comes out of a door (func_8016BF60_ovl3: action 0x47)
+        // when D_800BE4FC is 2, which the lead's path may have set since the
+        // lead's own start (4-2 starts with a fall, on a piece of path that
+        // ends in a door): unless the lead came out of one, it starts as the
+        // lead did.
+        constexpr uint32_t kDoorOutAction = 0x47;
+        const uint32_t reached = word(rdram, kDoorTarget[4]);
+        const bool no_door = fresh && reached == 2 && word(rdram, 0x800DDC50) != kDoorOutAction;  // (kActionOf, below)
+        if (no_door) word(rdram, kDoorTarget[4]) = 0;
         enter(rdram, i);
         ride_pad(rdram, i);
         original(rdram, ctx);
         leave(rdram);
+        if (no_door) word(rdram, kDoorTarget[4]) = reached;
         // Its first windows: on the lead's spot (plyInit puts it at the height
         // of its piece of path's end, func_800F88C8: in a tall room, the top).
         // Not in the goal room's game, which starts each Kirby walking in by
@@ -6236,8 +6318,11 @@ void step_out(uint8_t* rdram) {
         }
         const float want = k.step_back ? kStepOut : kStepOut + kStepGap * static_cast<float>(i - 1);
         const bool own = who.own;  // its player moves it
-        const bool falling = static_cast<uint8_t>(ks_get(rdram, i, kKirbyAction, 1)) == kFallAction;
-        if (falling && !own && k.step_best <= 0.0f && ++k.step_frames <= kStepOutStart) {  // put in the air (the lead is): it lands first
+        const uint8_t action = static_cast<uint8_t>(ks_get(rdram, i, kKirbyAction, 1));
+        const bool falling = action == kFallAction || action == kLongFallAction;
+        const uint8_t lead_action = byte_at(rdram, kKirbyAction);
+        const bool lead_falling = lead_action == kFallAction || lead_action == kLongFallAction;  // (as long as the lead falls too)
+        if (falling && !own && k.step_best <= 0.0f && (lead_falling || ++k.step_frames <= kStepOutStart)) {  // put in the air (the lead is): it lands first
             who.step = 0.0f;
             return;
         }
