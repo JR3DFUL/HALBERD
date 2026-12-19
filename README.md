@@ -4,9 +4,10 @@
 
 # HALBERD
 
-**HALBERD** is a PC version of **Kirby 64: The Crystal Shards** (N64, USA),
-made by recompilation: when HALBERD starts, it translates the game's own
-code from your ROM into native code for your computer with
+**HALBERD** is an unofficial, non-commercial fan project that lets you play
+your own copy of **Kirby 64: The Crystal Shards** (N64, USA) on PC, by
+recompilation: when HALBERD starts, it translates the code in your ROM into
+native code for your computer with
 [N64Recomp](https://github.com/N64Recomp/N64Recomp) (in under a second),
 and runs it on
 [N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime), with
@@ -14,8 +15,9 @@ and runs it on
 install or build step for players: pick your ROM and play. The name is a nod
 to [BattleShip](https://github.com/JRickey/BattleShip), the SSB64 port.
 
-You need your own copy of the game: a ROM of Kirby 64: The Crystal Shards
-(USA). **No game files are included in this repository**: no ROM, no
+You need your own legally obtained copy of the game: a ROM of Kirby 64:
+The Crystal Shards (USA) dumped from a cartridge you own. **No game files
+are included in this repository or in HALBERD's downloads**: no ROM, no
 graphics, sound or text, and no code generated from the ROM.
 
 ## How to play
@@ -110,9 +112,9 @@ wasn't verified.
 
 ## Status
 
-On Linux the whole game runs: every stage and area, every boss, both
-endings with the credits, all cutscenes, the menus and the minigames were
-run without a crash or a hang -- see [`recomp/COVERAGE.md`](recomp/COVERAGE.md)
+Compatibility, tested on Linux with the supported dump: every stage and
+area, every boss, both endings with the credits, all cutscenes, the menus
+and the minigames were run without a crash or a hang -- see [`recomp/COVERAGE.md`](recomp/COVERAGE.md)
 for every target and what "run" means there. Audio, saves, settings and
 controllers work. Windows (x64) and macOS (Apple silicon) build, start and
 run the recompiler in CI, and the game has been played on Windows with an
@@ -172,7 +174,13 @@ other dump is refused with a message saying why.
 
 ## Not affiliated
 
-HALBERD is not affiliated with N64Recomp, N64ModernRuntime, RT64 or
+HALBERD is an unofficial, non-commercial fan project. It is **not
+affiliated with, endorsed by or sponsored by Nintendo or HAL Laboratory**.
+Kirby, Kirby 64: The Crystal Shards and Nintendo 64 are trademarks of
+Nintendo and HAL Laboratory, used here only to say which game HALBERD works
+with.
+
+HALBERD is also not affiliated with N64Recomp, N64ModernRuntime, RT64 or
 Zelda64Recomp, and is independent of any other Kirby 64 recompilation.
 **Please do not report HALBERD problems to those projects**; open an issue
 here instead. They are used as pinned, unmodified dependencies (see
@@ -186,7 +194,8 @@ not need it to build or run. The one thing that came from it is the symbol
 file in `recomp/symbols/`: the names, addresses and sizes of the game's
 functions and variables, exported once from that decomp
 (`recomp/tools/export_symbols.sh`, a maintainer tool) so the recompiled code
-has readable names. Everything else comes from your ROM.
+has readable names. Everything else is read from your ROM while HALBERD
+runs.
 
 ## Repository layout
 
