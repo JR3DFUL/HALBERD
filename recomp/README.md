@@ -849,7 +849,8 @@ entry in `page_enhancements` (`src/menu.cpp`).
   moves and faces with the carrier, its stick does nothing, B inhales or
   uses its ability up there (up and down with B held, and while its
   ability runs all of its stick: it turns and aims as it likes) and A
-  jumps off. Standing there a moment it sits as Kirby does on King
+  jumps off. From the moment it lands there (and again as soon as B's
+  move is over) it sits as Kirby does on King
   Dedede's back (that ride's model 0x20069 and its animation 0x2037E,
   only Kirby's part of it drawn), and each rider is drawn a little behind
   the Kirby under it, so a stack of up to four leans back. The carrier
