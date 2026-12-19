@@ -299,6 +299,7 @@ struct Gulp {
     bool swallowing = false;   // the holder swallowing it (the gulp, or its star told to go)
     bool hit = false;          // the star hit an enemy
     uint32_t anim = 0;         // what its model plays (see victim_anim); 0 its own
+    bool up = false;           // held up over the holder's head (it shows there)
     float yaw = 0.0f;          // its model's turn while it flies
     bool stopped = false;      // the star hit something (an enemy or not)
     uint32_t rail[4] = {};     // where the star was last on the path, and its position
@@ -2465,6 +2466,7 @@ float boss_health_factor(int players) {
 // enemy's touch would. Not the inhale, the air puff, the jump's hit or a
 // spat star (an enemy let out of Kirby's mouth: its entry is the enemy's,
 // from ovl7), nor Kirby's own body (gKirbyState.unk15C, armoured or not).
+// A Kirby spat or thrown by another does ("gulp": flying_kirby_hits).
 //
 // The game tests hits from the enemy's side only: in its turn an enemy
 // puts its shapes in the enemy list (func_80111C88) and tests them against
@@ -2684,6 +2686,15 @@ constexpr uint32_t kPulledAnim = 0x20067, kTumbleAnim = 0x20069;
 constexpr uint32_t kAnimFlags = 0x800DD8D0;   // D_800DD8D0, per slot
 constexpr uint32_t kAnimEnded = 0xC0000000u;  // its animation ended (func_800AF27C waits on it)
 constexpr float kTumbleDrop = 12.0f;  // its feet below the star's middle
+// The star standing in for it is never drawn (the dump star is drawn as a
+// star block): held up over the holder's head (func_80174504_ovl3 with
+// something in the mouth: the star held, func_801A9930_ovl7) the one held
+// shows there, struggling (the heavy hit's knocked-up pose, again and
+// again); once out, a star still about goes quietly (func_801AC33C_ovl7, as
+// a thrown star combined goes), so none is left lying or flying.
+constexpr uint32_t kStarUpdate = 0x800DF150;  // D_800DF150, per slot: an object's update ("power stars": kUpdateOf)
+constexpr uint32_t kStarHeldUp = 0x801A9930;  // func_801A9930_ovl7: a thing held up
+constexpr uint32_t kStarQuiet = 0x801AC33C;   // func_801AC33C_ovl7 (a process): it goes without a burst
 constexpr uint32_t kDObjAngleX = 0x30, kDObjAngleY = 0x34;
 constexpr uint8_t kFallAction = 6;  // func_8016EF5C_ovl3, Kirby in the air
 constexpr int kFlyMost = 150;  // a star that never ends lets its passenger out anyway
@@ -2926,9 +2937,23 @@ void gulp_begin(uint8_t* rdram, int h, int v) {
 // Partner v out of the mouth: by the holder, where the star ended, or
 // where it was caught (the pull stopped; the holder fell, and comes back
 // by another); hurt (one health) when the star hit an enemy.
+bool gulp_star_alive(uint8_t* rdram, const Gulp& u);
+bool flying_kirby_hits(uint8_t* rdram, recomp_context* ctx, uint32_t ts, int d);  // ("caught", below)
 void gulp_let_out(uint8_t* rdram, recomp_context* ctx, int v, Out where, bool hurt) {
     Gulp& u = g.k[v].gulp;
     const int h = u.holder;
+    if (u.star_gobj != 0 && gulp_star_alive(rdram, u) && word(rdram, kStarUpdate + 4 * u.star) != 0 && g_assign_process != nullptr) {
+        // the star standing in for it, still about (stopped, dropped, held
+        // up, or in a mouth the gulp no longer fills): gone, unseen
+        gulp_show_model(rdram, u.star_gobj, false);
+        word(rdram, kStarUpdate + 4 * u.star) = 0;
+        call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * u.star), kStarQuiet);
+        if (u.phase == Gulp::kMouth && ks_get(rdram, h, kKsMouth, 1) != 0) gulp_clear_mouth(rdram, h);
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: gulp: the star standing in goes (slot %u)\n", u.star);
+            fflush(stdout);
+        }
+    }
     const uint32_t vs = kSlotOf[v], hs = kSlotOf[h];
     const bool at_star = where == Out::kAtStar;
     follow(rdram, v, h);  // the holder's place and its idea of it
@@ -3170,8 +3195,39 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                 begin_down(rdram, ctx, v, gobj, false);
                 return;
             }
-            if (ks_get(rdram, h, kKsMouth, 1) == 0 && !u.swallowing) {  // spat (or thrown): it flies
+            // Held up over the holder's head (C, L or R with a mouthful,
+            // func_80174504_ovl3): it shows there, struggling, in the star's
+            // place. Back in the mouth (down, func_801747F0_ovl3) it is hidden
+            // again, and its power recorded again for a swallow (putting the
+            // star back makes currentInhale the star's own, none:
+            // func_801A9930_ovl7).
+            const uint32_t mouth = ks_get(rdram, h, kKsMouth, 1);
+            if (mouth == 2 || word(rdram, kStarUpdate + 4 * u.star) == kStarHeldUp) {
+                gulp_show_model(rdram, u.star_gobj, false);
+                float p[3];
+                for (int k = 0; k < 3; k++) p[k] = word_float(rdram, kPosOf[k] + 4 * u.star);
+                p[1] -= kTumbleDrop;
+                gulp_victim_at(rdram, v, p, true);
+                const float th = word_float(rdram, kHeading + 4 * kSlotOf[h]);
+                victim_anim(rdram, ctx, v, kPulledAnim, std::isfinite(th) ? th : 0.0f);
+                gulp_show_model(rdram, u.victim_gobj, true);
+                if (!u.up && g_trace) {
+                    fprintf(stdout, "[halberd] co-op trace: gulp: held up (star slot %u)\n", u.star);
+                    fflush(stdout);
+                }
+                u.up = true;
+            } else if (u.up && mouth == 1) {
+                gulp_show_model(rdram, u.victim_gobj, false);
+                u.up = false;
+                if (u.power != 0 && ks_get(rdram, h, kKsInhales, 4) == 0) ks_set(rdram, h, kKsInhales, 4, u.power);
+                if (g_trace) {
+                    fprintf(stdout, "[halberd] co-op trace: gulp: back in the mouth\n");
+                    fflush(stdout);
+                }
+            }
+            if (mouth == 0 && !u.swallowing) {  // spat (or thrown, or put down): it flies
                 take_back_gulp_health(rdram, h, u);
+                u.up = false;
                 u.phase = Gulp::kFlying;
                 u.frames = 0;
                 u.hit = false;
@@ -3220,6 +3276,14 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                     gulp_victim_at(rdram, v, p, true);  // (the camera leans its way)
                     victim_anim(rdram, ctx, v, kTumbleAnim, u.yaw);
                     gulp_show_model(rdram, u.victim_gobj, true);
+                    // [enhancements] coop_friendly_fire: it hurts the other
+                    // Kirbys it flies into (not its holder), as a Kirby an
+                    // enemy threw does ("caught"), and flies on.
+                    if (halberd::settings().coop_friendly_fire && !any_down() && !g.pose) {
+                        for (int d = 0; d < kPlayers; d++) {
+                            if (d != v && d != h) flying_kirby_hits(rdram, ctx, kSlotOf[v], d);
+                        }
+                    }
                 }
             }
             if (stopped || ++u.frames > kFlyMost || going_down(h) || holder_fell(h)) {
@@ -3928,6 +3992,45 @@ bool in_play(uint8_t* rdram, int i) {
     return i == 0 ? word(rdram, kJobKind) == kKirbyJob && !going_down(0) : playing(rdram, i) && !g.k[i].ret.active && !held(i);
 }
 
+// The Kirby in slot `ts`, flying (thrown, or spat: "gulp"), meets Kirby d
+// (a place) and hurts it, if it can be hurt. Whether it did.
+bool flying_kirby_hits(uint8_t* rdram, recomp_context* ctx, uint32_t ts, int d) {
+    const uint32_t ds = kSlotOf[d];
+    if (g_hurt == nullptr || !in_play(rdram, d) || word(rdram, kCaught + 4 * ds) != 0) return false;
+    float d2 = 0.0f;
+    for (int k = 0; k < 3; k++) {
+        const float v = word_float(rdram, kPosOf[k] + 4 * ts) - word_float(rdram, kPosOf[k] + 4 * ds);
+        d2 += v * v;
+    }
+    if (!(d2 < kThrownReach * kThrownReach)) return false;
+    uint32_t body = 0;  // its body this frame, not guarded
+    const uint32_t bodies = std::min<uint32_t>(word(rdram, kBodies.count), kBodies.capacity);
+    for (uint32_t b = 0; b < bodies && body == 0; b++) {
+        const uint32_t e = kBodies.entries + kHitStride * b;
+        if (word(rdram, e) == ds && !ability_attack(rdram, 0, b)) body = e;
+    }
+    if (body == 0 || (word(rdram, body + 0x10) & 0x80000000u) != 0 || cannot_hurt(rdram, ctx, ds)) return false;
+    // The thrown Kirby as an enemy's entry (id, damage, plain class),
+    // in the hurt one's place (coop_around_hurt), the thrown one running.
+    const uint32_t at[10] = {d != 0 && ts == 0 ? ds : ts, 0, float_bits(kThrownDamage), 0, 0, 0, 0, 0, 0, 0};
+    for (uint32_t k = 0; k < 10; k++) word(rdram, kFfAttack + 4 * k) = at[k];
+    for (uint32_t k = 0; k < 9; k++) word(rdram, kFfContact + 4 * k) = 0;
+    for (uint32_t k = 0; k < 3; k++) word(rdram, kFfContact + 0x18 + 4 * k) = word(rdram, kPosOf[k] + 4 * ts);
+    const float before = health(rdram, d);
+    const uint32_t current = word(rdram, kOmCurrentObj);
+    word(rdram, kOmCurrentObj) = word(rdram, kGObjOf + 4 * ts);
+    word(rdram, kHitResult + 4 * ds) = 0;
+    call(rdram, ctx, g_hurt, kFfAttack, body, kFfContact);
+    word(rdram, kOmCurrentObj) = current;
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: thrown: %s", kirby_name(ts));
+        fprintf(stdout, " hits %s: result %X, health %.0f -> %.0f\n", kirby_name(ds), word(rdram, kHitResult + 4 * ds), before,
+                health(rdram, d));
+        fflush(stdout);
+    }
+    return true;
+}
+
 void thrown_hits(uint8_t* rdram, recomp_context* ctx) {
     if (g_hurt == nullptr || !any_active() || any_down() || g.pose || word(rdram, kLevelEndKindAt) != 1) return;
     for (int t = 0; t < kPlayers; t++) {
@@ -3936,39 +4039,7 @@ void thrown_hits(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t frame = word(rdram, kCaughtFrame + 4 * ts);
         if (std::find(std::begin(kThrownFrames), std::end(kThrownFrames), frame) == std::end(kThrownFrames)) continue;
         for (int d = 0; d < kPlayers; d++) {
-            const uint32_t ds = kSlotOf[d];
-            if (d == t || !in_play(rdram, d) || word(rdram, kCaught + 4 * ds) != 0) continue;
-            float d2 = 0.0f;
-            for (int k = 0; k < 3; k++) {
-                const float v = word_float(rdram, kPosOf[k] + 4 * ts) - word_float(rdram, kPosOf[k] + 4 * ds);
-                d2 += v * v;
-            }
-            if (!(d2 < kThrownReach * kThrownReach)) continue;
-            uint32_t body = 0;  // its body this frame, not guarded
-            const uint32_t bodies = std::min<uint32_t>(word(rdram, kBodies.count), kBodies.capacity);
-            for (uint32_t b = 0; b < bodies && body == 0; b++) {
-                const uint32_t e = kBodies.entries + kHitStride * b;
-                if (word(rdram, e) == ds && !ability_attack(rdram, 0, b)) body = e;
-            }
-            if (body == 0 || (word(rdram, body + 0x10) & 0x80000000u) != 0 || cannot_hurt(rdram, ctx, ds)) continue;
-            // The thrown Kirby as an enemy's entry (id, damage, plain class),
-            // in the hurt one's place (coop_around_hurt), the thrown one running.
-            const uint32_t at[10] = {d != 0 && ts == 0 ? ds : ts, 0, float_bits(kThrownDamage), 0, 0, 0, 0, 0, 0, 0};
-            for (uint32_t k = 0; k < 10; k++) word(rdram, kFfAttack + 4 * k) = at[k];
-            for (uint32_t k = 0; k < 9; k++) word(rdram, kFfContact + 4 * k) = 0;
-            for (uint32_t k = 0; k < 3; k++) word(rdram, kFfContact + 0x18 + 4 * k) = word(rdram, kPosOf[k] + 4 * ts);
-            const float before = health(rdram, d);
-            const uint32_t current = word(rdram, kOmCurrentObj);
-            word(rdram, kOmCurrentObj) = word(rdram, kGObjOf + 4 * ts);
-            word(rdram, kHitResult + 4 * ds) = 0;
-            call(rdram, ctx, g_hurt, kFfAttack, body, kFfContact);
-            word(rdram, kOmCurrentObj) = current;
-            if (g_trace) {
-                fprintf(stdout, "[halberd] co-op trace: thrown: %s", kirby_name(ts));
-                fprintf(stdout, " hits %s: result %X, health %.0f -> %.0f\n", kirby_name(ds), word(rdram, kHitResult + 4 * ds), before,
-                        health(rdram, d));
-                fflush(stdout);
-            }
+            if (d != t) flying_kirby_hits(rdram, ctx, ts, d);
         }
     }
 }

@@ -874,7 +874,12 @@ entry in `page_enhancements` (`src/menu.cpp`).
   and it goes down. The one caught plays the game's heavy-hit animations
   (`func_80174C10_ovl3`): knocked up while pulled in, tumbling over in the
   star's place while it flies (the star is not drawn), then it falls and
-  lands. Only an enemy hit hurts it (the star's hit word: a wall writes 1,
+  lands. Held up over the holder's head (C, L or R with it in the mouth,
+  `func_80174504_ovl3`) it shows there struggling, in the knocked-up pose;
+  down puts it back in the mouth (its power kept for a swallow), B throws
+  it as a spit. The star standing in for it (drawn as the game's star
+  block) is never shown, and one still about when it comes out goes
+  quietly (`func_801AC33C_ovl7`). Only an enemy hit hurts it (the star's hit word: a wall writes 1,
   `func_80199A38_ovl7`). With nothing in its way the star flies its full
   60 frames, out of the picture (the camera stays with the lead): the one
   inside rides it all the way, comes out where it ends, on the path, and
@@ -946,7 +951,10 @@ entry in `page_enhancements` (`src/menu.cpp`).
   fire"): a Kirby's copy-ability shots and effects hurt the other Kirby as
   an enemy's touch would (the game's own `func_8010FC30` test and
   `func_801105E8` hurt, once a frame); not the inhale, the air puff, the
-  jump's hit or a spat star. Partners in cutscenes (always with co-op, for every player in
+  jump's hit or a spat star (an enemy spat out). A Kirby spat or thrown
+  by another, riding its star, hurts any other Kirby it flies into (one
+  health, the game's own hurt, as a Kirby an enemy threw does), not the
+  one that spat it, and flies on. Partners in cutscenes (always with co-op, for every player in
   the game or with a controller in use; older files' `coop_cutscenes` is
   ignored): in Kirby's scripted moves in a level (his actions 0x46 to
   0x55, `plydemo.c`: a door, the warp star) the partner is hidden and
