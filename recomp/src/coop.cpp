@@ -324,6 +324,7 @@ struct Kirby {
     bool stacked = false;   // put on the lead's spot (a start, catch_up): steps out of it (step_out)
     int step_frames = 0;
     float step_best = 0.0f;
+    bool step_back = false;  // its spot ahead was taken (a wall, a ledge): it steps behind the lead instead
     uint32_t target[5] = {};  // where the door on its piece of path leads (coop_around_door_target)
     bool target_set = false;
     Gulp gulp;  // it is held by another Kirby
@@ -862,6 +863,7 @@ void spawn(uint8_t* rdram, recomp_context* ctx, int i, int person, bool new_room
     p.stacked = true;
     p.step_frames = 0;
     p.step_best = 0.0f;
+    p.step_back = false;
     bool others = false;
     for_partners([&](int o) { others = others || (o != i && alive(rdram, o)); });
     if (!others) {  // the first (or a new room): the camera starts on the lead
@@ -932,6 +934,7 @@ void catch_up(uint8_t* rdram, int i) {
     g.k[i].stacked = true;
     g.k[i].step_frames = 0;
     g.k[i].step_best = 0.0f;
+    g.k[i].step_back = false;
     let_go_climb(rdram, i);
 }
 
@@ -5836,6 +5839,8 @@ void scene_frame(uint8_t* rdram) {
 // or it starts to fall (a ledge: it stops there). Its stick is set for
 // those frames (after update_pads), so it moves as the game moves it.
 constexpr float kStepOut = 16.0f;  // it walks on about as far again before it stops
+constexpr float kStepGap = 50.0f;  // between the partners' spots (clear gaps where the path runs away from the camera)
+constexpr float kStepCrowded = 24.0f;  // stopped nearer than this to another Kirby, its spot is taken
 constexpr uint32_t kWaterOf = 0x800E8AE0;  // D_800E8AE0, per slot: & 6 in water
 constexpr int kStepOutStall = 10, kStepOutStart = 120;  // frames without getting further (before it starts)
 void step_out(uint8_t* rdram) {
@@ -5857,38 +5862,59 @@ void step_out(uint8_t* rdram) {
             who.step = 0.0f;
             return;
         }
-        float d2 = 0.0f;
-        for (uint32_t c = 0; c < 3; c += 2) {
-            const float d = word_float(rdram, kPosOf[c] + 4 * kSlotOf[i]) - word_float(rdram, kPosOf[c]);
-            d2 += d * d;
-        }
-        const float d = std::sqrt(d2);
+        // How far along the lead's facing it is (behind: negative), and the
+        // spot it heads for: its place's along the path ahead, a gap apart
+        // (it coasts on about 38 once its stick lets go), or behind if that
+        // one was taken.
+        const float th = word_float(rdram, kHeading);  // the lead's facing on the ground
+        const float fx = std::sin(th), fz = std::cos(th);
+        const uint32_t slot = kSlotOf[i];
+        const float px = word_float(rdram, kPosX + 4 * slot), pz = word_float(rdram, kPosZ + 4 * slot);
+        const float along = (px - word_float(rdram, kPosX)) * fx + (pz - word_float(rdram, kPosZ)) * fz;
+        const float d = k.step_back ? -along : along;
         if (d > k.step_best + 1.0f) {
             k.step_best = d;
             k.step_frames = 0;
         }
-        const float want = kStepOut * static_cast<float>(i);
+        const float want = k.step_back ? kStepOut : kStepOut + kStepGap * static_cast<float>(i - 1);
         const bool own = who.own;  // its player moves it
         const bool falling = static_cast<uint8_t>(ks_get(rdram, i, kKirbyAction, 1)) == kFallAction;
         if (falling && !own && k.step_best <= 0.0f && ++k.step_frames <= kStepOutStart) {  // put in the air (the lead is): it lands first
             who.step = 0.0f;
             return;
         }
-        const float th = word_float(rdram, kHeading);  // the lead's facing on the ground
         float right[2] = {word_float(rdram, kViewProjection), word_float(rdram, kViewProjection + 4 * 8)};
         if (own || falling || g.pose || !std::isfinite(d) || d >= want || ++k.step_frames > (k.step_best > 0.0f ? kStepOutStall : kStepOutStart) ||
             !std::isfinite(th) || !unit(right[0], right[1])) {
+            // Stopped short (a wall, a ledge) where another Kirby already
+            // stands: it takes the spot behind the lead instead, once.
+            bool crowded = false;
+            for (int o = 0; o < kPlayers; o++) {
+                if (o == i || (o != 0 && (!playing(rdram, o) || g.k[o].stacked))) continue;
+                const float ox = word_float(rdram, kPosX + 4 * kSlotOf[o]) - px, oz = word_float(rdram, kPosZ + 4 * kSlotOf[o]) - pz;
+                crowded = crowded || ox * ox + oz * oz < kStepCrowded * kStepCrowded;
+            }
+            if (!own && !k.step_back && d < want && crowded && std::isfinite(th) && !g.pose) {
+                k.step_back = true;
+                k.step_best = -along;
+                k.step_frames = 0;
+                if (g_trace) {
+                    fprintf(stdout, "[halberd] co-op trace: player %d's spot ahead is taken (%.1f): behind the lead\n", k.person + 1, d);
+                    fflush(stdout);
+                }
+                return;
+            }
             k.stacked = false;
             who.step = 0.0f;
             if (g_trace) {
-                fprintf(stdout, "[halberd] co-op trace: player %d stepped out %.1f (%s)\n", k.person + 1, d,
+                fprintf(stdout, "[halberd] co-op trace: player %d stepped out %.1f%s (%s)\n", k.person + 1, along, k.step_back ? " behind" : "",
                         own ? "its player moved" : falling ? "a ledge" : d >= want ? "clear" : "no further");
                 fflush(stdout);
             }
             return;
         }
         const float ahead = std::sin(th) * right[0] + std::cos(th) * right[1];  // the lead's facing, on screen
-        who.step = (ahead >= 0.0f ? 1.0f : -1.0f) * 0.45f;                      // ahead of it
+        who.step = (ahead >= 0.0f ? 1.0f : -1.0f) * (k.step_back ? -0.45f : 0.45f);  // ahead of it (or behind)
     });
 }
 

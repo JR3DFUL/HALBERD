@@ -954,7 +954,10 @@ entry in `page_enhancements` (`src/menu.cpp`).
   anew for the second draw, as a second draw in a frame would otherwise
   share them); a partner put on the lead's spot (joining, a room's start, a
   boss's arena, a flight back) steps out of it by itself, ahead of the lead
-  along the path (behind it is often the door just come through), as if its
+  along the path (behind it is often the door just come through), each
+  place to its own spot 50 units further on (the partners no longer bunch
+  up at a level's start; one stopped short by a wall or a ledge next to
+  another Kirby takes a spot behind the lead instead), as if its
   player pushed the stick for a moment, stopping at a ledge (one put there
   in the air, as when the lead rises out of 2-1's sand hole, lands first;
   under water it does not step, as a swimming Kirby would swim on),
