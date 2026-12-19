@@ -865,7 +865,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   Dedede's back (that ride's model 0x20069 and its animation 0x2037E,
   only Kirby's part of it drawn), and each rider is drawn a little behind
   the Kirby under it, so a stack of up to four leans back; a Kirby lands
-  on the top of a stack where that top is drawn. A rider's seat eases to
+  on the top of a stack where that top is drawn, and one carrying others
+  lands there with them (two stacks become one; a Kirby hurt in a stack
+  lets go of all above it). A rider's seat eases to
   the top of the Kirby under it as that one crouches, lands, puffs up or
   has something in its mouth. The carrier
   inhales, spits, swallows and uses any ability with them on top, and its

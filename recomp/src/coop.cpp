@@ -7190,7 +7190,10 @@ void halberd::coop_around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_
 // either leaves or flies back. Through a door or a scene, and into the next
 // room, it stays on the carrier's head (held as the scene holds a partner,
 // drawn there). Kept by person (swap_roles trades places); a Kirby carries
-// one at most, and may itself ride on another (a stack).
+// one at most, and may itself ride on another (a stack): a Kirby carrying
+// others that comes down onto another's head (a stack's top) rides there
+// with them, the two stacks one. A Kirby in a stack that is hurt lets go
+// of all above it too (each falls: its carrier is hurt).
 
 namespace {
 
@@ -7323,6 +7326,14 @@ uint8_t ride_byte(uint8_t* rdram, int p, uint32_t address) {
 bool riding(int p) {
     const int person = place_person(p);
     return person >= 0 && g_ride[person].carrier >= 0;
+}
+
+// Person a rides on b, on its head or higher up its stack.
+bool rides_on(int a, int b) {
+    for (int down = g_ride[a].carrier, k = 0; down >= 0 && k < kPlayers; down = g_ride[down].carrier, k++) {
+        if (down == b) return true;
+    }
+    return false;
 }
 
 bool carrying(int person) {
@@ -7582,14 +7593,18 @@ void ride_turn(uint8_t* rdram, const recomp_context* ctx) {
         return;
     }
     // Landing: in the air, coming down, from a jump, a fall or the float.
-    if (!g_ride_on || !g_ride_free[person] || me.again > 0 || carrying(person) || word(rdram, kOnGround) != 0 ||
+    // (one carrying others too: it lands with them on it, the two stacks one)
+    if (!g_ride_on || !g_ride_free[person] || me.again > 0 || word(rdram, kOnGround) != 0 ||
         word_float(rdram, kVelocities[1]) > 0.0f || !listed(kLandActions, byte_at(rdram, kKirbyAction)) ||
         byte_at(rdram, kKsScripted) != 0 || (word(rdram, kInWater) & 6) != 0) {
         return;
     }
     for (int c = 0; c < kPlayers; c++) {
         const int other = c == r ? -1 : place_person(c);
-        if (other < 0 || !g_ride_free[other] || carrying(other) || g_ride[other].through || !ride_lands(rdram, r, c)) continue;
+        if (other < 0 || !g_ride_free[other] || carrying(other) || g_ride[other].through || rides_on(other, person) ||
+            !ride_lands(rdram, r, c)) {
+            continue;
+        }
         me.carrier = other;
         me.gobj = ride_gobj(rdram, r);
         me.carrier_gobj = ride_gobj(rdram, c);
