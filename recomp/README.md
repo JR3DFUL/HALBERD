@@ -883,16 +883,13 @@ entry in `page_enhancements` (`src/menu.cpp`).
   mouth empty and lets the other out by it (what is in the mouth is kept
   between rooms and made again by the next room's `func_8011CCB8`), and a
   partner is made with an empty mouth, not with a copy of the lead's.
-  A Kirby caught with a copy ability brings it along: the star in the
-  mouth is that power's (`func_801BBFE4_ovl7`, or `func_801BC27C_ovl7`
-  for a combined one, as Kirby's own ability put in the mouth is,
-  `func_80174504_ovl3`) and the power is recorded as an inhaled enemy's
-  (`firstInhale`), so swallowing gives the holder that exact power through
-  the game's own swallow (`func_8011E190`: the ability, its sound and the
-  HUD panel) and the one swallowed loses it. Spat, it flies as that
-  power's star (a combined one's goes through enemies) and comes out with
-  its power; if the star combines with another power in flight, the power
-  went into the new star.
+  A Kirby caught with a copy ability brings it along for a swallow: the
+  power is recorded as an inhaled enemy's (`firstInhale`), so swallowing
+  gives the holder that exact power, single or combined, through the
+  game's own swallow (`func_8011E190`: the ability, its sound and the HUD
+  panel) and the one swallowed loses it. Spat, it keeps its power: the
+  star is the plain one for no power, as before, and the recorded power
+  is taken back.
   In the goal room's game each player dives; the first to land
   waits for the other before the prizes go, and the level ends once.
   A prize one Kirby lands on is its own: no other lands on it or sends it
