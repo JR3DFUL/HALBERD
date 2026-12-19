@@ -2619,13 +2619,13 @@ void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
 //     to the holder's health (func_801708A0_ovl3), which holds the other's
 //     health, and unkD 7 ends the star; the other goes down (START brings
 //     it back).
-//   - Its power goes with it: the star is that power's (as Kirby's own
-//     ability put in the mouth is, func_80174504_ovl3: func_801BBFE4_ovl7
-//     for one power, func_801BC27C_ovl7 for two combined), and the power is
-//     recorded as an inhaled enemy's (firstInhale, func_801A9268_ovl7), so
-//     the inhale's end makes it the mouthful's (currentInhale,
-//     func_8011E1E8) and the swallow gives it (func_8011E190: the ability,
-//     its sound and the HUD's). The one swallowed loses it.
+//   - Its power goes with it into a swallow: it is recorded as an inhaled
+//     enemy's (firstInhale, func_801A9268_ovl7), so the inhale's end makes
+//     it the mouthful's (currentInhale, func_8011E1E8) and the swallow gives
+//     it (func_8011E190: the ability, its sound and the HUD's); the one
+//     swallowed loses it. The star stays the one for no power, so a spit is
+//     as before and the one spat keeps its power (the record is taken back,
+//     with the health).
 //   - Anything else that ends the star lets the other out by the holder.
 // Pulled in and flying it plays the heavy hit's animations (victim_anim);
 // out, it falls and lands.
@@ -2685,10 +2685,8 @@ recomp_func_t* g_dump_star = nullptr;     // func_801BBFE4_ovl7(power)
 recomp_func_t* g_assign_process = nullptr;  // assign_new_process_entry(process, function)
 recomp_func_t* g_anim_set = nullptr;      // func_800A9F98(anim, time): omCurrentObj's animation
 recomp_func_t* g_anim_step = nullptr;     // animUpdateModelTreeAnimation(gobj): a frame of it
-extern recomp_func_t* g_mix_star;         // func_801BC27C_ovl7(power, how): a combined power's star (power stars, below)
 recomp_func_t* g_floor_cast = nullptr;    // func_80104958(from, to, hit, &normal, &triangle): the level's collision along a line
 constexpr uint32_t kFirstCombined = 8, kLastCombined = 0x23;  // powers from 8 up are two combined
-constexpr uint32_t kHitMixed = 0x12;  // the star's hit word: it combined with what it met (func_801A0244_ovl7, "power stars")
 
 // Bytes of Kirby i's player globals (big-endian): the lead's in place, a
 // partner's in its copy.
@@ -2717,16 +2715,21 @@ float ks_float(uint8_t* rdram, int i, uint32_t address) {
     std::memcpy(&f, &b, sizeof(f));
     return f;
 }
-// The health holder h's gulp would give, less what the one held brought.
+// The health holder h's gulp would give, less what the one held brought;
+// and its power, recorded for a swallow (the one held was all its inhale
+// caught, gulp_power): not given.
+constexpr uint32_t kKsInhales = 0x8012E854;   // currentInhale, firstInhale, secondInhale
 void take_back_gulp_health(uint8_t* rdram, int h, const Gulp& u) {
     ks_set(rdram, h, kKsSwallowHp, 4, float_bits(std::max(0.0f, ks_float(rdram, h, kKsSwallowHp) - u.hp)));
+    if (u.power != 0) {
+        for (uint32_t k = 0; k < 3; k++) ks_set(rdram, h, kKsInhales + 4 * k, 4, 0);
+    }
 }
 
 // Kirby i's mouth emptied as func_8011C87C empties it, with the counts and
 // the health a gulp would give. What is in the mouth is kept between rooms
 // (unk4, inhaledEntityData): a new room's plyInit makes it again
 // (func_8011CCB8, plyInitCatchOver; for the dump star, kind 6: a block).
-constexpr uint32_t kKsInhales = 0x8012E854;   // currentInhale, firstInhale, secondInhale
 constexpr uint32_t kKsHolding = 0x8012E86C;   // isHoldingEntity
 constexpr uint32_t kHeldThings = 0x800D6F18;  // D_800D6F18[2] (0x10 each)
 void gulp_clear_mouth(uint8_t* rdram, int i) {
@@ -2985,16 +2988,15 @@ void gulp_let_out(uint8_t* rdram, recomp_context* ctx, int v, Out where, bool hu
     u = {};
 }
 
-// The star for `power` in Kirby h's mouth, as func_80174504_ovl3 makes
-// one (the dump star, or a combined power's): the holder current (a
-// partner in its window), the star's catch argument 1, its process the
-// mouth's.
-int32_t gulp_mouth_star(uint8_t* rdram, recomp_context* ctx, int h, uint32_t power) {
+// The dump star (power 0) in Kirby h's mouth, as func_80174504_ovl3 makes
+// one: the holder current (a partner in its window), the star's catch
+// argument 1, its process the mouth's.
+int32_t gulp_mouth_star(uint8_t* rdram, recomp_context* ctx, int h) {
     if (g_dump_star == nullptr || g_assign_process == nullptr) return -1;
     if (h != 0) enter(rdram, h, false);
     const uint32_t saved = word(rdram, kOmCurrentObj);
     word(rdram, kOmCurrentObj) = word(rdram, kGObjOf);
-    int32_t star = power < kFirstCombined ? call(rdram, ctx, g_dump_star, power) : call(rdram, ctx, g_mix_star, power, 0);
+    int32_t star = call(rdram, ctx, g_dump_star, 0);
     if (star > 0 && static_cast<uint32_t>(star) < kSlots && word(rdram, kJobKind + 4 * star) == kStarJob) {
         word(rdram, kCatchArg + 4 * star) = 1;
         call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * star), kInMouth);
@@ -3012,8 +3014,7 @@ int32_t gulp_mouth_star(uint8_t* rdram, recomp_context* ctx, int h, uint32_t pow
 uint32_t gulp_power(uint8_t* rdram, int h, int v) {
     const uint32_t power = ks_get(rdram, v, kKsAbility, 4);
     const bool alone = ks_get(rdram, h, kNumberInhaling, 2) == 1 && ks_get(rdram, h, kKsNumberInhaled, 2) == 0;
-    const bool known = power < kFirstCombined || (power <= kLastCombined && g_mix_star != nullptr);
-    return alone && known ? power : 0;
+    return alone && power <= kLastCombined ? power : 0;
 }
 
 // Kirby h's inhale took `power` in, as func_801A9268_ovl7 records an
@@ -3136,7 +3137,7 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
             int32_t star = -1;
             if (inhaling && ++u.frames >= kPullFrames) {
                 u.power = gulp_power(rdram, h, v);
-                star = gulp_mouth_star(rdram, ctx, h, u.power);
+                star = gulp_mouth_star(rdram, ctx, h);
             }
             if (!inhaling || (u.frames >= kPullFrames && star <= 0)) {
                 gulp_pull_undo(rdram, h);
@@ -3261,7 +3262,6 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                 if (u.frames > 0 && hit != 0 && !u.hit && !u.stopped) {
                     u.hit = star_hit_enemy(hit);
                     u.stopped = true;
-                    if (hit == kHitMixed && u.power != 0) gulp_take_power(rdram, v);  // (it went into the combined star)
                     if (g_trace) {
                         fprintf(stdout, "[halberd] co-op trace: gulp: the star hit %s (%08X) at x %.1f\n",
                                 u.hit ? "an enemy" : "no enemy", hit, u.at[0]);
