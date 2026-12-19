@@ -83,8 +83,10 @@ Switch it on in the menu's Enhancements. Then:
   starts with 3 health; one Kirby going down doesn't end the level (the
   death song plays, then the level's music carries on where it was), only
   all of them.
-- **Together**: a shared camera; a Kirby left off screen flies back as a
-  star with a twinkle; doors take everyone along; partners appear on the
+- **Together**: a shared camera; a Kirby that has to be moved (left off
+  screen, fallen into a pit, the lead too, or let out of a mouth far from
+  where it was caught) flies there as a star with a twinkle instead of
+  popping; doors take everyone along; partners appear on the
   title screen, the stage select's cast and in cutscenes (Theater too).
 - **Kirby's Return to Dream Land / Super Star touches**: piggyback by
   landing on a standing Kirby's head (stacks lean back, ride through doors,
