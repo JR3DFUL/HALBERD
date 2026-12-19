@@ -830,7 +830,7 @@ void update_pads() {
 void gulp_clear_mouth(uint8_t* rdram, int i);  // ("gulp")
 
 // Partner place i made for `person`.
-void spawn(uint8_t* rdram, recomp_context* ctx, int i, int person) {
+void spawn(uint8_t* rdram, recomp_context* ctx, int i, int person, bool new_room = false) {
     Kirby& p = g.k[i];
     const uint32_t slot = kSlotOf[i];
     const uint32_t saved_current = word(rdram, kOmCurrentObj);
@@ -874,7 +874,11 @@ void spawn(uint8_t* rdram, recomp_context* ctx, int i, int person) {
     }
     p.far_frames = 0;
     p.offscreen_frames = 0;
-    fprintf(stdout, "[halberd] co-op: player %d joined\n", person + 1);
+    if (new_room) {
+        fprintf(stdout, "[halberd] co-op: player %d comes along to the new room\n", person + 1);
+    } else {
+        fprintf(stdout, "[halberd] co-op: player %d joined\n", person + 1);
+    }
     fflush(stdout);
 }
 
@@ -4323,7 +4327,7 @@ void respawn(uint8_t* rdram, recomp_context* ctx, int i) {
         g.k[i].person = -1;
         return;
     }
-    spawn(rdram, ctx, i, person);
+    spawn(rdram, ctx, i, person, true);
     if (!g.k[i].active) g.k[i].person = -1;
     if (g.k[i].active) {
         set_partner_health(i, hpf);
