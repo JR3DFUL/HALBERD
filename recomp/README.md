@@ -534,7 +534,7 @@ one-line summary of the settings in effect.
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
 | `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_upscale` (0: off, 2-6: textures enlarged that many times with xBRZ the first time they are drawn, through RT64's texture dump and replacements; kept in `textures/` in the data directory, so later sessions load them at once; `src/texture_upscale.cpp`); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below); `path_tracing` (false: path traced sun and sky light over the game's picture, below) |
 | `[audio]` | `volume` (0-100, default 100) |
-| `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false: Kirby's movement) with `kirby_speed` (1.0-3.0, default 1.5) and `infinite_flight` (false); `menus_4_3` (true: widescreen only while a level is played); `remove_black_border` (false); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
+| `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false: Kirby's movement) with `kirby_speed` (1.0-3.0, default 1.5) and `infinite_flight` (false); `menus_4_3` (true: widescreen only while a level is played); `remove_black_border` (false); `crystal_tracker` (false: the level's crystal shards in the HUD's lives box); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
 | `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
 | `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `connected_ports` (`"auto"` or 1-4; see Controllers) |
 | `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
@@ -700,6 +700,23 @@ entry in `page_enhancements` (`src/menu.cpp`).
   10 rows early (`zBuffer = D_8012EB00 - 0x1900`), over live variables
   (gKirbyState, the collision lists) in the rows it never draws, and RT64
   writes depth back to RDRAM.
+- Crystal tracker (`crystal_tracker`, default false): in a level with
+  crystal shards, the HUD's lives box shows the lives at 3/5 size and,
+  under them, the level's three shards, each one the game has recorded
+  filled and the others as outlines, in the colours of the HUD theme's
+  digits (`src/crystal_tracker.cpp`, around `draw_kirby_lives`). The
+  record is `D_800D6BC8[world * 4 + stage]` (bit i, shard i), which
+  `func_800B9CB4` sets the moment a shard is picked up, so the tracker
+  follows at once; a world's boss stage (and Dark Star) has none and shows
+  the plain lives. The shards are the game's own pictures, the stage
+  select's shard panel (bank 3 images 571, all three empty, and 578, all
+  three taken: 64 x 32 I4, read from the ROM), each shard from one of the
+  two and made smaller. The HUD picture (320 x 48, drawn at line 182) ends
+  six lines under the box and the frame's last ten lines belong to the
+  next framebuffer, so there is no room under the box itself; inside it,
+  the tracker is part of the HUD's picture and shows and hides with the
+  HUD (cutscenes, the goal room, boss intros), in widescreen and beside
+  co-op's split HUD alike.
 - Co-op (experimental; `coop`, default false): in a level, START on
   controller 2 drops in a second Kirby, drawn as Keeby (yellow), with 3
   health, multiplayer's starting health: a Kirby with more drops to 3
@@ -941,9 +958,12 @@ entry in `page_enhancements` (`src/menu.cpp`).
   up, the boss standing) the camera is at the plain midpoint and a partner
   flies back only after two seconds out of the picture with the lead in it
   (Acro's arena moves on and leaves a Kirby behind; Whispy Woods' shows it
-  all), not for being far apart, and does not step out again. Only 16-colour palettes are recoloured (only colours with as
-  much blue as green, Kirby's pink, are made the player's): the stone
-  form's rock has 256 and keeps its own (a 16-colour copy drew it black). The game's own HUD is split while they
+  all), not for being far apart, and does not step out again. Palettes of up to 32 colours are recoloured (only colours with as
+  much blue as green, Kirby's pink, are made the player's), which takes in
+  the needle form's spikes (a 32-colour palette, its first 16 Kirby's
+  pink), so they are in the player's colour: the stone
+  form's rock loads 64 (as the ice form does) and keeps its own grey (a
+  16-colour copy drew it black). The game's own HUD is split while they
   play: the health row holds both players' pips at half height, player 1's
   pink and player 2's yellow (the HUD theme's pictures, recoloured; empty
   slots the game's slot shape at half height, darkened line by line as the

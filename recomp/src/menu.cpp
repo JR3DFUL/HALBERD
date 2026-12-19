@@ -766,6 +766,7 @@ void page_enhancements(halberd::Settings& s) {
         if (entry("Remove black border", s.remove_black_border)) {
             mark(halberd::kMenuChangeGraphics);  // RT64's border option and the margins' repaint
         }
+        entry("Crystal tracker", s.crystal_tracker);
         entry("Co-op (experimental)", s.coop);
         if (s.coop) {
             sub_row("Boss health");

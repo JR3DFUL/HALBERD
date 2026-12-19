@@ -136,6 +136,9 @@ infinite_flight = false
 # width act as they would on screen. menus_4_3: menus, the level select and
 # cutscenes stay at the game's 4:3 (their pictures are made for it).
 menus_4_3 = true
+# crystal_tracker: in a level, the HUD's lives box shows the level's three
+# crystal shards under the lives, each one taken filled.
+crystal_tracker = false
 # Co-op (experimental): in a level, START on controller 2 drops in a
 # second Kirby; holding START for two seconds drops out.
 # coop_boss_scale: a boss's (and a miniboss's) health grows by this many
@@ -709,6 +712,7 @@ private:
         get_bool(e, "infinite_flight", s_.infinite_flight);
         known_.insert("enhancements.widescreen_objects");  // older files: now always on
         get_bool(e, "menus_4_3", s_.menus_4_3);
+        get_bool(e, "crystal_tracker", s_.crystal_tracker);
         get_bool(e, "coop", s_.coop);
         {
             bool old = true;  // older files' coop_boss_health = false: no scaling
@@ -1069,6 +1073,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
         boolean(b.remove_black_border));
     add(a.menus_4_3 != b.menus_4_3, "enhancements", "menus_4_3", boolean(b.menus_4_3));
+    add(a.crystal_tracker != b.crystal_tracker, "enhancements", "crystal_tracker", boolean(b.crystal_tracker));
     add(a.coop != b.coop, "enhancements", "coop", boolean(b.coop));
     add(a.coop_boss_scale != b.coop_boss_scale, "enhancements", "coop_boss_scale", std::to_string(b.coop_boss_scale));
     add(a.coop_friendly_fire != b.coop_friendly_fire, "enhancements", "coop_friendly_fire",
