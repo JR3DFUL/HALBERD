@@ -350,7 +350,7 @@ namespace halberd {
     void coop_around_star_old(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_801C0588_ovl7, func_801C05E0_ovl7
     void coop_around_star_gone(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801C06C8_ovl7
     void coop_around_star_combine(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801A0244_ovl7
-    void coop_bind_star_mix(recomp_func_t* mix);  // func_801A0244_ovl7, called
+    void coop_bind_star_mix(recomp_func_t* mix);  // func_801BC27C_ovl7 (reqMixStarTrk), called
     void coop_around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801A9930_ovl7
     // Piggyback (coop.cpp, "ride"): func_801529C0_ovl3, Kirby's collision commit.
     void coop_around_ground(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);

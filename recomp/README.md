@@ -832,12 +832,18 @@ entry in `page_enhancements` (`src/menu.cpp`).
   star or an enemy's power; a thrown star that reaches another Kirby
   bursts there and gives it its power, or the two combined by the game's
   own table (`func_8011E1E8`), shown in that player's part of the ability
-  box. A thrown star that meets a star another Kirby holds up (or that
-  Kirby) combines with it as with a star on the loose: the game's own
-  combine (`func_801A0244_ovl7`, run in the held star's update,
-  `func_801A9930_ovl7`) makes the combined star there, to be inhaled, and
-  both stars go (the same power twice makes its double, as the table
-  has it). (A partner's held star used to burst at once: the joint it sits on
+  box. A thrown or spat thing with a power (a star, or an enemy with a
+  copy ability spat out) that meets a star another Kirby holds up (or
+  that Kirby) combines with it, and the holder keeps holding the combined
+  star up: made as C makes one (`func_80174504_ovl3`: `func_801BC27C_ovl7`
+  held by the mouth's process, `func_801A9618_ovl7`) in place of the old
+  one, in the held star's update (`func_801A9930_ovl7`). Two such things
+  from two Kirbys that meet in flight make the combined star where they
+  met, on the loose (`reqMixStarTrk`, as `func_801A0244_ovl7` makes one).
+  Powers combine by the game's table, `func_8011E1E8`: the same power
+  twice makes its double, and a combined power keeps itself (as
+  swallowing a combined star with an enemy does); a thing with no power
+  combines with nothing. (A partner's held star used to burst at once: the joint it sits on
   is picked by comparing the holder's model, `func_800AA8E4`, and a
   partner's is a copy, so those checks are asked of the copy's source.)
   `coop_boss_scale` (default 100, "Boss health" in the menu, 0-200%
