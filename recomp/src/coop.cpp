@@ -6925,18 +6925,19 @@ constexpr uint8_t kFloatAction = 9;
 // func_8022E58C_ovl19) the player is one object with one model, 0x20069:
 // Dedede with Kirby on his back, Kirby its layout nodes 5-15 (node 5, his
 // middle, under node 3 at 123.6 up and 197.3 back). Standing,
-// func_80229794_ovl19 plays 0x2037E (face 0x2037F). A rider standing on a
-// head takes that model and that animation, and is drawn with Dedede's
-// other parts out of sight (far below, so what their lists set up for
-// Kirby's stays), Kirby's middle a Kirby's middle above the head it sits
-// on, leaning as he does on Dedede; anything else it does gets Kirby's own
-// model back first (ride_process).
+// func_80229794_ovl19 plays 0x2037E (face 0x2037F). A rider takes that
+// model and that animation as it lands on a head, and again as soon as it
+// stands there after anything else, its mouth empty (ride_sit: no landing
+// or standing first), and is drawn with Dedede's other parts out of sight
+// (far below, so what their lists set up for Kirby's stays), Kirby's
+// middle a Kirby's middle above the head it sits on, leaning as he does on
+// Dedede; anything else it does gets Kirby's own model back first
+// (ride_process).
 constexpr uint32_t kRidePoseModel = 0x20069, kRidePoseStand = 0x2037E;
 constexpr float kPoseHeight = 24.0f;    // the top of a sitting rider above its feet (another rides there)
 constexpr uint32_t kKirbyModels[3] = {0x20007, 0x20009, 0x20007};  // D_80196D48_ovl3, by gKirbyState.unk4
 constexpr float kKirbyMiddle = 100.0f;  // Kirby's middle above his feet, in model units (his model's pivot)
 constexpr float kPoseAway = 100000.0f;  // how far below Dedede's other parts are drawn (model units)
-constexpr int kPoseAfter = 12;          // frames on a head (standing) before it sits as on Dedede
 constexpr uint32_t kGameObjProcess = 0x800DE510;  // gEntityGObjProcessArray: an object's action thread
 constexpr uint32_t kRidingWhat = 0x800D6FB2;  // D_800D6FB2 (s16): 2 riding Dedede (func_8022E58C_ovl19)
 constexpr uint32_t kOnGround = 0x800E8920;   // D_800E8920, per slot
@@ -6956,6 +6957,7 @@ constexpr uint8_t kLandActions[] = {5, 6, 8, 9};
 constexpr uint8_t kCarryStart[] = {0, 1, 7};
 constexpr uint8_t kCarryNot[] = {0x15, 0x16, 0x17, 0x1B, 0x1C, 0x1D, 0x1F};
 constexpr uint8_t kRideAbility = 0x1A;  // using its ability (B, func_80151448_ovl3)
+constexpr uint8_t kRideLanding = 7;
 constexpr uint8_t kRideDoor = 0x1D;  // the carrier going into a door (func_80156050_ovl3)
 const char* const kRideDoorWhy = "the carrier's door or scene";  // (ride_turn: through it, not off)
 
@@ -6968,7 +6970,6 @@ struct Ride {
     int through_frames = 0;
     int through_playing = 0;  // frames the room has played since
     uint32_t pose = 0;  // the rider's GObj while it has the Dedede ride's model (ride_process)
-    int standing = 0;   // frames it has stood on the head
 };
 Ride g_ride[kPlayers];               // by the rider's person
 bool g_ride_on = false;              // rides this frame (a room playing, no scene)
@@ -7167,6 +7168,36 @@ bool ride_lands(uint8_t* rdram, int c) {
     return dx * dx + dz * dz < kRideReach * kRideReach && before >= top - kRideWindow && now <= top + kRideWindow;
 }
 
+// The rider in its turn, standing on a head or coming down onto it from a
+// jump or a fall (the game's landing too; nothing in its mouth), sits as
+// on Dedede from this frame: that ride's model and animation. A landing is
+// made standing (as set_kirby_action_1(0, 1); its thread is held while it
+// sits, ride_process), so the game's landing does not play first.
+bool ride_sits(uint8_t action) {
+    return action == 0 || action == 1 || action == kRideLanding;
+}
+void ride_sit(uint8_t* rdram, const recomp_context* ctx, int person) {
+    Ride& me = g_ride[person];
+    const uint8_t action = byte_at(rdram, kKirbyAction);
+    const uint32_t cur = word(rdram, kOmCurrentObj);
+    const bool landing = action == kRideLanding || (listed(kLandActions, action) && action != kFloatAction);  // (the float lets its air out first)
+    if (g_model_set == nullptr || g_anim_set == nullptr || byte_at(rdram, kKsMouth) != 0 || !(ride_sits(action) || landing)) return;
+    if (landing || (me.pose == cur && action == kRideLanding)) {
+        word(rdram, kKsActionChange) = 0;
+        byte_at(rdram, kKsPrevAction) = action;
+        byte_at(rdram, kKirbyAction) = 1;
+    }
+    if (me.pose == cur) return;
+    me.pose = cur;
+    call(rdram, ctx, g_model_set, kRidePoseModel);
+    call(rdram, ctx, g_anim_set, kRidePoseStand + 1, 0);
+    call(rdram, ctx, g_anim_set, kRidePoseStand, 0);
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: ride: player %c sits as on Dedede (action %u)\n", 'A' + person, action);
+        fflush(stdout);
+    }
+}
+
 // Kirby r's collision this frame, in its turn: on a head, or landing on one.
 void ride_turn(uint8_t* rdram, const recomp_context* ctx) {
     const int r = g.swapped ? g.in : 0;
@@ -7216,19 +7247,7 @@ void ride_turn(uint8_t* rdram, const recomp_context* ctx) {
         }
         ride_pin(rdram, c);
         me.frames++;
-        // Standing on the head a while: the Dedede ride's model and pose.
-        const uint8_t action = byte_at(rdram, kKirbyAction);
-        me.standing = action == 0 || action == 1 ? me.standing + 1 : 0;
-        if (me.pose == 0 && me.standing >= kPoseAfter && g_model_set != nullptr && g_anim_set != nullptr) {
-            me.pose = word(rdram, kOmCurrentObj);
-            call(rdram, ctx, g_model_set, kRidePoseModel);
-            call(rdram, ctx, g_anim_set, kRidePoseStand + 1, 0);
-            call(rdram, ctx, g_anim_set, kRidePoseStand, 0);
-            if (g_trace) {
-                fprintf(stdout, "[halberd] co-op trace: ride: player %c sits as on Dedede\n", 'A' + person);
-                fflush(stdout);
-            }
-        }
+        ride_sit(rdram, ctx, person);
         return;
     }
     // Landing: in the air, coming down, from a jump, a fall or the float.
@@ -7243,13 +7262,14 @@ void ride_turn(uint8_t* rdram, const recomp_context* ctx) {
         me.carrier = other;
         me.gobj = ride_gobj(rdram, r);
         me.carrier_gobj = ride_gobj(rdram, c);
-        me.frames = me.standing = 0;
+        me.frames = 0;
         // no speed along the path (so it lands standing, func_8016F240_ovl3), no turn
         word(rdram, kKsTurning) &= ~1u;
         word(rdram, kKsTurnDirection) = 0;
         ride_pin(rdram, c, true);
         fprintf(stdout, "[halberd] co-op: player %c rides on player %c\n", 'A' + person, 'A' + other);
         fflush(stdout);
+        ride_sit(rdram, ctx, person);  // (from this first frame on the head)
         return;
     }
 }
@@ -7519,7 +7539,6 @@ bool ride_process(uint8_t* rdram, const recomp_context* ctx, uint32_t proc, uint
         word(rdram, kOmCurrentObj) = saved;
         if (rp != 0) leave(rdram);
         r.pose = gobj;
-        r.standing = kPoseAfter;
         if (rp != 0) show_partner(rdram, rp, true);
         if (g_trace) {
             fprintf(stdout, "[halberd] co-op trace: ride: player %c sits on player %c from the start of the room\n", 'A' + q, 'A' + r.carrier);
@@ -7541,7 +7560,7 @@ bool ride_process(uint8_t* rdram, const recomp_context* ctx, uint32_t proc, uint
     }
     if (p != 0 && (held(p) || g.k[p].ret.active || scene_holds(rdram, p))) return false;  // (run_object holds it)
     const uint8_t action = static_cast<uint8_t>(ks_get(rdram, p, kKirbyAction, 1));
-    const bool standing = action == 0 || action == 1;
+    const bool standing = ride_sits(action);
     if (me.carrier >= 0 && (standing || me.through)) return true;
     if (p != 0) enter(rdram, p, false);
     const uint32_t saved = word(rdram, kOmCurrentObj);
