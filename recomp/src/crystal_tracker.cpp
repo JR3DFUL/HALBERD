@@ -13,18 +13,18 @@
 // draw_kirby_lives puts the two lives digits (18 x 30 pictures
 // D_800D5460[theme * 10 + digit], at x 34 and 52, line 8) where the box is
 // the same in every HUD theme; with the tracker on, that place shows the
-// digits at 3/5 size on top and the shards under them, both in the colours
-// of the theme's digits. Being part of the HUD picture, the tracker shows
-// and hides with the HUD (cutscenes, the goal room, boss intros), and the
-// co-op split HUD, which starts right of the box, leaves it alone.
+// digits at 3/5 size (in the theme's own colours) on top and the shards
+// under them. Being part of the HUD picture, the tracker shows and hides
+// with the HUD (cutscenes, the goal room, boss intros), and the co-op split
+// HUD, which starts right of the box, leaves it alone.
 //
-// The shards are the game's own pictures of them: the stage select's shard
-// panel (ovl4: model 0x3001F, texture animation 0x30029) shows one of eight
-// 64 x 32 I4 pictures, bank 3 images 571-578, picked by
-// func_801542B8_ovl4 as 4 * shard 1 + 2 * shard 2 + shard 3; image 571 has
-// all three empty (outlines), 578 all three taken (filled). Each shard is
-// taken from one of those two, by its own state, the empty ones at half
-// strength, and the whole made smaller.
+// The shards are drawn as the stage select's sketchbook bookmark marks a
+// level's (ovl4 func_801543C8_ovl4, its frame from func_801542B8_ovl4:
+// purple diamonds, filled when taken, outlined when not), in the HUD's own
+// clean pixel style: a taken one is a purple diamond in four shaded facets
+// lit from the top left (as the health pips are), with a dark outline and a
+// glint; one not taken is its outline, the inside faintly tinted. In
+// widescreen, which stretches the HUD picture, they are drawn narrower.
 //
 // The data. D_800D6BC8[world * 4 + stage] (u8: bit i, shard i of the
 // level; func_80153294_ovl4) is the save's record; func_800B9CB4 sets the
@@ -33,7 +33,7 @@
 // D_800BE504 (stage) (game.c, states 11 and 12); a world's last stage is
 // its boss (D_800BE560 stages per world, func_801532CC_ovl4) and has none.
 //
-// Pictures are read from the ROM through the game's bank tables
+// The digits' pictures are read from the ROM through the game's bank tables
 // (D_800D0184[bank]: image offsets and their ROM base, as func_800A8934
 // reads them) the first time they are needed.
 
@@ -82,29 +82,29 @@ constexpr uint32_t kDigitsX = 34, kDigitsY = 8, kDigitW = 18, kDigitH = 30, kDig
 constexpr uint32_t kAreaW = 2 * kDigitW;
 // The tracker's layout in that place.
 constexpr uint32_t kSmallW = 11, kSmallH = 18;  // a digit at 3/5 size
-constexpr uint32_t kShardsW = 28, kShardsH = 12;
+// A shard: a diamond up to 9 x 11, three in a row 12 apart, under the digits.
+constexpr uint32_t kShardW = 9, kShardH = 11, kShardStep = 12;
+constexpr uint32_t kShardsMid = kDigitsX + kAreaW / 2 - kShardStep;  // the first one's middle column
 constexpr uint32_t kShardsY = kDigitsY + kSmallH;
-static_assert(kShardsY + kShardsH == kDigitsY + kDigitH);
-
-// The stage select's shard pictures: 64 x 32 I4, the shards on lines 3-29,
-// shard 1 left of x 24, shard 3 from x 44.
-constexpr uint32_t kShardsEmpty = 0x3023B, kShardsTaken = 0x30242;
-constexpr uint32_t kPicW = 64, kPicH = 32, kPicTop = 3, kPicRows = 27;
-constexpr uint32_t kSlotEdge[2] = {24, 44};
-constexpr float kEmptyStrength = 0.5f;
+static_assert(kShardsY + kShardH <= kDigitsY + kDigitH);
 
 struct Rgb {
     float r, g, b;
 };
+constexpr Rgb rgb8(int r, int g, int b) {
+    return {r / 255.0f, g / 255.0f, b / 255.0f};
+}
+// The shards' purples; one not taken: its outline, the inside at kEmptyTint.
+constexpr Rgb kOutline = rgb8(72, 24, 128), kLit = rgb8(200, 156, 255), kUpper = rgb8(164, 108, 244),
+              kLower = rgb8(140, 84, 220), kShade = rgb8(108, 56, 188), kGlint = rgb8(244, 232, 255),
+              kEmpty = rgb8(150, 100, 220);
+constexpr float kEmptyTint = 0.18f;
 Rgb rgb_of(uint16_t px) {
     return {((px >> 11) & 31) / 31.0f, ((px >> 6) & 31) / 31.0f, ((px >> 1) & 31) / 31.0f};
 }
 uint16_t px_of(const Rgb& c, uint16_t alpha) {
     auto q = [](float v) { return static_cast<uint16_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 31.0f)); };
     return static_cast<uint16_t>((q(c.r) << 11) | (q(c.g) << 6) | (q(c.b) << 1) | (alpha & 1));
-}
-float distance(const Rgb& a, const Rgb& b) {
-    return (a.r - b.r) * (a.r - b.r) + (a.g - b.g) * (a.g - b.g) + (a.b - b.b) * (a.b - b.b);
 }
 
 // An image of the game's (bank << 16 | index), from the ROM.
@@ -125,12 +125,9 @@ struct Pictures {
     bool ok = false;
     std::array<std::array<uint16_t, kDigitW * kDigitH>, 10> digits{};
     uint16_t bg = 0;
-    Rgb ink{};
-    bool shards_read = false;
-    std::array<float, kPicW * kPicRows> empty{}, taken{};  // I4 as 0-1
 } g_pics;
 
-// The digits of a theme: their pictures, background and ink.
+// The digits of a theme: their pictures and background.
 bool read_digits(uint8_t* rdram, int theme) {
     if (g_pics.theme == theme) return g_pics.ok;
     g_pics.theme = theme;
@@ -145,43 +142,8 @@ bool read_digits(uint8_t* rdram, int theme) {
             }
         }
     }
-    // The background is a digit's corner; the ink, the colours furthest
-    // from it (their average, from all ten).
-    g_pics.bg = g_pics.digits[0][0];
-    const Rgb bg = rgb_of(g_pics.bg);
-    float furthest = 0.0f;
-    for (const auto& pic : g_pics.digits) {
-        for (uint16_t px : pic) furthest = std::max(furthest, distance(rgb_of(px), bg));
-    }
-    if (furthest <= 0.0f) return false;
-    Rgb sum{0.0f, 0.0f, 0.0f};
-    int n = 0;
-    for (const auto& pic : g_pics.digits) {
-        for (uint16_t px : pic) {
-            const Rgb c = rgb_of(px);
-            if (distance(c, bg) < 0.7f * furthest) continue;
-            sum.r += c.r, sum.g += c.g, sum.b += c.b;
-            n++;
-        }
-    }
-    g_pics.ink = {sum.r / n, sum.g / n, sum.b / n};
+    g_pics.bg = g_pics.digits[0][0];  // (a digit's corner: the box behind it)
     g_pics.ok = true;
-    return true;
-}
-
-bool read_shards(uint8_t* rdram) {
-    if (g_pics.shards_read) return true;
-    const std::vector<uint8_t> e = rom_image(rdram, kShardsEmpty), t = rom_image(rdram, kShardsTaken);
-    if (e.size() < kPicW * kPicH / 2 || t.size() < kPicW * kPicH / 2) return false;
-    for (uint32_t y = 0; y < kPicRows; y++) {
-        for (uint32_t x = 0; x < kPicW; x++) {
-            const uint32_t o = ((y + kPicTop) * kPicW + x) / 2;
-            const int shift = (x & 1) ? 0 : 4;
-            g_pics.empty[y * kPicW + x] = ((e[o] >> shift) & 15) / 15.0f;
-            g_pics.taken[y * kPicW + x] = ((t[o] >> shift) & 15) / 15.0f;
-        }
-    }
-    g_pics.shards_read = true;
     return true;
 }
 
@@ -201,6 +163,45 @@ float area_mean(Get get, float sx0, float sx1, float sy0, float sy1) {
     return area > 0.0f ? sum / area : 0.0f;
 }
 
+// A shard `w` wide (odd, 3-9) as a pattern, rows of kShardW: '.' outside,
+// 'o' the outline, 'a'/'b' the upper facets (the left one lit), 'c'/'d'
+// the lower, 'w' the glint (on the first row three wide inside). The
+// diamond is the pixels at least half inside it.
+std::array<char, kShardW * kShardH> shard_pattern(int w) {
+    std::array<char, kShardW * kShardH> p;
+    p.fill('.');
+    const float cx = (w - 1) * 0.5f, cy = (kShardH - 1) * 0.5f, rx = w * 0.5f, ry = kShardH * 0.5f;
+    auto inside = [&](int x, int y) {
+        if (x < 0 || y < 0 || x >= w || y >= static_cast<int>(kShardH)) return false;
+        int n = 0;
+        for (int sy = 0; sy < 4; sy++) {
+            for (int sx = 0; sx < 4; sx++) {
+                const float px = x - 0.5f + (sx + 0.5f) / 4.0f, py = y - 0.5f + (sy + 0.5f) / 4.0f;
+                if (std::fabs(px - cx) / rx + std::fabs(py - cy) / ry <= 1.0f) n++;
+            }
+        }
+        return n >= 8;
+    };
+    bool glint = false;
+    for (int y = 0; y < static_cast<int>(kShardH); y++) {
+        int across = 0;
+        for (int x = 0; x < w; x++) {
+            if (!inside(x, y)) continue;
+            char& c = p[y * kShardW + x];
+            if (!inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1)) {
+                c = 'o';
+                continue;
+            }
+            c = y <= cy ? (x <= cx ? 'a' : 'b') : (x <= cx ? 'c' : 'd');
+            across++;
+        }
+        for (int x = 0; !glint && across >= 3 && x < w; x++) {
+            if (p[y * kShardW + x] == 'a') p[y * kShardW + x] = 'w', glint = true;
+        }
+    }
+    return p;
+}
+
 uint16_t& hud_px(uint8_t* rdram, uint32_t x, uint32_t y) {
     return half(rdram, kHudImage + 2 * (y * kHudWidth + x));
 }
@@ -208,7 +209,7 @@ uint16_t& hud_px(uint8_t* rdram, uint32_t x, uint32_t y) {
 // The lives digits' place: the digits small on top, the shards under them.
 bool compose(uint8_t* rdram, uint32_t bits) {
     const int theme = static_cast<int>(word(rdram, kHudTheme));
-    if (theme < 0 || theme > 4 || !read_digits(rdram, theme) || !read_shards(rdram)) return false;
+    if (theme < 0 || theme > 4 || !read_digits(rdram, theme)) return false;
     for (uint32_t y = 0; y < kDigitH; y++) {
         for (uint32_t x = 0; x < kAreaW; x++) hud_px(rdram, kDigitsX + x, kDigitsY + y) = g_pics.bg;
     }
@@ -235,23 +236,28 @@ bool compose(uint8_t* rdram, uint32_t bits) {
             }
         }
     }
-    // The shards: each from the empty or the taken picture.
-    const float sx = static_cast<float>(kPicW) / kShardsW, sy = static_cast<float>(kPicRows) / kShardsH;
-    const uint32_t s0 = kDigitsX + (kAreaW - kShardsW) / 2;
-    auto shard_at = [&](int x, int y) {
-        const uint32_t slot = x < static_cast<int>(kSlotEdge[0]) ? 0 : x < static_cast<int>(kSlotEdge[1]) ? 1 : 2;
-        const float v = ((bits >> slot) & 1) != 0 ? g_pics.taken[y * kPicW + x] : g_pics.empty[y * kPicW + x] * kEmptyStrength;
-        return v;
-    };
-    for (uint32_t y = 0; y < kShardsH; y++) {
-        for (uint32_t x = 0; x < kShardsW; x++) {
-            const float a = std::min(1.0f, 1.25f * area_mean(shard_at, x * sx, (x + 1) * sx, y * sy, (y + 1) * sy));
-            if (a <= 0.02f) continue;
-            uint16_t& px = hud_px(rdram, s0 + x, kShardsY + y);
-            const Rgb under = rgb_of(px);
-            px = px_of({under.r + (g_pics.ink.r - under.r) * a, under.g + (g_pics.ink.g - under.g) * a,
-                        under.b + (g_pics.ink.b - under.b) * a},
-                       px);
+    // The shards. Widescreen stretches the HUD picture by the widening, so
+    // they are drawn that much narrower and keep their shape.
+    const float widen = std::max(1.0f, halberd::widescreen_factor());
+    const int w = std::clamp(2 * static_cast<int>(std::lround((kShardW / widen - 1.0f) / 2.0f)) + 1, 3, static_cast<int>(kShardW));
+    const std::array<char, kShardW * kShardH> shard = shard_pattern(w);
+    for (uint32_t i = 0; i < 3; i++) {
+        const bool taken = ((bits >> i) & 1) != 0;
+        const uint32_t x0 = kShardsMid + kShardStep * i - static_cast<uint32_t>(w - 1) / 2;
+        for (uint32_t y = 0; y < kShardH; y++) {
+            for (uint32_t x = 0; x < static_cast<uint32_t>(w); x++) {
+                const char k = shard[y * kShardW + x];
+                if (k == '.') continue;
+                Rgb c = kEmpty;
+                float a = k == 'o' ? 1.0f : kEmptyTint;
+                if (taken) {
+                    c = k == 'o' ? kOutline : k == 'a' ? kLit : k == 'b' ? kUpper : k == 'c' ? kLower : k == 'd' ? kShade : kGlint;
+                    a = 1.0f;
+                }
+                uint16_t& px = hud_px(rdram, x0 + x, kShardsY + y);
+                const Rgb under = rgb_of(px);
+                px = px_of({under.r + (c.r - under.r) * a, under.g + (c.g - under.g) * a, under.b + (c.b - under.b) * a}, px);
+            }
         }
     }
     return true;
