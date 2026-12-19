@@ -5201,11 +5201,15 @@ void halberd::coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp
 //     another Kirby inhaling it there takes it.
 //   - A thrown star that reaches another Kirby gives it its power, or the
 //     combination of the two by the game's own table (func_8011E1E8).
-//   - A thrown star that meets a star another Kirby holds up (or that
-//     Kirby) combines with it as with a star on the loose: the game's own
-//     combine, run in the held star's update, makes the combined star there
-//     and both stars go (coop_around_held). In the game no two stars are
-//     about at once, so neither tests the other.
+//   - A thrown or spat thing with a power (a star, or an enemy spat out)
+//     that meets a star another Kirby holds up (or that Kirby) combines
+//     with it: the holder holds the combined star up instead, made as C
+//     makes one (coop_around_held). Two such things from two Kirbys that
+//     meet in flight make the combined star there, on the loose. Powers
+//     combine by the game's own table (func_8011E1E8: a combined power
+//     keeps itself, as swallowing one with an enemy does); a thing with no
+//     power combines with nothing (func_801A0244_ovl7). In the game no two
+//     such things are about at once, so neither tests the other.
 
 namespace {
 
@@ -5225,11 +5229,15 @@ constexpr uint32_t kCombineSound = 0xF4, kPowerSound = 0x104;  // (func_801C02D0
 constexpr uint32_t kLastPower = 0x23;
 constexpr float kReach = 26.0f;               // a thrown star this near a Kirby (across) reaches it
 constexpr uint32_t kHeldUpdate = 0x801A9930;  // func_801A9930_ovl7: a held thing's update
-constexpr uint32_t kStarMixed = 0x12;         // (D_800E83E0) combined: a thrown or held star goes quietly
+constexpr uint32_t kStarMixed = 0x12;         // (D_800E83E0) combined: a thrown or spat thing goes quietly
+constexpr uint32_t kSpatUpdate = 0x801AAAF8;  // func_801AAAF8_ovl7: anything spat from the mouth, flying
+constexpr uint32_t kThrownShotUpdate = 0x801C26BC;  // func_801C26BC_ovl7: a thrown star shot (0x24 on)
+constexpr uint32_t kGoneQuietly = 0x801AC33C;  // func_801AC33C_ovl7 (a process): goes without a burst
+constexpr uint32_t kRecordOf = 0x800E1B50;    // D_800E1B50, per slot: an enemy's or a star's record
 
 recomp_func_t* g_combine = nullptr;  // func_8011E1E8(a, b): the power two powers make
-recomp_func_t* g_star_mix = nullptr;  // func_801A0244_ovl7(slot): the running star or enemy combines with that thrown star
-uint32_t g_meets[kSlots] = {};        // a held-up star -> 1 + the thrown star that met it (pass_powers)
+recomp_func_t* g_mix_star = nullptr;  // func_801BC27C_ovl7(power, how): reqMixStarTrk, a combined power's star
+uint32_t g_meets[kSlots] = {};        // a held-up star -> 1 + the thrown thing that met it (pass_powers)
 
 bool power_star(uint8_t* rdram, uint32_t slot) {
     if (slot == 0 || slot >= kSlots || word(rdram, kJobKind + 4 * slot) != kStarJob || byte_at(rdram, kItemKind + slot) != 6) {
@@ -5442,24 +5450,59 @@ uint32_t shot_of(uint8_t* rdram, uint32_t slot) {
     return 0;
 }
 
-// A thrown star (a power's, not a combined one) touching a star another
-// Kirby holds up, or that Kirby (a star thrown at it from the ground passes
-// under the one it holds up). Held up (gKirbyState.unkD 2), a star runs
-// func_801A9930_ovl7 sitting on its holder's joint and puts out a shot
-// (func_801117BC) with its shapes there; a thrown star puts out its own.
-// Neither tests the other (in the game no two can be about: a player's
-// older star bursts), so the thrown star's shapes are tested against the
-// held star's and the holder's body by the game's own test (func_8010FC30,
-// as friendly_fire does), on last frame's lists. Returns the held star or 0.
+// The power a thing carries, as func_801A0244_ovl7 reads it: its record's
+// unk88->unkC->unk0->unk1C->unk4 (a star's power, an enemy's copy power;
+// a star shot's is the power in it, 0 for none).
+uint32_t carried_power(uint8_t* rdram, uint32_t slot) {
+    uint32_t p = slot < kSlots ? word(rdram, kRecordOf + 4 * slot) : 0;
+    for (const uint32_t at : {0x88u, 0xCu, 0x0u, 0x1Cu}) {
+        if ((p >> 24) != 0x80) return 0;
+        p = word(rdram, p + at);
+    }
+    if ((p >> 24) != 0x80) return 0;
+    const uint32_t power = word(rdram, p + 4);
+    return power <= kLastPower ? power : 0;
+}
+
+// A Kirby's thing in flight, which puts out a shot: a star thrown from over
+// its head (a power's, a combined one's, a star shot's) or anything spat
+// from its mouth (an enemy, a star).
+bool in_flight(uint8_t* rdram, uint32_t slot) {
+    if (slot == 0 || slot >= kSlots || word(rdram, kJobKind + 4 * slot) == 0xFFFFFFFF || word(rdram, kHitEvent + 4 * slot) != 0) {
+        return false;
+    }
+    const uint32_t u = word(rdram, kUpdateOf + 4 * slot);
+    return (u == kThrownUpdates[0] || u == kThrownUpdates[1] || u == kThrownShotUpdate || u == kSpatUpdate) &&
+           kirby_slot(word(rdram, kParentOf + 4 * slot));
+}
+
+// Whether two shots' shapes touch, by the game's own test (func_8010FC30,
+// as friendly_fire does: `b` as an enemy's entry in kFfAttack, done by now).
+bool shots_touch(uint8_t* rdram, const recomp_context* ctx, uint32_t a, uint32_t b, uint32_t b_slot) {
+    const uint32_t at[10] = {b_slot, 0, 0, 0, 0, 0, 0, word(rdram, b + 0x18), word(rdram, b + 0x1C), word(rdram, b + 0x20)};
+    for (uint32_t k = 0; k < 10; k++) word(rdram, kFfAttack + 4 * k) = at[k];
+    for (uint32_t k = 0; k < 9; k++) word(rdram, kFfContact + 4 * k) = 0;
+    return call(rdram, ctx, g_overlap, a, kFfAttack, kFfContact) != 0;
+}
+
+// A thing in flight with a power touching a star another Kirby holds up,
+// or that Kirby (a star thrown at it from the ground passes under the one
+// it holds up), where the two make a power the held star has not. Held up
+// (gKirbyState.unkD 2), a star runs func_801A9930_ovl7 sitting on its
+// holder's joint and puts out a shot (func_801117BC) with its shapes
+// there; the thing in flight puts out its own. Tested on last frame's
+// lists. Returns the held star or 0.
 uint32_t held_star_met(uint8_t* rdram, const recomp_context* ctx, uint32_t star, uint32_t thrower) {
-    if (g_overlap == nullptr || g_star_mix == nullptr || word(rdram, kUpdateOf + 4 * star) != kThrownUpdates[0]) return 0;
-    const uint32_t shot = shot_of(rdram, star);
+    const uint32_t theirs = carried_power(rdram, star);
+    const uint32_t shot = theirs != 0 && g_overlap != nullptr && g_mix_star != nullptr ? shot_of(rdram, star) : 0;
     if (shot == 0) return 0;
     for (uint32_t held = 1; held < kSlots; held++) {
         if (held == star || !power_star(rdram, held) || word(rdram, kUpdateOf + 4 * held) != kHeldUpdate) continue;
         const uint32_t holder = word(rdram, kParentOf + 4 * held);
         if (holder == thrower || !kirby_slot(holder) || word(rdram, kHitEvent + 4 * held) != 0) continue;
-        if (half(rdram, kItemId + 2 * held) >= 8) continue;  // (a combined power's star combines no more)
+        const uint32_t mine = carried_power(rdram, held);
+        const uint32_t now = mine != 0 ? static_cast<uint32_t>(call(rdram, ctx, g_combine, mine, theirs)) : 0;
+        if (now == mine || now == 0 || now > kLastPower) continue;  // (a combined power's star keeps itself)
         const uint32_t up = shot_of(rdram, held);
         if (up == 0) continue;
         uint32_t targets[1 + kBodies.capacity] = {up};  // the held star's shot, the holder's body
@@ -5468,42 +5511,82 @@ uint32_t held_star_met(uint8_t* rdram, const recomp_context* ctx, uint32_t star,
         for (uint32_t i = 0; i < bodies; i++) {
             if (word(rdram, kBodies.entries + kHitStride * i) == holder) targets[n++] = kBodies.entries + kHitStride * i;
         }
-        // The thrown star's shot as an enemy's entry (kFfAttack: friendly_fire's, done by now).
-        const uint32_t at[10] = {star, 0, 0, 0, 0, 0, 0, word(rdram, shot + 0x18), word(rdram, shot + 0x1C), word(rdram, shot + 0x20)};
         for (uint32_t t = 0; t < n; t++) {
-            for (uint32_t k = 0; k < 10; k++) word(rdram, kFfAttack + 4 * k) = at[k];
-            for (uint32_t k = 0; k < 9; k++) word(rdram, kFfContact + 4 * k) = 0;
-            if (call(rdram, ctx, g_overlap, targets[t], kFfAttack, kFfContact) != 0) {
-                if (g_trace) {
-                    fprintf(stdout, "[halberd] co-op trace: power star %u (thrown) touches held star %u%s, frame %d\n", star, held,
-                            t == 0 ? "" : " (its holder)", g.frames);
-                    fflush(stdout);
-                }
-                return held;
+            if (!shots_touch(rdram, ctx, targets[t], shot, star)) continue;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: %u in flight (power %u) touches held star %u%s, frame %d\n", star, theirs, held,
+                        t == 0 ? "" : " (its holder)", g.frames);
+                fflush(stdout);
             }
+            return held;
         }
     }
     return 0;
 }
 
+// Two things in flight from two Kirbys, each with a power, that touch: the
+// combined star is made where the first was, on the loose, as
+// func_801A0244_ovl7 makes one for a thrown star and what it hits
+// (reqMixStarTrk(power, 1), there), the newest star of the first's
+// Kirby; both go. Returns whether they did.
+bool mixed_in_flight(uint8_t* rdram, const recomp_context* ctx, uint32_t a, uint32_t thrower) {
+    const uint32_t pa = carried_power(rdram, a);
+    const uint32_t shot = pa != 0 && g_overlap != nullptr && g_mix_star != nullptr ? shot_of(rdram, a) : 0;
+    if (shot == 0) return false;
+    for (uint32_t b = 1; b < kSlots; b++) {
+        if (b == a || !in_flight(rdram, b) || word(rdram, kParentOf + 4 * b) == thrower) continue;
+        const uint32_t pb = carried_power(rdram, b);
+        const uint32_t other = pb != 0 ? shot_of(rdram, b) : 0;
+        if (other == 0 || !shots_touch(rdram, ctx, shot, other, b)) continue;
+        const uint32_t now = static_cast<uint32_t>(call(rdram, ctx, g_combine, pa, pb));
+        if (now == 0 || now > kLastPower) continue;
+        const uint32_t saved = word(rdram, kOmCurrentObj), catch_arg = word(rdram, kCatchArg + 4 * a);
+        const uint32_t newest = word(rdram, kTheStar);
+        word(rdram, kOmCurrentObj) = word(rdram, kGObjOf + 4 * a);
+        const int32_t made = call(rdram, ctx, g_mix_star, now, 1);
+        word(rdram, kOmCurrentObj) = saved;
+        word(rdram, kCatchArg + 4 * a) = catch_arg;
+        if (made <= 0 || static_cast<uint32_t>(made) >= kSlots) return false;
+        if (const int i = partner_of_slot(thrower); i != 0) {
+            set_word(i, kTheStar, static_cast<uint32_t>(made));
+            word(rdram, kTheStar) = newest;
+        }
+        word(rdram, kHitEvent + 4 * a) = kStarMixed;
+        word(rdram, kHitEvent + 4 * b) = kStarMixed;
+        if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kCombineSound);
+        if (g_trace) {
+            fprintf(stdout,
+                    "[halberd] co-op trace: %u (power %u, slot %u's) and %u (power %u, slot %u's) meet in flight at %.1f %.1f %.1f: "
+                    "made star %d (power %u), frame %d\n",
+                    a, pa, thrower, b, pb, word(rdram, kParentOf + 4 * b), word_float(rdram, kPosX + 4 * a),
+                    word_float(rdram, kPosY + 4 * a), word_float(rdram, kPosZ + 4 * a), made, now, g.frames);
+            fflush(stdout);
+        }
+        return true;
+    }
+    return false;
+}
+
 // Once a level frame with a partner in the game: a thrown star near another
 // Kirby gives it its power (or the two combined) and bursts there. A power
-// that would make no change flies on. One that meets a star another Kirby
-// holds up combines with it in the held star's update (coop_around_held).
+// that would make no change flies on. A thing in flight that meets a star
+// another Kirby holds up combines with it in the held star's update
+// (coop_around_held); two that meet in flight combine there.
 void pass_powers(uint8_t* rdram, const recomp_context* ctx) {
     if (g_combine == nullptr) return;
     std::fill(std::begin(g_meets), std::end(g_meets), 0u);
     for (uint32_t star = 1; star < kSlots; star++) {
-        if (!power_star(rdram, star) || word(rdram, kHitEvent + 4 * star) != 0) continue;
-        const uint32_t update = word(rdram, kUpdateOf + 4 * star);
-        if (update != kThrownUpdates[0] && update != kThrownUpdates[1]) continue;
+        if (!in_flight(rdram, star)) continue;
         const uint32_t thrower = word(rdram, kParentOf + 4 * star);
-        const uint32_t power = half(rdram, kItemId + 2 * star);
-        if (!kirby_slot(thrower) || power > kLastPower) continue;
         if (const uint32_t held = held_star_met(rdram, ctx, star, thrower); held != 0) {
             g_meets[held] = star + 1;
             continue;
         }
+        if (mixed_in_flight(rdram, ctx, star, thrower)) continue;
+        const uint32_t update = word(rdram, kUpdateOf + 4 * star);
+        if (!power_star(rdram, star) || (update != kThrownUpdates[0] && update != kThrownUpdates[1])) continue;
+        const uint32_t power = half(rdram, kItemId + 2 * star);
+        if (power > kLastPower) continue;
         for (int i = 0; i < kPlayers; i++) {
             const uint32_t kirby = kSlotOf[i];
             if (kirby == thrower || !takes_power(rdram, i)) continue;
@@ -5591,38 +5674,49 @@ void halberd::coop_around_star_combine(uint8_t* rdram, recomp_context* ctx, reco
 }
 
 void halberd::coop_bind_star_mix(recomp_func_t* mix) {
-    g_star_mix = mix;
+    g_mix_star = mix;
 }
 
 // func_801A9930_ovl7: a held thing's update, in its holder's place. A star
-// held up that a thrown star met (pass_powers) combines with it as a star
-// on the loose does in its hit test (func_801C02D0_ovl7): the game makes
-// the combined star there (func_801A0244_ovl7, reqMixStarTrk) and the
-// thrown star goes (0x12); so does this one, in its own update (0x12:
-// func_801AC33C_ovl7, its holder's gKirbyState.unkD -2 lets go).
+// held up that a thing in flight met (pass_powers) is swapped for the star
+// of the two combined, held up as C makes one (func_80174504_ovl3: the
+// power's star, func_801BBFE4_ovl7, or a combined one's, func_801BC27C_ovl7
+// how 0, made by Kirby; its catch argument 1; its process the mouth's,
+// func_801A9618_ovl7, which holds it up while gKirbyState.unkD is 2). The
+// old one goes quietly without its holder letting go (func_801AC33C_ovl7
+// as a process; 0x12 in its hit word would make the holder let go), and so
+// does the thing that met it (0x12). The combine sound plays
+// (func_801C02D0_ovl7's).
 void halberd::coop_around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t self = running_slot(rdram);
     if (settings().coop && self < kSlots && g_meets[self] != 0) {
         const uint32_t star = g_meets[self] - 1;
         g_meets[self] = 0;
-        const bool still = power_star(rdram, self) && word(rdram, kHitEvent + 4 * self) == 0 && power_star(rdram, star) &&
-                           word(rdram, kUpdateOf + 4 * star) == kThrownUpdates[0] && word(rdram, kHitEvent + 4 * star) == 0;
-        const uint32_t mine = half(rdram, kItemId + 2 * self), theirs = still ? half(rdram, kItemId + 2 * star) : 0;
-        const int32_t made = still ? call(rdram, ctx, g_star_mix, star) : -1;
+        const uint32_t mine = power_star(rdram, self) && word(rdram, kHitEvent + 4 * self) == 0 ? carried_power(rdram, self) : 0;
+        const uint32_t theirs = in_flight(rdram, star) ? carried_power(rdram, star) : 0;
+        const uint32_t now = mine != 0 && theirs != 0 ? static_cast<uint32_t>(call(rdram, ctx, g_combine, mine, theirs)) : 0;
+        int32_t made = -1;
+        if (now != mine && now != 0 && now <= kLastPower && g_dump_star != nullptr && g_assign_process != nullptr) {
+            const uint32_t saved = word(rdram, kOmCurrentObj);
+            word(rdram, kOmCurrentObj) = word(rdram, kGObjOf);  // the holder (slot 0 in its place)
+            made = now < 8 ? call(rdram, ctx, g_dump_star, now) : call(rdram, ctx, g_mix_star, now, 0);
+            word(rdram, kOmCurrentObj) = saved;
+            if (made <= 0 || static_cast<uint32_t>(made) >= kSlots || word(rdram, kJobKind + 4 * made) != kStarJob) made = -1;
+        }
         if (made != -1) {
-            word(rdram, kHitEvent + 4 * self) = kStarMixed;
+            word(rdram, kCatchArg + 4 * made) = 1;
+            call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * made), kInMouth);
+            word(rdram, kHitEvent + 4 * star) = kStarMixed;
+            word(rdram, kUpdateOf + 4 * self) = 0;
+            call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * self), kGoneQuietly);
             if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kCombineSound);
         }
-        if (g_trace && still) {
-            const uint32_t m = static_cast<uint32_t>(made);
-            auto at = [&](uint32_t s, int k) { return word_float(rdram, (k == 0 ? kPosX : k == 1 ? kPosY : kPosZ) + 4 * s); };
-            fprintf(stdout,
-                    "[halberd] co-op trace: power star %u (thrown, power %u, at %.1f %.1f %.1f) meets held star %u (power %u, at "
-                    "%.1f %.1f %.1f, in place %d): made %d (power %u), frame %d\n",
-                    star, theirs, at(star, 0), at(star, 1), at(star, 2), self, mine, at(self, 0), at(self, 1), at(self, 2),
-                    g.swapped ? g.in : 0, made, m < kSlots ? half(rdram, kItemId + 2 * m) : 0, g.frames);
+        if (g_trace && mine != 0 && theirs != 0) {
+            fprintf(stdout, "[halberd] co-op trace: held star %u (power %u, in place %d) and %u in flight (power %u): held star %d (power %u), frame %d\n",
+                    self, mine, g.swapped ? g.in : 0, star, theirs, made, now, g.frames);
             fflush(stdout);
         }
+        if (made != -1) return;
     }
     original(rdram, ctx);
 }
