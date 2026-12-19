@@ -21,7 +21,8 @@
 // fixed when the game first asks: with connected_ports = "auto" it is the
 // keyboard's port plus every port holding a controller at that moment (the
 // controllers already plugged in are opened before the game starts), with
-// 1-4 it is that many ports. A port that was counted stays connected (idle)
+// 1-4 it is at least that many ports (a port holding a controller counts
+// too). A port that was counted stays connected (idle)
 // while its controller is unplugged, so the game's player mapping never
 // shifts, and a controller plugged back in returns to the lowest free port.
 
@@ -165,11 +166,11 @@ void sync_game_ports(uint8_t* rdram) {
     }
 }
 
+// A fixed connected_ports is a minimum: ports holding a controller always
+// count too (an older menu wrote connected_ports = 2, which shut players
+// 3-4 out of co-op).
 int connected_mask() {
     const int fixed = halberd::settings().connected_ports;
-    if (fixed > 0) {
-        return (1 << fixed) - 1;
-    }
     std::lock_guard lock{g_pads_mutex};
     int now = in_use_mask_locked();
     int boot = g_boot_mask.load();
@@ -177,7 +178,7 @@ int connected_mask() {
         g_boot_mask.store(now);
         boot = now;
     }
-    return boot | now;
+    return (fixed > 0 ? (1 << fixed) - 1 : 0) | boot | now;
 }
 
 void open_pad(int device_index) {

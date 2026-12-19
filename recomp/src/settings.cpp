@@ -163,7 +163,8 @@ keyboard_port = 1
 # How many controller ports the game sees as connected: "auto" (the
 # keyboard's port plus every controller connected, also one plugged in
 # while the game runs: it joins the game's count as the next player) or
-# 1 to 4 (that many from the start).
+# 1 to 4 (at least that many from the start; a port holding a controller
+# always counts too).
 connected_ports = "auto"
 
 [keyboard]

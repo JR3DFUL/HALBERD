@@ -1191,7 +1191,9 @@ plugged in later joins the game's count as the next player (input.cpp,
 `input_sync_game_ports`, before the game's per-frame player mapping
 `func_80003DC0`). A counted port stays connected while its controller is
 unplugged, so players never shift. `connected_ports = 1`-`4` in the file
-fixes the count from the start instead.
+counts at least that many ports from the start; a port holding a
+controller always counts too (an older menu row wrote `2`, which kept
+players 3-4 out of co-op).
 
 ### Scripted input (headless runs)
 
