@@ -80,7 +80,7 @@ def manifest(program):
             "check": {"n64_id": "K4"},
         }],
         "start": {"program": [program], "args": ["--rom={input:game}"]},
-        "saves": ["{data}/saves"],
+        "saves": ["{data}/saves", "{data}/settings.toml"],
     }
 
 
