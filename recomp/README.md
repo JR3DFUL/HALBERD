@@ -888,10 +888,13 @@ entry in `page_enhancements` (`src/menu.cpp`).
   (`func_80174C10_ovl3`): knocked up while pulled in, tumbling over in the
   star's place while it flies (the star is not drawn), then it falls and
   lands. Held up over the holder's head (C, L or R with it in the mouth,
-  `func_80174504_ovl3`) it shows there struggling, in the knocked-up pose;
+  `func_80174504_ovl3`) it shows there struggling, in the knocked-up pose,
+  sitting on the holder's raised arms (walking and jumping with it);
   down puts it back in the mouth (its power kept for a swallow), B throws
   it as a spit. The star standing in for it (drawn as the game's star
-  block) is never shown, and one still about when it comes out goes
+  block) is never shown: hidden as it is made, and kept hidden whatever
+  its own processes ask (`func_800AFBB4`, which shows or hides an object,
+  is wrapped), so no frame has it; one still about when it comes out goes
   quietly (`func_801AC33C_ovl7`). Only an enemy hit hurts it (the star's hit word: a wall writes 1,
   `func_80199A38_ovl7`). With nothing in its way the star flies its full
   60 frames, out of the picture (the camera stays with the lead): the one

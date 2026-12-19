@@ -285,6 +285,7 @@ constexpr Wrap kWraps[] = {
     {"func_80110150", nullptr, halberd::coop_around_contact},  // an object's checks against the players' hit lists (enemies, power stars)
     {"func_80110B00", nullptr, halberd::coop_around_contact},
     {"func_80110FD4", nullptr, halberd::coop_around_contact},
+    {"func_800AFBB4", nullptr, halberd::coop_around_show},  // an object shown or hidden (never the gulp's stand-in star)
     {"request_job", nullptr, halberd::coop_around_request_job},
     // (story cutscenes: player 2 beside Kirby)
     {"func_80152DB8_ovl6", nullptr, halberd::coop_around_scene_model},  // a cutscene actor made, with its model
