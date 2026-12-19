@@ -833,8 +833,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   infinite flight); nobody can inhale a rider. A rider falls off when it
   is hurt, or when the carrier is hurt, caught, goes down or swims.
   Through a door or a scene the stack stays as it is: the rider goes in
-  on the carrier's head (held as the scene holds a partner) and is on it
-  again as the carrier comes out in the next room. A Kirby inhaling with the other in front of it (100 units)
+  on the carrier's head (held as the scene holds a partner) and sits on
+  it from the first frame of the next room as the carrier comes out (its
+  own walk out there is skipped). A Kirby inhaling with the other in front of it (100 units)
   catches it as it would an enemy: it is pulled in and held, its
   controller with it (a caught lead is made the partner first), and the
   game's own star for no power (`func_801BBFE4_ovl7`) stands in for it in
