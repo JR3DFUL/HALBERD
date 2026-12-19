@@ -77,6 +77,7 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "halberd.hpp"
@@ -344,6 +345,7 @@ struct Coop {
     Person people[kPlayers];
     // inside a partner's window
     bool swapped = false;
+    std::thread::id window_thread;  // the game thread that opened it (coop_thread_ended)
     int in = 0;  // the partner whose window it is
     uint32_t p1_gobj = 0;
     uint32_t counts_before[3] = {};
@@ -696,6 +698,7 @@ void enter(uint8_t* rdram, int i, bool itself = true) {
     }
     g.swapped = true;
     g.in = i;
+    g.window_thread = std::this_thread::get_id();
     g_windows++;
 }
 
@@ -3087,6 +3090,7 @@ struct View {
     bool on = false;
     uint32_t partner = 0;
     uint32_t lead_gobj = 0, partner_gobj = 0;
+    std::thread::id thread;  // the game thread that took it (coop_thread_ended)
 } g_view;
 
 bool enemy_job(uint32_t job) {
@@ -3230,6 +3234,7 @@ void view_enter(uint8_t* rdram, uint32_t partner) {
     word(rdram, g_view.partner_gobj + kGObjObjId) = 0;
     word(rdram, g_view.lead_gobj + kGObjObjId) = partner;
     g_view.on = true;
+    g_view.thread = std::this_thread::get_id();
 }
 
 void view_leave(uint8_t* rdram) {
@@ -3251,6 +3256,27 @@ void run_enemy(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uin
     original(rdram, ctx);
     if (g_view.on) view_leave(rdram);
 }
+
+} // namespace
+
+// A game thread ended (ultramodern's thread_terminated in a blocking
+// receive, caught by halberd_run_hook / halberd_pause_self, which jump to
+// the thread's start without unwinding) inside a window it opened: the
+// object manager waits in one while a partner's thread process runs. Slot
+// 0 and the partner are traded back first, or the next frame would run
+// with them traded.
+void halberd::coop_thread_ended(uint8_t* rdram) {
+    const std::thread::id self = std::this_thread::get_id();
+    const bool window = g.swapped && g.window_thread == self, view = g_view.on && g_view.thread == self;
+    if (window) leave(rdram);
+    if (view) view_leave(rdram);
+    if (window || view) {
+        fprintf(stdout, "[halberd] co-op: a game thread ended inside a partner's %s; traded back\n", window ? "turn" : "view");
+        fflush(stdout);
+    }
+}
+
+namespace {
 
 // Once a frame (coop_frame).
 void update_targets(uint8_t* rdram) {
@@ -4887,6 +4913,10 @@ void step_out(uint8_t* rdram) {
         const float want = kStepOut * static_cast<float>(i);
         const bool own = who.own;  // its player moves it
         const bool falling = static_cast<uint8_t>(ks_get(rdram, i, kKirbyAction, 1)) == kFallAction;
+        if (falling && !own && k.step_best <= 0.0f && ++k.step_frames <= kStepOutStart) {  // put in the air (the lead is): it lands first
+            who.step = 0.0f;
+            return;
+        }
         const float th = word_float(rdram, kHeading);  // the lead's facing on the ground
         float right[2] = {word_float(rdram, kViewProjection), word_float(rdram, kViewProjection + 4 * 8)};
         if (own || falling || g.pose || !std::isfinite(d) || d >= want || ++k.step_frames > (k.step_best > 0.0f ? kStepOutStall : kStepOutStart) ||

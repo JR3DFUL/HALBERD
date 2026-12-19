@@ -306,6 +306,7 @@ namespace halberd {
     void coop_gulp_bind(recomp_func_t* dump_star, recomp_func_t* assign_process);  // a Kirby inhaling the other
     void coop_gulp_anim_bind(recomp_func_t* anim_set, recomp_func_t* anim_step);  // the one inhaled tumbling
     void coop_frame(uint8_t* rdram, recomp_context* ctx);  // entry of func_800F61A0
+    void coop_thread_ended(uint8_t* rdram);  // a game thread ended (halberd_run_hook): its partner window closed
     // [enhancements] coop_friendly_fire: func_8010FC30 (a player entry against
     // an enemy's) and func_801105E8 (a player body hurt).
     void coop_bind_friendly_fire(recomp_func_t* overlap, recomp_func_t* hurt);
