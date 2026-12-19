@@ -224,6 +224,8 @@ jobs:
         env:
           HALBERD_CI_RENDERER: "Vulkan D3D12:setup"
           HALBERD_CI_PACKAGE_OUT: download
+          LP_NUM_THREADS: "2"
+          VK_LOADER_DEBUG: error,warn
 
       # The ready-to-run download: the unpacked package, so it is one zip.
       - name: Keep the download
@@ -232,8 +234,6 @@ jobs:
           name: HALBERD-Windows-x64
           path: download/
           if-no-files-found: error
-          LP_NUM_THREADS: "2"
-          VK_LOADER_DEBUG: error,warn
 
       - name: ccache statistics
         if: always()
