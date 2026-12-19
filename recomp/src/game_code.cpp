@@ -592,6 +592,7 @@ void halberd_run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
         terminated = true;
     }
     if (terminated) {
+        halberd::coop_thread_ended(rdram);  // (a co-op partner's window this thread opened)
         if (t_thread_base != nullptr) {
             HALBERD_LONGJMP(*t_thread_base);
         }
@@ -613,6 +614,7 @@ void halberd_pause_self(uint8_t* rdram) {
         terminated = true;
     }
     if (terminated) {
+        halberd::coop_thread_ended(rdram);  // (a co-op partner's window this thread opened)
         if (t_thread_base != nullptr) {
             HALBERD_LONGJMP(*t_thread_base);
         }

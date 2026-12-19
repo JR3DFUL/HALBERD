@@ -749,7 +749,11 @@ entry in `page_enhancements` (`src/menu.cpp`).
   and the last Kirby's death animation plays (the game's world hold,
   `func_8011DA34`, reaches processes through stale per-slot pointers, and
   a partner made mid-level may own that memory: `func_800B1E08` leaves a
-  Kirby's process alone unless the slot is its own). A new partner starts
+  Kirby's process alone unless the slot is its own). A game thread ended
+  while it waits inside a partner's turn (the object manager waits there
+  for the partner's thread process; halberd_run_hook then jumps to the
+  thread's start without unwinding) trades slot 0 and the partner back
+  first (`coop_thread_ended`). A new partner starts
   on the lead's spot, not at the height `plyInit` gives it (its piece of
   path's end, the top of 2-1's rising-sand room). Where King Dedede
   carries Kirby (2-2's sixth area, 4-4's and 5-4's third: the area's kind
@@ -854,8 +858,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   share them); a partner put on the lead's spot (joining, a room's start, a
   boss's arena, a flight back) steps out of it by itself, ahead of the lead
   along the path (behind it is often the door just come through), as if its
-  player pushed the stick for a moment, stopping at a ledge, and the
-  story cutscenes (ovl6,
+  player pushed the stick for a moment, stopping at a ledge (one put there
+  in the air, as when the lead rises out of 2-1's sand hole, lands first),
+  and the story cutscenes (ovl6,
   Kirby's own models there: bank 4's 2-5 and 0x58) show Keeby beside
   Kirby once player 2 has played and not dropped out. On the title screen
   a Kirby for each further controller port the game counts
