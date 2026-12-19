@@ -1901,9 +1901,9 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
             fflush(stdout);
         }
     }
-    float hp[kPlayers];
+    float hp[kPlayers];  // (all first: a meal reaches places after the eater's too)
+    for (int i = 0; i < kPlayers; i++) hp[i] = can_share(rdram, i) ? health(rdram, i) : -1.0f;
     for (int i = 0; i < kPlayers; i++) {
-        hp[i] = can_share(rdram, i) ? health(rdram, i) : -1.0f;
         const bool ate = hp[i] >= 0.0f && g.k[i].hp_seen >= 0.0f && hp[i] > g.k[i].hp_seen + 0.01f;
         // the candy: its frames start (or start again), func_80121D3C
         const int left = hp[i] >= 0.0f ? candy_left(rdram, i) : 0;
@@ -1920,7 +1920,13 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
                     candy ? " the invincibility candy" : "", ate ? g.k[i].hp_seen : hp[i], hp[i]);
             fflush(stdout);
         }
-        // those it rides or carries with (piggyback) touch it: they have it at once
+        // the whole piggyback stack it is in (under it and on it) touches
+        // it: they have it at once
+        if (g_trace && in_ride(i)) {
+            fprintf(stdout, "[halberd] co-op trace: player %d eats in a stack on player %d\n", (i == 0 ? lead_person() : g.k[i].person) + 1,
+                    (stack_base(i) == 0 ? lead_person() : g.k[stack_base(i)].person) + 1);
+            fflush(stdout);
+        }
         for (int t = 0; t < kPlayers; t++) {
             if (t == i || stack_base(t) != stack_base(i) || !(hp[t] > 0.0f)) continue;
             float mid[3];
@@ -4528,31 +4534,36 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     pass_powers(rdram, ctx);
     draw_split_hud(rdram, ctx);
     g.frames++;
-    // Test aid: HALBERD_COOP_TEST_EAT=<frame>[:<place>]: the lead (or that
-    // partner) gains 2 health then, as food would.
-    if (const char* t = std::getenv("HALBERD_COOP_TEST_EAT"); t != nullptr && std::atoi(t) == g.frames && g_change_hp != nullptr) {
-        const char* at = std::strchr(t, ':');
-        const int i = at != nullptr ? std::clamp(std::atoi(at + 1), 0, kPlayers - 1) : 0;
+    // Test aids: HALBERD_COOP_TEST_EAT=<frame>[:<place>][,...]: the lead (or
+    // that partner) gains 2 health then, as food would;
+    // HALBERD_COOP_TEST_CANDY (the same form): takes the invincibility candy
+    // then (as func_80121F14 does).
+    auto test_places = [&](const char* name, auto&& f) {
+        const char* t = std::getenv(name);
+        for (const char* p = t; p != nullptr && *p != '\0';) {
+            char* end = nullptr;
+            const long at = std::strtol(p, &end, 10);
+            const int i = *end == ':' ? std::clamp(std::atoi(end + 1), 0, kPlayers - 1) : 0;
+            if (at == g.frames && (i == 0 || playing(rdram, i))) f(i);
+            p = std::strchr(end, ',');
+            if (p != nullptr) p++;
+        }
+    };
+    test_places("HALBERD_COOP_TEST_EAT", [&](int i) {
         if (i == 0) {
-            call_f(rdram, ctx, g_change_hp, 2.0f);
-        } else if (playing(rdram, i)) {
+            if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, 2.0f);
+        } else {
             set_partner_health(i, std::min(6.0f, health(rdram, i) + 2.0f));
         }
-    }
-    // Test aid: HALBERD_COOP_TEST_CANDY=<frame>[:<place>]: the lead (or that
-    // partner) takes the invincibility candy then (as func_80121F14 does).
-    if (const char* t = std::getenv("HALBERD_COOP_TEST_CANDY"); t != nullptr && std::atoi(t) == g.frames) {
-        const char* at = std::strchr(t, ':');
-        const int i = at != nullptr ? std::clamp(std::atoi(at + 1), 0, kPlayers - 1) : 0;
-        if (i == 0 || playing(rdram, i)) {
-            if ((ks_get(rdram, i, kKsCandyOn, 1) & 1) == 0) {
-                ks_set(rdram, i, kKsCandyOn, 1, ks_get(rdram, i, kKsCandyOn, 1) | 1);
-            } else {
-                ks_set(rdram, i, kKsCandyLeft, 2, kCandyFrames);
-            }
-            ks_set(rdram, i, kKsCandyTaken, 4, ks_get(rdram, i, kKsCandyTaken, 4) & ~1u);
+    });
+    test_places("HALBERD_COOP_TEST_CANDY", [&](int i) {
+        if ((ks_get(rdram, i, kKsCandyOn, 1) & 1) == 0) {
+            ks_set(rdram, i, kKsCandyOn, 1, ks_get(rdram, i, kKsCandyOn, 1) | 1);
+        } else {
+            ks_set(rdram, i, kKsCandyLeft, 2, kCandyFrames);
         }
-    }
+        ks_set(rdram, i, kKsCandyTaken, 4, ks_get(rdram, i, kKsCandyTaken, 4) & ~1u);
+    });
     // Test aid: HALBERD_COOP_TEST_DOWN=<frame>:<place>[,...]: that partner
     // loses its last health then, as a pit takes it (down at once).
     if (const char* t = std::getenv("HALBERD_COOP_TEST_DOWN"); t != nullptr) {
