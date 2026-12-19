@@ -462,6 +462,7 @@ void scene_frame(uint8_t* rdram);  // scenes, below
 bool scene_holds(uint8_t* rdram, int i);
 bool scene_hides(uint8_t* rdram, int i);
 void step_out(uint8_t* rdram);
+void let_go_climb(uint8_t* rdram, int i);
 void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj);
 void scene_partner_left(int person);
 void test_p2_input(int person, uint16_t& buttons, float& x);  // power stars, below (a test aid)
@@ -926,6 +927,7 @@ void catch_up(uint8_t* rdram, int i) {
     g.k[i].stacked = true;
     g.k[i].step_frames = 0;
     g.k[i].step_best = 0.0f;
+    let_go_climb(rdram, i);
 }
 
 // Whether a slot's position is in the picture, by the game's own view x
@@ -5192,6 +5194,24 @@ void halberd::coop_around_request_job(uint8_t* rdram, recomp_context* ctx, recom
 namespace {
 
 constexpr uint32_t kActionOf = 0x800DDC50;     // gEntityFuncListIDArray: an object's action (Kirby: D_80196990_ovl3)
+constexpr uint32_t kClimbAction = 0xD;         // on a vine or a ladder (func_801712F8_ovl3, after set_kirby_action_1(0xA, 0xD))
+
+// A partner put on the lead's spot (catch_up) while it climbs a vine or a
+// ladder lets go there and falls, as set_kirby_action_1(6, 6) does; else its
+// climb pulls it back onto its vine (4-1) and it keeps climbing beside a lead
+// on the ground. Put by a climbing lead, it falls to what is below.
+void let_go_climb(uint8_t* rdram, int i) {
+    if (g.swapped || !alive(rdram, i) || word(rdram, kActionOf + 4 * kSlotOf[i]) != kClimbAction) return;
+    enter(rdram, i, false);
+    byte_at(rdram, kKsPrevAction) = byte_at(rdram, kKirbyAction);
+    word(rdram, kKsActionChange) = kFallAction;
+    byte_at(rdram, kKirbyAction) = kFallAction;
+    leave(rdram);
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: player %d lets go of its vine by the lead\n", g.k[i].person + 1);
+        fflush(stdout);
+    }
+}
 constexpr uint32_t kSceneFirst = 0x46, kSceneLast = 0x55;  // Kirby's scripted moves (plydemo.c)
 constexpr uint32_t kPoseScene = 0x48;          // the crystal pose (for everyone: coop_around_crystal_pose)
 constexpr uint32_t kSceneCommand = 0x8015A560;  // D_8015A560_ovl6: the cutscene script's step (slot at +3, model at +4)
