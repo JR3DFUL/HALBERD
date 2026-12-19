@@ -470,8 +470,8 @@ void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
 void scene_partner_left(int person);
 void test_p2_input(int person, uint16_t& buttons, float& x);  // power stars, below (a test aid)
 void star_test_aids(uint8_t* rdram, bool in_level);
-uint32_t flyback_star_make(uint8_t* rdram, const recomp_context* ctx);  // (power stars, below)
-void flyback_star_place(uint8_t* rdram, uint32_t star, const float pos[3], int frame, int person);
+uint32_t flyback_star_make(uint8_t* rdram, const recomp_context* ctx, int person);  // (power stars, below)
+void flyback_star_place(uint8_t* rdram, uint32_t star, const float pos[3], int frame);
 void flyback_star_remove(uint8_t* rdram, const recomp_context* ctx, uint32_t star);
 void pass_powers(uint8_t* rdram, const recomp_context* ctx);
 bool star_hit_test(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
@@ -1731,8 +1731,8 @@ void start_return(uint8_t* rdram, const recomp_context* ctx, int i) {
     if (g_effect != nullptr) r.sparkle = static_cast<uint32_t>(call(rdram, ctx, g_effect, 1, 1, 7));
     if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kReturnSound);
     place_star(rdram, r.sparkle, r.from);
-    r.star = flyback_star_make(rdram, ctx);
-    flyback_star_place(rdram, r.star, r.from, 0, g.k[i].person);
+    r.star = flyback_star_make(rdram, ctx, g.k[i].person);
+    flyback_star_place(rdram, r.star, r.from, 0);
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: player %d flies back to the lead (%.0f units, %d frames)\n",
                 g.k[i].person + 1, d, r.frames);
@@ -1766,7 +1766,7 @@ void update_return(uint8_t* rdram, const recomp_context* ctx, int i) {
         word(rdram, kPosOf[k] + 4 * kSlotOf[i]) = float_bits(pos[k]);  // (the camera follows it)
     }
     place_star(rdram, r.sparkle, pos);
-    flyback_star_place(rdram, r.star, pos, r.frame, g.k[i].person);
+    flyback_star_place(rdram, r.star, pos, r.frame);
     if (r.frame >= r.frames) end_return(rdram, ctx, i, true);
 }
 
@@ -6659,56 +6659,131 @@ void test_p2_input(int person, uint16_t& buttons, float& x) {
     }
 }
 
-// The spinning star a partner flies back as (see "return"): an ability
-// star (job 0x1F, kind 6: a power's, the five-pointed one; power 0's is
-// the star block) made as func_801BBFE4_ovl7 makes one, by the lead, with
-// all it sets of the game's put back (the newest star, D_800D7090; the
-// maker's catch argument; the thrown star's hit data, D_801D0A58_ovl7, set
-// for it) and no parent. It is only drawn: its update (the star's hit
-// tests, its newest check) and its move (D_800DEF90, its physics) never
-// run (D_800DD8D0 bits 8 and 4), so nothing touches or inhales it, and
-// procMainMove puts its model where its place, turn and scale say. Its
-// colour (each material's primitive colour, which func_801C06FC_ovl7 sets
-// by power) is its player's.
+// The spinning star a partner flies back as (see "return"): the game's
+// yellow five-pointed star with eyes (bank 1 model 0x100CB: the star
+// item, kind 3 id 6, ovl7_16's func_801BDEB0_ovl7), on an
+// object of its own: a job 0x1F track made by the lead
+// (request_track_general) whose process is at once one that sleeps for
+// good (objSleepForever: the job's own would make a star of it), with no
+// parent and no update, given the model with func_800A9864(0x100CB, 0x23,
+// 0x10) as the game sets its items' models. It is only drawn: neither an
+// update nor its move (D_800DEF90) runs (D_800DD8D0 bits 8 and 4), so
+// nothing touches or inhales it, and procMainMove puts its model where its
+// place, turn and scale say. Its stripes are two CI4 textures whose 16
+// colour palettes (G_SETTIMG + G_LOADTLUT, at absolute addresses in the
+// model) are yellow: it is drawn from a copy of the model (segment 4 is
+// gSegment4StartArray[slot]) with those palettes in its player's colour.
+constexpr uint32_t kFlybackModel = 0x100CB;
+constexpr uint32_t kFlybackDraw = 0x23, kFlybackDrawArg = 0x10;  // (func_800AF9B8's, through func_800A9864)
+constexpr float kFlybackScale = 2.0f;        // the item is a third of Kirby
+constexpr float kFlybackSpin = 0.45f;        // radians a frame about the vertical
+constexpr uint32_t kNoProcess = 0x800B1878;  // objSleepForever: sleeps for good
+constexpr uint32_t kModelSpecOf = 0x800E02D0;  // D_800E02D0, per slot: the model func_800A9864 set
 constexpr uint32_t kObjFlags = 0x800DD8D0;   // D_800DD8D0, per slot
 constexpr uint32_t kNoUpdate = 8, kNoMove = 4;
-constexpr uint32_t kThrownHitData = 0x801D0A58, kThrownHitDataSize = 0x20;  // D_801D0A58_ovl7 (D_801D0A78_ovl7 follows)
 constexpr uint32_t kTurnY = 0x800E41D0, kTurnX = 0x800E4010, kTurnZ = 0x800E4390;  // gEntitiesAngle*Array
+constexpr uint32_t kScaleOf[3] = {0x800E4550, 0x800E4710, 0x800E48D0};  // gEntitiesScale*Array
 constexpr uint32_t kSpeeds[] = {0x800E64D0, 0x800E6690, 0x800E3210, 0x800E3750};  // across and up, and their changes
-constexpr uint32_t kDObjMaterials = 0x80;   // DObj.mobjList
-constexpr uint32_t kMaterialColour = 0x58;  // MObj: primitive colour r, g, b
-constexpr float kFlybackSpin = 0.45f;       // radians a frame about the vertical
+// The copies, one a player, between the Keeby models and border_zoom's area.
+constexpr uint32_t kStarCopies = 0x80AF0400, kStarCopyBytes = 0x1000;
+static_assert(kStarCopies >= kKeebyModels + kKeebyModelBytes * kKeebyModelCopies);
+static_assert(kStarCopies + kStarCopyBytes * kPlayers <= 0x80B00000);
 
-// Whether the slot still holds the star made (a power star with no parent).
+recomp_func_t* g_set_model = nullptr;  // func_800A9864(model, draw, arg): the current object's model
+
+// Whether the slot still holds the star made.
 bool flyback_star(uint8_t* rdram, uint32_t star) {
-    return star != 0 && star < kSlots && word(rdram, kJobKind + 4 * star) == kStarJob && byte_at(rdram, kItemKind + star) == 6 &&
-           word(rdram, kParentOf + 4 * star) == 0xFFFFFFFF;
+    return star != 0 && star < kSlots && word(rdram, kJobKind + 4 * star) == kStarJob &&
+           word(rdram, kParentOf + 4 * star) == 0xFFFFFFFF && word(rdram, kModelSpecOf + 4 * star) == kFlybackModel;
 }
 
-uint32_t flyback_star_make(uint8_t* rdram, const recomp_context* ctx) {
-    if (g_dump_star == nullptr || word(rdram, kGObjOf) == 0) return 0;
-    uint8_t hit_data[kThrownHitDataSize];
-    for (uint32_t k = 0; k < kThrownHitDataSize; k++) hit_data[k] = byte_at(rdram, kThrownHitData + k);
-    const uint32_t newest = word(rdram, kTheStar), catch_arg = word(rdram, kCatchArg), saved = word(rdram, kOmCurrentObj);
+// The star's model copied for player `person`, its display lists' absolute
+// pointers into the model moved to the copy and its palettes recoloured:
+// each colour the player's (deepened as the game's star colours are),
+// lightened as much as it was pale and darkened as much as it was dark.
+// Returns the copy, or 0 (the model left as it is).
+uint32_t flyback_star_copy(uint8_t* rdram, uint32_t model, uint32_t first_list, int person) {
+    if ((model >> 24) != 0x80 || (model & 0x00FFFFFF) + kStarCopyBytes > 0x00800000) return 0;
+    const uint32_t copy = kStarCopies + kStarCopyBytes * static_cast<uint32_t>(std::clamp(person, 0, kPlayers - 1));
+    for (uint32_t k = 0; k < kStarCopyBytes; k += 4) word(rdram, copy + k) = word(rdram, model + k);
+    const Rgb& c = kPlayerColour[std::clamp(person, 0, kPlayers - 1)];
+    const float lo = 0.6f * std::min({c.r, c.g, c.b}), span = std::max({c.r, c.g, c.b}) - lo;
+    float tint[3] = {1.0f, 1.0f, 1.0f};
+    if (span > 1e-3f) {
+        const float ch[3] = {c.r, c.g, c.b};
+        for (int k = 0; k < 3; k++) tint[k] = std::clamp((ch[k] - lo) / span, 0.0f, 1.0f);
+    }
+    auto inside = [&](uint32_t a) { return a >= model && a < model + kStarCopyBytes; };
+    uint32_t lists[16];
+    int n = 0;
+    if ((first_list >> 24) == 0x04) lists[n++] = copy + (first_list & 0x00FFFFFF);
+    for (int l = 0; l < n; l++) {
+        uint32_t palette = 0;
+        for (uint32_t at = lists[l], k = 0; k < 256 && at + 8 <= copy + kStarCopyBytes; at += 8, k++) {
+            const uint32_t op = word(rdram, at) >> 24;
+            uint32_t& w1 = word(rdram, at + 4);
+            if (op == 0xDF) break;  // G_ENDDL
+            if (inside(w1)) w1 = copy + (w1 - model);
+            if (op == 0xDE && n < 16 && ((w1 >> 24) == 0x04 || (w1 >= copy && w1 < copy + kStarCopyBytes))) {
+                lists[n++] = (w1 >> 24) == 0x04 ? copy + (w1 & 0x00FFFFFF) : w1;  // G_DL into the model
+            }
+            if (op == 0xFD && (word(rdram, at) & 0x00FF0000) == 0x00100000) palette = w1;  // G_SETTIMG, 16-bit RGBA
+            if (op == 0xF0 && palette >= copy && palette < copy + kStarCopyBytes) {  // G_LOADTLUT: that image is a palette
+                const uint32_t entries = std::min<uint32_t>(((w1 >> 14) & 0x3FF) + 1, 256);
+                for (uint32_t e = 0; e < entries && palette + 2 * e + 2 <= copy + kStarCopyBytes; e++) {
+                    uint16_t& px = half(rdram, palette + 2 * e);
+                    const float rgb[3] = {static_cast<float>((px >> 11) & 31), static_cast<float>((px >> 6) & 31), static_cast<float>((px >> 1) & 31)};
+                    const float hi = std::max({rgb[0], rgb[1], rgb[2]}), pale = hi > 0.0f ? std::min({rgb[0], rgb[1], rgb[2]}) / hi : 0.0f;
+                    uint16_t out = px & 1;
+                    for (int k = 0; k < 3; k++) {
+                        const float v = (tint[k] * (1.0f - pale) + pale) * hi;
+                        out |= static_cast<uint16_t>(std::clamp(static_cast<int>(std::lround(v)), 0, 31)) << (11 - 5 * k);
+                    }
+                    px = out;
+                }
+                palette = 0;
+            }
+        }
+    }
+    return copy;
+}
+
+uint32_t flyback_star_make(uint8_t* rdram, const recomp_context* ctx, int person) {
+    if (g_request_track_general == nullptr || g_assign_process == nullptr || g_set_model == nullptr || word(rdram, kGObjOf) == 0) {
+        return 0;
+    }
+    const uint32_t saved = word(rdram, kOmCurrentObj);
     word(rdram, kOmCurrentObj) = word(rdram, kGObjOf);
-    const int32_t star = call(rdram, ctx, g_dump_star, 1);
+    const int32_t star = call(rdram, ctx, g_request_track_general, kStarJob, 0x1E, 0x3C);
     word(rdram, kOmCurrentObj) = saved;
-    word(rdram, kTheStar) = newest;
-    word(rdram, kCatchArg) = catch_arg;
-    for (uint32_t k = 0; k < kThrownHitDataSize; k++) byte_at(rdram, kThrownHitData + k) = hit_data[k];
     if (star <= 0 || static_cast<uint32_t>(star) >= kSlots || word(rdram, kJobKind + 4 * star) != kStarJob) return 0;
+    call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * star), kNoProcess);
     word(rdram, kParentOf + 4 * star) = 0xFFFFFFFF;
+    word(rdram, kUpdateOf + 4 * star) = 0;
     word(rdram, kObjFlags + 4 * star) |= kNoUpdate | kNoMove;
+    word(rdram, kOmCurrentObj) = word(rdram, kGObjOf + 4 * star);
+    call(rdram, ctx, g_set_model, kFlybackModel, kFlybackDraw, kFlybackDrawArg);
+    word(rdram, kOmCurrentObj) = saved;
+    for (const uint32_t a : kScaleOf) word(rdram, a + 4 * star) = float_bits(kFlybackScale);
+    // Its lists: the root's and its children's (the model's parts).
+    const uint32_t gobj = word(rdram, kGObjOf + 4 * star), root = gobj != 0 ? word(rdram, gobj + kGObjDObj) : 0;
+    uint32_t list = 0;
+    for (uint32_t d = root, k = 0; d != 0 && list == 0 && k < 8; d = word(rdram, d + kDObjFirstChild), k++) {
+        list = word(rdram, d + kDObjDisplayList);
+    }
+    const uint32_t copy = list != 0 ? flyback_star_copy(rdram, word(rdram, kModelOf + 4 * star), list, person) : 0;
+    if (copy != 0) word(rdram, kModelOf + 4 * star) = copy;
     if (g_trace) {
-        fprintf(stdout, "[halberd] co-op trace: fly-back star %d, frame %d\n", star, g.frames);
+        fprintf(stdout, "[halberd] co-op trace: fly-back star %d (model %X%s), frame %d\n", star, kFlybackModel,
+                copy != 0 ? ", recoloured" : "", g.frames);
         fflush(stdout);
     }
     return static_cast<uint32_t>(star);
 }
 
 // Once a frame of the way back: the star at the sparkles, turned a little
-// further, in player `person`'s colour.
-void flyback_star_place(uint8_t* rdram, uint32_t star, const float pos[3], int frame, int person) {
+// further.
+void flyback_star_place(uint8_t* rdram, uint32_t star, const float pos[3], int frame) {
     if (!flyback_star(rdram, star)) return;
     word(rdram, kObjFlags + 4 * star) |= kNoUpdate | kNoMove;
     word(rdram, kPosX + 4 * star) = float_bits(pos[0]);
@@ -6718,28 +6793,6 @@ void flyback_star_place(uint8_t* rdram, uint32_t star, const float pos[3], int f
     word(rdram, kTurnX + 4 * star) = 0;
     word(rdram, kTurnZ + 4 * star) = 0;
     word(rdram, kTurnY + 4 * star) = float_bits(std::fmod(kFlybackSpin * static_cast<float>(frame), 6.2831855f));
-    // The player's colour (its HUD tint, an arm's) made as deep as the
-    // game's own star colours (an ability star's brightest channel 0xE6).
-    const Rgb& c = kPlayerColour[std::clamp(person, 0, kPlayers - 1)];
-    const float lo = 0.6f * std::min({c.r, c.g, c.b}), hi = std::max({c.r, c.g, c.b}) - lo;
-    uint8_t rgb[3] = {0xE6, 0xE6, 0xE6};
-    if (hi > 1e-3f) {
-        const float ch[3] = {c.r, c.g, c.b};
-        for (int k = 0; k < 3; k++) rgb[k] = static_cast<uint8_t>(std::lround(std::clamp((ch[k] - lo) / hi, 0.0f, 1.0f) * 230.0f));
-    }
-    const uint32_t gobj = word(rdram, kGObjOf + 4 * star);
-    uint32_t stack[64];
-    int depth = 0;
-    if (gobj != 0 && word(rdram, gobj + kGObjDObj) != 0) stack[depth++] = word(rdram, gobj + kGObjDObj);
-    while (depth > 0) {
-        const uint32_t d = stack[--depth];
-        for (uint32_t m = word(rdram, d + kDObjMaterials), n = 0; (m >> 24) == 0x80 && n < 16; m = word(rdram, m), n++) {
-            for (int k = 0; k < 3; k++) byte_at(rdram, m + kMaterialColour + k) = rgb[k];
-        }
-        const uint32_t child = word(rdram, d + kDObjFirstChild), next = word(rdram, d + kDObjNext);
-        if (next != 0 && depth < 64) stack[depth++] = next;
-        if (child != 0 && depth < 64) stack[depth++] = child;
-    }
 }
 
 // The star goes at once when its partner lands (or leaves the game); a new
@@ -7036,6 +7089,10 @@ void halberd::coop_around_star_combine(uint8_t* rdram, recomp_context* ctx, reco
     if (partner_threw) word(rdram, kParentOf + 4 * other) = 0;
     original(rdram, ctx);
     if (partner_threw && word(rdram, kParentOf + 4 * other) == 0) word(rdram, kParentOf + 4 * other) = parent;
+}
+
+void halberd::coop_bind_flyback_star(recomp_func_t* set_model) {
+    g_set_model = set_model;
 }
 
 void halberd::coop_bind_star_mix(recomp_func_t* mix) {

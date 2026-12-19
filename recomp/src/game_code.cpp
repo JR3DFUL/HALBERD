@@ -1518,6 +1518,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     halberd::coop_gulp_bind(only_func_at(0x801BBFE4), only_func_at(0x800B1EC8));  // the dump star, assign_new_process_entry
     halberd::coop_gulp_anim_bind(only_func_at(0x800A9F98), only_func_at(0x8000E324));  // func_800A9F98, animUpdateModelTreeAnimation
     halberd::coop_bind_stars(only_func_at(0x8011E1E8));
+    halberd::coop_bind_flyback_star(only_func_at(0x800A9864));  // func_800A9864
     halberd::coop_bind_star_mix(only_func_at(0x801BC27C));  // func_801BC27C_ovl7, reqMixStarTrk
     halberd::coop_bind_caught(only_func_at(0x8016BD24));  // func_8016BD24_ovl3: Kirby let go by an enemy
     halberd::coop_bind_ride(only_func_at(0x800A9760));  // func_800A9760: an object's model (piggyback)
