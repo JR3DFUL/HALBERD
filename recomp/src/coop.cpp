@@ -62,10 +62,9 @@
 //     scripted moves and the story cutscenes he is drawn again beside
 //     himself for each partner, in its colours.
 //
-// Known limits: Waddle Dee's rides carry the lead alone (a partner runs
-// beside them; King Dedede carries everyone, see "dedede"); bosses but
-// Whispy Woods are untested with more than one player, bosses with more
-// than two.
+// Known limits: bosses but Whispy Woods are untested with more than one
+// player, bosses with more than two. (The helpers carry everyone: see
+// "dedede".)
 
 #include <algorithm>
 #include <array>
@@ -3956,7 +3955,7 @@ void update_caught(uint8_t* rdram, recomp_context* ctx) {
         if (caught && (!by_enemy || word(rdram, kFuncOf + 4 * by) != c.by_action)) c.left++;
         const uint32_t action = in ? word(rdram, kFuncOf + 4 * s) : 0;
         const bool reason = i == 0 ? !caught
-                                   : g.k[i].ret.active || held(i) || scene_hides(rdram, i) || smooching(rdram, i) ||
+                                   : g.k[i].ret.active || held(i) || scene_hides(rdram, i) || smooching(rdram, i) || dedede_aboard(i) ||
                                          g.k[i].fresh_windows > 0 || (action >= kScriptedFirst && action <= kScriptedLast);
         if (gobj == 0 || (word(rdram, gobj + kGObjFlags) & 1u) == 0 || reason) {
             c.hidden = 0;
@@ -4952,6 +4951,7 @@ void halberd::coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_
 // the wraps below leave out what would end the level.
 void halberd::coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const int i = g.swapped ? g.in : 0;
+    if (dedede_carries(rdram)) g.final_down = true;  // everyone aboard a helper: the game's own ("dedede")
     if (settings().coop && any_active() && !g.final_down && !going_down(i) && (i != 0 || first_playing(rdram) != 0)) {
         begin_down(rdram, ctx, i, word(rdram, kOmCurrentObj), true);
     } else if ((any_down() || g.song_pending) && !going_down(i)) {
@@ -5994,7 +5994,7 @@ void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
     for_partners([&](int i) { any = any || g_scene.hidden[i]; });
     if (!any || !unit(right[0], right[1]) || !unit(away[0], away[1])) return;
     for_partners([&](int i) {
-        if (g_scene.hidden[i]) draw_partner(rdram, ctx, original, gobj, 0, right, away, kSceneWidth, i - 1, std::max(0, g.k[i].person));
+        if (g_scene.hidden[i] && !dedede_aboard(i)) draw_partner(rdram, ctx, original, gobj, 0, right, away, kSceneWidth, i - 1, std::max(0, g.k[i].person));
     });
 }
 
@@ -7676,52 +7676,85 @@ void halberd::coop_around_ground(uint8_t* rdram, recomp_context* ctx, recomp_fun
 
 // ---------------------------------------------------------------- dedede
 //
-// King Dedede carries Kirby through 2-2's sixth area and 4-4's and 5-4's
-// third (the area's kind 8, func_800F8560). Coming in through its door,
-// Kirby's MapIn ends in action 0x4B (func_8015882C_ovl3, then
-// func_8022E58C_ovl19): helpers 7 and 8 play Dedede running in and Kirby
-// hopping on, and Kirby's own object becomes Dedede carrying Kirby (model
-// 0x20069, D_800D6FB2 = 2: the actions of ovl19_3.c, steered by
-// gKirbyController) until the area's end takes him to the next. The game
-// has one such Kirby; each partner's start made another (and its helpers
-// in the lead's slots), and they stood invisible. So:
-//   - only the lead becomes him: a partner starts as Kirby
-//     (coop_around_area_kind);
-//   - every partner playing rides on top, stacked: its object is held by
-//     the lead (no falls, collisions or hits; enemies go for the lead) and
-//     hidden, and the lead's model is drawn again for it with only the
-//     carried Kirby (DObj 5 and its parts; those above it only place it),
-//     a Kirby higher for each, in its player's colours and its own light:
-//     the game's own riding pose and animation;
-//   - all of them steer him: buttons ORed, the d-pad and stick of whoever
-//     pushes furthest (the lead first on a tie), START the lead's own;
-//   - a swap of places while he carries (player 1 coming back) trades only
-//     who plays which, with health and ability: the game's own Kirby stays
-//     the one carried;
-//   - the lead's pit is the game's own (everyone is aboard), and piggyback
-//     and health sharing stand down meanwhile.
-// A rider joining is put on top after its first frame (its start); one
-// leaving is just gone. When the ride is over without a new room (the lead
-// down) each is set down by the lead and steps out; a new room (the area's
-// end) brings them along as any does (respawn).
+// The helpers that carry Kirby: King Dedede through 2-2's sixth area and
+// 4-4's and 5-4's third (the area's kind 8, func_800F8560), Waddle Dee's
+// minecart (4-2's second, kind 6), sled (5-1's third, kind 5) and log raft
+// (3-2's fourth, kind 4). The game carries one Kirby; each partner's start
+// made its own and stood invisible (Dedede) or ran beside the track (the
+// vehicles, whose helper slots were the lead's). So only the lead is
+// carried (a partner starts as plain Kirby, coop_around_area_kind) and
+// every partner playing rides along, its object held by the lead (no
+// falls, collisions or hits; enemies go for the lead) and hidden:
+//   - Dedede: coming in through the door, Kirby's MapIn ends in action
+//     0x4B (func_8015882C_ovl3, then func_8022E58C_ovl19): helper 7 is a
+//     Kirby hopping on, helper 8 Dedede running in, and Kirby's own object
+//     becomes Dedede carrying Kirby (model 0x20069, D_800D6FB2 = 2: the
+//     actions of ovl19_3.c, steered by gKirbyController) until the area's
+//     end. The partners hop on with the lead, stacked on its head (the
+//     lead's model, then helper 7's, drawn again a Kirby higher for each),
+//     then ride stacked on the carried Kirby (the lead's model drawn again
+//     with only DObj 5 and its parts; those above it only place it, and
+//     Dedede's others are drawn out of sight below, so what their lists set
+//     up for Kirby's feet stays set), each 8 units behind the one below so
+//     the stack leans back (as piggyback);
+//   - the vehicles: the lead's own object becomes the vehicle (models
+//     0x20064-0x20066, D_800D6FB2 = 1: ovl19_2.c) with Waddle Dee in slot 1
+//     and the riding Kirby in slot 2 (helpers 1 and 0); each partner gets a
+//     vehicle of its own behind (the lead's drawn again, a length back
+//     along the way it goes) with helper 0's Kirby in it;
+//   - a helper's scripted move in a level (helper.c claims Kirby at a node:
+//     Dedede's launch platform in 3-3 and the like, actions 0x4F-0x51): the
+//     partners ride along stacked on the lead's head; a lead that rode on a
+//     partner's head is first put at its feet (else it hangs there,
+//     scripted, and the move never starts);
+// always in the rider's colours and own light: the game's riding poses and
+// animations. Everyone aboard steers (buttons ORed, the d-pad and stick of
+// whoever pushes furthest, the lead first on a tie, START the lead's own);
+// a swap of places trades only who plays which (with health and ability);
+// the lead's pit or death is everyone's (the game's own); piggyback and
+// health sharing stand down meanwhile. A rider joining is put aboard after
+// its first frame; one leaving is just gone. A new room (the ride's end)
+// brings everyone along as any does (respawn); a ride over without one
+// (the lead down) sets each down by the lead.
 
 namespace {
 
-constexpr uint32_t kHelperMode = 0x800D6FB0;    // D_800D6FB0 (u16): the area's helper; D_800D6FB2 (u16): 2 Dedede's actions
-constexpr uint16_t kDededeActions = 2;
-constexpr uint32_t kAreaDedede = 8;             // func_800F8560: the area's kind
+constexpr uint32_t kHelperMode = 0x800D6FB0;    // D_800D6FB0 (u16): the area's helper; D_800D6FB2 (u16): its actions
+constexpr uint16_t kDededeActions = 2, kVehicleActions = 1;
+constexpr uint16_t kDededeArea = 0x200;         // D_800D6FB0 in a Dedede area (func_8011C720)
+constexpr uint32_t kAreaDedede = 8, kAreaVehicleFirst = 4, kAreaVehicleLast = 6;  // func_800F8560: the area's kind
 constexpr uint32_t kDededeModel = 0x20069;      // Dedede carrying Kirby (func_80229100_ovl19)
-constexpr int kCarriedKirby = 5;                // its Kirby, DObj 5 (the hammer is 23, D_800DFBD0[0][23])
-constexpr uint32_t kDObjParent = 0x14, kDObjFlags = 0x54;  // flags: 1 its own list not drawn, 2 nor its children's
-constexpr float kStackStep = 26.0f;             // a rider above the Kirby below it
+constexpr uint32_t kKirbyModel = 0x20007;
+constexpr uint32_t kHelperJob = 0x13;
+constexpr uint32_t kGetOn = 0x4B;               // Kirby's action: Dedede comes for him (func_8015882C_ovl3)
+// Kirby's scripted moves with a helper in a level (helper.c claims him at a
+// node: func_8021F0A4 / 80222038 / 80222CE0_ovl19), onto Dedede's launch
+// platform (3-3's fourth area) and the like, to the next area.
+constexpr uint32_t kHelperSceneFirst = 0x4F, kHelperSceneLast = 0x51;  // func_80159164 / 80159BA0 / 8015A144_ovl3
+constexpr uint32_t kHopSlot = 1, kHopHelper = 7; // helper 7, Kirby hopping on (func_8022D5F8_ovl19)
+constexpr uint32_t kSeatSlot = 2, kSeatHelper = 0;  // the vehicle's Kirby (func_80227690_ovl19)
+// The vehicles (minecart, sled, log raft: func_80223200 / 802248C0 / 802260FC_ovl19) and their lengths.
+constexpr uint32_t kVehicleModels[] = {0x20064, 0x20065, 0x20066};
+constexpr float kVehicleLength[] = {64.0f, 60.0f, 70.0f};
+constexpr int kCarriedKirby = 5;                // Dedede's Kirby, DObj 5 (the hammer is 23, D_800DFBD0[0][23])
+constexpr uint32_t kDObjParent = 0x14, kDObjFlags = 0x54;  // flags: 1 its own list not drawn
+constexpr float kStackStep = 25.0f;             // a rider above the Kirby below it
+constexpr float kStackBack = 8.0f;              // and behind it, so a stack leans back (as piggyback's, kRideBack)
+constexpr float kPartsAway = 100000.0f;         // how far below Dedede's parts are drawn for a rider (model units)
 constexpr float kRiderBase = 50.0f;             // the carried Kirby above Dedede's feet (its object's place: beyond a kiss's reach)
 constexpr uint16_t kDirections = 0x0F00, kStartButton = 0x1000;
+constexpr uint32_t kKsPending = 0x8012E7CC;     // gKirbyState.abilityState: the scripted move a helper set (byte)
 
 struct Dedede {
-    bool on = false;                 // the lead is Dedede carrying Kirby, out of its start
+    int mode = 0;                    // 2 Dedede carries the lead, 1 a vehicle; 0 none
+    bool boarding = false;           // Dedede comes for the lead (action 0x4B), or launches it (0x4F): the partners on its head
+    bool scene = false;              // boarding for a helper's scene (kHelperSceneFirst-Last), not Dedede's ride
+    int lead_on = -1;                // the place the lead rode on (piggyback) last frame
     bool aboard[kPlayers] = {};      // by place: a partner riding
     uint32_t gobj[kPlayers] = {};    // its object then
     int person[kPlayers] = {};       // and who plays it (trace)
+    float back[3] = {};              // a vehicle's way back (unit)
+    float length = 0.0f;             // and length
     Pad pad;                         // everyone aboard's controllers in one
     int steering = -1;               // whose d-pad and stick (trace)
 } g_dedede;
@@ -7730,10 +7763,28 @@ bool dedede_aboard(int place) {
     return place > 0 && place < kPlayers && g_dedede.aboard[place] && !g.swapped;
 }
 
-// The lead is Dedede (outside the windows).
+// The lead is carried by a helper (outside the windows): Dedede or a vehicle.
 bool dedede_carries(uint8_t* rdram) {
+    const uint16_t actions = half(rdram, kHelperMode + 2);
     return halberd::settings().coop && !g.swapped && word(rdram, kGameState) == kStateInLevel &&
-           word(rdram, kJobKind) == kKirbyJob && half(rdram, kHelperMode + 2) == kDededeActions;
+           word(rdram, kJobKind) == kKirbyJob && (actions == kDededeActions || actions == kVehicleActions);
+}
+
+const char* helper_name(int mode) {
+    return mode == kDededeActions ? (g_dedede.boarding && g_dedede.scene ? "a helper" : "King Dedede") : "Waddle Dee's ride";
+}
+
+// The helper object `slot` is there, with the job, model and kind given.
+bool helper_is(uint8_t* rdram, uint32_t slot, uint32_t gobj, uint32_t kind) {
+    return word(rdram, kGObjOf + 4 * slot) == gobj && word(rdram, kJobKind + 4 * slot) == kHelperJob &&
+           word(rdram, kFuncOf + 4 * slot) == kind && word(rdram, kModelIdOf + 4 * slot) == kKirbyModel;
+}
+
+int vehicle_of(uint32_t model) {
+    for (int v = 0; v < static_cast<int>(std::size(kVehicleModels)); v++) {
+        if (kVehicleModels[v] == model) return v;
+    }
+    return -1;
 }
 
 // Everyone aboard's controllers as one (the game's auto-repeat, as update_pads).
@@ -7776,41 +7827,123 @@ void dedede_steer() {
         c.repeat = 4;
     }
     c.held = buttons;
-    if (by != d.steering && by >= 0 && d.on && g_trace) {
+    if (by != d.steering && by >= 0 && d.mode != 0 && g_trace) {
         fprintf(stdout, "[halberd] co-op trace: dedede: player %d steers\n", by + 1);
         fflush(stdout);
     }
     if (by >= 0) d.steering = by;
 }
 
+// A vehicle's way back: where it came from on the ground (its slope
+// included), else as it faces.
+void vehicle_back(uint8_t* rdram, bool start) {
+    float* b = g_dedede.back;
+    const float dx = word_float(rdram, kPosX) - word_float(rdram, kCurPosX);
+    const float dy = word_float(rdram, kPosY) - word_float(rdram, kCurPosY);
+    const float dz = word_float(rdram, kPosZ) - word_float(rdram, kCurPosZ);
+    const float flat = std::sqrt(dx * dx + dz * dz);
+    if (flat > 0.5f && std::isfinite(flat)) {
+        const float slope = word(rdram, kOnGround) != 0 ? dy / flat : b[1] / std::max(0.01f, std::sqrt(b[0] * b[0] + b[2] * b[2]));
+        const float len = std::sqrt(flat * flat + slope * slope * flat * flat);
+        b[0] = -dx / len, b[1] = -slope * flat / len, b[2] = -dz / len;
+    } else if (start || !std::isfinite(b[0] + b[1] + b[2]) || b[0] * b[0] + b[2] * b[2] < 0.01f) {
+        const uint32_t root = word(rdram, word(rdram, kGObjOf) + kGObjDObj);
+        const float yaw = root != 0 ? word_float(rdram, root + kDObjAngleY) : 0.0f;
+        b[0] = -std::sin(yaw), b[1] = 0.0f, b[2] = -std::cos(yaw);
+    }
+}
+
+// Where rider `n` (1 on) is drawn from the lead's model: a vehicle's
+// length back each, or a Kirby up and a little back each.
+void rider_offset(uint8_t* rdram, int n, float out[3]) {
+    const Dedede& d = g_dedede;
+    if (d.mode == kVehicleActions) {
+        for (int k = 0; k < 3; k++) out[k] = d.back[k] * d.length * static_cast<float>(n);
+        return;
+    }
+    const uint32_t root = word(rdram, word(rdram, kGObjOf) + kGObjDObj);
+    const float yaw = root != 0 ? word_float(rdram, root + kDObjAngleY) : 0.0f;
+    out[0] = -std::sin(yaw) * kStackBack * static_cast<float>(n);
+    out[1] = kStackStep * static_cast<float>(n);
+    out[2] = -std::cos(yaw) * kStackBack * static_cast<float>(n);
+}
+
 // Once a frame (coop_frame, after the scenes): who rides, where each is.
 void update_dedede(uint8_t* rdram) {
     Dedede& d = g_dedede;
-    const bool on = dedede_carries(rdram) && word(rdram, kModelIdOf) == kDededeModel && !lead_in_scene(rdram) && !going_down(0);
-    if (on != d.on) {
-        fprintf(stdout, "[halberd] co-op: King Dedede %s\n", on ? "carries the lead" : "carries no one");
+    const uint16_t actions = half(rdram, kHelperMode + 2);
+    const uint32_t model = word(rdram, kModelIdOf);
+    const bool free = !going_down(0) && halberd::settings().coop && !g.swapped && word(rdram, kGameState) == kStateInLevel &&
+                      word(rdram, kJobKind) == kKirbyJob;
+    const uint32_t action = word(rdram, kFuncOf);
+    const bool boarding = free && ((half(rdram, kHelperMode) == kDededeArea && action == kGetOn) ||
+                                   (action >= kHelperSceneFirst && action <= kHelperSceneLast));
+    // A helper claims the lead (helper.c: gKirbyState.unk17 and the move
+    // to make) while it rode on a partner's head: it hangs there, scripted,
+    // and never starts the move (3-3's launch platform). Down to the
+    // partner's feet, on the ground.
+    const int under = ride_under(0);
+    if (under > 0) d.lead_on = under;
+    const uint8_t pending = byte_at(rdram, kKsPending);
+    if (free && under < 0 && d.lead_on > 0 && byte_at(rdram, kKsScripted) != 0 && pending >= kHelperSceneFirst &&
+        pending <= kHelperSceneLast && alive(rdram, d.lead_on)) {
+        const float dy = word_float(rdram, kPosY + 4 * kSlotOf[d.lead_on]) - word_float(rdram, kPosY);
+        if (std::isfinite(dy) && dy < -1.0f) {
+            for (uint32_t a : {kPosY, kCurPosY}) word(rdram, a) = float_bits(word_float(rdram, a) + dy);
+            for (uint32_t off : {0x08u, 0x2Cu, 0x44u, 0x48u}) {
+                word(rdram, kPositionState + off) = float_bits(word_float(rdram, kPositionState + off) + dy);
+            }
+            for (uint32_t a : kVelocities) word(rdram, a) = 0;
+            word(rdram, kOnGround) = 1;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: dedede: the lead down off player %d's head (%.1f) for move 0x%X\n",
+                        g.k[d.lead_on].person + 1, dy, pending);
+                fflush(stdout);
+            }
+        }
+        d.lead_on = -1;
+    }
+    if (under < 0 && byte_at(rdram, kKsScripted) == 0) d.lead_on = -1;
+    int mode = 0;
+    if (free && dedede_carries(rdram) && !lead_in_scene(rdram)) {
+        if (actions == kDededeActions && model == kDededeModel) mode = kDededeActions;
+        if (actions == kVehicleActions && vehicle_of(model) >= 0) mode = kVehicleActions;
+    }
+    if (boarding) mode = kDededeActions;
+    const char* was = helper_name(d.mode);
+    const bool changed = mode != d.mode || boarding != d.boarding;
+    d.boarding = boarding;
+    d.scene = boarding && action >= kHelperSceneFirst && action <= kHelperSceneLast;
+    if (changed) {
+        fprintf(stdout, "[halberd] co-op: %s %s\n", mode != 0 ? helper_name(mode) : was,
+                boarding ? "comes for the lead" : mode != 0 ? "carries the lead" : "carries no one");
         fflush(stdout);
     }
-    d.on = on;
-    if (on) {
+    if (mode == kVehicleActions) {
+        vehicle_back(rdram, d.mode != kVehicleActions);
+        d.length = kVehicleLength[std::max(0, vehicle_of(model))];
+    }
+    d.mode = mode;
+    if (mode != 0) {
         for (int p = 0; p < kPlayers; p++) {
-            if (in_ride(p)) ride_end(place_person(p), "King Dedede");
+            if (in_ride(p)) ride_end(place_person(p), helper_name(mode));
         }
         g_ride_on = false;  // no piggyback meanwhile ("ride")
         g.share.frames = 0;
     }
-    int stack = 0;
+    int n = 0;
     for_partners([&](int i) {
         Kirby& k = g.k[i];
-        // after its first frame (its start ran: kFreshWindows less some)
-        const bool can = on && playing(rdram, i) && !held(i) && !k.ret.active && !k.globals.empty() && k.fresh_windows < 30;
+        // after its first frame (its start ran: kFreshWindows less some), and out of its own door
+        const bool can = mode != 0 && playing(rdram, i) && !held(i) && !k.ret.active && !k.globals.empty() && k.fresh_windows < 30 &&
+                         !(boarding && is_scene_action(word(rdram, kFuncOf + 4 * kSlotOf[i])) && !d.aboard[i]);
         if (d.aboard[i] && (!can || k.gobj != d.gobj[i])) {
             d.aboard[i] = false;
             if (alive(rdram, i) && k.gobj == d.gobj[i]) {  // set down by the lead (it steps out)
                 show_partner(rdram, i, true);
                 catch_up(rdram, i);
             }
-            fprintf(stdout, "[halberd] co-op: player %d gets off King Dedede\n", d.person[i] + 1);
+            fprintf(stdout, "[halberd] co-op: player %d gets off %s\n", d.person[i] + 1, was);
             fflush(stdout);
         }
         if (can && !d.aboard[i]) {
@@ -7818,18 +7951,23 @@ void update_dedede(uint8_t* rdram) {
             d.gobj[i] = k.gobj;
             d.person[i] = k.person;
             k.fresh_windows = 0;
-            fprintf(stdout, "[halberd] co-op: player %d rides King Dedede\n", k.person + 1);
+            fprintf(stdout, "[halberd] co-op: player %d rides %s\n", k.person + 1, helper_name(mode));
             fflush(stdout);
         }
         if (!d.aboard[i]) return;
         // Held by the lead (its own idea of it too), placed where it is drawn.
-        stack++;
+        n++;
         const uint32_t slot = kSlotOf[i];
         for (uint32_t a : kRailArrays) copy_slot_word(rdram, a, 0, slot);
         for (uint32_t a : kVelocities) word(rdram, a + 4 * slot) = 0;
         set_bytes(rdram, i, kPositionState, kPositionStateSize, kPositionState);
-        for (uint32_t a : {kPosY, kCurPosY}) {
-            word(rdram, a + 4 * slot) = float_bits(word_float(rdram, a + 4 * slot) + kRiderBase + kStackStep * static_cast<float>(stack));
+        float at[3];
+        rider_offset(rdram, n, at);
+        if (mode == kDededeActions && !boarding) at[1] += kRiderBase;
+        for (int c = 0; c < 3; c++) {
+            for (uint32_t a : {kPosOf[c], kPosOf[c] + (kCurPosX - kPosX)}) {
+                word(rdram, a + 4 * slot) = float_bits(word_float(rdram, a + 4 * slot) + at[c]);
+            }
         }
         show_partner(rdram, i, false);
         k.stacked = false;
@@ -7844,13 +7982,13 @@ void update_dedede(uint8_t* rdram) {
 void dedede_pad(uint8_t* rdram) {
     bool any = false;
     for_partners([&](int i) { any = any || g_dedede.aboard[i]; });
-    if (g_dedede.on && any) write_pad(rdram, kKirbyController, g_dedede.pad);
+    if (g_dedede.mode != 0 && !g_dedede.boarding && any) write_pad(rdram, kKirbyController, g_dedede.pad);
 }
 
-// swap_roles while Dedede carries the lead: the people trade places, with
+// swap_roles while a helper carries the lead: the people trade places, with
 // their health and ability; the objects stay.
 bool dedede_swap(uint8_t* rdram, int i) {
-    if (!g_dedede.on || !dedede_carries(rdram)) return false;
+    if (g_dedede.mode == 0 || !(dedede_carries(rdram) || g_dedede.boarding)) return false;
     std::swap(g.k[0].person, g.k[i].person);
     for (uint32_t a : {kKirbyHp, kKirbyHp + 4, kHudOwn[0], kHudOwn[1]}) {
         const uint32_t lead = word(rdram, a);
@@ -7866,20 +8004,63 @@ bool dedede_swap(uint8_t* rdram, int i) {
     }
     halberd::input_set_lead(lead_person());
     g.hud_split = 0;
-    fprintf(stdout, "[halberd] co-op: on King Dedede, player %d leads\n", lead_person() + 1);
+    fprintf(stdout, "[halberd] co-op: on %s, player %d leads\n", helper_name(g_dedede.mode), lead_person() + 1);
     fflush(stdout);
     return true;
 }
 
-// After the lead's draw (coop_around_draw): each rider, its model the
-// carried Kirby's alone.
+// `gobj` drawn again for each rider (`draw`, its slot's model), moved by
+// rider_offset, in the rider's colours (`own_colours`) and light.
+void draw_riders(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_t gobj, uint32_t slot, bool own_colours) {
+    const uint32_t root = word(rdram, gobj + kGObjDObj);
+    if (root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
+    uint32_t pos[3];
+    for (uint32_t k = 0; k < 3; k++) pos[k] = word(rdram, root + kDObjPosX + 4 * k);
+    int n = 0;
+    for_partners([&](int i) {
+        if (!g_dedede.aboard[i]) return;
+        n++;
+        float at[3];
+        rider_offset(rdram, n, at);
+        for (uint32_t k = 0; k < 3; k++) {
+            float p;
+            std::memcpy(&p, &pos[k], sizeof(p));
+            word(rdram, root + kDObjPosX + 4 * k) = float_bits(p + at[k]);
+        }
+        swap_region(rdram, i, kLight, kLightSize);  // its own light
+        draw_copy(rdram, ctx, draw, gobj, slot, own_colours ? std::max(0, g.k[i].person) : 0, 0.0f, 0.0f);
+        swap_region(rdram, i, kLight, kLightSize);
+    });
+    for (uint32_t k = 0; k < 3; k++) word(rdram, root + kDObjPosX + 4 * k) = pos[k];
+}
+
+// After a Kirby's draw (coop_around_draw): the riders. The lead's model
+// (Dedede's carried Kirby alone; a vehicle; the lead itself as Dedede comes
+// for it), helper 7 hopping on, a vehicle's Kirby.
 void dedede_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_t gobj) {
     const Dedede& d = g_dedede;
-    if (!d.on || g.swapped || gobj == 0 || gobj != word(rdram, kGObjOf) || word(rdram, kModelIdOf) != kDededeModel) return;
     bool any = false;
     for_partners([&](int i) { any = any || d.aboard[i]; });
+    if (d.mode == 0 || g.swapped || gobj == 0 || !any) return;
+    if (gobj != word(rdram, kGObjOf)) {
+        if (d.mode == kDededeActions && helper_is(rdram, kHopSlot, gobj, kHopHelper)) {
+            draw_riders(rdram, ctx, draw, gobj, kHopSlot, true);
+        } else if (d.mode == kVehicleActions && helper_is(rdram, kSeatSlot, gobj, kSeatHelper)) {
+            draw_riders(rdram, ctx, draw, gobj, kSeatSlot, true);
+        }
+        return;
+    }
+    const uint32_t model = word(rdram, kModelIdOf);
+    if (d.mode == kVehicleActions) {
+        if (vehicle_of(model) >= 0) draw_riders(rdram, ctx, draw, gobj, 0, false);
+        return;
+    }
+    if (model >= kKirbyModel && model <= kKirbyModel + 2) {  // Dedede comes for it: the lead stands, the others on its head
+        draw_riders(rdram, ctx, draw, gobj, 0, true);
+        return;
+    }
     const uint32_t root = word(rdram, gobj + kGObjDObj);
-    if (!any || root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
+    if (model != kDededeModel || root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
     uint32_t parts[kPoseDObjs];
     const int n = pose_parts(rdram, root, parts);
     if (n <= kCarriedKirby) return;
@@ -7891,33 +8072,36 @@ void dedede_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint3
         }
         return false;
     };
+    // Those above it only place it (their lists left out); Dedede's others
+    // are drawn far below, out of sight, so what their lists set up for
+    // Kirby's (his feet's colour) stays set.
     uint8_t flags[kPoseDObjs];
+    uint32_t ys[kPoseDObjs];
     for (int k = 0; k < n; k++) {
         uint8_t& f = byte_at(rdram, parts[k] + kDObjFlags);
         flags[k] = f;
-        if (!under(parts[k], kirby)) f |= under(kirby, parts[k]) ? 1 : 2;  // above it: only placing it; else not drawn
+        ys[k] = word(rdram, parts[k] + kDObjPosY);
+        if (under(parts[k], kirby)) continue;
+        if (under(kirby, parts[k])) {
+            f |= 1;
+        } else {
+            word(rdram, parts[k] + kDObjPosY) = float_bits(word_float(rdram, parts[k] + kDObjPosY) - kPartsAway);
+        }
     }
-    const uint32_t y = word(rdram, root + kDObjPosY);
-    int stack = 0;
-    for_partners([&](int i) {
-        if (!d.aboard[i]) return;
-        stack++;
-        float lifted;
-        std::memcpy(&lifted, &y, sizeof(lifted));
-        word(rdram, root + kDObjPosY) = float_bits(lifted + kStackStep * static_cast<float>(stack));
-        swap_region(rdram, i, kLight, kLightSize);  // its own light
-        draw_copy(rdram, ctx, draw, gobj, 0, std::max(0, g.k[i].person), 0.0f, 0.0f);
-        swap_region(rdram, i, kLight, kLightSize);
-    });
-    word(rdram, root + kDObjPosY) = y;
-    for (int k = 0; k < n; k++) byte_at(rdram, parts[k] + kDObjFlags) = flags[k];
+    draw_riders(rdram, ctx, draw, gobj, 0, true);
+    for (int k = 0; k < n; k++) {
+        byte_at(rdram, parts[k] + kDObjFlags) = flags[k];
+        word(rdram, parts[k] + kDObjPosY) = ys[k];
+    }
 }
 
 }  // namespace
 
 // func_800F8560: the area's kind. In a partner's start (func_8011C720) a
-// Dedede area's is a plain one: only the lead becomes him ("dedede").
+// helper's area (Dedede, Waddle Dee's vehicles) is a plain one: only the
+// lead is carried ("dedede").
 void halberd::coop_around_area_kind(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     original(rdram, ctx);
-    if (settings().coop && g.swapped && (ctx->r2 & 0xFFFF) == kAreaDedede) ctx->r2 = 0;
+    const uint32_t kind = static_cast<uint32_t>(ctx->r2) & 0xFFFF;
+    if (settings().coop && g.swapped && (kind == kAreaDedede || (kind >= kAreaVehicleFirst && kind <= kAreaVehicleLast))) ctx->r2 = 0;
 }

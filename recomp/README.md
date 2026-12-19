@@ -780,18 +780,29 @@ entry in `page_enhancements` (`src/menu.cpp`).
   thread's start without unwinding) trades slot 0 and the partner back
   first (`coop_thread_ended`). A new partner starts
   on the lead's spot, not at the height `plyInit` gives it (its piece of
-  path's end, the top of 2-1's rising-sand room). Where King Dedede
-  carries Kirby (2-2's sixth area, 4-4's and 5-4's third: the area's kind
-  8, `func_800F8560`) only the lead becomes Dedede (a partner starting
-  there is plain Kirby; before, each became one and stood invisible and
-  frozen), and every partner rides on top, stacked on the carried Kirby's
-  head: held there (no falls or hits), drawn as the lead's model again
-  with only the carried Kirby's parts, in its colours, so in the game's
-  own riding pose. Everyone aboard steers him (buttons ORed, the d-pad and
-  stick of whoever pushes furthest, the lead first on a tie); a swap of
-  places on him trades only who plays which; a new room (the ride's end)
-  brings everyone along as any does. A Kirby that goes into a door walks
-  in alone (the others stay where they are, no flight back meanwhile) and
+  path's end, the top of 2-1's rising-sand room). Where a helper carries
+  Kirby only the lead is carried (a partner starting there is plain Kirby;
+  before, each made its own ride and stood invisible and frozen, or ran
+  beside the track) and every partner rides along, held there (no falls or
+  hits) and drawn with the game's own riding pose, in its colours: on King
+  Dedede (2-2's sixth area, 4-4's and 5-4's third: the area's kind 8,
+  `func_800F8560`) stacked on the carried Kirby's head, each 8 units
+  behind the one below so the stack leans back (the lead's model again
+  with only the carried Kirby's parts, Dedede's drawn out of sight so the
+  feet keep their colour), after hopping on with the lead as a stack on
+  its head; in Waddle Dee's minecart, sled and log raft (4-2's second
+  area, 5-1's third, 3-2's fourth: kinds 6, 5, 4) in a vehicle of its own
+  behind the lead's, a vehicle's length back the way it goes, so the cart
+  becomes a train and the raft a longer raft. Everyone aboard steers
+  (buttons ORed, the d-pad and stick of whoever pushes furthest, the lead
+  first on a tie); a swap of places trades only who plays which; the
+  lead's pit or death is everyone's; a new room (the ride's end) brings
+  everyone along as any does. When a helper in a level takes Kirby through
+  a scripted move (helper.c: onto Dedede's launch platform in 3-3's fourth
+  area and the like) the partners ride along stacked on the lead's head,
+  and a lead that rode on a partner's head is put down first (it hung
+  there, scripted, and the move never started). A Kirby that goes into a
+  door walks in alone (the others stay where they are, no flight back meanwhile) and
   everyone comes out of the new room's door with it. A partner that goes into a door leads
   through it (its door state is in its copy of the player globals). Each frame a
   Kirby is on a piece of path ending in a door, that door's room goes to
