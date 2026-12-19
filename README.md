@@ -95,7 +95,8 @@ Switch it on in the menu's Enhancements. Then:
   star or swallow them for their health and ability; throw or spit
   ability stars into each other to combine powers.
 - **The game's helpers**: everyone rides Dedede (stacked, all steering),
-  Waddle Dee's minecart, sled and raft (a vehicle each); bosses get more
+  Waddle Dee's minecart, sled and raft (one vehicle, the others stacked
+  on the lead); bosses get more
   health per player (a setting), and enemies pick a random Kirby.
 - **Settings**: boss health per extra player and friendly fire; every
   player in use is in the cutscenes too.
