@@ -1517,7 +1517,6 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     halberd::coop_bind_friendly_fire(only_func_at(0x8010FC30), only_func_at(0x801105E8));
     halberd::coop_gulp_bind(only_func_at(0x801BBFE4), only_func_at(0x800B1EC8));  // the dump star, assign_new_process_entry
     halberd::coop_gulp_anim_bind(only_func_at(0x800A9F98), only_func_at(0x8000E324));  // func_800A9F98, animUpdateModelTreeAnimation
-    halberd::coop_gulp_floor_bind(only_func_at(0x80104958));  // the collision cast the ground shadows use
     halberd::coop_bind_stars(only_func_at(0x8011E1E8));
     halberd::coop_bind_star_mix(only_func_at(0x801BC27C));  // func_801BC27C_ovl7, reqMixStarTrk
     halberd::coop_bind_caught(only_func_at(0x8016BD24));  // func_8016BD24_ovl3: Kirby let go by an enemy

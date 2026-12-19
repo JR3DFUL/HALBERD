@@ -303,10 +303,6 @@ struct Gulp {
     bool stopped = false;      // the star hit something (an enemy or not)
     uint32_t rail[4] = {};     // where the star was last on the path, and its position
     float at[3] = {};
-    bool over_ground = false;  // whether it has ground under it there
-    bool ground = false;       // and where it last had
-    uint32_t ground_rail[4] = {};
-    float ground_at[3] = {};
     float facing = 1.0f;
     // where it was caught: its place on the path, and its idea of it
     uint32_t caught_rail[std::size(kRailArrays)] = {};
@@ -2689,7 +2685,6 @@ recomp_func_t* g_dump_star = nullptr;     // func_801BBFE4_ovl7(power)
 recomp_func_t* g_assign_process = nullptr;  // assign_new_process_entry(process, function)
 recomp_func_t* g_anim_set = nullptr;      // func_800A9F98(anim, time): omCurrentObj's animation
 recomp_func_t* g_anim_step = nullptr;     // animUpdateModelTreeAnimation(gobj): a frame of it
-recomp_func_t* g_floor_cast = nullptr;    // func_80104958(from, to, hit, &normal, &triangle): the level's collision along a line
 constexpr uint32_t kFirstCombined = 8, kLastCombined = 0x23;  // powers from 8 up are two combined
 
 // Bytes of Kirby i's player globals (big-endian): the lead's in place, a
@@ -3056,58 +3051,6 @@ bool star_hit_enemy(uint32_t hit) {
     return (hit & 0xFFFF) == 2 || hit == 6;
 }
 
-// Whether there is ground under a star at `at` for the Kirby coming out of
-// it to land on: the level's collision straight down (func_80104958, as
-// the ground shadows cast), not a pit's death floor. (True when it cannot
-// be asked.)
-constexpr uint32_t kCastFrom = 0x80EFFE80, kCastTo = 0x80EFFE8C, kCastHit = 0x80EFFE98;  // Vectors (scratch)
-constexpr uint32_t kCastNormal = 0x80EFFEA4, kCastTriangle = 0x80EFFEA8;                // their out pointers
-constexpr float kGroundBelow = 2000.0f;
-constexpr uint16_t kDeathFloor = 3;  // CollisionTriangle.collisionType (+0x12)
-bool gulp_ground_under(uint8_t* rdram, const recomp_context* ctx, const float at[3]) {
-    if (g_floor_cast == nullptr) return true;
-    for (int k = 0; k < 3; k++) {
-        word(rdram, kCastFrom + 4 * k) = float_bits(at[k]);
-        word(rdram, kCastTo + 4 * k) = float_bits(k == 1 ? at[k] - kGroundBelow : at[k]);
-    }
-    word(rdram, kCastNormal) = word(rdram, kCastTriangle) = 0;
-    // Its fifth argument goes on the stack (o32: sp + 0x10), in a frame of
-    // its own below the running one's.
-    recomp_context c = *ctx;
-    c.r29 = ctx->r29 - 0x40;
-    word(rdram, static_cast<uint32_t>(c.r29) + 0x10) = kCastTriangle;
-    c.r4 = static_cast<gpr>(static_cast<int32_t>(kCastFrom));
-    c.r5 = static_cast<gpr>(static_cast<int32_t>(kCastTo));
-    c.r6 = static_cast<gpr>(static_cast<int32_t>(kCastHit));
-    c.r7 = static_cast<gpr>(static_cast<int32_t>(kCastNormal));
-    g_floor_cast(rdram, &c);
-    const uint32_t tri = word(rdram, kCastTriangle);
-    return tri != 0 && half(rdram, tri + 0x12) != kDeathFloor;
-}
-
-// Whether the star moving from `from` to `at` (its middle) takes the Kirby
-// coming out of it out of the picture: past the picture's sides (the game's
-// own view projection, as on_screen) and heading further out, or as far
-// from the lead as a partner flies back from. The camera stays with the
-// lead, so one spat out of the picture would come out there and fly back.
-constexpr float kGulpViewX = 0.8f, kGulpViewY = 1.0f;  // of the picture's half width, half height
-bool gulp_leaves_view(uint8_t* rdram, const float from[3], const float at[3]) {
-    auto m = [&](int i, int j) { return word_float(rdram, kViewProjection + 4 * (4 * i + j)); };
-    auto view = [&](const float q[3], float& sx, float& sy) {
-        const float x = q[0], y = q[1] - kStarRise + 20.0f, z = q[2];  // (its feet, then its middle)
-        const float w = m(0, 3) * x + m(1, 3) * y + m(2, 3) * z + m(3, 3);
-        sx = (m(0, 0) * x + m(1, 0) * y + m(2, 0) * z + m(3, 0)) / w;
-        sy = (m(0, 1) * x + m(1, 1) * y + m(2, 1) * z + m(3, 1)) / w;
-        return w > 0.0f;
-    };
-    float sx0 = 0.0f, sy0 = 0.0f, sx = 0.0f, sy = 0.0f;
-    const bool seen0 = view(from, sx0, sy0), seen = view(at, sx, sy);
-    float d2 = 0.0f;
-    for (int k = 0; k < 3; k++) d2 += (at[k] - word_float(rdram, kPosOf[k])) * (at[k] - word_float(rdram, kPosOf[k]));
-    if (!(d2 < (kFarApart - 50.0f) * (kFarApart - 50.0f)) || (seen0 && !seen)) return true;
-    return (std::fabs(sx) > kGulpViewX && std::fabs(sx) > std::fabs(sx0)) || (std::fabs(sy) > kGulpViewY && std::fabs(sy) > std::fabs(sy0));
-}
-
 bool gulp_star_alive(uint8_t* rdram, const Gulp& u) {
     return u.star < kSlots && word(rdram, kJobKind + 4 * u.star) == kStarJob && word(rdram, kGObjOf + 4 * u.star) == u.star_gobj;
 }
@@ -3238,31 +3181,20 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
         }
         case Gulp::kFlying: {
             // It flies where the star does, until the star stops (it hit
-            // something, or its time is up: it ends where it stands) or
-            // would take it out of the picture (it comes out where it was
-            // last seen, on the path, and the star flies on empty).
+            // something, or its time is up: it ends where it stands).
             const bool alive = gulp_star_alive(rdram, u);
-            bool stopped = !alive, edge = false;
+            bool stopped = !alive;
             if (alive) {
                 float at[3], moved = 0.0f;
                 for (int k = 0; k < 3; k++) {
                     at[k] = word_float(rdram, kPosOf[k] + 4 * u.star);
                     moved += (at[k] - u.at[k]) * (at[k] - u.at[k]);
                 }
-                edge = u.frames > 0 && gulp_leaves_view(rdram, u.at, at);
-                stopped = edge || (u.frames > 1 && !(moved > 0.25f));
-                if (!edge) {
-                    for (int i = 0; i < 4; i++) u.rail[i] = word(rdram, kRailNodes[i] + 4 * u.star);
-                    for (int k = 0; k < 3; k++) u.at[k] = at[k];
-                    u.facing = word_float(rdram, kFacing + 4 * u.star) < 0.0f ? -1.0f : 1.0f;
-                    u.over_ground = gulp_ground_under(rdram, ctx, u.at);
-                    if (u.over_ground) {
-                        u.ground = true;
-                        for (int i = 0; i < 4; i++) u.ground_rail[i] = u.rail[i];
-                        for (int k = 0; k < 3; k++) u.ground_at[k] = u.at[k];
-                    }
-                }
-                const uint32_t hit = edge ? 0 : word(rdram, kHitWord + 4 * u.star);
+                stopped = u.frames > 1 && !(moved > 0.25f);
+                for (int i = 0; i < 4; i++) u.rail[i] = word(rdram, kRailNodes[i] + 4 * u.star);
+                for (int k = 0; k < 3; k++) u.at[k] = at[k];
+                u.facing = word_float(rdram, kFacing + 4 * u.star) < 0.0f ? -1.0f : 1.0f;
+                const uint32_t hit = word(rdram, kHitWord + 4 * u.star);
                 if (u.frames > 0 && hit != 0 && !u.hit && !u.stopped) {
                     u.hit = star_hit_enemy(hit);
                     u.stopped = true;
@@ -3282,21 +3214,7 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                 }
             }
             if (stopped || ++u.frames > kFlyMost || going_down(h) || holder_fell(h)) {
-                if (alive && (!stopped || edge)) gulp_show_model(rdram, u.star_gobj, true);  // (it flies on, empty)
-                if (edge && g_trace) {
-                    fprintf(stdout, "[halberd] co-op trace: gulp: the star leaves the picture (x %.1f)\n", word_float(rdram, kPosX + 4 * u.star));
-                    fflush(stdout);
-                }
-                if (u.frames > 0 && !u.over_ground && u.ground) {
-                    // over a pit: out where the star last had ground under it
-                    if (g_trace) {
-                        fprintf(stdout, "[halberd] co-op trace: gulp: no ground under the star (x %.1f): out at x %.1f\n", u.at[0],
-                                u.ground_at[0]);
-                        fflush(stdout);
-                    }
-                    for (int i = 0; i < 4; i++) u.rail[i] = u.ground_rail[i];
-                    for (int k = 0; k < 3; k++) u.at[k] = u.ground_at[k];
-                }
+                if (alive && !stopped) gulp_show_model(rdram, u.star_gobj, true);  // (it flies on, empty)
                 gulp_let_out(rdram, ctx, v, u.frames > 0 ? Out::kAtStar : Out::kByHolder, u.hit);
             }
             return;
@@ -4219,10 +4137,6 @@ void halberd::coop_bind_friendly_fire(recomp_func_t* overlap, recomp_func_t* hur
 void halberd::coop_gulp_bind(recomp_func_t* dump_star, recomp_func_t* assign_process) {
     g_dump_star = dump_star;
     g_assign_process = assign_process;
-}
-
-void halberd::coop_gulp_floor_bind(recomp_func_t* floor_cast) {
-    g_floor_cast = floor_cast;
 }
 
 void halberd::coop_gulp_anim_bind(recomp_func_t* anim_set, recomp_func_t* anim_step) {
