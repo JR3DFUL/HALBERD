@@ -339,6 +339,16 @@ namespace halberd {
     void coop_around_om_init(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);      // HS64_omInit
     void coop_around_down_skip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // (see coop.cpp)
     void coop_around_bgm_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // auSetBGMVolume
+    // A down's death music on a second sequence player, the level's song held (coop.cpp, "music").
+    void coop_bind_music(recomp_func_t* seqp_new, recomp_func_t* seqp_bank, recomp_func_t* rom_read,
+                         recomp_func_t* cseq_new, recomp_func_t* seqp_seq, recomp_func_t* seqp_play,
+                         recomp_func_t* seqp_stop, recomp_func_t* seqp_vol, recomp_func_t* seqp_priority,
+                         recomp_func_t* voice_vol);
+    void coop_around_play_music(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // play_music
+    void coop_around_audio_frame(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // alAudioFrame
+    void coop_around_seq_handler(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8002901C
+    void coop_around_voice_pull(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // n_alEnvmixerPull
+    void coop_around_seq_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // alCSPSetVol
     void coop_around_sleep_forever(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // curObjSleepForever
     void coop_around_hold_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800B1E08
     void coop_around_contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80110150/B00/FD4
