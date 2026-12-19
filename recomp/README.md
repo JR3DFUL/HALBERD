@@ -857,7 +857,10 @@ entry in `page_enhancements` (`src/menu.cpp`).
   move is over) it sits as Kirby does on King
   Dedede's back (that ride's model 0x20069 and its animation 0x2037E,
   only Kirby's part of it drawn), and each rider is drawn a little behind
-  the Kirby under it, so a stack of up to four leans back. The carrier
+  the Kirby under it, so a stack of up to four leans back; a Kirby lands
+  on the top of a stack where that top is drawn. A rider's seat eases to
+  the top of the Kirby under it as that one crouches, lands, puffs up or
+  has something in its mouth. The carrier
   inhales, spits, swallows and uses any ability with them on top, and its
   float tires sooner for each (1/2, 1/3, 1/4 of the time; not with
   infinite flight); a Kirby with something in its mouth (an enemy, a star,
