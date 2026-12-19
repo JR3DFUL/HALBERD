@@ -769,11 +769,14 @@ entry in `page_enhancements` (`src/menu.cpp`).
   a star, as a helper does in Kirby Super Star Ultra (hidden and held while
   the invincibility candy's sparkles travel to the lead, with a minigame's
   little-star twinkle, sound 0x26C, as it sets off, and the game's
-  five-pointed star with eyes (the star item, bank 1 model 0x100CB, twice
-  its size) spinning among them in that player's colour: only drawn, on an
-  object with no update or move (`D_800DD8D0` bits 8 and 4) and no process
-  of its own, from a copy of the model with its two stripe palettes
-  recoloured, gone when the partner lands; one climbing a vine or
+  big faceted five-pointed star (the one Kirby spits after inhaling two
+  things, `reqStarShotTrk`, bank 2 model 0x20002) spinning among them in
+  that player's colour: only drawn, on an object with no update or move
+  (`D_800DD8D0` bits 8 and 4) and no process of its own, from a copy of
+  the model whose list lights it (the model is untextured; its colour is
+  the lights': an ambient in the player's colour and the game's white star
+  light) and puts the game's lights back after it, gone when the partner
+  lands; one climbing a vine or
   a ladder, action 0xD, lets go there and falls, or its climb would pull
   it back onto its vine), a pit costs one
   health and brings that Kirby back by the other, and a new room (or the

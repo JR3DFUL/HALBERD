@@ -6927,22 +6927,26 @@ void test_p2_input(int person, uint16_t& buttons, float& x) {
 }
 
 // The spinning star a partner flies back as (see "return"): the game's
-// yellow five-pointed star with eyes (bank 1 model 0x100CB: the star
-// item, kind 3 id 6, ovl7_16's func_801BDEB0_ovl7), on an
+// big faceted five-pointed star, the star Kirby spits after inhaling two
+// things (reqStarShotTrk, func_801BC580_ovl7: job 0x1F, kind 6, id 0x24 +
+// power; bank 2 model 0x20002, drawn as 0x2B, D_801C3068_ovl7), on an
 // object of its own: a job 0x1F track made by the lead
 // (request_track_general) whose process is at once one that sleeps for
 // good (objSleepForever: the job's own would make a star of it), with no
-// parent and no update, given the model with func_800A9864(0x100CB, 0x23,
-// 0x10) as the game sets its items' models. It is only drawn: neither an
+// parent and no update, given the model with func_800A9864(0x20002, 0x2B,
+// 0x10) as func_80199084_ovl7 sets it. It is only drawn: neither an
 // update nor its move (D_800DEF90) runs (D_800DD8D0 bits 8 and 4), so
 // nothing touches or inhales it, and procMainMove puts its model where its
-// place, turn and scale say. Its stripes are two CI4 textures whose 16
-// colour palettes (G_SETTIMG + G_LOADTLUT, at absolute addresses in the
-// model) are yellow: it is drawn from a copy of the model (segment 4 is
-// gSegment4StartArray[slot]) with those palettes in its player's colour.
-constexpr uint32_t kFlybackModel = 0x100CB;
-constexpr uint32_t kFlybackDraw = 0x23, kFlybackDrawArg = 0x10;  // (func_800AF9B8's, through func_800A9864)
-constexpr float kFlybackScale = 2.0f;        // the item is a third of Kirby
+// place, turn and scale say. The model is untextured and lit: its colour
+// is the lights' (0x2B's draw, func_8019E9F0_ovl7, sets the newest star's
+// from D_801C27E8_ovl7: an ambient in the power's colour and a white light,
+// so the facets that face the light go white). It is drawn from a copy of
+// the model (segment 4 is gSegment4StartArray[slot]) whose list sets its
+// player's lights first and puts the game's own back (D_800BE550 /
+// D_800BE548, as func_8019E9F0_ovl7 does) at its end.
+constexpr uint32_t kFlybackModel = 0x20002;
+constexpr uint32_t kFlybackDraw = 0x2B, kFlybackDrawArg = 0x10;  // (func_800AF9B8's, through func_800A9864)
+constexpr float kFlybackScale = 1.0f;        // as held up (D_801C7EA4_ovl7; spat, 0.8)
 constexpr float kFlybackSpin = 0.45f;        // radians a frame about the vertical
 constexpr uint32_t kNoProcess = 0x800B1878;  // objSleepForever: sleeps for good
 constexpr uint32_t kModelSpecOf = 0x800E02D0;  // D_800E02D0, per slot: the model func_800A9864 set
@@ -6951,10 +6955,21 @@ constexpr uint32_t kNoUpdate = 8, kNoMove = 4;
 constexpr uint32_t kTurnY = 0x800E41D0, kTurnX = 0x800E4010, kTurnZ = 0x800E4390;  // gEntitiesAngle*Array
 constexpr uint32_t kScaleOf[3] = {0x800E4550, 0x800E4710, 0x800E48D0};  // gEntitiesScale*Array
 constexpr uint32_t kSpeeds[] = {0x800E64D0, 0x800E6690, 0x800E3210, 0x800E3750};  // across and up, and their changes
-// The copies, one a player, between the Keeby models and border_zoom's area.
-constexpr uint32_t kStarCopies = 0x80AF0400, kStarCopyBytes = 0x1000;
+constexpr uint32_t kGameLight = 0x800BE550, kGameAmbient = 0x800BE548;  // the lights every draw goes back to
+// The star's lights: an ambient in the player's colour, deepened (its
+// palest channel taken down) so the facets in shade read as that colour,
+// and the game's white star light (D_801C27E8_ovl7's), from above and to
+// the left, so the facets turned to it show white as the star turns.
+constexpr float kStarDeepen = 0.6f;
+constexpr int8_t kStarLightDir[3] = {-60, 90, 40};
+// The copies, one a player, after the Keeby models and below 0x80AF8000
+// (the Keeby palette copies). The model takes the first kStarModelBytes of
+// a copy (it is 0x508); the lists and lights added sit after it.
+constexpr uint32_t kStarCopies = 0x80AF0400, kStarCopyBytes = 0x1000, kStarModelBytes = 0xE00;
+constexpr uint32_t kStarSetLights = kStarModelBytes, kStarGameLights = kStarModelBytes + 0x30;
+constexpr uint32_t kStarLight = kStarModelBytes + 0x60, kStarAmbient = kStarModelBytes + 0x70;
 static_assert(kStarCopies >= kKeebyModels + kKeebyModelBytes * kKeebyModelCopies);
-static_assert(kStarCopies + kStarCopyBytes * kPlayers <= 0x80B00000);
+static_assert(kStarCopies + kStarCopyBytes * kPlayers <= 0x80AF8000);
 
 recomp_func_t* g_set_model = nullptr;  // func_800A9864(model, draw, arg): the current object's model
 
@@ -6964,54 +6979,60 @@ bool flyback_star(uint8_t* rdram, uint32_t star) {
            word(rdram, kParentOf + 4 * star) == 0xFFFFFFFF && word(rdram, kModelSpecOf + 4 * star) == kFlybackModel;
 }
 
-// The star's model copied for player `person`, its display lists' absolute
-// pointers into the model moved to the copy and its palettes recoloured:
-// each colour the player's (deepened as the game's star colours are),
-// lightened as much as it was pale and darkened as much as it was dark.
-// Returns the copy, or 0 (the model left as it is).
-uint32_t flyback_star_copy(uint8_t* rdram, uint32_t model, uint32_t first_list, int person) {
-    if ((model >> 24) != 0x80 || (model & 0x00FFFFFF) + kStarCopyBytes > 0x00800000) return 0;
+// The star's model copied for player `person`: its lists' absolute
+// pointers into the model moved to the copy, and its list (`list`, segment
+// 4) made to light it in the player's colour. Its first command (a pipe
+// sync) becomes a call to a list that syncs and sets the lights (an
+// ambient in the player's colour, the game's star white light), its end a
+// branch to one that puts the game's lights back. Returns the copy, or 0
+// (the model is not as expected: left as it is).
+uint32_t flyback_star_copy(uint8_t* rdram, uint32_t model, uint32_t list, int person) {
+    if ((model >> 24) != 0x80 || (model & 0x00FFFFFF) + kStarModelBytes > 0x00800000 || (list >> 24) != 0x04) return 0;
+    const uint32_t first = list & 0x00FFFFFF;
+    if (first >= kStarModelBytes || word(rdram, model + first) != 0xE7000000) return 0;  // G_RDPPIPESYNC
     const uint32_t copy = kStarCopies + kStarCopyBytes * static_cast<uint32_t>(std::clamp(person, 0, kPlayers - 1));
-    for (uint32_t k = 0; k < kStarCopyBytes; k += 4) word(rdram, copy + k) = word(rdram, model + k);
-    const Rgb& c = kPlayerColour[std::clamp(person, 0, kPlayers - 1)];
-    const float lo = 0.6f * std::min({c.r, c.g, c.b}), span = std::max({c.r, c.g, c.b}) - lo;
-    float tint[3] = {1.0f, 1.0f, 1.0f};
-    if (span > 1e-3f) {
-        const float ch[3] = {c.r, c.g, c.b};
-        for (int k = 0; k < 3; k++) tint[k] = std::clamp((ch[k] - lo) / span, 0.0f, 1.0f);
-    }
-    auto inside = [&](uint32_t a) { return a >= model && a < model + kStarCopyBytes; };
-    uint32_t lists[16];
-    int n = 0;
-    if ((first_list >> 24) == 0x04) lists[n++] = copy + (first_list & 0x00FFFFFF);
-    for (int l = 0; l < n; l++) {
-        uint32_t palette = 0;
-        for (uint32_t at = lists[l], k = 0; k < 256 && at + 8 <= copy + kStarCopyBytes; at += 8, k++) {
-            const uint32_t op = word(rdram, at) >> 24;
-            uint32_t& w1 = word(rdram, at + 4);
-            if (op == 0xDF) break;  // G_ENDDL
-            if (inside(w1)) w1 = copy + (w1 - model);
-            if (op == 0xDE && n < 16 && ((w1 >> 24) == 0x04 || (w1 >= copy && w1 < copy + kStarCopyBytes))) {
-                lists[n++] = (w1 >> 24) == 0x04 ? copy + (w1 & 0x00FFFFFF) : w1;  // G_DL into the model
-            }
-            if (op == 0xFD && (word(rdram, at) & 0x00FF0000) == 0x00100000) palette = w1;  // G_SETTIMG, 16-bit RGBA
-            if (op == 0xF0 && palette >= copy && palette < copy + kStarCopyBytes) {  // G_LOADTLUT: that image is a palette
-                const uint32_t entries = std::min<uint32_t>(((w1 >> 14) & 0x3FF) + 1, 256);
-                for (uint32_t e = 0; e < entries && palette + 2 * e + 2 <= copy + kStarCopyBytes; e++) {
-                    uint16_t& px = half(rdram, palette + 2 * e);
-                    const float rgb[3] = {static_cast<float>((px >> 11) & 31), static_cast<float>((px >> 6) & 31), static_cast<float>((px >> 1) & 31)};
-                    const float hi = std::max({rgb[0], rgb[1], rgb[2]}), pale = hi > 0.0f ? std::min({rgb[0], rgb[1], rgb[2]}) / hi : 0.0f;
-                    uint16_t out = px & 1;
-                    for (int k = 0; k < 3; k++) {
-                        const float v = (tint[k] * (1.0f - pale) + pale) * hi;
-                        out |= static_cast<uint16_t>(std::clamp(static_cast<int>(std::lround(v)), 0, 31)) << (11 - 5 * k);
-                    }
-                    px = out;
-                }
-                palette = 0;
-            }
+    uint32_t end = 0;
+    for (uint32_t at = model + first; at + 8 <= model + kStarModelBytes; at += 8) {
+        const uint32_t op = word(rdram, at) >> 24;
+        if (op == 0xDF) {  // G_ENDDL
+            end = at - model;
+            break;
         }
+        if (op == 0xDE) return 0;  // (one list only)
     }
+    if (end == 0) return 0;
+    for (uint32_t k = 0; k < kStarModelBytes; k += 4) word(rdram, copy + k) = word(rdram, model + k);
+    for (uint32_t at = copy + first; at < copy + end; at += 8) {
+        uint32_t& w1 = word(rdram, at + 4);
+        if (w1 >= model && w1 < model + kStarModelBytes) w1 = copy + (w1 - model);
+    }
+    auto put = [&](uint32_t at, uint32_t w0, uint32_t w1) {
+        word(rdram, copy + at) = w0;
+        word(rdram, copy + at + 4) = w1;
+    };
+    constexpr uint32_t kNumLights1 = 0xDB020000, kOne = 24;  // gSPNumLights(1) (F3DEX2: NUML(1))
+    constexpr uint32_t kLight1 = 0xDC08060A, kLight2 = 0xDC08090A;  // gSPLight(l, 1), gSPLight(a, 2)
+    put(kStarSetLights, 0xE7000000, 0);
+    put(kStarSetLights + 8, kNumLights1, kOne);
+    put(kStarSetLights + 16, kLight1, copy + kStarLight);
+    put(kStarSetLights + 24, kLight2, copy + kStarAmbient);
+    put(kStarSetLights + 32, 0xDF000000, 0);
+    put(kStarGameLights, kNumLights1, kOne);
+    put(kStarGameLights + 8, kLight1, kGameLight);
+    put(kStarGameLights + 16, kLight2, kGameAmbient);
+    put(kStarGameLights + 24, 0xDF000000, 0);
+    put(first, 0xDE000000, copy + kStarSetLights);  // G_DL, called
+    put(end, 0xDE010000, copy + kStarGameLights);   // G_DL, branched to
+    const Rgb& c = kPlayerColour[std::clamp(person, 0, kPlayers - 1)];
+    const float lo = kStarDeepen * std::min({c.r, c.g, c.b}), span = std::max(std::max({c.r, c.g, c.b}) - lo, 1e-3f);
+    auto channel = [&](float v) { return static_cast<uint32_t>(std::lround(255.0f * std::clamp((v - lo) / span, 0.0f, 1.0f))); };
+    const uint32_t ambient = (channel(c.r) << 24) | (channel(c.g) << 16) | (channel(c.b) << 8);
+    put(kStarAmbient, ambient, ambient);  // colour, copy
+    put(kStarAmbient + 8, 0, 0);
+    put(kStarLight, 0xFFFFFF00, 0xFFFFFF00);
+    put(kStarLight + 8, (static_cast<uint32_t>(static_cast<uint8_t>(kStarLightDir[0])) << 24) |
+                            (static_cast<uint32_t>(static_cast<uint8_t>(kStarLightDir[1])) << 16) |
+                            (static_cast<uint32_t>(static_cast<uint8_t>(kStarLightDir[2])) << 8), 0);
     return copy;
 }
 
@@ -7042,7 +7063,7 @@ uint32_t flyback_star_make(uint8_t* rdram, const recomp_context* ctx, int person
     if (copy != 0) word(rdram, kModelOf + 4 * star) = copy;
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: fly-back star %d (model %X%s), frame %d\n", star, kFlybackModel,
-                copy != 0 ? ", recoloured" : "", g.frames);
+                copy != 0 ? ", lit in colour" : "", g.frames);
         fflush(stdout);
     }
     return static_cast<uint32_t>(star);
