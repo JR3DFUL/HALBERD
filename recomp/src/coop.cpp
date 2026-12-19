@@ -6888,17 +6888,18 @@ void halberd::coop_around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_
 // where it stands; its stick and d-pad do nothing meanwhile (down stays
 // for a swallow). It is drawn on the carrier's head as the carrier is
 // drawn (coop_around_draw), a little behind the Kirby under it, so a
-// stack leans back; standing there a while it sits as Kirby does on King
+// stack leans back; from the frame it lands it sits as Kirby does on King
 // Dedede's back (that ride's model and animation). The carrier does all it
 // does with it on top (its inhale, a mouthful, the spit, the swallow, its
-// ability; its float tires sooner for each Kirby on it), and nobody
-// inhales a rider (gulp_catchable). It is let go, to fall as off a ledge,
-// when it does anything else (a jump, a hurt) or meets a ceiling, when the
-// carrier is hurt, caught, goes down or swims, and when either leaves or
-// flies back. Through a door or a scene, and into the next room, it stays
-// on the carrier's head (held as the scene holds a partner, drawn there).
-// Kept by person (swap_roles trades places); a Kirby carries one at most,
-// and may itself ride on another (a stack).
+// ability; its float tires sooner for each Kirby on it), one with
+// something in its mouth (an enemy, a star, another Kirby) carries as any
+// does, and nobody inhales a rider (gulp_catchable). It is let go, to fall
+// as off a ledge, when it does anything else (a jump, a hurt) or meets a
+// ceiling, when the carrier is hurt, caught, goes down or swims, and when
+// either leaves or flies back. Through a door or a scene, and into the next
+// room, it stays on the carrier's head (held as the scene holds a partner,
+// drawn there). Kept by person (swap_roles trades places); a Kirby carries
+// one at most, and may itself ride on another (a stack).
 
 namespace {
 
@@ -6973,7 +6974,7 @@ struct Ride {
 };
 Ride g_ride[kPlayers];               // by the rider's person
 bool g_ride_on = false;              // rides this frame (a room playing, no scene)
-bool g_ride_free[kPlayers] = {};     // by person: in the game and its own (coop_frame, before places may trade)
+bool g_ride_free[kPlayers] = {};     // by person: in the game, not in a mouth (coop_frame, before places may trade)
 struct RideDrawn {
     uint32_t dobj = 0;
     uint32_t saved[4] = {};  // x, y, z, turn
@@ -7301,7 +7302,8 @@ void update_ride(uint8_t* rdram) {
         const int person = place_person(p);
         const bool here = p == 0 ? !going_down(0)
                                  : playing(rdram, p) && !g.k[p].ret.active && g.k[p].fresh_windows == 0 && !g.k[p].globals.empty();
-        if (person >= 0) g_ride_free[person] = g_ride_on && here && !held(p) && !holding(p) && health(rdram, p) > 0.0f;
+        // (holding another Kirby in its mouth too: it carries one or rides on as with any mouthful)
+        if (person >= 0) g_ride_free[person] = g_ride_on && here && !held(p) && health(rdram, p) > 0.0f;
     }
     for (int person = 0; person < kPlayers; person++) {
         Ride& r = g_ride[person];
