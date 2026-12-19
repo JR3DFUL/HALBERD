@@ -944,8 +944,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   fire"): a Kirby's copy-ability shots and effects hurt the other Kirby as
   an enemy's touch would (the game's own `func_8010FC30` test and
   `func_801105E8` hurt, once a frame); not the inhale, the air puff, the
-  jump's hit or a spat star. `coop_cutscenes` (default true, "P2 in
-  cutscenes"): in Kirby's scripted moves in a level (his actions 0x46 to
+  jump's hit or a spat star. Partners in cutscenes (always with co-op, for every player in
+  the game or with a controller in use; older files' `coop_cutscenes` is
+  ignored): in Kirby's scripted moves in a level (his actions 0x46 to
   0x55, `plydemo.c`: a door, the warp star) the partner is hidden and
   Kirby is drawn once more beside himself as the partner, behind him and
   to his left in the picture, in the partner's colours (its matrices made

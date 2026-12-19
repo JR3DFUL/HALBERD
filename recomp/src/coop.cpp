@@ -58,7 +58,7 @@
 //   - Drawing. Kirby's light (with its hurt blink) is a global the draw
 //     reads: each partner is drawn with its own. Its model is drawn from a
 //     copy in its player's colours.
-//   - Cutscenes ([enhancements] coop_cutscenes, see "scenes"): in Kirby's
+//   - Cutscenes (always with co-op, see "scenes"): in Kirby's
 //     scripted moves and the story cutscenes he is drawn again beside
 //     himself for each partner, in its colours.
 //
@@ -5633,7 +5633,7 @@ void halberd::coop_around_request_job(uint8_t* rdram, recomp_context* ctx, recom
 
 // ---------------------------------------------------------------- scenes
 //
-// [enhancements] coop_cutscenes: the partners are in Kirby's cutscenes too.
+// With co-op on, the partners are in Kirby's cutscenes too (every player in use).
 // In a level, Kirby's scripted moves (D_80196990_ovl3 actions 0x46 to 0x55,
 // plydemo.c: a door, the warp star at a level's end and the like) hide
 // the real partners, each held where it is unless it is in such a move of
@@ -5718,7 +5718,7 @@ bool lead_in_scene(uint8_t* rdram) {
 }
 
 bool scenes_on() {
-    return halberd::settings().coop && halberd::settings().coop_cutscenes;
+    return halberd::settings().coop;
 }
 
 // Kirby's models in the cutscenes: bank 4's that are drawn with his
