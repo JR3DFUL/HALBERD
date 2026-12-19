@@ -322,6 +322,7 @@ namespace halberd {
     void coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80123354
     void coop_around_hud_pip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // draw_hp_segment
     void coop_around_hud_power(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BDAA8
+    void coop_around_hud_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BD6E0
     void coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_8011D40C
     void coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // Kirby's death
     void coop_around_camera_focus(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800FA5C0

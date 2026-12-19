@@ -236,6 +236,7 @@ constexpr Wrap kWraps[] = {
     {"func_801F2964_ovl10", nullptr, halberd::coop_around_draw},  // (Kirby in the goal room's game)
     {"draw_hp_segment", nullptr, halberd::coop_around_hud_pip},
     {"func_800BDAA8", nullptr, halberd::coop_around_hud_power},
+    {"func_800BD6E0", nullptr, halberd::coop_around_hud_tick},  // the HUD's health tick
     {"func_8011D40C", nullptr, halberd::coop_around_lost},
     {"func_80176490_ovl3", nullptr, halberd::coop_around_death},   // Kirby's death in a level
     {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},

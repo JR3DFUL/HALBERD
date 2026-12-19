@@ -783,7 +783,12 @@ entry in `page_enhancements` (`src/menu.cpp`).
   other) shares at once, as before. With piggyback, whoever eats shares at
   once with those in its stack, and a kiss is between the two at the feet
   of their stacks (riders held on the heads), every Kirby of the stack
-  kissed gaining. A Kirby coming down onto the head of another standing still
+  kissed gaining. A partner's health pips fill one at a time with the
+  HUD's health sound, on the game's own health tick (`func_800BD6E0`) as
+  the lead's do. The invincibility candy shares too: those kissed (or in
+  the eater's stack) become invincible for as long as the eater has left,
+  with their own sparkles (the candy's state in `gKirbyState`, as
+  `func_80121D3C` sets it; the music is already the candy's). A Kirby coming down onto the head of another standing still
   rides it, as in Kirby's Return to Dream Land: to the game it stands on
   the ground there (its collision commit, `func_801529C0_ovl3`, is
   followed by putting it at the carrier's place on the path, on top of
@@ -814,6 +819,16 @@ entry in `page_enhancements` (`src/menu.cpp`).
   mouth empty and lets the other out by it (what is in the mouth is kept
   between rooms and made again by the next room's `func_8011CCB8`), and a
   partner is made with an empty mouth, not with a copy of the lead's.
+  A Kirby caught with a copy ability brings it along: the star in the
+  mouth is that power's (`func_801BBFE4_ovl7`, or `func_801BC27C_ovl7`
+  for a combined one, as Kirby's own ability put in the mouth is,
+  `func_80174504_ovl3`) and the power is recorded as an inhaled enemy's
+  (`firstInhale`), so swallowing gives the holder that exact power through
+  the game's own swallow (`func_8011E190`: the ability, its sound and the
+  HUD panel) and the one swallowed loses it. Spat, it flies as that
+  power's star (a combined one's goes through enemies) and comes out with
+  its power; if the star combines with another power in flight, the power
+  went into the new star.
   In the goal room's game each player dives; the first to land
   waits for the other before the prizes go, and the level ends once.
   A prize one Kirby lands on is its own: no other lands on it or sends it
