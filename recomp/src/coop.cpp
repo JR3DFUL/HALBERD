@@ -1716,7 +1716,10 @@ HudPlayers hud_players(uint8_t* rdram) {
 void draw_split_hud(uint8_t* rdram, const recomp_context* ctx) {
     if (g_hud_picture == nullptr) return;
     const HudPlayers h = hud_players(rdram);
-    if (h.count < 2) return;
+    if (h.count < 2) {
+        if (g.hud_split != 0) restore_hud(rdram, ctx);
+        return;
+    }
     if (h.count == 2) {
         // Rows by player, the first above, wherever they are (the lead's
         // health and power are the game's own).
@@ -2584,7 +2587,6 @@ void swap_roles(uint8_t* rdram, int i) {
         g.share.giver = i;
     }
     halberd::input_set_lead(lead_person());
-    g.hud_split = 0;
 }
 
 // Once a frame while Kirby i is going down.
@@ -4974,16 +4976,17 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         if (i != 0 && in_kseg0(table)) word(rdram, kRailNode + 4 * kSlotOf[i]) = word(rdram, table);
     });
     // Test aid: HALBERD_COOP_TEST_DOWN=<frame>:<place>[,...]: that partner
-    // loses its last health then, as a pit takes it (down at once).
+    // loses its last health then, as a pit takes it (down at once); place
+    // 0, the lead: a pit with its last health.
     if (const char* t = std::getenv("HALBERD_COOP_TEST_DOWN"); t != nullptr) {
         for (const char* p = t; *p != '\0'; p += *p == ',') {
             char* end = nullptr;
             const long at = std::strtol(p, &end, 10);
-            const int i = *end == ':' ? std::clamp(static_cast<int>(std::strtol(end + 1, &end, 10)), 1, kPlayers - 1) : 1;
+            const int i = *end == ':' ? std::clamp(static_cast<int>(std::strtol(end + 1, &end, 10)), 0, kPlayers - 1) : 1;
             if (end == p) break;
             p = end;
-            if (at == g.frames && playing(rdram, i) && !going_down(i)) {
-                set_partner_health(i, 0.0f);
+            if (at == g.frames && (i == 0 ? first_playing(rdram) != 0 : playing(rdram, i)) && !going_down(i)) {
+                if (i != 0) set_partner_health(i, 0.0f);
                 begin_down(rdram, ctx, i, word(rdram, kGObjOf + 4 * kSlotOf[i]), false);
             }
         }
@@ -6603,6 +6606,113 @@ void halberd::coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp
         draw_copy(rdram, ctx, original, gobj, slot, people[k], kTitlePlaces[k].dx, kTitlePlaces[k].dz);
         if (lag) pose_write(rdram, parts, n, g_title.poses[now].data());
     }
+}
+
+// ---------------------------------------------------------------- game over
+//
+// The game over screen (func_80159EFC_ovl4, ovl4_5.c) has the cast asleep
+// in a heap on a turning stand: one model (0x300B7, drawn by
+// func_800AB314), Kirby the root's fifth part. With co-op on, the players
+// the story cutscenes show sleep there too: his parts alone, drawn again
+// (draw_copy) in their colours at kGameOverPlaces on the stand.
+
+namespace {
+
+constexpr uint32_t kGameOverCast = 0x300B7;
+constexpr uint32_t kGameOverKirbyPart = 4;  // the root's parts: Adeleine, Dedede, Waddle Dee, the stand, Kirby
+constexpr uint32_t kGameOverKirbyPalette = 3;  // his skin's (a 4-bit texture's palette)
+struct StandPlace {
+    float x, z;
+};
+// On the stand (Kirby at 150, 70; Waddle Dee -150, 80; Adeleine 0, 170;
+// Dedede 0, -120): beside Kirby, beside Waddle Dee, past Kirby.
+constexpr StandPlace kGameOverPlaces[kPlayers - 1] = {{190.0f, -80.0f}, {-190.0f, -80.0f}, {250.0f, 160.0f}};
+
+bool game_over_screen(uint8_t* rdram) {
+    const uint32_t state = word(rdram, kGameState);
+    return state == 16 || state == 17;  // (game_tick: func_80159EFC_ovl4 runs in them)
+}
+
+} // namespace
+
+// func_800AB314(gobj): a model's draw; on the game over screen, the cast's
+// with the other players' Kirbys among them.
+void halberd::coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
+    original(rdram, ctx);
+    if (!settings().coop || gobj == 0 || (gobj & 0x00FFFFFF) >= 0x00800000) return;
+    const uint32_t slot = word(rdram, gobj + kGObjObjId);
+    if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kGameOverCast || !game_over_screen(rdram)) return;
+    int people[kPlayers - 1], n = 0;
+    for (int p = 1; p < kPlayers; p++) {
+        if (g_scene.seen[p] || p <= g_scene_test_partners || start_shows(rdram, p)) people[n++] = p;
+    }
+    const uint32_t root = word(rdram, gobj + kGObjDObj);
+    if (n == 0 || root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
+    uint32_t kirby = word(rdram, root + kDObjFirstChild);
+    for (uint32_t k = 0; k < kGameOverKirbyPart && kirby != 0; k++) kirby = word(rdram, kirby + kDObjNext);
+    if (kirby == 0 || (kirby & 0x00FFFFFF) >= 0x00800000) return;
+    // All but Kirby's parts left out of the copies' draws.
+    uint32_t hidden[64][2];
+    int n_hidden = 0;
+    std::pair<uint32_t, bool> stack[64];  // a part, and whether its parent is one of Kirby's
+    int depth = 0;
+    stack[depth++] = {root, false};
+    while (depth > 0) {
+        const auto [d, parent_kirby] = stack[--depth];
+        if (d == 0 || (d & 0x00FFFFFF) >= 0x00800000) continue;
+        const bool his = parent_kirby || d == kirby;
+        const uint32_t dl = word(rdram, d + kDObjDisplayList);
+        if (!his && dl != 0 && n_hidden < 64) {
+            hidden[n_hidden][0] = d;
+            hidden[n_hidden][1] = dl;
+            n_hidden++;
+            word(rdram, d + kDObjDisplayList) = 0;
+        }
+        const uint32_t child = word(rdram, d + kDObjFirstChild), next = word(rdram, d + kDObjNext);
+        if (next != 0 && depth < 64 && d != root) stack[depth++] = {next, parent_kirby};
+        if (child != 0 && depth < 64) stack[depth++] = {child, his};
+    }
+    // His place on the stand to theirs, turned as the stand is.
+    const float yaw = word_float(rdram, root + kDObjAngleY);
+    const float c = std::cos(yaw), s = std::sin(yaw);
+    const float kx = word_float(rdram, kirby + kDObjPosX), kz = word_float(rdram, kirby + kDObjPosZ);
+    // His skin is a texture with palette kGameOverKirbyPalette of the 80
+    // colours a part before him (the stand) loads: that palette is loaded
+    // again, in the player's colours, before each copy, and as it was after.
+    const uint32_t src = word(rdram, kModelOf + 4 * slot);
+    uint32_t colours = 0;
+    for (uint32_t o = 0; o + 8 <= kKeebyModelBytes && !is_copy(src); o += 8) {
+        if (word(rdram, src + o) == 0xFD100000 && (word(rdram, src + o + 4) >> 24) == 0x80) {
+            colours = word(rdram, src + o + 4) + 32 * kGameOverKirbyPalette;
+            break;
+        }
+    }
+    auto load_palette = [&](uint32_t pal) {
+        const uint32_t list[][2] = {
+            {0xFD100000, pal},                                                // G_SETTIMG, 16-bit, width 1
+            {0xE8000000, 0},                                                  // G_RDPTILESYNC
+            {0xF5000000 | (0x100 + 16 * kGameOverKirbyPalette), 0x07000000},  // G_SETTILE: the load tile at the palette
+            {0xE6000000, 0},                                                  // G_RDPLOADSYNC
+            {0xF0000000, 0x07000000 | (15u << 14)},                           // G_LOADTLUT: 16 colours
+            {0xE7000000, 0},                                                  // G_RDPPIPESYNC
+        };
+        for (const auto& cmd : list) {
+            const uint32_t head = word(rdram, kDisplayListHead);
+            word(rdram, head) = cmd[0];
+            word(rdram, head + 4) = cmd[1];
+            word(rdram, kDisplayListHead) = head + 8;
+        }
+    };
+    for (int k = 0; k < n && colours != 0; k++) {
+        palette_room();
+        const uint32_t pal = keeby_palette(rdram, colours, people[k], 16);
+        load_palette(pal != 0 ? pal : colours);
+        const float lx = kGameOverPlaces[k].x - kx, lz = kGameOverPlaces[k].z - kz;
+        draw_copy(rdram, ctx, original, gobj, slot, people[k], lx * c + lz * s, lz * c - lx * s);
+    }
+    if (colours != 0) load_palette(colours);
+    for (int i = 0; i < n_hidden; i++) word(rdram, hidden[i][0] + kDObjDisplayList) = hidden[i][1];
 }
 
 // ---------------------------------------------------------------- start
@@ -8748,7 +8858,6 @@ bool dedede_swap(uint8_t* rdram, int i) {
         if (person == 0 && is_copy(model) && g.slot_model[slot] != 0) model = g.slot_model[slot];
     }
     halberd::input_set_lead(lead_person());
-    g.hud_split = 0;
     fprintf(stdout, "[halberd] co-op: on %s, player %d leads\n", helper_name(g_dedede.mode), lead_person() + 1);
     fflush(stdout);
     return true;
