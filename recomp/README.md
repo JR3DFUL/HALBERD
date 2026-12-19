@@ -891,8 +891,10 @@ entry in `page_enhancements` (`src/menu.cpp`).
   game's own star for no power (`func_801BBFE4_ovl7`) stands in for it in
   the mouth, so B spits it as a star that hurts what it hits (it comes out
   where the star ends, one health less if it hit an enemy) and down
-  swallows it: the holder gains its health (the gulp's `gKirbyState.unk84`)
-  and it goes down. The one caught plays the game's heavy-hit animations
+  swallows it: it loses one health (the holder gains it, the gulp's
+  `gKirbyState.unk84`) and comes back out by the holder, hurt and knocked
+  away as by an enemy; at its last health, or with friendly fire on, the
+  holder gains all its health and it goes down. The one caught plays the game's heavy-hit animations
   (`func_80174C10_ovl3`): knocked up while pulled in, tumbling over in the
   star's place while it flies (the star is not drawn), then it falls and
   lands. Held up over the holder's head (C, L or R with it in the mouth,
