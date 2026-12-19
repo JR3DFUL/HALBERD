@@ -708,6 +708,8 @@ bool is_partner_slot(uint32_t slot) {
     return false;
 }
 
+bool node_ok(uint8_t* rdram, uint32_t node);  // (on a piece of this room's path, below)
+
 // Partner i becomes player 1 for one call (see the top of the file).
 // `itself`: the partner's own object runs (not one of its belongings).
 void enter(uint8_t* rdram, int i, bool itself = true) {
@@ -730,8 +732,10 @@ void enter(uint8_t* rdram, int i, bool itself = true) {
     g.counts_before[1] = word(rdram, kShots.count);
     g.counts_before[2] = word(rdram, kEffects.count);
     for (uint32_t s = 0; s < kSlots; s++) g.free_before[s] = word(rdram, kJobKind + 4 * s) == 0xFFFFFFFF;
-    if (itself && p.fresh_windows > 0) {
-        p.fresh_windows--;
+    const bool fresh = itself && p.fresh_windows > 0;
+    if (fresh) p.fresh_windows--;
+    // (once the lead's start has run, in a new room: until then the room's own entry)
+    if (fresh && node_ok(rdram, word(rdram, kRailNode + 4 * slot))) {
         g.saved_entry_node = word(rdram, kEntryNode);
         g.saved_entry_progress = word(rdram, kEntryProgress);
         word(rdram, kEntryNode) = word(rdram, kRailNode + 4 * slot);  // player 1's, in the partner's slot now
@@ -941,9 +945,27 @@ void despawn(uint8_t* rdram, recomp_context* ctx, int i, const char* why) {
     if (!any_active()) restore_hud(rdram, ctx);
 }
 
+// A Kirby's piece of path (D_800E5F90, per slot) indexes the room's track
+// nodes (D_80129114: their count, then 0x10-byte records, the Kirby node
+// first): func_800F9438 and the path code read the record's node with no
+// check. A partner's from elsewhere (another room's, another Kirby's
+// stale copy) would be read past them (a NULL node: a crash).
+constexpr uint32_t kTrackTable = 0x80129114;
+bool in_kseg0(uint32_t a) {
+    return (a >> 24) == 0x80 && (a & 0x00FFFFFF) < 0x00800000;
+}
+bool node_ok(uint8_t* rdram, uint32_t node) {
+    const uint32_t table = word(rdram, kTrackTable);
+    if (!in_kseg0(table)) return true;  // no track to go by
+    const uint32_t count = word(rdram, table), nodes = word(rdram, table + 4);
+    if (!in_kseg0(nodes) || count == 0 || count > 0x10000) return true;
+    return node < count && in_kseg0(word(rdram, nodes + 0x10 * node));
+}
+
 // Partner i to where player 1 is on the level's path.
 void catch_up(uint8_t* rdram, int i) {
     const uint32_t slot = kSlotOf[i];
+    if (!node_ok(rdram, word(rdram, kRailNode))) return;  // (the lead's start not run yet: on no piece of this room's path)
     for (uint32_t a : kRailArrays) copy_slot_word(rdram, a, 0, slot);
     for (uint32_t a : kVelocities) word(rdram, a + 4 * slot) = 0;
     // and its own idea of where it is on the path (else it moves back)
@@ -955,6 +977,22 @@ void catch_up(uint8_t* rdram, int i) {
     g.k[i].step_best = 0.0f;
     g.k[i].step_back = false;
     let_go_climb(rdram, i);
+}
+
+// Before partner i runs (past its first windows, whose start sets its
+// own): on no piece of this room's path, it is put on the lead's. Told once
+// for each of its objects.
+void rail_check(uint8_t* rdram, int i) {
+    const uint32_t slot = kSlotOf[i], node = word(rdram, kRailNode + 4 * slot);
+    if (g.swapped || g.k[i].fresh_windows > 0 || node_ok(rdram, node) || !node_ok(rdram, word(rdram, kRailNode))) return;
+    static uint32_t told[kPlayers] = {};
+    if (g_trace || told[i] != g.k[i].gobj) {
+        fprintf(stdout, "[halberd] co-op: player %d put back on the path (node %d of %u)\n", g.k[i].person + 1, static_cast<int32_t>(node),
+                word(rdram, word(rdram, kTrackTable)));
+        fflush(stdout);
+        told[i] = g.k[i].gobj;
+    }
+    catch_up(rdram, i);
 }
 
 // Whether a slot's position is in the picture, by the game's own view x
@@ -2575,6 +2613,7 @@ void update_song(uint8_t* rdram, recomp_context* ctx) {
 // A pit for the lead while partner i plays on: one health and back to it.
 void lead_to_partner(uint8_t* rdram, int i) {
     const uint32_t slot = kSlotOf[i];
+    if (!node_ok(rdram, word(rdram, kRailNode + 4 * slot))) return;
     for (uint32_t a : kRailArrays) copy_slot_word(rdram, a, slot, 0);
     for (uint32_t a : kVelocities) word(rdram, a) = 0;
     get_bytes(rdram, i, kPositionState, kPositionStateSize, kPositionState);
@@ -3028,6 +3067,10 @@ float facing_back(uint8_t* rdram, int h) {
 // Partner v to where Kirby h is on the level's path (and its idea of it).
 void follow(uint8_t* rdram, int v, int h) {
     if (h == 0) {
+        catch_up(rdram, v);
+        return;
+    }
+    if (!node_ok(rdram, word(rdram, kRailNode + 4 * kSlotOf[h]))) {
         catch_up(rdram, v);
         return;
     }
@@ -4822,6 +4865,12 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         }
         ks_set(rdram, i, kKsCandyTaken, 4, ks_get(rdram, i, kKsCandyTaken, 4) & ~1u);
     });
+    // Test aid: HALBERD_COOP_TEST_RAIL=<frame>:<place>[,...]: that partner's
+    // piece of path one past the room's last then (rail_check puts it back).
+    test_places("HALBERD_COOP_TEST_RAIL", [&](int i) {
+        const uint32_t table = word(rdram, kTrackTable);
+        if (i != 0 && in_kseg0(table)) word(rdram, kRailNode + 4 * kSlotOf[i]) = word(rdram, table);
+    });
     // Test aid: HALBERD_COOP_TEST_DOWN=<frame>:<place>[,...]: that partner
     // loses its last health then, as a pit takes it (down at once).
     if (const char* t = std::getenv("HALBERD_COOP_TEST_DOWN"); t != nullptr) {
@@ -4866,6 +4915,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
             skip();
             return;
         }
+        rail_check(rdram, i);  // (on a piece of this room's path)
         const bool fresh = g.k[i].fresh_windows > 0;
         enter(rdram, i);
         ride_pad(rdram, i);
@@ -5624,6 +5674,10 @@ void halberd::coop_around_door(uint8_t* rdram, recomp_context* ctx, recomp_func_
 // then led back to the castle wall. A partner's is kept aside and put back
 // unless that partner goes into a door (coop_around_door).
 void halberd::coop_around_door_target(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (settings().coop && !node_ok(rdram, static_cast<uint32_t>(ctx->r4))) {  // on no piece of this room's path: no door
+        ctx->r2 = 0;
+        return;
+    }
     if (!settings().coop || !any_active()) {
         original(rdram, ctx);
         return;
@@ -7593,7 +7647,11 @@ void ride_pin(uint8_t* rdram, int c, bool landing = false) {
     shift(0x34, d[0]), shift(0x38, d[2]), shift(0x3C, d[0]), shift(0x40, d[2]);
     shift(0x44, d[1]), shift(0x48, d[1]);
     for (int k = 0; k < 3; k++) word(rdram, kPosOf[k]) = float_bits(foot[k]);
-    for (uint32_t a : kRailNodes) word(rdram, a) = word(rdram, a + 4 * cs);
+    // (the carrier's piece of path once it has one here: one just made for a
+    // new room has none, -1, until its start runs; this turn's hit test reads it)
+    if (node_ok(rdram, word(rdram, kRailNode + 4 * cs))) {
+        for (uint32_t a : kRailNodes) word(rdram, a) = word(rdram, a + 4 * cs);
+    }
     // not moved along the path itself (so it walks into no door of its own,
     // func_8012209C: the carrier takes it through)
     word(rdram, kRailNodes[1]) = word(rdram, kRailNodes[0]);
