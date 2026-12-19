@@ -238,6 +238,8 @@ namespace halberd {
     void input_swap_players(bool swapped);
     // A player's own controller (port `player`), whoever leads.
     bool input_get_player(int player, uint16_t* buttons, float* x, float* y);
+    // A port's buttons whether or not the game counts it (co-op's log).
+    uint16_t input_port_buttons(int port);
     // VIs counted by input_on_vi (the clock of the scripted inputs).
     uint64_t input_game_frames();
 
@@ -343,6 +345,7 @@ namespace halberd {
     void coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80154D60_ovl6
     void coop_around_title(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // func_80151CEC_ovl4
     void coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_800AB2C0
+    void coop_around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_800F6AD4
     // Power stars between the players (coop.cpp, "power stars").
     void coop_bind_stars(recomp_func_t* combine);
     void coop_around_model_is(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);       // func_800AA888

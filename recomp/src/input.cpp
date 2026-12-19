@@ -542,6 +542,14 @@ bool halberd::input_get_player(int player, uint16_t* buttons, float* x, float* y
     return true;
 }
 
+uint16_t halberd::input_port_buttons(int port) {
+    if (port < 0 || port >= kPorts) {
+        return 0;
+    }
+    std::lock_guard lock{g_snapshot_mutex};
+    return g_snapshot[port].buttons;
+}
+
 bool halberd::input_get(int controller_num, uint16_t* buttons, float* x, float* y) {
     const bool game_player = controller_num == 0;
     controller_num = player_port(controller_num);
