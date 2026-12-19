@@ -1099,6 +1099,13 @@ entry in `page_enhancements` (`src/menu.cpp`).
   knocks one loose, and `HALBERD_COOP_TEST_P2="<frame>:<buttons>[:<held>[:<stick x>]],..."`
   presses controller 2 that many frames into a level (`HALBERD_COOP_TEST_P3`,
   `_P4`: controllers 3 and 4).
+  A partner on no piece of the room's path (its node not one of the
+  room's track nodes, which `func_800F9438` reads unchecked) is put back on
+  the lead's before it runs, and a Kirby's node is copied to another (the
+  lead's, a carrier's for its rider) only once it has one in the room (one
+  just made for a new room has -1 until its start runs);
+  `HALBERD_COOP_TEST_RAIL=<frame>:<place>` puts a partner off the path to
+  try it.
 
 ### Patches
 
