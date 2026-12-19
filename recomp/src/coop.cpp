@@ -3440,10 +3440,170 @@ void update_caught(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 
+// A Kirby an enemy threw (or spat out), while it flies (D_800E98E0 2 in
+// the handler of its catch), hurts the other Kirbys it meets as a thrown
+// thing would: one health, the game's own hurt (func_801105E8, as friendly
+// fire does it), knocked away from it. It flies on. Once a frame
+// (coop_frame, the player hit lists still holding the frame just run).
+constexpr uint32_t kCaughtFrame = 0x800DF150;  // D_800DF150, per slot: a caught Kirby's per-frame callback
+constexpr uint32_t kCaughtState = 0x800E98E0;  // D_800E98E0, per slot: its handler's step (2: flying)
+constexpr uint32_t kThrownFlight = 2;
+constexpr uint32_t kThrownFrames[] = {
+    0x801D6534,  // func_801D6534_ovl8: lifted and thrown (func_801D5F88_ovl8, the Waddle Doo's)
+    0x801D4C1C,  // func_801D4C1C_ovl8: swallowed and spat out (func_801D4778_ovl8)
+    0x8016A144,  // func_8016A144_ovl3: swallowed and spat out (func_80169C10_ovl3)
+};
+constexpr float kThrownReach = 36.0f;  // between the two Kirbys' feet: they meet
+constexpr float kThrownDamage = 1.0f;
+
+bool in_play(uint8_t* rdram, int i) {
+    return i == 0 ? word(rdram, kJobKind) == kKirbyJob && !going_down(0) : playing(rdram, i) && !g.k[i].ret.active && !held(i);
+}
+
+void thrown_hits(uint8_t* rdram, recomp_context* ctx) {
+    if (g_hurt == nullptr || !any_active() || any_down() || g.pose || word(rdram, kLevelEndKindAt) != 1) return;
+    for (int t = 0; t < kPlayers; t++) {
+        const uint32_t ts = kSlotOf[t];
+        if (!in_play(rdram, t) || word(rdram, kCaught + 4 * ts) == 0 || word(rdram, kCaughtState + 4 * ts) != kThrownFlight) continue;
+        const uint32_t frame = word(rdram, kCaughtFrame + 4 * ts);
+        if (std::find(std::begin(kThrownFrames), std::end(kThrownFrames), frame) == std::end(kThrownFrames)) continue;
+        for (int d = 0; d < kPlayers; d++) {
+            const uint32_t ds = kSlotOf[d];
+            if (d == t || !in_play(rdram, d) || word(rdram, kCaught + 4 * ds) != 0) continue;
+            float d2 = 0.0f;
+            for (int k = 0; k < 3; k++) {
+                const float v = word_float(rdram, kPosOf[k] + 4 * ts) - word_float(rdram, kPosOf[k] + 4 * ds);
+                d2 += v * v;
+            }
+            if (!(d2 < kThrownReach * kThrownReach)) continue;
+            uint32_t body = 0;  // its body this frame, not guarded
+            const uint32_t bodies = std::min<uint32_t>(word(rdram, kBodies.count), kBodies.capacity);
+            for (uint32_t b = 0; b < bodies && body == 0; b++) {
+                const uint32_t e = kBodies.entries + kHitStride * b;
+                if (word(rdram, e) == ds && !ability_attack(rdram, 0, b)) body = e;
+            }
+            if (body == 0 || (word(rdram, body + 0x10) & 0x80000000u) != 0 || cannot_hurt(rdram, ctx, ds)) continue;
+            // The thrown Kirby as an enemy's entry (id, damage, plain class),
+            // in the hurt one's place (coop_around_hurt), the thrown one running.
+            const uint32_t at[10] = {d != 0 && ts == 0 ? ds : ts, 0, float_bits(kThrownDamage), 0, 0, 0, 0, 0, 0, 0};
+            for (uint32_t k = 0; k < 10; k++) word(rdram, kFfAttack + 4 * k) = at[k];
+            for (uint32_t k = 0; k < 9; k++) word(rdram, kFfContact + 4 * k) = 0;
+            for (uint32_t k = 0; k < 3; k++) word(rdram, kFfContact + 0x18 + 4 * k) = word(rdram, kPosOf[k] + 4 * ts);
+            const float before = health(rdram, d);
+            const uint32_t current = word(rdram, kOmCurrentObj);
+            word(rdram, kOmCurrentObj) = word(rdram, kGObjOf + 4 * ts);
+            word(rdram, kHitResult + 4 * ds) = 0;
+            call(rdram, ctx, g_hurt, kFfAttack, body, kFfContact);
+            word(rdram, kOmCurrentObj) = current;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: thrown: %s", kirby_name(ts));
+                fprintf(stdout, " hits %s: result %X, health %.0f -> %.0f\n", kirby_name(ds), word(rdram, kHitResult + 4 * ds), before,
+                        health(rdram, d));
+                fflush(stdout);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- boss join
+//
+// coop_boss_scale grows a boss's health by the players playing as its bar
+// starts (coop_around_boss_health). A player joining during the fight adds
+// its share then: the boss's health and the bar's (its start too, so the
+// bar stays as full as it was) grow by the factor for the players now over
+// the one it had. A player leaving or going down takes nothing away, and
+// coming back adds nothing again: the boss keeps the most players it saw.
+
+struct BossJoin {
+    uint32_t gobj = 0, slot = 0;
+    int players = 0;  // its health is for this many
+};
+BossJoin g_boss_join;
+
+void boss_bar_started(uint8_t* rdram, uint32_t gobj, int players) {
+    const uint32_t slot = gobj != 0 ? word(rdram, gobj + kGObjObjId) : kSlots;
+    g_boss_join = {};
+    if (slot < kSlots && !g.swapped) g_boss_join = {gobj, slot, players};
+}
+
+void update_boss_join(uint8_t* rdram) {
+    BossJoin& b = g_boss_join;
+    if (b.gobj == 0 || !halberd::settings().coop || halberd::settings().coop_boss_scale <= 0 || !boss_fight(rdram)) return;
+    if (word(rdram, kGObjOf + 4 * b.slot) != b.gobj) {  // the boss went
+        b = {};
+        return;
+    }
+    const int players = 1 + playing_count(rdram);
+    if (players <= b.players) return;
+    // where the boss keeps the health the bar shows (as coop_around_boss_health finds it)
+    constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520, kWhispyHp = 0x800D70D8;
+    const uint32_t link = word(rdram, kEntityLink + 4 * b.slot);
+    const uint32_t sources[4] = {kEntityHp + 4 * b.slot, kEntityHp2 + 4 * b.slot,
+                                 link < kSlots ? kEntityHp2 + 4 * link : kEntityHp + 4 * b.slot, kWhispyHp};
+    const float shown = word_float(rdram, kBossHp);
+    const float ratio = boss_health_factor(players) / boss_health_factor(b.players);
+    for (uint32_t a : sources) {
+        const float f = word_float(rdram, a);
+        if (!(f > 0.0f) || std::fabs(f - shown) >= 0.5f) continue;
+        word(rdram, a) = float_bits(std::round(f * ratio));
+        if (g.boss_gobj == b.gobj) g.boss_hp_bits = word(rdram, a);  // (its made-more health)
+        word(rdram, kBossHp) = float_bits(word_float(rdram, kBossHp) * ratio);
+        word(rdram, kBossHpMost) = float_bits(word_float(rdram, kBossHpMost) * ratio);
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: boss join: health %.0f -> %.0f, bar %.0f of %.0f (%d players, was %d)\n", f,
+                    word_float(rdram, a), word_float(rdram, kBossHp), word_float(rdram, kBossHpMost), players, b.players);
+            fflush(stdout);
+        }
+        break;
+    }
+    b.players = players;
+}
+
+// ---------------------------------------------------------------- stood on
+//
+// The level's moving collision (bank 5 of a room's entities, ovl2_10.c:
+// 3-3's logs that sink while stood on and float back up, falling and
+// tipping platforms, switches) asks func_8011E244 which piece Kirby stands
+// on (D_8012E9B8 in gPositionState while on the ground, D_800E8920[0]):
+// player 1's only. Asked by such a piece (job 0x1D, its own number the
+// first byte of its record, GObj +0x4C), the answer is that piece while
+// any playing Kirby stands on it.
+
+constexpr uint32_t kPieceJob = 0x1D;          // a moving collision piece (func_80114A14)
+constexpr uint32_t kPieceRecord = 0x4C;       // GObj +0x4C: its record; its number at +0
+constexpr uint32_t kStandsOn = 0x8012E9B8;    // D_8012E9B8 (gPositionState): the piece under Kirby
+
 } // namespace
 
 void halberd::coop_bind_caught(recomp_func_t* let_go) {
     g_let_go = let_go;
+}
+
+// func_8011E244(): the moving collision piece Kirby stands on (0x14: none).
+void halberd::coop_around_stood_on(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    original(rdram, ctx);
+    if (g.swapped || g_view.on || !any_active()) return;
+    const uint32_t current = word(rdram, kOmCurrentObj);
+    const uint32_t slot = current != 0 ? word(rdram, current + kGObjObjId) : kSlots;
+    if (slot >= kSlots || word(rdram, kGObjOf + 4 * slot) != current || word(rdram, kJobKind + 4 * slot) != kPieceJob) return;
+    const uint32_t record = word(rdram, current + kPieceRecord);
+    if (record < 0x80000000u || record >= 0x80800000u) return;
+    const uint8_t piece = byte_at(rdram, record);
+    if ((ctx->r2 & 0xFF) == piece) return;
+    int by = 0;
+    for_partners([&](int i) {
+        if (by != 0 || !playing(rdram, i) || g.k[i].ret.active || held(i)) return;
+        const uint8_t* under = global_byte(rdram, i, kStandsOn);
+        if (word(rdram, kGrounded + 4 * kSlotOf[i]) == 1 && under != nullptr && *under == piece) by = i;
+    });
+    if (by != 0) ctx->r2 = static_cast<gpr>(piece);
+    static std::array<uint8_t, 256> seen{};  // (trace: who last stood on each piece, +1)
+    if (g_trace && seen[piece] != by) {
+        fprintf(stdout, "[halberd] co-op trace: stood on: piece %u (slot %02X) %s\n", piece, slot,
+                by != 0 ? kirby_name(kSlotOf[by]) : "by nobody but maybe the lead");
+        fflush(stdout);
+    }
+    seen[piece] = static_cast<uint8_t>(by);
 }
 
 // func_80169430_ovl3(slot, kind, ..., action): an enemy (omCurrentObj)
@@ -3800,6 +3960,8 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     update_gulp(rdram, ctx);
     update_caught(rdram, ctx);
+    thrown_hits(rdram, ctx);
+    update_boss_join(rdram);
     undo_level_end(rdram);
     for (int i = 0; i < kPlayers; i++) {
         if (going_down(i)) update_down(rdram, ctx, i);
@@ -4265,6 +4427,7 @@ void halberd::coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recom
         }
     }
     const int players = 1 + playing_count(rdram);
+    boss_bar_started(rdram, cur, players);  // ("boss join")
     if (settings().coop && settings().coop_boss_scale > 0 && players > 1 && hp > 0 && cur != 0 && !g.swapped) {
         constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
         constexpr uint32_t kWhispyHp = 0x800D70D8;  // Whispy Woods keeps its own

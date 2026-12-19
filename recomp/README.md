@@ -851,7 +851,10 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the boss bar) starts with its health plus that percent of it for each
   player after the first while a partner plays (`func_800BC1FC`, the boss
   bar's start, and the health it was read from; Whispy Woods keeps its
-  own, `D_800D70D8`). `coop_friendly_fire` (default false, "Friendly
+  own, `D_800D70D8`); a player joining during the fight adds its share
+  then (the boss's health and the bar's, the bar kept as full as it was),
+  while one leaving or going down takes nothing away and coming back adds
+  nothing again. `coop_friendly_fire` (default false, "Friendly
   fire"): a Kirby's copy-ability shots and effects hurt the other Kirby as
   an enemy's touch would (the game's own `func_8010FC30` test and
   `func_801105E8` hurt, once a frame); not the inhale, the air puff, the
@@ -944,7 +947,14 @@ entry in `page_enhancements` (`src/menu.cpp`).
   for no co-op reason is shown again and, if still caught, let go by the
   game's own `func_8016BD24_ovl3`: a partner after a second, a caught one
   once the enemy holding it has gone or left its hold, else after five
-  seconds (`HALBERD_COOP_TEST_HIDE=<frame>` hides player 2 to try it). Tested in 1-1 (its first enemy,
+  seconds (`HALBERD_COOP_TEST_HIDE=<frame>` hides player 2 to try it). A
+  Kirby an enemy throws or spits out hurts the other Kirbys it flies into,
+  one health as an enemy's touch would (`func_801105E8`), and flies on.
+  The level's moving collision pieces (a room's bank 5 entities,
+  `ovl2_10.c`: 3-3's logs that sink while stood on and float back up,
+  falling and tipping platforms) ask `func_8011E244` which piece Kirby
+  stands on; asked by a piece, it answers for any Kirby playing, not
+  player 1 alone. Tested in 1-1 (its first enemy,
   going for player 2, turns back past player 1 to it; either player
   inhales it) and 1-4 (Whispy Woods turns to the one it chose). Helpers
   are untested with two players, and of the bosses only Whispy Woods
