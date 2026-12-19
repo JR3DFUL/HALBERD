@@ -360,6 +360,7 @@ struct Coop {
     std::vector<uint16_t> hud_box;
     uint16_t hud_band[26] = {};  // the health bar's own colour by line, behind the pips (draw_quarter_pip)
     bool final_down = false;  // all down: the game's own death, a life lost
+    int door_in = 0;          // a Kirby walks into a door alone (1, 2 once its walk shows), the others stay
     bool life_lost = false;   // that death ended the room: it starts again (life_lost())
     uint32_t played = 0;      // the people who played in this level (by bit), but for those who dropped out
     // While Kirbys go down, the level's song and its end (see "lives").
@@ -1652,6 +1653,7 @@ bool boss_fight(uint8_t* rdram) {
 
 constexpr float kWinSide = 50.0f;  // a partner beside the lead in the crystal pose (times its side's place)
 constexpr float kFarApart = 450.0f;         // a partner flies back past this, seen or not
+constexpr int kBossOffscreen = 60;          // frames out of the picture before it flies back in a boss fight
 constexpr float kStarHeight = 20.0f;  // the sparkles at Kirby's middle, as the candy's
 constexpr float kStarFarthest = 700.0f;  // a longer way starts this far from the lead
 constexpr uint32_t kReturnSound = 0x26C;  // SOUND_MINISTAR1, a star's twinkle (a minigame's)
@@ -1716,6 +1718,7 @@ void end_return(uint8_t* rdram, const recomp_context* ctx, int i, bool arrived) 
     if (arrived) {
         if (r.sparkle != 0 && g_effect_end != nullptr) call(rdram, ctx, g_effect_end, r.sparkle);
         catch_up(rdram, i);
+        if (boss_fight(rdram)) g.k[i].stacked = false;  // (a boss's arena: no stepping out of the picture again)
         show_partner(rdram, i, true);
     }
     r = {};
@@ -4159,6 +4162,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
             respawned = true;
         }
     });
+    if (respawned) g.door_in = 0;  // the new room: everyone comes out of its door with the lead (scene_frame)
     if (respawned) return;
     for_partners([&](int i) {
         if (g.k[i].ret.active) update_return(rdram, ctx, i);  // on its way back to the lead
@@ -4214,8 +4218,14 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         const bool too_far = dx * dx + dy * dy + dz * dz > kFarApart * kFarApart || !std::isfinite(dx + dy + dz);
         p.far_frames = too_far ? p.far_frames + 1 : 0;
         p.offscreen_frames = (on_screen(rdram, slot) && on_screen(rdram, 0)) ? 0 : p.offscreen_frames + 1;
-        if (boss_fight(rdram) || held(i) || holding(i) || word(rdram, kCaught + 4 * slot) != 0) p.far_frames = p.offscreen_frames = 0;
-        if (p.far_frames > 15 || p.offscreen_frames > 15) {  // either off screen, or far apart, for half a second
+        // A boss's arena: never for being far apart, and out of the picture only
+        // for longer with the lead in it (Acro's climb scrolls on and can leave
+        // a Kirby behind; an arena like Whispy Woods' is all in the picture).
+        const bool boss = boss_fight(rdram);
+        if (boss) p.far_frames = 0;
+        if (boss && !on_screen(rdram, 0)) p.offscreen_frames = 0;
+        if (held(i) || holding(i) || word(rdram, kCaught + 4 * slot) != 0 || g.door_in != 0) p.far_frames = p.offscreen_frames = 0;
+        if (p.far_frames > 15 || p.offscreen_frames > (boss ? kBossOffscreen : 15)) {  // either off screen, or far apart, for half a second
             p.far_frames = 0;
             p.offscreen_frames = 0;
             start_return(rdram, ctx, i);
@@ -4846,6 +4856,7 @@ void halberd::coop_around_crystal_pose(uint8_t* rdram, recomp_context* ctx, reco
 
 void halberd::coop_around_door(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (settings().coop && any_gulp()) gulp_door(rdram);  // (before its walk in picks the mouthful's)
+    if (settings().coop && any_active()) g.door_in = 1;  // it walks in alone: the others come out with it
     if (settings().coop && g.swapped) {
         const int i = g.in;
         g.partner_door = i;
@@ -5207,7 +5218,13 @@ void scene_frame(uint8_t* rdram) {
             fflush(stdout);
         }
     }
-    const bool scene = in_level && scenes_on() && word(rdram, kJobKind) == kKirbyJob && !going_down(0) && lead_in_scene(rdram);
+    // A Kirby walking into a door walks in alone (g.door_in): the others
+    // stay where they are and come out of the new room's door with it.
+    if (g.door_in != 0 && (!in_level || !any_active())) g.door_in = 0;
+    if (g.door_in == 1 && lead_in_scene(rdram)) g.door_in = 2;
+    if (g.door_in == 2 && !lead_in_scene(rdram) && word(rdram, kLevelEndKindAt) == 1) g.door_in = 0;  // (no room change after all)
+    const bool scene = in_level && scenes_on() && word(rdram, kJobKind) == kKirbyJob && !going_down(0) && lead_in_scene(rdram) &&
+                       g.door_in == 0;
     for_partners([&](int i) {
         Kirby& p = g.k[i];
         if (scene && alive(rdram, i) && !going_down(i) && !p.ret.active && !held(i)) {
@@ -5246,6 +5263,7 @@ void scene_frame(uint8_t* rdram) {
 // or it starts to fall (a ledge: it stops there). Its stick is set for
 // those frames (after update_pads), so it moves as the game moves it.
 constexpr float kStepOut = 16.0f;  // it walks on about as far again before it stops
+constexpr uint32_t kWaterOf = 0x800E8AE0;  // D_800E8AE0, per slot: & 6 in water
 constexpr int kStepOutStall = 10, kStepOutStart = 120;  // frames without getting further (before it starts)
 void step_out(uint8_t* rdram) {
     bool stepping[kPlayers] = {};
@@ -5260,7 +5278,8 @@ void step_out(uint8_t* rdram) {
         if (!k.stacked) return;
         if (k.fresh_windows > 0 || !alive(rdram, i)) return;  // still being set up on the lead's spot
         Person& who = g.people[k.person < 0 ? 0 : k.person];
-        if (k.gulp.phase != Gulp::kNone || k.ret.active || going_down(i)) {  // not its own to move
+        if (k.gulp.phase != Gulp::kNone || k.ret.active || going_down(i) ||
+            (word(rdram, kWaterOf + 4 * kSlotOf[i]) & 6) != 0) {  // not its own to move; under water it swims on (no step)
             k.stacked = false;
             who.step = 0.0f;
             return;

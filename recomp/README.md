@@ -765,7 +765,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   own riding pose. Everyone aboard steers him (buttons ORed, the d-pad and
   stick of whoever pushes furthest, the lead first on a tie); a swap of
   places on him trades only who plays which; a new room (the ride's end)
-  brings everyone along as any does. A partner that goes into a door leads
+  brings everyone along as any does. A Kirby that goes into a door walks
+  in alone (the others stay where they are, no flight back meanwhile) and
+  everyone comes out of the new room's door with it. A partner that goes into a door leads
   through it (its door state is in its copy of the player globals). Each frame a
   Kirby is on a piece of path ending in a door, that door's room goes to
   the next-room globals (`func_800F9438`); player 2's is put back unless
@@ -883,7 +885,8 @@ entry in `page_enhancements` (`src/menu.cpp`).
   boss's arena, a flight back) steps out of it by itself, ahead of the lead
   along the path (behind it is often the door just come through), as if its
   player pushed the stick for a moment, stopping at a ledge (one put there
-  in the air, as when the lead rises out of 2-1's sand hole, lands first),
+  in the air, as when the lead rises out of 2-1's sand hole, lands first;
+  under water it does not step, as a swimming Kirby would swim on),
   and the story cutscenes (ovl6,
   Kirby's own models there: bank 4's 2-5 and 0x58) show Keeby beside
   Kirby once player 2 has played and not dropped out. On the title screen
@@ -911,8 +914,10 @@ entry in `page_enhancements` (`src/menu.cpp`).
   The partner flies back
   when far apart (450 units) as well as off screen, and the camera never
   leans more than 120 units from the lead; in a boss fight (the boss bar
-  up, the boss standing) the camera is at the plain midpoint and nobody
-  flies back. Only 16-colour palettes are recoloured (only colours with as
+  up, the boss standing) the camera is at the plain midpoint and a partner
+  flies back only after two seconds out of the picture with the lead in it
+  (Acro's arena moves on and leaves a Kirby behind; Whispy Woods' shows it
+  all), not for being far apart, and does not step out again. Only 16-colour palettes are recoloured (only colours with as
   much blue as green, Kirby's pink, are made the player's): the stone
   form's rock has 256 and keeps its own (a 16-colour copy drew it black). The game's own HUD is split while they
   play: the health row holds both players' pips at half height, player 1's
