@@ -380,10 +380,13 @@ struct Coop {
         uint32_t sparkle = 0;
         int sparkle_frames = 0;
         bool waited = false;  // (trace)
-        // the two kissing (see "smooch"): their objects, giver first
+        // a kiss (see "smooch"): the two kissing (their objects, the giver's
+        // first), every Kirby held for it, those that gain at its end
         int kiss_frame = -1;
         uint32_t kiss_gobj[2] = {};
-        float kiss_gain = 0.0f;
+        uint32_t kiss_held[kPlayers] = {};
+        uint32_t kiss_gets[kPlayers] = {};
+        float kiss_gain = 0.0f;  // (each gets what fits of it)
         float kiss_mid[3] = {};
     } share;
     // The goal room's game for everyone (see "goal").
@@ -453,6 +456,8 @@ void ride_pad(uint8_t* rdram, int place);
 void ride_draw(uint8_t* rdram, uint32_t gobj, bool before);
 int smooch_pair(uint8_t* rdram, int giver, int taker, float d2);  // smooch, below
 void smooch_begin(uint8_t* rdram, const recomp_context* ctx, int giver, int taker, float gain, const float mid[3]);
+int stack_base(int p);
+int ride_under(int place);  // the place a Kirby rides on, -1 none (piggyback, below)
 void smooch_cancel(uint8_t* rdram);
 bool smooching(uint8_t* rdram, int i);
 bool in_ride(int place);  // riding or carrying (piggyback, below)
@@ -1741,8 +1746,8 @@ void give_share(uint8_t* rdram, const recomp_context* ctx, int t, float gain, co
         s.sparkle_frames = kShareSparkleFrames;
     }
     if (g_trace) {
-        fprintf(stdout, "[halberd] co-op trace: health shared, %.0f to the %s (player %d)\n", gain,
-                t == 0 ? "lead" : "partner", g.k[t].person + 1);
+        fprintf(stdout, "[halberd] co-op trace: health shared, %.0f to the %s (player %d), now %.0f\n", gain,
+                t == 0 ? "lead" : "partner", (t == 0 ? lead_person() : g.k[t].person) + 1, health(rdram, t));
         fflush(stdout);
     }
 }
@@ -1760,23 +1765,51 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
             s.frames = kShareFrames;
             s.giver = i;
             s.amount = hp[i] - g.k[i].hp_seen;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: player %d ate, health %.0f -> %.0f\n", (i == 0 ? lead_person() : g.k[i].person) + 1,
+                        g.k[i].hp_seen, hp[i]);
+                fflush(stdout);
+            }
+            // those it rides or carries with (piggyback) touch it: they have it at once
+            for (int t = 0; t < kPlayers; t++) {
+                if (t == i || stack_base(t) != stack_base(i) || !(hp[t] < 6.0f && hp[t] > 0.0f)) continue;
+                float mid[3];
+                for (int k = 0; k < 3; k++) mid[k] = (word_float(rdram, kPosOf[k] + 4 * kSlotOf[i]) + word_float(rdram, kPosOf[k] + 4 * kSlotOf[t])) * 0.5f;
+                give_share(rdram, ctx, t, std::min(s.amount, 6.0f - hp[t]), mid);
+                hp[t] = health(rdram, t);
+            }
         }
     }
     if (s.frames > 0 && s.kiss_frame < 0) {
         s.frames--;
-        const uint32_t from = kSlotOf[s.giver];
+        // The giver's stack (itself if it rides with nobody) touching
+        // another: the two at their feet kiss, and that whole stack gains.
+        const int from = stack_base(s.giver);
         bool wait = false;
-        for (int t = 0; t < kPlayers; t++) {
-            if (t == s.giver || !(hp[t] < 6.0f && hp[t] > 0.0f)) continue;
-            float d2 = 0.0f, mid[3];
-            for (int k = 0; k < 3; k++) {
-                const float a = word_float(rdram, kPosOf[k] + 4 * from), b = word_float(rdram, kPosOf[k] + 4 * kSlotOf[t]);
-                d2 += (a - b) * (a - b);
-                mid[k] = (a + b) * 0.5f;
+        for (int b = 0; b < kPlayers; b++) {
+            if (!(hp[b] >= 0.0f) || stack_base(b) != b || b == from) continue;
+            float d2 = 1e30f, needs = 0.0f;
+            for (int t = 0; t < kPlayers; t++) {
+                if (!(hp[t] >= 0.0f) || stack_base(t) != b) continue;
+                if (hp[t] > 0.0f) needs = std::max(needs, 6.0f - hp[t]);
+                for (int i = 0; i < kPlayers; i++) {
+                    if (!(hp[i] >= 0.0f) || stack_base(i) != from) continue;
+                    float e = 0.0f;
+                    for (int k = 0; k < 3; k++) {
+                        const float d = word_float(rdram, kPosOf[k] + 4 * kSlotOf[i]) - word_float(rdram, kPosOf[k] + 4 * kSlotOf[t]);
+                        e += d * d;
+                    }
+                    if (std::isfinite(e)) d2 = std::min(d2, e);
+                }
             }
-            if (!(d2 < kShareReach * kShareReach)) continue;
-            const float gain = std::min(s.amount, 6.0f - hp[t]);
-            const int how = smooch_pair(rdram, s.giver, t, d2);
+            if (!(needs > 0.0f) || !(d2 < kShareReach * kShareReach)) continue;
+            float base2 = 0.0f, mid[3];
+            for (int k = 0; k < 3; k++) {
+                const float x = word_float(rdram, kPosOf[k] + 4 * kSlotOf[from]), y = word_float(rdram, kPosOf[k] + 4 * kSlotOf[b]);
+                base2 += (x - y) * (x - y);
+                mid[k] = (x + y) * 0.5f;
+            }
+            const int how = smooch_pair(rdram, from, b, base2);
             if (how == 0) {
                 wait = true;
                 continue;
@@ -1784,9 +1817,11 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
             wait = false;
             s.frames = 0;
             if (how > 0) {
-                smooch_begin(rdram, ctx, s.giver, t, gain, mid);
+                smooch_begin(rdram, ctx, from, b, s.amount, mid);
             } else {
-                give_share(rdram, ctx, t, gain, mid);
+                for (int t = 0; t < kPlayers; t++) {
+                    if (stack_base(t) == b && hp[t] > 0.0f && hp[t] < 6.0f) give_share(rdram, ctx, t, std::min(s.amount, 6.0f - hp[t]), mid);
+                }
             }
             break;
         }
@@ -2789,15 +2824,19 @@ void update_gulp(uint8_t* rdram, recomp_context* ctx) {
 // moves. Both on the ground and free (standing, walking or running,
 // nothing in the mouth, not under water); while one is in the air or busy
 // the share waits for them as long as they touch. Held meanwhile (as a
-// held partner's: no input, no hits), their models play the start of
-// Kirby's own teeter at a ledge (kSmoochAnim: up on one foot, leaning out,
-// lips rounded; the idle action's, func_8016CA8C_ovl3), and the kiss is the
-// mouthful's pop and Bumper Crop Bump's fruit chirp together. After it
-// both go back to their idle action, which eases them back (func_800AA78C).
+// held partner's: no input, no hits), their models rise onto their toes:
+// the rising part of Kirby's own jump (kSmoochAnim, the jump action's
+// first, func_8016DDE8_ovl3, before the peak's 0x200A1), its last pose held,
+// mouth rounded; on the ground, nothing moved. The kiss is the mouthful's
+// pop and Bumper Crop Bump's fruit chirp together. After it both go back
+// to their idle action, which eases them back (func_800AA78C). Piggyback:
+// the two at the feet of their stacks kiss, those riding on them are held
+// as they are, and the whole stack kissed gains.
 
-constexpr uint32_t kSmoochAnim = 0x20017;     // and its face, 0x20018
-constexpr int kSmoochFrames = 21;             // its lean in; it looks away after
-constexpr int kSmoochKiss = 6;                // leaning out furthest
+constexpr uint32_t kSmoochAnim = 0x2009F;     // and its face, 0x200A0
+constexpr int kSmoochRise = 4;                // its frames (then it ends, as the jump holds it until its peak)
+constexpr int kSmoochFrames = 21;
+constexpr int kSmoochKiss = 6;                // up on its toes
 constexpr uint32_t kKissSounds[] = {0xE5, 0xF1};  // SOUND_KBYHOOBARI1 (a mouthful), SOUND_KOTE1 (a fruit taken)
 constexpr float kSmoochNearest = 12.0f;       // nearer (one in the other): shared at once
 constexpr uint32_t kGrounded = 0x800E8920;    // D_800E8920, per slot: on the ground
@@ -2815,16 +2854,25 @@ int place_of_gobj(uint8_t* rdram, uint32_t gobj) {
     return i != 0 && alive(rdram, i) ? i : -1;
 }
 
-bool smooching(uint8_t* rdram, int i) {
-    const Coop::Share& s = g.share;
-    const uint32_t gobj = word(rdram, kGObjOf + 4 * kSlotOf[i]);
-    return s.kiss_frame >= 0 && gobj != 0 && (gobj == s.kiss_gobj[0] || gobj == s.kiss_gobj[1]);
-}
-
-// The two kissing are held (run_object).
+// The Kirbys held for a kiss (run_object): the two and those riding them.
 bool smooch_holds(uint32_t gobj) {
     const Coop::Share& s = g.share;
-    return s.kiss_frame >= 0 && !g.swapped && gobj != 0 && (gobj == s.kiss_gobj[0] || gobj == s.kiss_gobj[1]);
+    return s.kiss_frame >= 0 && !g.swapped && gobj != 0 && std::find(std::begin(s.kiss_held), std::end(s.kiss_held), gobj) != std::end(s.kiss_held);
+}
+
+bool smooching(uint8_t* rdram, int i) {
+    return smooch_holds(word(rdram, kGObjOf + 4 * kSlotOf[i]));
+}
+
+// The Kirby at the feet of the piggyback stack place p is in (p itself
+// when it rides on nobody).
+int stack_base(int p) {
+    for (int n = 0; n < kPlayers; n++) {
+        const int under = ride_under(p);
+        if (under < 0 || under == p) break;
+        p = under;
+    }
+    return p;
 }
 
 // Whether Kirby i can kiss now: 1 yes, 0 not yet (in the air, busy), -1
@@ -2833,7 +2881,7 @@ int smooch_ready(uint8_t* rdram, int i) {
     const uint32_t slot = kSlotOf[i];
     if (ks_get(rdram, i, kKsMouth, 1) != 0) return -1;
     if (i != 0 && (g.k[i].fresh_windows > 0 || g.k[i].stacked || g.k[i].ret.active)) return 0;
-    if (held(i) || holding(i) || going_down(i) || in_ride(i)) return 0;
+    if (held(i) || holding(i) || going_down(i) || ride_under(i) >= 0) return 0;
     const uint32_t func = word(rdram, kFuncOf + 4 * slot);
     if (word(rdram, kGrounded + 4 * slot) == 0 || (word(rdram, kWater + 4 * slot) & 6) != 0 ||
         std::find(std::begin(kFreeFuncs), std::end(kFreeFuncs), func) == std::end(kFreeFuncs)) {
@@ -2888,6 +2936,8 @@ void smooch_face(uint8_t* rdram, int i, int j) {
     if (d != 0) word(rdram, d + kDObjAngleY) = float_bits(to);
 }
 
+// Kirbys giver and taker (each at the feet of its stack) kiss; taker's
+// stack gains `gain`, each Kirby what fits.
 void smooch_begin(uint8_t* rdram, const recomp_context* ctx, int giver, int taker, float gain, const float mid[3]) {
     Coop::Share& s = g.share;
     s.kiss_frame = 0;
@@ -2895,12 +2945,25 @@ void smooch_begin(uint8_t* rdram, const recomp_context* ctx, int giver, int take
     s.kiss_gobj[1] = word(rdram, kGObjOf + 4 * kSlotOf[taker]);
     s.kiss_gain = gain;
     std::copy(mid, mid + 3, s.kiss_mid);
+    for (int i = 0; i < kPlayers; i++) {
+        const int base = stack_base(i);
+        const bool here = i == 0 || alive(rdram, i);
+        const uint32_t gobj = here ? word(rdram, kGObjOf + 4 * kSlotOf[i]) : 0;
+        s.kiss_held[i] = base == giver || base == taker ? gobj : 0;
+        s.kiss_gets[i] = base == taker ? gobj : 0;
+    }
     smooch_face(rdram, giver, taker);
     smooch_face(rdram, taker, giver);
     for (int i : {giver, taker}) smooch_anim(rdram, ctx, i, kSmoochAnim, true);
     if (g_trace) {
-        fprintf(stdout, "[halberd] co-op trace: smooch: player %d and player %d, frame %d\n", g.k[giver].person + 1,
-                g.k[taker].person + 1, g.frames);
+        auto who = [](int i) { return (i == 0 ? lead_person() : g.k[i].person) + 1; };
+        fprintf(stdout, "[halberd] co-op trace: smooch: player %d and player %d, frame %d; health", who(giver), who(taker), g.frames);
+        for (int i = 0; i < kPlayers; i++) {
+            if (i == 0 || alive(rdram, i)) {
+                fprintf(stdout, " P%d %.0f%s", who(i), health(rdram, i), s.kiss_held[i] != 0 && i != giver && i != taker ? " (held on a head)" : "");
+            }
+        }
+        fprintf(stdout, "\n");
         fflush(stdout);
     }
 }
@@ -2923,6 +2986,7 @@ void smooch_cancel(uint8_t* rdram) {
         if (i >= 0 && !going_down(i)) smooch_release(rdram, i);
         gobj = 0;
     }
+    std::fill(std::begin(s.kiss_held), std::end(s.kiss_held), 0u);
 }
 
 // Once a frame (coop_frame).
@@ -2935,7 +2999,9 @@ void update_smooch(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     if (++s.kiss_frame < kSmoochFrames) {
-        for (int i : {giver, taker}) smooch_anim(rdram, ctx, i, kSmoochAnim, false);
+        if (s.kiss_frame < kSmoochRise) {  // (then its last pose stays)
+            for (int i : {giver, taker}) smooch_anim(rdram, ctx, i, kSmoochAnim, false);
+        }
         if (s.kiss_frame == kSmoochKiss && g_play_sound != nullptr) {
             for (uint32_t id : kKissSounds) call(rdram, ctx, g_play_sound, id);
         }
@@ -2943,9 +3009,14 @@ void update_smooch(uint8_t* rdram, recomp_context* ctx) {
     }
     s.kiss_frame = -1;
     s.kiss_gobj[0] = s.kiss_gobj[1] = 0;
+    std::fill(std::begin(s.kiss_held), std::end(s.kiss_held), 0u);
     smooch_release(rdram, giver);
     smooch_release(rdram, taker);
-    give_share(rdram, ctx, taker, s.kiss_gain, s.kiss_mid);
+    for (uint32_t gobj : s.kiss_gets) {
+        const int t = place_of_gobj(rdram, gobj);
+        const float hp = t >= 0 && can_share(rdram, t) ? health(rdram, t) : 0.0f;
+        if (hp > 0.0f && hp < 6.0f) give_share(rdram, ctx, t, std::min(s.kiss_gain, 6.0f - hp), s.kiss_mid);
+    }
 }
 
 // ---------------------------------------------------------------- targets
@@ -5916,6 +5987,12 @@ void ride_draw(uint8_t* rdram, uint32_t gobj, bool before) {
     }
     s.saved[3] = word(rdram, dobj + kDObjAngleY);
     word(rdram, dobj + kDObjAngleY) = word(rdram, carrier + kDObjAngleY);
+}
+
+// The place the Kirby at `place` rides on; -1 if none (smooch).
+int ride_under(int place) {
+    const int person = place_person(place);
+    return person >= 0 && g_ride[person].carrier >= 0 ? ride_place(g_ride[person].carrier) : -1;
 }
 
 }  // namespace
