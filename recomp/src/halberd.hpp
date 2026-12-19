@@ -298,8 +298,8 @@ namespace halberd {
     recomp_func_t* game_code_entrypoint();
 
     // ------------------------------------------------------------ crystal_tracker.cpp
-    // [enhancements] crystal_tracker: the level's crystal shards in the HUD's
-    // lives box, under the lives (wraps draw_kirby_lives).
+    // [enhancements] crystal_tracker: the level's crystal shards under the
+    // HUD's lives box, made shorter (wraps draw_kirby_lives).
     void crystal_tracker_around_lives(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 
     // ------------------------------------------------------------ coop.cpp

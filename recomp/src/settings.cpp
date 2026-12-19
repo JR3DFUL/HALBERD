@@ -136,8 +136,8 @@ infinite_flight = false
 # width act as they would on screen. menus_4_3: menus, the level select and
 # cutscenes stay at the game's 4:3 (their pictures are made for it).
 menus_4_3 = true
-# crystal_tracker: in a level, the HUD's lives box shows the level's three
-# crystal shards under the lives, each one taken filled.
+# crystal_tracker: in a level, the HUD shows the level's three crystal
+# shards under the lives box, each one taken filled.
 crystal_tracker = true
 # Co-op (experimental): in a level, START on controller 2 drops in a
 # second Kirby; holding START for two seconds drops out.
