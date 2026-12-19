@@ -845,6 +845,16 @@ entry in `page_enhancements` (`src/menu.cpp`).
   and again when it is sent away; with two players that freed a particle
   twice and the game hung for good as the screen went black, so the
   sparkle is given back once, at the landing (`func_801F0EC8_ovl10`).
+  Each Kirby has its own spot there: they walk in and aim in a row across
+  the blanket's corner, 46 units apart (every other one a step back, so
+  that neighbours stand clear in the top view), and one that lands where
+  the camera would show it on another steps aside before its prize is
+  held up (`coop_around_sleep`). In that room a joining partner is not put
+  on the lead's spot (the game walks it in) nor brought back from off
+  screen (the room has its own camera); with four Kirbys the game's
+  animation pool (AObjs, sized for one Kirby) ran out and the game stopped
+  on its fault screen, so an empty pool gets 64 more from RAM above the
+  game's 8 MB (`HS64_AObjPop`; a game `fatal_printf` now shows in the log).
   Taking a boss's crystal, both hold it up and dance, side by side
   (`func_8011E438`, run again for the other at the lead's place; the
   crystal runs as player 2's once player 2 touches it, so then the lead

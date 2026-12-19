@@ -409,6 +409,10 @@ struct Coop {
     int goal_taken[7] = {};        // each prize: the place (+1) of the Kirby that landed on it
     uint32_t goal_hidden[7] = {};  // prizes out of a Kirby's clean-up loop, until it sleeps
     bool goal_hiding = false;
+    float goal_line = 0.0f;  // the z the lead walked in along
+    bool goal_line_set = false;
+    float goal_in_x[kPlayers] = {};  // each place: the x where its walk in ended
+    bool goal_in_set[kPlayers] = {};
     uint32_t boss_hp_bits = 0;  // and what it was made
     uint32_t boss_slot = 0;     // the last boss whose bar started (for the test aid)
     int boss_bar_frame = -1;
@@ -453,6 +457,7 @@ recomp_func_t* g_play_sound = nullptr;    // play_sound(id)
 recomp_func_t* g_sleep = nullptr;         // ohSleep(frames), in a process
 
 void keeby_slot(uint8_t* rdram, uint32_t slot, bool own, int person);  // colours, below
+bool goal_room(uint8_t* rdram);  // goal, below
 void scene_frame(uint8_t* rdram);  // scenes, below
 bool scene_holds(uint8_t* rdram, int i);
 bool scene_hides(uint8_t* rdram, int i);
@@ -4226,6 +4231,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         if (boss) p.far_frames = 0;
         if (boss && !on_screen(rdram, 0)) p.offscreen_frames = 0;
         if (held(i) || holding(i) || word(rdram, kCaught + 4 * slot) != 0 || g.door_in != 0) p.far_frames = p.offscreen_frames = 0;
+        if (goal_room(rdram)) p.far_frames = p.offscreen_frames = 0;  // (its own camera; each walks in from off screen)
         if (p.far_frames > 15 || p.offscreen_frames > (boss ? kBossOffscreen : 15)) {  // either off screen, or far apart, for half a second
             p.far_frames = 0;
             p.offscreen_frames = 0;
@@ -4300,7 +4306,9 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
         leave(rdram);
         // Its first windows: on the lead's spot (plyInit puts it at the height
         // of its piece of path's end, func_800F88C8: in a tall room, the top).
-        if (fresh && alive(rdram, i)) catch_up(rdram, i);
+        // Not in the goal room's game, which starts each Kirby walking in by
+        // itself (catch_up's stop would leave it standing there for good).
+        if (fresh && alive(rdram, i) && !goal_room(rdram)) catch_up(rdram, i);
         if (g.k[i].active && g.k[i].person > 0) keeby_slot(rdram, kSlotOf[i], true, g.k[i].person);
         return;
     }
@@ -4723,7 +4731,9 @@ void halberd::coop_around_goal_game(uint8_t* rdram, recomp_context* ctx, recomp_
         g.goal_prizes_restore = true;
     } else if (!g.swapped) {  // the lead's: a new game
         for (int& t : g.goal_taken) t = 0;
+        g.goal_line_set = false;
     }
+    g.goal_in_set[g.swapped ? g.in : 0] = false;  // (its own game starts)
     original(rdram, ctx);
 }
 
@@ -4743,7 +4753,22 @@ void halberd::coop_around_goal_hit(uint8_t* rdram, recomp_context* ctx, recomp_f
             word(rdram, kGoalPrizes + 4 * i) = 0;
         }
     }
-    original(rdram, ctx);
+    // The game counts prize 0 as the nearest to start with (its distance
+    // unset when it is not there): one that is there stands in for it.
+    uint32_t alias = 0;
+    if (out[0] != 0) {
+        for (uint32_t i = 1; i < 7 && alias == 0; i++) {
+            if (word(rdram, kGoalPrizes + 4 * i) != 0) alias = i;
+        }
+        if (alias != 0) word(rdram, kGoalPrizes) = word(rdram, kGoalPrizes + 4 * alias);
+    }
+    if (out[0] != 0 && alias == 0) {
+        ctx->r2 = 8;  // none there
+    } else {
+        original(rdram, ctx);
+        if (alias != 0 && static_cast<int32_t>(ctx->r2) == 0) ctx->r2 = alias;
+    }
+    if (out[0] != 0) word(rdram, kGoalPrizes) = 0;
     if (static_cast<int32_t>(ctx->r2) == 8) ctx->r2 = goal_test_prize(rdram, me);
     for (uint32_t i = 0; i < 7; i++) {
         if (out[i] != 0) word(rdram, kGoalPrizes + 4 * i) = out[i];
@@ -4811,8 +4836,108 @@ void halberd::coop_around_request_track(uint8_t* rdram, recomp_context* ctx, rec
     if (level_end) g.goal_end = static_cast<uint32_t>(ctx->r2);
 }
 
-// ohSleep(frames): after a clean-up loop, its prizes are put back.
+namespace {
+// Each Kirby its own spot. Kirby walks in along a line through the
+// blanket's near corner (+x, at the z of the room's entry) and aims from
+// the corner. With partners, the Kirbys walk in and aim in a row across
+// that line, kGoalLane apart and centred on it, the lead nearest the
+// middle and the partners by place on alternate sides; once in, every
+// other one in the row steps kGoalBack back from the blanket, so that
+// neighbours stand clear of each other as the camera looks down on them
+// (with four, the outer ones are still clear of Adeleine and Waddle Dee,
+// about 105 to the sides). All face the blanket as the game has them. One
+// that lands where the camera would show it on another (state 5: its
+// landing, then the wait for the others) steps aside to kGoalApart across
+// the view before its prize is held up over it. Each Kirby moves itself, a little a frame, in its own turn
+// (slot 0).
+constexpr float kGoalLane = 46.0f;
+constexpr float kGoalBack = 28.0f;
+constexpr float kGoalApart = 54.0f;
+constexpr float kGoalStep = 4.0f;
+constexpr float kGoalDepth = 140.0f;              // (before or behind, as the camera sees them)
+constexpr uint32_t kGoalEye = 0x801F4D88;        // D_801F4D88_ovl10: the camera's eye as the prizes show (x, y, z)
+
+void goal_move(uint8_t* rdram, float dx, float dz) {
+    for (uint32_t a : {kPosX, kCurPosX}) word(rdram, a) = float_bits(word_float(rdram, a) + dx);
+    for (uint32_t a : {kPosZ, kCurPosZ}) word(rdram, a) = float_bits(word_float(rdram, a) + dz);
+}
+
+// Where place `me` stands, with the Kirbys in the game: across the line
+// (z) and back from the corner (x).
+void goal_lane(int me, float& across, float& back) {
+    int n = 0, rank = 0;
+    for (int i = 0; i < kPlayers; i++) {
+        if (i != 0 && !g.k[i].active) continue;
+        if (i == me) rank = n;
+        n++;
+    }
+    float lanes[kPlayers];
+    for (int k = 0; k < n; k++) lanes[k] = (static_cast<float>(k) - 0.5f * static_cast<float>(n - 1)) * kGoalLane;
+    std::sort(lanes, lanes + n, [](float a, float b) {
+        return std::fabs(a) != std::fabs(b) ? std::fabs(a) < std::fabs(b) : a < b;
+    });
+    across = lanes[rank];
+    // every other one in the row from the lead's (lanes[0])
+    const float steps = std::fabs(across - lanes[0]) / kGoalLane;
+    back = (static_cast<int>(std::lround(steps)) % 2) != 0 ? kGoalBack : 0.0f;
+}
+
+void goal_spot(uint8_t* rdram) {
+    const int me = goal_kirby(rdram);
+    if (me < 0 || !halberd::settings().coop || !any_active() || !goal_room(rdram)) return;
+    const uint32_t state = word(rdram, kGoalState);
+    const float x = word_float(rdram, kPosX), z = word_float(rdram, kPosZ);
+    if (!std::isfinite(x) || !std::isfinite(z)) return;
+    if (state <= 2) {  // walking in, aiming
+        if (me == 0 && !g.goal_line_set) {
+            g.goal_line = z;
+            g.goal_line_set = true;
+        }
+        if (state >= 1 && !g.goal_in_set[me]) {  // in: where it stopped
+            g.goal_in_x[me] = x;
+            g.goal_in_set[me] = true;
+        }
+        float across = 0.0f, back = 0.0f;
+        goal_lane(me, across, back);
+        const float dx = g.goal_in_set[me] ? g.goal_in_x[me] - back - x : 0.0f;
+        const float dz = g.goal_line_set ? g.goal_line + across - z : 0.0f;
+        goal_move(rdram, std::clamp(dx, -kGoalStep, kGoalStep), std::clamp(dz, -kGoalStep, kGoalStep));
+        return;
+    }
+    if (state != 5) return;
+    // Apart as the camera sees them: across its view (from its eye,
+    // D_801F4D88_ovl10, which the Kirbys turn to as they show their prizes),
+    // for the others not far before or behind.
+    float vx = x - word_float(rdram, kGoalEye), vz = z - word_float(rdram, kGoalEye + 8);
+    const float vlen = std::sqrt(vx * vx + vz * vz);
+    if (!std::isfinite(vlen) || vlen < 1.0f) return;
+    vx /= vlen;
+    vz /= vlen;
+    float push = 0.0f;  // along (-vz, vx), across the view
+    for (int i = 1; i < kPlayers; i++) {  // the others (the lead in this one's slot, in its turn)
+        const uint32_t slot = kSlotOf[i];
+        const uint32_t other = word(rdram, kGoalState + 4 * slot);
+        if (word(rdram, kJobKind + 4 * slot) != kKirbyJob || other == 3 || other == 4) continue;  // (in the air)
+        const float dx = x - word_float(rdram, kPosX + 4 * slot), dz = z - word_float(rdram, kPosZ + 4 * slot);
+        const float across = -dx * vz + dz * vx, depth = dx * vx + dz * vz;
+        if (!std::isfinite(across + depth) || std::fabs(across) >= kGoalApart || std::fabs(depth) >= kGoalDepth) continue;
+        if (std::fabs(across) < 0.5f) {
+            push += me <= i ? -1.0f : 1.0f;  // in line: apart by place
+        } else {
+            push += across > 0.0f ? 1.0f : -1.0f;
+        }
+    }
+    if (push != 0.0f) {
+        const float side = push > 0.0f ? kGoalStep : -kGoalStep;
+        goal_move(rdram, -vz * side, vx * side);
+    }
+}
+}  // namespace
+
+// ohSleep(frames): a goal Kirby's frame is over (goal_spot); after a
+// clean-up loop, its prizes are put back.
 void halberd::coop_around_sleep(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    goal_spot(rdram);
     if (g.goal_hiding) {
         g.goal_hiding = false;
         for (uint32_t i = 0; i < 7; i++) {
@@ -4820,6 +4945,49 @@ void halberd::coop_around_sleep(uint8_t* rdram, recomp_context* ctx, recomp_func
             g.goal_hidden[i] = 0;
         }
     }
+    original(rdram, ctx);
+}
+
+// ---- the game's AObj pool, for more Kirbys
+//
+// Animation tracks (AObjs, 0x24 bytes) come from a pool the scene sizes
+// (gtl's AObjCount, HS64_omInit) for one Kirby. Four Kirbys in the goal
+// room's game took the last one as the third partner came in, and the game
+// stopped for good (HS64_AObjPop: fatal_printf "om : couldn't get AObj",
+// waiting on the fault screen). When the pool is empty it gets a batch more
+// from RAM above the game's 8 MB (kSpareAObjs); they go back to the pool
+// as any other, and the pool's next init (a new scene) leaves them out.
+
+namespace {
+constexpr uint32_t kAObjHead = 0x8004A79C;   // gAObjHead: the pool's free list (AObj.next at 0)
+constexpr uint32_t kAObjSize = 0x24;
+constexpr uint32_t kSpareAObjs = 0x80A26000;  // up to 0x80A40000: after border_zoom's depth buffer (0x80A00000, 0x25800 bytes), before the Keeby palettes
+constexpr uint32_t kSpareAObjsEnd = 0x80A40000;
+constexpr uint32_t kAObjBatch = 64;
+uint32_t g_spare_aobjs = 0;  // given to the pool since its init
+}  // namespace
+
+// HS64_AObjPop: an AObj from the pool.
+void halberd::coop_around_aobj_pop(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (word(rdram, kAObjHead) == 0 && settings().coop) {
+        uint32_t n = 0;
+        for (; n < kAObjBatch && kSpareAObjs + (g_spare_aobjs + 1) * kAObjSize <= kSpareAObjsEnd; n++, g_spare_aobjs++) {
+            const uint32_t a = kSpareAObjs + g_spare_aobjs * kAObjSize;
+            for (uint32_t o = 0; o < kAObjSize; o += 4) word(rdram, a + o) = 0;
+            word(rdram, a) = word(rdram, kAObjHead);
+            word(rdram, kAObjHead) = a;
+        }
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: AObj pool empty: %u more (%u in all)\n", n, g_spare_aobjs);
+            fflush(stdout);
+        }
+    }
+    original(rdram, ctx);
+}
+
+// HS64_omInit: the object manager's pools are made anew.
+void halberd::coop_around_om_init(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    g_spare_aobjs = 0;
     original(rdram, ctx);
 }
 

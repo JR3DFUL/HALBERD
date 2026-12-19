@@ -190,6 +190,19 @@ void hook_test_attach(uint8_t* rdram, recomp_context*) {
 
 void hook_infinite_flight(uint8_t* rdram, recomp_context* ctx);
 
+// fatal_printf(fmt, ...): the game stops for good (it waits for a button
+// sequence on the fault screen); its message goes to the log.
+void hook_fatal_printf(uint8_t* rdram, recomp_context* ctx) {
+    std::string msg;
+    for (uint32_t a = static_cast<uint32_t>(ctx->r4); msg.size() < 200; a++) {
+        const char c = static_cast<char>(MEM_B(0, static_cast<int32_t>(a)));
+        if (c == '\0') break;
+        msg += c == '\n' ? ' ' : c;
+    }
+    fprintf(stdout, "[halberd] game: fatal_printf \"%s\"\n", msg.c_str());
+    fflush(stdout);
+}
+
 // Run a host function when a game function starts.
 struct EntryHook {
     const char* func;
@@ -201,6 +214,7 @@ constexpr EntryHook kEntryHooks[] = {
     {"func_800F61A0", halberd::coop_frame},  // a level frame, before its objects update (coop.cpp)
     {"func_80003DC0", halberd::input_sync_game_ports},  // the game's players from its ports, each frame (input.cpp)
     {"func_80170D88_ovl3", hook_infinite_flight},       // puffed-up Kirby, each frame (above)
+    {"fatal_printf", hook_fatal_printf},  // (above)
 };
 
 // Run a host function instead of a game function: `hook` (when it returns
@@ -249,6 +263,8 @@ constexpr Wrap kWraps[] = {
     {"request_track_general", nullptr, halberd::coop_around_request_track},
     {"func_801F0EC8_ovl10", nullptr, halberd::coop_around_goal_hit},  // the goal game's prize under a Kirby
     {"ohSleep", nullptr, halberd::coop_around_sleep},
+    {"HS64_AObjPop", nullptr, halberd::coop_around_aobj_pop},  // (more AObjs for more Kirbys)
+    {"HS64_omInit", nullptr, halberd::coop_around_om_init},
     {"func_8011DA34", nullptr, halberd::coop_around_down_skip},
     {"func_800A7EB4", nullptr, halberd::coop_around_down_skip},
     {"auFunc80020C88", nullptr, halberd::coop_around_down_skip},
