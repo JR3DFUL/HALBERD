@@ -7505,6 +7505,8 @@ constexpr uint32_t kKirbyModels[3] = {0x20007, 0x20009, 0x20007};  // D_80196D48
 constexpr float kKirbyMiddle = 100.0f;  // Kirby's middle above his feet, in model units (his model's pivot)
 constexpr float kPoseAway = 100000.0f;  // how far below Dedede's other parts are drawn (model units)
 constexpr uint32_t kGameObjProcess = 0x800DE510;  // gEntityGObjProcessArray: an object's action thread
+constexpr uint32_t kHandlerOf = 0x800DDFD0;  // D_800DDFD0, per slot: Kirby's per-frame handler (D_80196AE8_ovl3), set by an action's start
+constexpr uint32_t kIdleHandler = 0;         // the idle's (func_8016CA8C_ovl3)
 constexpr uint32_t kRidingWhat = 0x800D6FB2;  // D_800D6FB2 (s16): 2 riding Dedede (func_8022E58C_ovl19)
 constexpr uint32_t kOnGround = 0x800E8920;   // D_800E8920, per slot
 constexpr uint32_t kInWater = 0x800E8AE0;    // D_800E8AE0, per slot: & 6 in water
@@ -7895,9 +7897,10 @@ void ride_turn(uint8_t* rdram, const recomp_context* ctx) {
 // Kirby in its turn floating (before the float's handler counts its
 // timer down a frame, func_80170D88_ovl3): a frame less for each Kirby on
 // it, so with 1, 2, 3 on it the float lasts 1/2, 1/3, 1/4 as long; its
-// tired flap (at exactly kTiredAt) still comes. Infinite flight wins.
+// tired flap (at exactly kTiredAt) still comes. Infinite flight wins;
+// [enhancements] coop_riders_tire off, no such thing.
 void ride_float(uint8_t* rdram) {
-    if (halberd::infinite_flight_now() || byte_at(rdram, kKirbyAction) != kFloatAction) return;
+    if (!halberd::settings().coop_riders_tire || halberd::infinite_flight_now() || byte_at(rdram, kKirbyAction) != kFloatAction) return;
     const int person = place_person(g.swapped ? g.in : 0);
     const int n = person >= 0 ? ride_riders(person) : 0;
     const uint32_t t = word(rdram, kFloatTimer);
@@ -8075,6 +8078,8 @@ void ride_draw_pose(uint8_t* rdram, uint32_t dobj, const float feet[3]) {
     }
 }
 
+bool ride_draw_on_head(uint8_t* rdram, uint32_t gobj);
+
 // Kirby's draw (coop_around_draw), before and after: a rider is drawn on
 // its carrier's head, where the carrier is drawn (a partner a little to
 // the side), turned its way.
@@ -8095,20 +8100,36 @@ void ride_draw(uint8_t* rdram, uint32_t gobj, bool before) {
     s.dobj = 0;
     s.n_hidden = s.n_moved = 0;
     if (g.swapped || gobj == 0) return;
+    if (!ride_draw_on_head(rdram, gobj)) {  // (still with the Dedede ride's model off a head: Kirby's part alone, where it is)
+        const uint32_t dobj = word(rdram, gobj + kGObjDObj);
+        bool posed = false;
+        for (const Ride& q : g_ride) posed = posed || (q.pose != 0 && q.pose == gobj);
+        if (!posed || dobj == 0) return;
+        float at[3];
+        s.dobj = dobj;
+        for (uint32_t k = 0; k < 4; k++) s.saved[k] = word(rdram, dobj + (k < 3 ? kDObjPosX + 4 * k : kDObjAngleY));
+        for (uint32_t k = 0; k < 3; k++) at[k] = word_float(rdram, dobj + kDObjPosX + 4 * k);
+        ride_draw_pose(rdram, dobj, at);
+    }
+}
+
+// Rider `gobj` drawn on its carrier's head (ride_draw); false if it is not riding.
+bool ride_draw_on_head(uint8_t* rdram, uint32_t gobj) {
+    RideDrawn& s = g_ride_drawn;
     const int r = gobj == word(rdram, kGObjOf) ? 0 : partner_of_gobj(gobj);
-    if (r == 0 && gobj != word(rdram, kGObjOf)) return;
+    if (r == 0 && gobj != word(rdram, kGObjOf)) return false;
     const int person = place_person(r);
-    if (person < 0 || g_ride[person].carrier < 0 || (!g_ride_on && !g_ride[person].through)) return;
+    if (person < 0 || g_ride[person].carrier < 0 || (!g_ride_on && !g_ride[person].through)) return false;
     // From the bottom of its stack (drawn where it is, a partner to the
     // side as coop_around_draw puts it) up: each a carrier's height higher
     // and a little further back.
     int chain[kPlayers], n = 0;
     for (int q = person; n < kPlayers && g_ride[q].carrier >= 0; q = g_ride[q].carrier) chain[n++] = g_ride[q].carrier;
     const int bottom = ride_place(chain[n - 1]), c = ride_place(chain[0]);
-    if (bottom < 0 || c < 0) return;
+    if (bottom < 0 || c < 0) return false;
     const uint32_t dobj = word(rdram, gobj + kGObjDObj), carrier = word(rdram, ride_gobj(rdram, c) + kGObjDObj);
     const uint32_t base = word(rdram, ride_gobj(rdram, bottom) + kGObjDObj);
-    if (dobj == 0 || carrier == 0 || base == 0) return;
+    if (dobj == 0 || carrier == 0 || base == 0) return false;
     float at[3];
     for (uint32_t k = 0; k < 3; k++) at[k] = word_float(rdram, base + kDObjPosX + 4 * k);
     if (bottom != 0) {
@@ -8127,7 +8148,7 @@ void ride_draw(uint8_t* rdram, uint32_t gobj, bool before) {
         at[0] -= kRideBack * std::sin(yaw);
         at[2] -= kRideBack * std::cos(yaw);
     }
-    if (!std::isfinite(at[0] + at[1] + at[2])) return;
+    if (!std::isfinite(at[0] + at[1] + at[2])) return false;
     s.dobj = dobj;
     for (uint32_t k = 0; k < 3; k++) {
         s.saved[k] = word(rdram, dobj + kDObjPosX + 4 * k);
@@ -8136,6 +8157,7 @@ void ride_draw(uint8_t* rdram, uint32_t gobj, bool before) {
     s.saved[3] = word(rdram, dobj + kDObjAngleY);
     word(rdram, dobj + kDObjAngleY) = word(rdram, carrier + kDObjAngleY);
     if (g_ride[person].pose == gobj) ride_draw_pose(rdram, dobj, at);
+    return true;
 }
 
 // An object's process about to run (coop_around_process, outside the
@@ -8188,7 +8210,13 @@ bool ride_process(uint8_t* rdram, const recomp_context* ctx, uint32_t proc, uint
     if (p != 0 && (held(p) || g.k[p].ret.active || scene_holds(rdram, p))) return false;  // (run_object holds it)
     const uint8_t action = static_cast<uint8_t>(ks_get(rdram, p, kKirbyAction, 1));
     const bool standing = ride_sits(action);
-    if (me.carrier >= 0 && (standing || me.through)) return true;
+    if (me.carrier >= 0 && (standing || me.through)) {
+        // Sitting, its thread held: the idle's per-frame handler, as the
+        // idle's start would set it (a new room's rider never ran that start,
+        // and the walk out's handler takes no buttons)
+        if (standing) word(rdram, kHandlerOf + 4 * kSlotOf[p]) = kIdleHandler;
+        return true;
+    }
     if (p != 0) enter(rdram, p, false);
     const uint32_t saved = word(rdram, kOmCurrentObj);
     word(rdram, kOmCurrentObj) = gobj;
