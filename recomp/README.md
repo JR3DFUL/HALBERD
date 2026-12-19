@@ -797,13 +797,19 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the carrier's body as its model is posed, puffed up in the float
   included), so the game's own landing, standing and fidgets play, it
   moves and faces with the carrier, its stick does nothing, B inhales or
-  uses its ability up there (while that runs it turns and aims with its
-  own stick, both ways) and A jumps off. The carrier inhales, spits,
-  swallows and uses any ability with it on top, and nobody can inhale a
-  rider; it falls off when it is hurt, or when the carrier is hurt,
-  caught, goes down or swims. Through a door or a scene the two are
-  apart, and in the next room the rider is back on the same head unless
-  its player moves first. A Kirby inhaling with the other in front of it (100 units)
+  uses its ability up there (up and down with B held, and while its
+  ability runs all of its stick: it turns and aims as it likes) and A
+  jumps off. Standing there a moment it sits as Kirby does on King
+  Dedede's back (that ride's model 0x20069 and its animation 0x2037E,
+  only Kirby's part of it drawn), and each rider is drawn a little behind
+  the Kirby under it, so a stack of up to four leans back. The carrier
+  inhales, spits, swallows and uses any ability with them on top, and its
+  float tires sooner for each (1/2, 1/3, 1/4 of the time; not with
+  infinite flight); nobody can inhale a rider. A rider falls off when it
+  is hurt, or when the carrier is hurt, caught, goes down or swims.
+  Through a door or a scene the stack stays as it is: the rider goes in
+  on the carrier's head (held as the scene holds a partner) and is on it
+  again as the carrier comes out in the next room. A Kirby inhaling with the other in front of it (100 units)
   catches it as it would an enemy: it is pulled in and held, its
   controller with it (a caught lead is made the partner first), and the
   game's own star for no power (`func_801BBFE4_ovl7`) stands in for it in
