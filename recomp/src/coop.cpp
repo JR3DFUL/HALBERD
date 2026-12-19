@@ -295,6 +295,7 @@ struct Gulp {
     float from[3] = {};
     float scale[3] = {1.0f, 1.0f, 1.0f};  // its model's, before
     float hp = 0.0f;           // its health when caught (the gulp gives it)
+    uint32_t power = 0;        // its power, which the star carries (the gulp gives it)
     bool swallowing = false;   // the holder swallowing it (the gulp, or its star told to go)
     bool hit = false;          // the star hit an enemy
     uint32_t anim = 0;         // what its model plays (see victim_anim); 0 its own
@@ -381,9 +382,15 @@ struct Coop {
         int frames = 0;  // left of the while
         int giver = 0;   // its place
         float amount = 0.0f;
+        bool candy = false;  // the giver ate the invincibility candy: those touched are invincible too
         uint32_t sparkle = 0;
         int sparkle_frames = 0;
         bool waited = false;  // (trace)
+        int candy_seen[kPlayers] = {-1, -1, -1, -1};  // by place: its invincibility frames left last frame (0 none)
+        // a partner's health pips, by person, ticking to its health as the
+        // game's own do (tick_partner_pips); -1 shown as it is
+        int pips[kPlayers] = {-1, -1, -1, -1};
+        int pip_wait[kPlayers] = {};
         // a kiss (see "smooch"): the two kissing (their objects, the giver's
         // first), every Kirby held for it, those that gain at its end
         int kiss_frame = -1;
@@ -391,6 +398,7 @@ struct Coop {
         uint32_t kiss_held[kPlayers] = {};
         uint32_t kiss_gets[kPlayers] = {};
         float kiss_gain = 0.0f;  // (each gets what fits of it)
+        uint32_t kiss_candy = 0;  // the object of the one whose invincibility is shared; 0 none
         float kiss_mid[3] = {};
     } share;
     // The goal room's game for everyone (see "goal").
@@ -461,6 +469,8 @@ void ride_draw(uint8_t* rdram, uint32_t gobj, bool before);
 int smooch_pair(uint8_t* rdram, int giver, int taker, float d2);  // smooch, below
 void smooch_begin(uint8_t* rdram, const recomp_context* ctx, int giver, int taker, float gain, const float mid[3]);
 int stack_base(int p);
+uint32_t ks_get(uint8_t* rdram, int i, uint32_t address, int n);  // gulp, below
+void ks_set(uint8_t* rdram, int i, uint32_t address, int n, uint32_t v);
 int ride_under(int place);  // the place a Kirby rides on, -1 none (piggyback, below)
 void smooch_cancel(uint8_t* rdram);
 bool smooching(uint8_t* rdram, int i);
@@ -1566,7 +1576,7 @@ HudPlayers hud_players(uint8_t* rdram) {
         const Kirby& p = g.k[i];
         if (!p.active || p.person < 0) return;
         h.present[p.person] = true;
-        h.hp[p.person] = static_cast<int>(std::lround(std::clamp(health(rdram, i), 0.0f, 6.0f)));
+        h.hp[p.person] = g.share.pips[p.person] >= 0 ? g.share.pips[p.person] : static_cast<int>(std::lround(std::clamp(health(rdram, i), 0.0f, 6.0f)));
         h.power[p.person] = get_word(i, kHudPower);
     });
     for (bool b : h.present) h.count += b ? 1 : 0;
@@ -1741,17 +1751,55 @@ bool can_share(uint8_t* rdram, int i) {
     return i == 0 ? !going_down(0) : playing(rdram, i) && !g.k[i].ret.active;
 }
 
-// Kirby t takes `gain` from the share, the sparkle where they met.
-void give_share(uint8_t* rdram, const recomp_context* ctx, int t, float gain, const float mid[3]) {
+// The invincibility candy's state (gKirbyState.unk9 bit 0 on, unk6A
+// frames left, unk6C its sparkles, unk54 the song to go back to, unk68 2;
+// func_80121F14 takes the candy, func_80121D3C starts and ends it).
+constexpr uint32_t kKsCandyOn = 0x8012E7C9, kKsCandyLeft = 0x8012E82A, kKsCandySparkle = 0x8012E82C;
+constexpr uint32_t kKsCandySong = 0x8012E814, kKsCandyTouch = 0x8012E828, kKsCandyTaken = 0x8012E84C;
+constexpr uint32_t kCandyFrames = 600;  // what the candy gives (func_80121D3C)
+
+int candy_left(uint8_t* rdram, int i) {
+    return (ks_get(rdram, i, kKsCandyOn, 1) & 1) != 0 ? static_cast<int>(ks_get(rdram, i, kKsCandyLeft, 2)) : 0;
+}
+
+// Kirby t takes `gain` health from the share (each pip ticking up with
+// the HUD's sound, tick_partner_pips; the lead's is the game's own), and
+// Kirby `candy`'s invincibility for as long as it has left (-1 none);
+// the sparkle where they met.
+void give_share(uint8_t* rdram, const recomp_context* ctx, int t, float gain, int candy, const float mid[3]) {
     Coop::Share& s = g.share;
-    if (t == 0) {
-        if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, gain);  // (the HUD fills, with its sound)
+    const float hp = health(rdram, t);
+    gain = std::min(gain, 6.0f - hp);
+    if (gain > 0.0f && hp > 0.0f) {
+        if (t == 0) {
+            if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, gain);  // (the HUD fills, with its sound)
+        } else {
+            set_partner_health(t, hp + gain);
+        }
     } else {
-        set_partner_health(t, health(rdram, t) + gain);
-        if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kHealthSound);
+        gain = 0.0f;
     }
     g.k[t].hp_seen = can_share(rdram, t) ? health(rdram, t) : -1.0f;  // (not as if it ate)
-    if (s.sparkle == 0 && g_effect != nullptr) {
+    // the candy's, as func_80121D3C starts it (the song already playing)
+    const int left = candy >= 0 ? candy_left(rdram, candy) : 0;
+    const bool invincible = left > 0 && candy_left(rdram, t) < left;
+    if (invincible) {
+        if ((ks_get(rdram, t, kKsCandyOn, 1) & 1) == 0) {
+            ks_set(rdram, t, kKsCandyOn, 1, ks_get(rdram, t, kKsCandyOn, 1) | 1);
+            ks_set(rdram, t, kKsCandyTaken, 4, ks_get(rdram, t, kKsCandyTaken, 4) & ~1u);
+            ks_set(rdram, t, kKsCandySong, 4, ks_get(rdram, candy, kKsCandySong, 4));
+            ks_set(rdram, t, kKsCandyTouch, 2, 2);
+            const uint32_t sparkle = g_effect != nullptr ? static_cast<uint32_t>(call(rdram, ctx, g_effect, 1, 1, 7)) : 0;
+            const uint32_t at = sparkle != 0 ? word(rdram, sparkle + kEffectPlace) : 0;
+            for (int k = 0; k < 3 && at != 0; k++) {
+                word(rdram, at + 4 + 4 * k) = float_bits(word_float(rdram, kPosOf[k] + 4 * kSlotOf[t]) + (k == 1 ? kStarHeight : 0.0f));
+            }
+            ks_set(rdram, t, kKsCandySparkle, 4, sparkle);
+        }
+        ks_set(rdram, t, kKsCandyLeft, 2, static_cast<uint32_t>(left));
+        s.candy_seen[t] = left;  // (not as if it ate one)
+    }
+    if (s.sparkle == 0 && g_effect != nullptr && (gain > 0.0f || invincible)) {
         s.sparkle = static_cast<uint32_t>(call(rdram, ctx, g_effect, 1, 1, 7));
         const uint32_t place = s.sparkle != 0 ? word(rdram, s.sparkle + kEffectPlace) : 0;
         if (place != 0) {
@@ -1761,10 +1809,55 @@ void give_share(uint8_t* rdram, const recomp_context* ctx, int t, float gain, co
         }
         s.sparkle_frames = kShareSparkleFrames;
     }
-    if (g_trace) {
-        fprintf(stdout, "[halberd] co-op trace: health shared, %.0f to the %s (player %d), now %.0f\n", gain,
-                t == 0 ? "lead" : "partner", (t == 0 ? lead_person() : g.k[t].person) + 1, health(rdram, t));
+    if (g_trace && (gain > 0.0f || invincible)) {
+        const int who = (t == 0 ? lead_person() : g.k[t].person) + 1;
+        if (gain > 0.0f) {
+            fprintf(stdout, "[halberd] co-op trace: health shared, %.0f to the %s (player %d), now %.0f\n", gain,
+                    t == 0 ? "lead" : "partner", who, health(rdram, t));
+        }
+        if (invincible) fprintf(stdout, "[halberd] co-op trace: invincibility shared with player %d, %d frames left\n", who, left);
         fflush(stdout);
+    }
+}
+
+// What Kirby t would take from the share: health, or the invincibility.
+bool share_needed(uint8_t* rdram, int t, float hp) {
+    const Coop::Share& s = g.share;
+    return (s.amount > 0.0f && hp > 0.0f && hp < 6.0f) || (s.candy && hp > 0.0f && candy_left(rdram, t) < candy_left(rdram, s.giver));
+}
+
+// With the HUD's own health tick (func_800BD6E0, coop_around_hud_tick):
+// each partner's health pips one at a time toward its health, every 4th
+// call, the HUD's sound (0xD3) for each one filled, as the game does the
+// lead's (D_800D6EA4 toward D_800D6E8C).
+void tick_partner_pips(uint8_t* rdram, const recomp_context* ctx) {
+    Coop::Share& s = g.share;
+    bool partner[kPlayers] = {};
+    for_partners([&](int i) {
+        const int p = g.k[i].person;
+        if (!g.k[i].active || p < 0) return;
+        partner[p] = true;
+        const int hp = static_cast<int>(std::lround(std::clamp(health(rdram, i), 0.0f, 6.0f)));
+        if (s.pips[p] < 0) s.pips[p] = hp;
+        if (s.pips[p] == hp) {
+            s.pip_wait[p] = 0;
+            return;
+        }
+        if (++s.pip_wait[p] >= 5) s.pip_wait[p] = 1;
+        if (s.pip_wait[p] != 1) return;
+        if (s.pips[p] < hp) {
+            s.pips[p]++;
+            if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kHealthSound);
+        } else {
+            s.pips[p]--;
+        }
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: player %d's pips %d (health %d), frame %d\n", p + 1, s.pips[p], hp, g.frames);
+            fflush(stdout);
+        }
+    });
+    for (int p = 0; p < kPlayers; p++) {
+        if (!partner[p]) s.pips[p] = -1;  // (the lead's are the game's; a new partner's shown as they are)
     }
 }
 
@@ -1774,26 +1867,41 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
         if (g_effect_end != nullptr) call(rdram, ctx, g_effect_end, s.sparkle);
         s.sparkle = 0;
     }
+    if (g_trace && g.frames % 30 == 15) {  // invincibility frames left, while anyone has them
+        int left[kPlayers] = {};
+        bool any = false;
+        for (int i = 0; i < kPlayers; i++) any = (left[i] = can_share(rdram, i) ? candy_left(rdram, i) : 0) > 0 || any;
+        if (any) {
+            fprintf(stdout, "[halberd] co-op trace: invincible frames left: lead %d, places 1-3 %d %d %d\n", left[0], left[1], left[2], left[3]);
+            fflush(stdout);
+        }
+    }
     float hp[kPlayers];
     for (int i = 0; i < kPlayers; i++) {
         hp[i] = can_share(rdram, i) ? health(rdram, i) : -1.0f;
-        if (hp[i] >= 0.0f && g.k[i].hp_seen >= 0.0f && hp[i] > g.k[i].hp_seen + 0.01f) {  // ate something
-            s.frames = kShareFrames;
-            s.giver = i;
-            s.amount = hp[i] - g.k[i].hp_seen;
-            if (g_trace) {
-                fprintf(stdout, "[halberd] co-op trace: player %d ate, health %.0f -> %.0f\n", (i == 0 ? lead_person() : g.k[i].person) + 1,
-                        g.k[i].hp_seen, hp[i]);
-                fflush(stdout);
-            }
-            // those it rides or carries with (piggyback) touch it: they have it at once
-            for (int t = 0; t < kPlayers; t++) {
-                if (t == i || stack_base(t) != stack_base(i) || !(hp[t] < 6.0f && hp[t] > 0.0f)) continue;
-                float mid[3];
-                for (int k = 0; k < 3; k++) mid[k] = (word_float(rdram, kPosOf[k] + 4 * kSlotOf[i]) + word_float(rdram, kPosOf[k] + 4 * kSlotOf[t])) * 0.5f;
-                give_share(rdram, ctx, t, std::min(s.amount, 6.0f - hp[t]), mid);
-                hp[t] = health(rdram, t);
-            }
+        const bool ate = hp[i] >= 0.0f && g.k[i].hp_seen >= 0.0f && hp[i] > g.k[i].hp_seen + 0.01f;
+        // the candy: its frames start (or start again), func_80121D3C
+        const int left = hp[i] >= 0.0f ? candy_left(rdram, i) : 0;
+        const bool candy = left > 0 && s.candy_seen[i] >= 0 && left > s.candy_seen[i] + 2;
+        s.candy_seen[i] = hp[i] >= 0.0f ? left : -1;
+        if (!ate && !candy) continue;
+        if (s.frames == 0 || s.giver != i) s.amount = 0.0f, s.candy = false;
+        s.frames = kShareFrames;
+        s.giver = i;
+        if (ate) s.amount = hp[i] - g.k[i].hp_seen;
+        if (candy) s.candy = true;
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: player %d ate%s, health %.0f -> %.0f\n", (i == 0 ? lead_person() : g.k[i].person) + 1,
+                    candy ? " the invincibility candy" : "", ate ? g.k[i].hp_seen : hp[i], hp[i]);
+            fflush(stdout);
+        }
+        // those it rides or carries with (piggyback) touch it: they have it at once
+        for (int t = 0; t < kPlayers; t++) {
+            if (t == i || stack_base(t) != stack_base(i) || !(hp[t] > 0.0f)) continue;
+            float mid[3];
+            for (int k = 0; k < 3; k++) mid[k] = (word_float(rdram, kPosOf[k] + 4 * kSlotOf[i]) + word_float(rdram, kPosOf[k] + 4 * kSlotOf[t])) * 0.5f;
+            give_share(rdram, ctx, t, ate ? s.amount : 0.0f, candy ? i : -1, mid);
+            hp[t] = health(rdram, t);
         }
     }
     if (s.frames > 0 && s.kiss_frame < 0) {
@@ -1807,7 +1915,7 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
             float d2 = 1e30f, needs = 0.0f;
             for (int t = 0; t < kPlayers; t++) {
                 if (!(hp[t] >= 0.0f) || stack_base(t) != b) continue;
-                if (hp[t] > 0.0f) needs = std::max(needs, 6.0f - hp[t]);
+                if (share_needed(rdram, t, hp[t])) needs = 1.0f;
                 for (int i = 0; i < kPlayers; i++) {
                     if (!(hp[i] >= 0.0f) || stack_base(i) != from) continue;
                     float e = 0.0f;
@@ -1836,7 +1944,7 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
                 smooch_begin(rdram, ctx, from, b, s.amount, mid);
             } else {
                 for (int t = 0; t < kPlayers; t++) {
-                    if (stack_base(t) == b && hp[t] > 0.0f && hp[t] < 6.0f) give_share(rdram, ctx, t, std::min(s.amount, 6.0f - hp[t]), mid);
+                    if (stack_base(t) == b && hp[t] > 0.0f) give_share(rdram, ctx, t, s.amount, s.candy ? s.giver : -1, mid);
                 }
             }
             break;
@@ -2223,6 +2331,13 @@ void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
 //     to the holder's health (func_801708A0_ovl3), which holds the other's
 //     health, and unkD 7 ends the star; the other goes down (START brings
 //     it back).
+//   - Its power goes with it: the star is that power's (as Kirby's own
+//     ability put in the mouth is, func_80174504_ovl3: func_801BBFE4_ovl7
+//     for one power, func_801BC27C_ovl7 for two combined), and the power is
+//     recorded as an inhaled enemy's (firstInhale, func_801A9268_ovl7), so
+//     the inhale's end makes it the mouthful's (currentInhale,
+//     func_8011E1E8) and the swallow gives it (func_8011E190: the ability,
+//     its sound and the HUD's). The one swallowed loses it.
 //   - Anything else that ends the star lets the other out by the holder.
 // Pulled in and flying it plays the heavy hit's animations (victim_anim);
 // out, it falls and lands.
@@ -2282,6 +2397,9 @@ recomp_func_t* g_dump_star = nullptr;     // func_801BBFE4_ovl7(power)
 recomp_func_t* g_assign_process = nullptr;  // assign_new_process_entry(process, function)
 recomp_func_t* g_anim_set = nullptr;      // func_800A9F98(anim, time): omCurrentObj's animation
 recomp_func_t* g_anim_step = nullptr;     // animUpdateModelTreeAnimation(gobj): a frame of it
+extern recomp_func_t* g_mix_star;         // func_801BC27C_ovl7(power, how): a combined power's star (power stars, below)
+constexpr uint32_t kFirstCombined = 8, kLastCombined = 0x23;  // powers from 8 up are two combined
+constexpr uint32_t kHitMixed = 0x12;  // the star's hit word: it combined with what it met (func_801A0244_ovl7, "power stars")
 
 // Bytes of Kirby i's player globals (big-endian): the lead's in place, a
 // partner's in its copy.
@@ -2568,24 +2686,26 @@ void gulp_let_out(uint8_t* rdram, recomp_context* ctx, int v, Out where, bool hu
         leave(rdram);
     }
     if (g_trace) {
-        fprintf(stdout, "[halberd] co-op trace: gulp: partner out %s (x %.1f y %.1f)%s, health %.1f\n",
+        fprintf(stdout, "[halberd] co-op trace: gulp: partner out %s (x %.1f y %.1f)%s, health %.1f, power %u\n",
                 at_star ? "where the star ended" : where == Out::kByHolder ? (h == 0 ? "by the lead" : "by its holder")
                                                                            : "where it was caught",
-                word_float(rdram, kPosX + 4 * vs), word_float(rdram, kPosY + 4 * vs), hurt ? ", hurt" : "", health(rdram, v));
+                word_float(rdram, kPosX + 4 * vs), word_float(rdram, kPosY + 4 * vs), hurt ? ", hurt" : "", health(rdram, v),
+                ks_get(rdram, v, kKsAbility, 4));
         fflush(stdout);
     }
     u = {};
 }
 
-// The dump star (power 0) in Kirby h's mouth, as func_80174504_ovl3 makes
-// one: the holder current (a partner in its window), the star's catch
-// argument 1, its process the mouth's.
-int32_t gulp_mouth_star(uint8_t* rdram, recomp_context* ctx, int h) {
+// The star for `power` in Kirby h's mouth, as func_80174504_ovl3 makes
+// one (the dump star, or a combined power's): the holder current (a
+// partner in its window), the star's catch argument 1, its process the
+// mouth's.
+int32_t gulp_mouth_star(uint8_t* rdram, recomp_context* ctx, int h, uint32_t power) {
     if (g_dump_star == nullptr || g_assign_process == nullptr) return -1;
     if (h != 0) enter(rdram, h, false);
     const uint32_t saved = word(rdram, kOmCurrentObj);
     word(rdram, kOmCurrentObj) = word(rdram, kGObjOf);
-    int32_t star = call(rdram, ctx, g_dump_star, 0);
+    int32_t star = power < kFirstCombined ? call(rdram, ctx, g_dump_star, power) : call(rdram, ctx, g_mix_star, power, 0);
     if (star > 0 && static_cast<uint32_t>(star) < kSlots && word(rdram, kJobKind + 4 * star) == kStarJob) {
         word(rdram, kCatchArg + 4 * star) = 1;
         call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * star), kInMouth);
@@ -2595,6 +2715,37 @@ int32_t gulp_mouth_star(uint8_t* rdram, recomp_context* ctx, int h) {
     word(rdram, kOmCurrentObj) = saved;
     if (h != 0) leave(rdram);
     return star;
+}
+
+// The power partner v brings to Kirby h's mouth: its own, when it is the
+// only thing this inhale caught (else, as before, none: the inhale's end
+// would mix it with the other's into a star of its own).
+uint32_t gulp_power(uint8_t* rdram, int h, int v) {
+    const uint32_t power = ks_get(rdram, v, kKsAbility, 4);
+    const bool alone = ks_get(rdram, h, kNumberInhaling, 2) == 1 && ks_get(rdram, h, kKsNumberInhaled, 2) == 0;
+    const bool known = power < kFirstCombined || (power <= kLastCombined && g_mix_star != nullptr);
+    return alone && known ? power : 0;
+}
+
+// Kirby h's inhale took `power` in, as func_801A9268_ovl7 records an
+// enemy's: the inhale's end makes currentInhale of the two
+// (func_8011E1E8(secondInhale, firstInhale)).
+void gulp_record_power(uint8_t* rdram, int h, uint32_t power) {
+    const uint32_t first = kKsInhales + 4, second = kKsInhales + 8;
+    const int32_t was = static_cast<int32_t>(ks_get(rdram, h, first, 4));
+    if (was == 0) {
+        ks_set(rdram, h, first, 4, power);
+    } else if (ks_get(rdram, h, second, 4) == 0) {
+        ks_set(rdram, h, second, 4, power);
+    } else if (was < static_cast<int32_t>(kFirstCombined) && power >= kFirstCombined) {
+        ks_set(rdram, h, first, 4, power);
+    }
+}
+
+// Partner v's power taken (swallowed with it): its ability, the one it
+// would take along (D_800D6E54) and its HUD panel's (D_800D6E90).
+void gulp_take_power(uint8_t* rdram, int v) {
+    for (uint32_t a : {kKsAbility, kKirbyHp + 4, kHudPower}) ks_set(rdram, v, a, 4, 0);
 }
 
 // A pull that stopped: no longer on its way to Kirby h's mouth.
@@ -2642,7 +2793,10 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
             const bool inhaling = ks_get(rdram, h, kKirbyAction, 1) == kInhaleAction && ks_get(rdram, h, kKsInhaling, 1) != 0 &&
                                   ks_get(rdram, h, kKsMouth, 1) == 0 && !going_down(h);
             int32_t star = -1;
-            if (inhaling && ++u.frames >= kPullFrames) star = gulp_mouth_star(rdram, ctx, h);
+            if (inhaling && ++u.frames >= kPullFrames) {
+                u.power = gulp_power(rdram, h, v);
+                star = gulp_mouth_star(rdram, ctx, h, u.power);
+            }
             if (!inhaling || (u.frames >= kPullFrames && star <= 0)) {
                 gulp_pull_undo(rdram, h);
                 if (g_trace) fprintf(stdout, "[halberd] co-op trace: gulp: the pull stopped (star %d)\n", star);
@@ -2663,18 +2817,20 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                 return;
             }
             // In: the holder's inhale ends on the star (its mouth full), and
-            // swallowing gives the partner's health.
+            // swallowing gives the partner's health and power.
             u.star = static_cast<uint32_t>(star);
             u.star_gobj = word(rdram, kGObjOf + 4 * u.star);
             ks_set(rdram, h, kKsNumberInhaled, 2, ks_get(rdram, h, kKsNumberInhaled, 2) + 1);
             ks_set(rdram, h, kKsSwallowHp, 4, float_bits(ks_float(rdram, h, kKsSwallowHp) + u.hp));
             ks_set(rdram, h, kKsInhaledData, 4, 0);
+            gulp_record_power(rdram, h, u.power);
             show_partner(rdram, v, false);
             set_victim_scale(rdram, v, u.scale);
             follow(rdram, v, h);
             u.phase = Gulp::kMouth;
             if (g_trace) {
-                fprintf(stdout, "[halberd] co-op trace: gulp: in the mouth (star slot %u, health %.1f to give)\n", u.star, u.hp);
+                fprintf(stdout, "[halberd] co-op trace: gulp: in the mouth (star slot %u, health %.1f, power %u to give)\n", u.star,
+                        u.hp, u.power);
                 fflush(stdout);
             }
             return;
@@ -2694,9 +2850,21 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                     gulp_let_out(rdram, ctx, v, Out::kByHolder, false);
                     return;
                 }
-                // Swallowed: the holder has its health (the gulp), the partner goes down.
-                fprintf(stdout, "[halberd] co-op: player %c swallowed player %c (health now %.1f)\n", person_letter(h),
-                        person_letter(v), health(rdram, h));
+                // Swallowed: the holder has its health and power (the gulp),
+                // the partner goes down without it.
+                if (u.power != 0) gulp_take_power(rdram, v);
+                const uint32_t power = ks_get(rdram, h, kKsAbility, 4);
+                if (power != 0) {
+                    fprintf(stdout, "[halberd] co-op: player %c swallowed player %c (health now %.1f, power %u)\n", person_letter(h),
+                            person_letter(v), health(rdram, h), power);
+                } else {
+                    fprintf(stdout, "[halberd] co-op: player %c swallowed player %c (health now %.1f)\n", person_letter(h),
+                            person_letter(v), health(rdram, h));
+                }
+                if (g_trace) {
+                    fprintf(stdout, "[halberd] co-op trace: gulp: it brought power %u; the swallower's now %u, its own %u\n", u.power,
+                            power, ks_get(rdram, v, kKsAbility, 4));
+                }
                 fflush(stdout);
                 const uint32_t gobj = u.victim_gobj;
                 u = {};
@@ -2715,8 +2883,8 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                 u.yaw = facing_back(rdram, h);
                 set_victim_scale(rdram, v, u.scale);
                 if (g_trace) {
-                    fprintf(stdout, "[halberd] co-op trace: gulp: spat (mouthful %d, star hit word %08X)\n", mouthful,
-                            word(rdram, kHitWord + 4 * u.star));
+                    fprintf(stdout, "[halberd] co-op trace: gulp: spat (mouthful %d, star hit word %08X, its power %u)\n", mouthful,
+                            word(rdram, kHitWord + 4 * u.star), u.power);
                     fflush(stdout);
                 }
             }
@@ -2741,6 +2909,7 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                 if (u.frames > 0 && hit != 0 && !u.hit && !u.stopped) {
                     u.hit = star_hit_enemy(hit);
                     u.stopped = true;
+                    if (hit == kHitMixed && u.power != 0) gulp_take_power(rdram, v);  // (it went into the combined star)
                     if (g_trace) {
                         fprintf(stdout, "[halberd] co-op trace: gulp: the star hit %s (%08X) at x %.1f\n",
                                 u.hit ? "an enemy" : "no enemy", hit, u.at[0]);
@@ -2961,6 +3130,7 @@ void smooch_begin(uint8_t* rdram, const recomp_context* ctx, int giver, int take
     s.kiss_gobj[0] = word(rdram, kGObjOf + 4 * kSlotOf[giver]);
     s.kiss_gobj[1] = word(rdram, kGObjOf + 4 * kSlotOf[taker]);
     s.kiss_gain = gain;
+    s.kiss_candy = s.candy ? word(rdram, kGObjOf + 4 * kSlotOf[s.giver]) : 0;
     std::copy(mid, mid + 3, s.kiss_mid);
     for (int i = 0; i < kPlayers; i++) {
         const int base = stack_base(i);
@@ -3029,10 +3199,11 @@ void update_smooch(uint8_t* rdram, recomp_context* ctx) {
     std::fill(std::begin(s.kiss_held), std::end(s.kiss_held), 0u);
     smooch_release(rdram, giver);
     smooch_release(rdram, taker);
+    const int candy = s.kiss_candy != 0 ? place_of_gobj(rdram, s.kiss_candy) : -1;
+    s.kiss_candy = 0;
     for (uint32_t gobj : s.kiss_gets) {
         const int t = place_of_gobj(rdram, gobj);
-        const float hp = t >= 0 && can_share(rdram, t) ? health(rdram, t) : 0.0f;
-        if (hp > 0.0f && hp < 6.0f) give_share(rdram, ctx, t, std::min(s.kiss_gain, 6.0f - hp), s.kiss_mid);
+        if (t >= 0 && can_share(rdram, t) && health(rdram, t) > 0.0f) give_share(rdram, ctx, t, s.kiss_gain, candy, s.kiss_mid);
     }
 }
 
@@ -3691,6 +3862,13 @@ void halberd::coop_around_hud_pip(uint8_t* rdram, recomp_context* ctx, recomp_fu
     if (g.hud_split != 0 && !g.swapped) return;
     original(rdram, ctx);
 }
+// func_800BD6E0: the HUD's health, a pip at a time toward its target (the
+// lead's); the partners' pips go along.
+void halberd::coop_around_hud_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    original(rdram, ctx);
+    if (settings().coop && !g.swapped) tick_partner_pips(rdram, ctx);
+}
+
 void halberd::coop_around_hud_power(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (g.hud_split != 0 && !g.swapped) {
         word(rdram, kHudPowerDrawn) = word(rdram, kHudPower);
@@ -4059,6 +4237,20 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
             call_f(rdram, ctx, g_change_hp, 2.0f);
         } else if (playing(rdram, i)) {
             set_partner_health(i, std::min(6.0f, health(rdram, i) + 2.0f));
+        }
+    }
+    // Test aid: HALBERD_COOP_TEST_CANDY=<frame>[:<place>]: the lead (or that
+    // partner) takes the invincibility candy then (as func_80121F14 does).
+    if (const char* t = std::getenv("HALBERD_COOP_TEST_CANDY"); t != nullptr && std::atoi(t) == g.frames) {
+        const char* at = std::strchr(t, ':');
+        const int i = at != nullptr ? std::clamp(std::atoi(at + 1), 0, kPlayers - 1) : 0;
+        if (i == 0 || playing(rdram, i)) {
+            if ((ks_get(rdram, i, kKsCandyOn, 1) & 1) == 0) {
+                ks_set(rdram, i, kKsCandyOn, 1, ks_get(rdram, i, kKsCandyOn, 1) | 1);
+            } else {
+                ks_set(rdram, i, kKsCandyLeft, 2, kCandyFrames);
+            }
+            ks_set(rdram, i, kKsCandyTaken, 4, ks_get(rdram, i, kKsCandyTaken, 4) & ~1u);
         }
     }
     if (g_trace && g.frames % 30 == 0) trace_frame(rdram);
