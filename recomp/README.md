@@ -856,7 +856,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the Kirby under it, so a stack of up to four leans back. The carrier
   inhales, spits, swallows and uses any ability with them on top, and its
   float tires sooner for each (1/2, 1/3, 1/4 of the time; not with
-  infinite flight); nobody can inhale a rider. A rider falls off when it
+  infinite flight); a Kirby with something in its mouth (an enemy, a star,
+  another Kirby) can be landed on and carries as well; nobody can inhale a
+  rider. A rider falls off when it
   is hurt, or when the carrier is hurt, caught, goes down or swims.
   Through a door or a scene the stack stays as it is: the rider goes in
   on the carrier's head (held as the scene holds a partner) and sits on
