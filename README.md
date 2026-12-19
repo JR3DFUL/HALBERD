@@ -95,8 +95,8 @@ Switch it on in the menu's Enhancements. Then:
 - **The game's helpers**: everyone rides Dedede (stacked, all steering),
   Waddle Dee's minecart, sled and raft (a vehicle each); bosses get more
   health per player (a setting), and enemies pick a random Kirby.
-- **Settings**: boss health per extra player, friendly fire, partners in
-  cutscenes.
+- **Settings**: boss health per extra player and friendly fire; every
+  player in use is in the cutscenes too.
 
 Known rough spots: real controllers beyond two have had little testing
 (`halberd.log` says why a START didn't join), some helper and boss scenes

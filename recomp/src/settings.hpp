@@ -102,7 +102,6 @@ struct Settings {
     bool coop = false;                  // a second Kirby on controller 2 (coop.cpp)
     int coop_boss_scale = 100;          // co-op: % of a boss's own health added per extra player
     bool coop_friendly_fire = false;    // co-op: a Kirby's ability attacks hurt the other Kirby
-    bool coop_cutscenes = true;         // co-op: player 2 beside Kirby in cutscenes
     bool remove_black_border = false;   // zoom the black frame out of view (border_zoom.cpp)
 
     // [patches]  file name (without .toml) in <data>/patches -> enabled (patches.cpp)

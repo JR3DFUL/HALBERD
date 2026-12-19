@@ -776,8 +776,6 @@ void page_enhancements(halberd::Settings& s) {
             }
             sub_row("Friendly fire");
             ImGui::Checkbox("##coopff", &s.coop_friendly_fire);
-            sub_row("P2 in cutscenes");
-            ImGui::Checkbox("##coopscenes", &s.coop_cutscenes);
         }
 
         for (size_t i = 0; i < halberd::patch_count(); i++) {
