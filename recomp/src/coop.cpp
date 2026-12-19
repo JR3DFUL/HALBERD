@@ -282,6 +282,7 @@ struct Return {
     int frame = 0, frames = 0;
     float from[3] = {};
     uint32_t sparkle = 0;  // the star's sparkles (an effect generator)
+    uint32_t star = 0;     // the spinning star with them (flyback_star_make), its slot
 };
 
 // A partner inhaled by another Kirby (see "gulp"): one per partner place,
@@ -469,6 +470,9 @@ void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
 void scene_partner_left(int person);
 void test_p2_input(int person, uint16_t& buttons, float& x);  // power stars, below (a test aid)
 void star_test_aids(uint8_t* rdram, bool in_level);
+uint32_t flyback_star_make(uint8_t* rdram, const recomp_context* ctx);  // (power stars, below)
+void flyback_star_place(uint8_t* rdram, uint32_t star, const float pos[3], int frame, int person);
+void flyback_star_remove(uint8_t* rdram, const recomp_context* ctx, uint32_t star);
 void pass_powers(uint8_t* rdram, const recomp_context* ctx);
 bool star_hit_test(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 void other_caught(uint8_t* rdram, int i, int by, uint32_t slot, uint16_t inhaling);
@@ -888,6 +892,7 @@ void despawn(uint8_t* rdram, recomp_context* ctx, int i, const char* why) {
     const uint32_t slot = kSlotOf[i];
     const bool was_alive = alive(rdram, i);
     if (p.ret.active && was_alive && p.ret.sparkle != 0 && g_effect_end != nullptr) call(rdram, ctx, g_effect_end, p.ret.sparkle);
+    if (p.ret.active && was_alive) flyback_star_remove(rdram, ctx, p.ret.star);
     p.ret = {};
     if (g.share.sparkle != 0 && was_alive && g_effect_end != nullptr) call(rdram, ctx, g_effect_end, g.share.sparkle);
     smooch_cancel(rdram);
@@ -1726,6 +1731,8 @@ void start_return(uint8_t* rdram, const recomp_context* ctx, int i) {
     if (g_effect != nullptr) r.sparkle = static_cast<uint32_t>(call(rdram, ctx, g_effect, 1, 1, 7));
     if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kReturnSound);
     place_star(rdram, r.sparkle, r.from);
+    r.star = flyback_star_make(rdram, ctx);
+    flyback_star_place(rdram, r.star, r.from, 0, g.k[i].person);
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: player %d flies back to the lead (%.0f units, %d frames)\n",
                 g.k[i].person + 1, d, r.frames);
@@ -1740,6 +1747,7 @@ void end_return(uint8_t* rdram, const recomp_context* ctx, int i, bool arrived) 
     if (!r.active) return;
     if (arrived) {
         if (r.sparkle != 0 && g_effect_end != nullptr) call(rdram, ctx, g_effect_end, r.sparkle);
+        flyback_star_remove(rdram, ctx, r.star);
         catch_up(rdram, i);
         if (boss_fight(rdram)) g.k[i].stacked = false;  // (a boss's arena: no stepping out of the picture again)
         show_partner(rdram, i, true);
@@ -1758,6 +1766,7 @@ void update_return(uint8_t* rdram, const recomp_context* ctx, int i) {
         word(rdram, kPosOf[k] + 4 * kSlotOf[i]) = float_bits(pos[k]);  // (the camera follows it)
     }
     place_star(rdram, r.sparkle, pos);
+    flyback_star_place(rdram, r.star, pos, r.frame, g.k[i].person);
     if (r.frame >= r.frames) end_return(rdram, ctx, i, true);
 }
 
@@ -6647,6 +6656,100 @@ void test_p2_input(int person, uint16_t& buttons, float& x) {
         }
         while (*p != '\0' && *p != ',') p++;
         if (*p == ',') p++;
+    }
+}
+
+// The spinning star a partner flies back as (see "return"): an ability
+// star (job 0x1F, kind 6: a power's, the five-pointed one; power 0's is
+// the star block) made as func_801BBFE4_ovl7 makes one, by the lead, with
+// all it sets of the game's put back (the newest star, D_800D7090; the
+// maker's catch argument; the thrown star's hit data, D_801D0A58_ovl7, set
+// for it) and no parent. It is only drawn: its update (the star's hit
+// tests, its newest check) and its move (D_800DEF90, its physics) never
+// run (D_800DD8D0 bits 8 and 4), so nothing touches or inhales it, and
+// procMainMove puts its model where its place, turn and scale say. Its
+// colour (each material's primitive colour, which func_801C06FC_ovl7 sets
+// by power) is its player's.
+constexpr uint32_t kObjFlags = 0x800DD8D0;   // D_800DD8D0, per slot
+constexpr uint32_t kNoUpdate = 8, kNoMove = 4;
+constexpr uint32_t kThrownHitData = 0x801D0A58, kThrownHitDataSize = 0x20;  // D_801D0A58_ovl7 (D_801D0A78_ovl7 follows)
+constexpr uint32_t kTurnY = 0x800E41D0, kTurnX = 0x800E4010, kTurnZ = 0x800E4390;  // gEntitiesAngle*Array
+constexpr uint32_t kSpeeds[] = {0x800E64D0, 0x800E6690, 0x800E3210, 0x800E3750};  // across and up, and their changes
+constexpr uint32_t kDObjMaterials = 0x80;   // DObj.mobjList
+constexpr uint32_t kMaterialColour = 0x58;  // MObj: primitive colour r, g, b
+constexpr float kFlybackSpin = 0.45f;       // radians a frame about the vertical
+
+// Whether the slot still holds the star made (a power star with no parent).
+bool flyback_star(uint8_t* rdram, uint32_t star) {
+    return star != 0 && star < kSlots && word(rdram, kJobKind + 4 * star) == kStarJob && byte_at(rdram, kItemKind + star) == 6 &&
+           word(rdram, kParentOf + 4 * star) == 0xFFFFFFFF;
+}
+
+uint32_t flyback_star_make(uint8_t* rdram, const recomp_context* ctx) {
+    if (g_dump_star == nullptr || word(rdram, kGObjOf) == 0) return 0;
+    uint8_t hit_data[kThrownHitDataSize];
+    for (uint32_t k = 0; k < kThrownHitDataSize; k++) hit_data[k] = byte_at(rdram, kThrownHitData + k);
+    const uint32_t newest = word(rdram, kTheStar), catch_arg = word(rdram, kCatchArg), saved = word(rdram, kOmCurrentObj);
+    word(rdram, kOmCurrentObj) = word(rdram, kGObjOf);
+    const int32_t star = call(rdram, ctx, g_dump_star, 1);
+    word(rdram, kOmCurrentObj) = saved;
+    word(rdram, kTheStar) = newest;
+    word(rdram, kCatchArg) = catch_arg;
+    for (uint32_t k = 0; k < kThrownHitDataSize; k++) byte_at(rdram, kThrownHitData + k) = hit_data[k];
+    if (star <= 0 || static_cast<uint32_t>(star) >= kSlots || word(rdram, kJobKind + 4 * star) != kStarJob) return 0;
+    word(rdram, kParentOf + 4 * star) = 0xFFFFFFFF;
+    word(rdram, kObjFlags + 4 * star) |= kNoUpdate | kNoMove;
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: fly-back star %d, frame %d\n", star, g.frames);
+        fflush(stdout);
+    }
+    return static_cast<uint32_t>(star);
+}
+
+// Once a frame of the way back: the star at the sparkles, turned a little
+// further, in player `person`'s colour.
+void flyback_star_place(uint8_t* rdram, uint32_t star, const float pos[3], int frame, int person) {
+    if (!flyback_star(rdram, star)) return;
+    word(rdram, kObjFlags + 4 * star) |= kNoUpdate | kNoMove;
+    word(rdram, kPosX + 4 * star) = float_bits(pos[0]);
+    word(rdram, kPosY + 4 * star) = float_bits(pos[1] + kStarHeight);
+    word(rdram, kPosZ + 4 * star) = float_bits(pos[2]);
+    for (const uint32_t a : kSpeeds) word(rdram, a + 4 * star) = 0;
+    word(rdram, kTurnX + 4 * star) = 0;
+    word(rdram, kTurnZ + 4 * star) = 0;
+    word(rdram, kTurnY + 4 * star) = float_bits(std::fmod(kFlybackSpin * static_cast<float>(frame), 6.2831855f));
+    // The player's colour (its HUD tint, an arm's) made as deep as the
+    // game's own star colours (an ability star's brightest channel 0xE6).
+    const Rgb& c = kPlayerColour[std::clamp(person, 0, kPlayers - 1)];
+    const float lo = 0.6f * std::min({c.r, c.g, c.b}), hi = std::max({c.r, c.g, c.b}) - lo;
+    uint8_t rgb[3] = {0xE6, 0xE6, 0xE6};
+    if (hi > 1e-3f) {
+        const float ch[3] = {c.r, c.g, c.b};
+        for (int k = 0; k < 3; k++) rgb[k] = static_cast<uint8_t>(std::lround(std::clamp((ch[k] - lo) / hi, 0.0f, 1.0f) * 230.0f));
+    }
+    const uint32_t gobj = word(rdram, kGObjOf + 4 * star);
+    uint32_t stack[64];
+    int depth = 0;
+    if (gobj != 0 && word(rdram, gobj + kGObjDObj) != 0) stack[depth++] = word(rdram, gobj + kGObjDObj);
+    while (depth > 0) {
+        const uint32_t d = stack[--depth];
+        for (uint32_t m = word(rdram, d + kDObjMaterials), n = 0; (m >> 24) == 0x80 && n < 16; m = word(rdram, m), n++) {
+            for (int k = 0; k < 3; k++) byte_at(rdram, m + kMaterialColour + k) = rgb[k];
+        }
+        const uint32_t child = word(rdram, d + kDObjFirstChild), next = word(rdram, d + kDObjNext);
+        if (next != 0 && depth < 64) stack[depth++] = next;
+        if (child != 0 && depth < 64) stack[depth++] = child;
+    }
+}
+
+// The star goes at once when its partner lands (or leaves the game); a new
+// room takes it with the rest (forgotten then, not removed).
+void flyback_star_remove(uint8_t* rdram, const recomp_context* ctx, uint32_t star) {
+    if (g_despawn == nullptr || !flyback_star(rdram, star)) return;
+    call(rdram, ctx, g_despawn, star);
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: fly-back star %u gone, frame %d\n", star, g.frames);
+        fflush(stdout);
     }
 }
 

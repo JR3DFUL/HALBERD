@@ -763,7 +763,10 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the game's own view x projection) the partner flies back to the lead as
   a star, as a helper does in Kirby Super Star Ultra (hidden and held while
   the invincibility candy's sparkles travel to the lead, with a minigame's
-  little-star twinkle, sound 0x26C, as it sets off; one climbing a vine or
+  little-star twinkle, sound 0x26C, as it sets off, and the game's
+  five-pointed ability star, `func_801BBFE4_ovl7`'s, spinning among them in
+  that player's colour: only drawn, its update and move switched off by
+  `D_800DD8D0` bits 8 and 4, gone when the partner lands; one climbing a vine or
   a ladder, action 0xD, lets go there and falls, or its climb would pull
   it back onto its vine), a pit costs one
   health and brings that Kirby back by the other, and a new room (or the
