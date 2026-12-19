@@ -713,16 +713,17 @@ entry in `page_enhancements` (`src/menu.cpp`).
   writes depth back to RDRAM.
 - Crystal tracker (`crystal_tracker`, default true): in a level with
   crystal shards, the HUD's lives box shows the lives at 3/5 size and,
-  under them, the level's three shards, each one the game has recorded
-  filled and the others as outlines, in the colours of the HUD theme's
-  digits (`src/crystal_tracker.cpp`, around `draw_kirby_lives`). The
+  under them, the level's three shards as purple diamonds, as the stage
+  select's sketchbook bookmark draws them: one the game has recorded is a
+  filled diamond, in four shaded facets lit from the top left with an
+  outline and a glint (the health pips' clean pixel style), the others
+  outlines; in widescreen, which stretches the HUD picture, they are drawn
+  that much narrower to stay diamonds (`src/crystal_tracker.cpp`, around
+  `draw_kirby_lives`). The
   record is `D_800D6BC8[world * 4 + stage]` (bit i, shard i), which
   `func_800B9CB4` sets the moment a shard is picked up, so the tracker
   follows at once; a world's boss stage (and Dark Star) has none and shows
-  the plain lives. The shards are the game's own pictures, the stage
-  select's shard panel (bank 3 images 571, all three empty, and 578, all
-  three taken: 64 x 32 I4, read from the ROM), each shard from one of the
-  two and made smaller. The HUD picture (320 x 48, drawn at line 182) ends
+  the plain lives. The HUD picture (320 x 48, drawn at line 182) ends
   six lines under the box and the frame's last ten lines belong to the
   next framebuffer, so there is no room under the box itself; inside it,
   the tracker is part of the HUD's picture and shows and hides with the
