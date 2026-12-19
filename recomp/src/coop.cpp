@@ -283,6 +283,10 @@ struct Return {
     float from[3] = {};
     uint32_t sparkle = 0;  // the star's sparkles (an effect generator)
     uint32_t star = 0;     // the spinning star with them (flyback_star_make), its slot
+    int to = 0;            // the place it flies to (set down by it as it is then), or -1: the spot below
+    uint32_t rail[std::size(kRailArrays)] = {};  // that spot on the path (kRailArrays)
+    std::array<uint8_t, kPositionStateSize> state{};  // and its idea of it (gPositionState)
+    bool pose = false;     // it holds up the boss's crystal as it lands
 };
 
 // A partner inhaled by another Kirby (see "gulp"): one per partner place,
@@ -465,6 +469,9 @@ void scene_frame(uint8_t* rdram);  // scenes, below
 bool scene_holds(uint8_t* rdram, int i);
 bool scene_hides(uint8_t* rdram, int i);
 void step_out(uint8_t* rdram);
+void lead_to_partner(uint8_t* rdram, int i);  // lives, below
+uint32_t pickup_word(uint8_t* rdram, int i);  // the crystal pose, below
+void follow_pickup(uint8_t* rdram, int i, uint32_t from);
 void let_go_climb(uint8_t* rdram, int i);
 void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj);
 void scene_partner_left(int person);
@@ -1684,6 +1691,7 @@ constexpr float kFarApart = 450.0f;         // a partner flies back past this, s
 constexpr int kBossOffscreen = 60;          // frames out of the picture before it flies back in a boss fight
 constexpr float kStarHeight = 20.0f;  // the sparkles at Kirby's middle, as the candy's
 constexpr float kStarFarthest = 700.0f;  // a longer way starts this far from the lead
+constexpr float kFlyNear = 24.0f;        // nearer than this a Kirby is only set there (no flight)
 constexpr uint32_t kReturnSound = 0x26C;  // SOUND_MINISTAR1, a star's twinkle (a minigame's)
 
 void place_star(uint8_t* rdram, uint32_t sparkle, const float pos[3]) {
@@ -1699,60 +1707,125 @@ void show_partner(uint8_t* rdram, int i, bool shown) {
     if (gobj != 0) {
         word(rdram, gobj + kGObjFlags) = shown ? word(rdram, gobj + kGObjFlags) & ~1u : word(rdram, gobj + kGObjFlags) | 1u;
     }
-    const uint32_t shadow = get_word(i, kShadow);
+    const uint32_t shadow = i == 0 ? word(rdram, kShadow) : get_word(i, kShadow);
     if (shadow != 0) {
         uint8_t& f = byte_at(rdram, shadow + kShadowFlags);
         f = shown ? f & ~1u : f | 1u;
     }
 }
 
-void start_return(uint8_t* rdram, const recomp_context* ctx, int i) {
+// Where flight r heads now: place r.to as it is (or the spot it flies to),
+// or the spot saved in r.
+void flight_target(uint8_t* rdram, const Return& r, float out[3]) {
+    if (r.to > 0 && g.k[r.to].ret.active && g.k[r.to].ret.to < 0) {
+        flight_target(rdram, g.k[r.to].ret, out);
+        return;
+    }
+    for (int k = 0; k < 3; k++) {
+        if (r.to >= 0) {
+            out[k] = word_float(rdram, kPosOf[k] + 4 * kSlotOf[r.to]);
+        } else {
+            std::memcpy(&out[k], &r.rail[4 + k], sizeof(float));  // (kRailArrays: the position after the nodes)
+        }
+    }
+}
+
+void end_return(uint8_t* rdram, const recomp_context* ctx, int i, bool arrived);
+
+// Kirby i (the lead too) is moved as a star, never in a blink: hidden and
+// held while the sparkles and its star travel from where it is to place
+// `to` (set down by it, as it is when they arrive), or with `to` -1 to the
+// spot `spot_rail` / `spot_state` (kRailArrays, gPositionState). Nearer
+// than kFlyNear it is only set there. `pose`: it holds up the boss's
+// crystal as it lands.
+void start_flight(uint8_t* rdram, const recomp_context* ctx, int i, int to, bool pose = false,
+                  const uint32_t* spot_rail = nullptr, const uint8_t* spot_state = nullptr) {
     Return& r = g.k[i].ret;
     r = {};
+    r.to = to;
+    r.pose = pose;
+    if (to < 0) {
+        for (size_t k = 0; k < std::size(kRailArrays); k++) r.rail[k] = spot_rail[k];
+        for (uint32_t b = 0; b < kPositionStateSize; b++) r.state[b] = spot_state[b];
+    }
     const uint32_t slot = kSlotOf[i];
-    float d2 = 0.0f, lead[3];
+    float d2 = 0.0f, target[3];
+    flight_target(rdram, r, target);
     for (int k = 0; k < 3; k++) {
-        lead[k] = word_float(rdram, kPosOf[k]);
         r.from[k] = word_float(rdram, kPosOf[k] + 4 * slot);
-        d2 += (r.from[k] - lead[k]) * (r.from[k] - lead[k]);
+        d2 += (r.from[k] - target[k]) * (r.from[k] - target[k]);
     }
     float d = std::sqrt(d2);
-    if (!std::isfinite(d)) {
-        catch_up(rdram, i);  // nowhere to fly from
+    r.active = true;
+    if (!std::isfinite(d) || d < kFlyNear) {  // nowhere to fly from, or there already
+        end_return(rdram, ctx, i, true);
         return;
     }
     if (d > kStarFarthest) {
-        for (int k = 0; k < 3; k++) r.from[k] = lead[k] + (r.from[k] - lead[k]) * (kStarFarthest / d);
+        for (int k = 0; k < 3; k++) r.from[k] = target[k] + (r.from[k] - target[k]) * (kStarFarthest / d);
         d = kStarFarthest;
     }
-    r.active = true;
     r.frames = std::clamp(static_cast<int>(d / 15.0f), 12, 40);
     show_partner(rdram, i, false);
     if (g_effect != nullptr) r.sparkle = static_cast<uint32_t>(call(rdram, ctx, g_effect, 1, 1, 7));
     if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kReturnSound);
     place_star(rdram, r.sparkle, r.from);
-    r.star = flyback_star_make(rdram, ctx, g.k[i].person);
+    r.star = flyback_star_make(rdram, ctx, std::max(0, g.k[i].person));
     flyback_star_place(rdram, r.star, r.from, 0);
     if (g_trace) {
-        fprintf(stdout, "[halberd] co-op trace: player %d flies back to the lead (%.0f units, %d frames)\n",
-                g.k[i].person + 1, d, r.frames);
+        fprintf(stdout, "[halberd] co-op trace: player %d flies %s (%.0f units, %d frames)\n", std::max(0, g.k[i].person) + 1,
+                to == 0 ? "back to the lead" : to > 0 ? "to a partner" : "to its spot", d, r.frames);
         fflush(stdout);
     }
 }
 
-// `arrived`: set down by the lead; else (the partner gone with the room)
+void start_return(uint8_t* rdram, const recomp_context* ctx, int i) {
+    start_flight(rdram, ctx, i, 0);
+}
+
+// `arrived`: set down where it flew; else (the partner gone with the room)
 // only forgotten.
 void end_return(uint8_t* rdram, const recomp_context* ctx, int i, bool arrived) {
     Return& r = g.k[i].ret;
     if (!r.active) return;
-    if (arrived) {
-        if (r.sparkle != 0 && g_effect_end != nullptr) call(rdram, ctx, g_effect_end, r.sparkle);
-        flyback_star_remove(rdram, ctx, r.star);
+    const Return done = r;
+    r = {};
+    if (!arrived) return;
+    if (done.sparkle != 0 && g_effect_end != nullptr) call(rdram, ctx, g_effect_end, done.sparkle);
+    if (done.star != 0) flyback_star_remove(rdram, ctx, done.star);
+    const uint32_t slot = kSlotOf[i];
+    if (done.to < 0) {  // its spot: on the path there, with its idea of it
+        for (size_t k = 0; k < std::size(kRailArrays); k++) word(rdram, kRailArrays[k] + 4 * slot) = done.rail[k];
+        for (uint32_t a : kVelocities) word(rdram, a + 4 * slot) = 0;
+        if (i == 0) {
+            for (uint32_t b = 0; b < kPositionStateSize; b++) byte_at(rdram, kPositionState + b) = done.state[b];
+        } else {
+            const long at = globals_at(kPositionState, kPositionStateSize);
+            if (at >= 0 && !g.k[i].globals.empty()) {
+                for (uint32_t b = 0; b < kPositionStateSize; b++) g.k[i].globals[at + b] = done.state[b];
+            }
+            g.k[i].stacked = false;
+        }
+    } else if (i == 0) {
+        if (alive(rdram, done.to)) {  // (by the partner, a pit), which steps out of its spot
+            lead_to_partner(rdram, done.to);
+            Kirby& p = g.k[done.to];
+            p.stacked = true;
+            p.step_frames = 0;
+            p.step_best = 0.0f;
+            p.step_back = false;
+        }
+    } else {
         catch_up(rdram, i);
         if (boss_fight(rdram)) g.k[i].stacked = false;  // (a boss's arena: no stepping out of the picture again)
-        show_partner(rdram, i, true);
     }
-    r = {};
+    show_partner(rdram, i, true);
+    if (done.pose && g.pose && g_crystal_pose != nullptr && i != 0 && playing(rdram, i)) {  // the crystal pose, now it is there
+        follow_pickup(rdram, i, pickup_word(rdram, g.pose_by));
+        enter(rdram, i, false);
+        call(rdram, ctx, g_crystal_pose, 0);
+        leave(rdram);
+    }
 }
 
 void update_return(uint8_t* rdram, const recomp_context* ctx, int i) {
@@ -1760,14 +1833,15 @@ void update_return(uint8_t* rdram, const recomp_context* ctx, int i) {
     r.frame++;
     const float t = std::min(1.0f, static_cast<float>(r.frame) / static_cast<float>(r.frames));
     const float e = t * t * (3.0f - 2.0f * t);
-    float pos[3];
+    float pos[3], target[3];
+    flight_target(rdram, r, target);
     for (int k = 0; k < 3; k++) {
-        pos[k] = r.from[k] + (word_float(rdram, kPosOf[k]) - r.from[k]) * e;
+        pos[k] = r.from[k] + (target[k] - r.from[k]) * e;
         word(rdram, kPosOf[k] + 4 * kSlotOf[i]) = float_bits(pos[k]);  // (the camera follows it)
     }
     place_star(rdram, r.sparkle, pos);
     flyback_star_place(rdram, r.star, pos, r.frame);
-    if (r.frame >= r.frames) end_return(rdram, ctx, i, true);
+    if (r.frame >= r.frames && !(r.to > 0 && g.k[r.to].ret.active)) end_return(rdram, ctx, i, true);  // (by a partner still on its way: once it is down)
 }
 
 // ---------------------------------------------------------------- share
@@ -1783,7 +1857,7 @@ constexpr uint32_t kHealthSound = 0xD3;  // the HUD's health-up
 
 // A Kirby that can give or take: the lead, a partner playing and here.
 bool can_share(uint8_t* rdram, int i) {
-    return i == 0 ? !going_down(0) : playing(rdram, i) && !g.k[i].ret.active;
+    return i == 0 ? !going_down(0) && !g.k[0].ret.active : playing(rdram, i) && !g.k[i].ret.active;
 }
 
 // The invincibility candy's state (gKirbyState.unk9 bit 0 on, unk6A
@@ -2306,6 +2380,7 @@ int in_down(uint8_t* rdram) {
 
 void begin_down(uint8_t* rdram, const recomp_context* ctx, int i, uint32_t gobj, bool anim) {
     if (i == 0) {
+        end_return(rdram, ctx, 0, true);  // (from a pit: set down first)
         for_partners([&](int o) { end_return(rdram, ctx, o, true); });
     } else {
         end_return(rdram, ctx, i, true);
@@ -2970,7 +3045,12 @@ void gulp_let_out(uint8_t* rdram, recomp_context* ctx, int v, Out where, bool hu
     const uint32_t vs = kSlotOf[v], hs = kSlotOf[h];
     const bool at_star = where == Out::kAtStar;
     follow(rdram, v, h);  // the holder's place and its idea of it
-    if (where == Out::kWhereCaught) {
+    // Where it was caught, far from its holder (gone into a pit or down):
+    // it flies there from the mouth as a star (start_flight, below).
+    float caught_d2 = 0.0f;
+    for (int k = 0; k < 3; k++) caught_d2 += (u.from[k] - word_float(rdram, kPosOf[k] + 4 * vs)) * (u.from[k] - word_float(rdram, kPosOf[k] + 4 * vs));
+    const bool fly_back = where == Out::kWhereCaught && caught_d2 >= kFlyNear * kFlyNear;
+    if (where == Out::kWhereCaught && !fly_back) {
         for (size_t i = 0; i < std::size(kRailArrays); i++) word(rdram, kRailArrays[i] + 4 * vs) = u.caught_rail[i];
         for (uint32_t i = 0; i < kPositionStateSize; i++) *global_byte(rdram, v, kPositionState + i) = u.caught_state[i];
         gulp_victim_at(rdram, v, u.from, true);
@@ -3031,6 +3111,7 @@ void gulp_let_out(uint8_t* rdram, recomp_context* ctx, int v, Out where, bool hu
                 ks_get(rdram, v, kKsAbility, 4));
         fflush(stdout);
     }
+    if (fly_back) start_flight(rdram, ctx, v, -1, false, u.caught_rail, u.caught_state.data());
     u = {};
 }
 
@@ -3312,7 +3393,7 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
 // A Kirby free to catch or be caught: the lead, or a partner playing and
 // set up; in no gulp either way.
 bool gulp_free(uint8_t* rdram, int i) {
-    if (held(i) || holding(i) || smooching(rdram, i)) return false;
+    if (held(i) || holding(i) || smooching(rdram, i) || g.k[i].ret.active) return false;
     return i == 0 ? !going_down(0)
                   : playing(rdram, i) && !g.k[i].ret.active && g.k[i].fresh_windows == 0 && !g.k[i].globals.empty();
 }
@@ -4003,7 +4084,7 @@ constexpr float kThrownReach = 36.0f;  // between the two Kirbys' feet: they mee
 constexpr float kThrownDamage = 1.0f;
 
 bool in_play(uint8_t* rdram, int i) {
-    return i == 0 ? word(rdram, kJobKind) == kKirbyJob && !going_down(0) : playing(rdram, i) && !g.k[i].ret.active && !held(i);
+    return i == 0 ? word(rdram, kJobKind) == kKirbyJob && !going_down(0) && !g.k[0].ret.active : playing(rdram, i) && !g.k[i].ret.active && !held(i);
 }
 
 // The Kirby in slot `ts`, flying (thrown, or spat: "gulp"), meets Kirby d
@@ -4284,6 +4365,18 @@ namespace {
 uint32_t pickup_word(uint8_t* rdram, int i) {
     return i == 0 ? word(rdram, kPickupByte) : get_word(i, kPickupByte);
 }
+// A partner far from the lead as everyone holds up the crystal flies to it
+// and holds it up as it lands (end_return); else it does at once.
+bool pose_flies(uint8_t* rdram, const recomp_context* ctx, int i) {
+    float d2 = 0.0f;
+    for (int k = 0; k < 3; k++) {
+        const float d = word_float(rdram, kPosOf[k] + 4 * kSlotOf[i]) - word_float(rdram, kPosOf[k]);
+        d2 += d * d;
+    }
+    if (!(d2 >= kFlyNear * kFlyNear)) return false;
+    start_flight(rdram, ctx, i, 0, true);
+    return true;
+}
 void follow_pickup(uint8_t* rdram, int i, uint32_t from) {
     if (i == 0) {
         word(rdram, kPickupByte) = (word(rdram, kPickupByte) & 0x00FFFFFFu) | (from & 0xFF000000u);
@@ -4464,6 +4557,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         g.played = 0;
     }
     if (!settings().coop || !in_level || !p1) {
+        end_return(rdram, ctx, 0, in_level && p1);  // the lead's flight (a pit): set down (co-op off), or gone with the level
         for_partners([&](int i) {
             if (g.k[i].active) despawn(rdram, ctx, i, settings().coop ? "not in a level" : "co-op turned off");
         });
@@ -4490,11 +4584,12 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         g.pose_lead_pending = false;
         const int by = g.pose_by;
         if (g_crystal_pose != nullptr && by != 0 && playing(rdram, by) && !g.k[by].ret.active && !going_down(0)) {
-            catch_up(rdram, by);
+            start_flight(rdram, ctx, by, 0);  // (its own pose goes on once it lands by the lead)
             call(rdram, ctx, g_crystal_pose, 0);
             follow_pickup(rdram, 0, pickup_word(rdram, by));
             for_partners([&](int i) {
                 if (i == by || !playing(rdram, i) || g.k[i].ret.active) return;
+                if (pose_flies(rdram, ctx, i)) return;
                 catch_up(rdram, i);
                 follow_pickup(rdram, i, pickup_word(rdram, by));
                 enter(rdram, i, false);
@@ -4514,7 +4609,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
             if (g.goal_prizes[i] != 0 && word(rdram, kGoalPrizes + 4 * i) == 0) word(rdram, kGoalPrizes + 4 * i) = g.goal_prizes[i];
         }
     }
-    if (const int i = g.lead_back; i != 0 && g.k[i].fresh_windows == 0 && playing(rdram, i) && !g.k[i].ret.active) {
+    if (const int i = g.lead_back; i != 0 && g.k[i].fresh_windows == 0 && playing(rdram, i) && !g.k[i].ret.active && !g.k[0].ret.active) {
         g.lead_back = 0;
         if (lead_person() != 0 && g.k[i].person == 0) swap_roles(rdram, i);  // player 1 leads again (the camera, the enemies, its controller)
         if (g_trace) {
@@ -4524,7 +4619,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     // A partner went into a door (its own turn: the door's state is in its
     // copy of the player globals): it leads through it, as the game's player.
-    if (const int i = g.partner_door; i != 0) {
+    if (const int i = g.partner_door; i != 0 && !g.k[0].ret.active) {
         g.partner_door = 0;
         if (playing(rdram, i) && !g.k[i].ret.active) {
             swap_roles(rdram, i);
@@ -4543,11 +4638,19 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         if (going_down(i)) update_down(rdram, ctx, i);
     }
     update_song(rdram, ctx);
-    if (g.lead_fell) {  // a pit for the lead with a partner playing: one health, back to the partner
+    if (g.lead_fell) {  // a pit for the lead with a partner playing: one health, back to the partner (as a star)
         g.lead_fell = false;
-        if (const int i = first_playing(rdram, true); i != 0) {
+        int i = first_playing(rdram, true);
+        for_partners([&](int p) {
+            if (playing(rdram, p) && !held(p) && (g.k[i].ret.active || i == 0) && !g.k[p].ret.active) i = p;  // (one not on its way itself)
+        });
+        if (i != 0 && !g.k[0].ret.active) {
             if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, -1.0f);
-            lead_to_partner(rdram, i);
+            if (g.k[i].ret.active && g.k[i].ret.to == 0) {
+                lead_to_partner(rdram, i);  // (all on their way to it: by one, out of sight)
+            } else {
+                start_flight(rdram, ctx, 0, i);
+            }
         }
     }
     bool respawned = false;
@@ -4558,10 +4661,11 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         }
     });
     if (respawned) g.door_in = 0;  // the new room: everyone comes out of its door with the lead (scene_frame)
+    if (respawned) end_return(rdram, ctx, 0, false);  // (the lead made anew too)
     if (respawned) return;
-    for_partners([&](int i) {
-        if (g.k[i].ret.active) update_return(rdram, ctx, i);  // on its way back to the lead
-    });
+    for (int i = 0; i < kPlayers; i++) {
+        if (g.k[i].ret.active) update_return(rdram, ctx, i);  // on its way as a star (the lead too, from a pit)
+    }
     start_frame(rdram, ctx);  // a level's start: everyone in
     // START joins (or comes back), for a player not in the game.
     for (int person = 0; person < kPlayers; person++) {
@@ -4593,7 +4697,8 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
                 return;
             }
             set_partner_health(i, hp);
-            catch_up(rdram, i);
+            start_flight(rdram, ctx, i, 0);  // out of the pit to the lead, as a star
+            return;
         }
         Person& who = g.people[p.person < 0 ? 0 : p.person];
         who.start_held = (who.pad.held & 0x1000) ? who.start_held + 1 : 0;
@@ -4654,6 +4759,16 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
             if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, 2.0f);
         } else {
             set_partner_health(i, std::min(6.0f, health(rdram, i) + 2.0f));
+        }
+    });
+    // HALBERD_COOP_TEST_PIT (the same form): that Kirby counts as fallen
+    // into a pit then (a partner: one health and the star to the lead; the
+    // lead: the star to the first partner).
+    test_places("HALBERD_COOP_TEST_PIT", [&](int i) {
+        if (i == 0) {
+            g.lead_fell = true;
+        } else {
+            g.k[i].fell = true;
         }
     });
     test_places("HALBERD_COOP_TEST_CANDY", [&](int i) {
@@ -4738,6 +4853,10 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
         }
         leave(rdram);
         if (person > 0 && slot < kSlots && word(rdram, kParentOf + 4 * slot) == own) keeby_slot(rdram, slot, false, person);
+        return;
+    }
+    if (!g.swapped && gobj != 0 && g.k[0].ret.active && gobj == word(rdram, kGObjOf)) {  // the lead flying as a star (a pit): held
+        skip();
         return;
     }
     if (!g.swapped && gobj != 0 && gobj == word(rdram, kGObjOf)) ride_pad(rdram, 0);  // ("ride")
@@ -5419,18 +5538,19 @@ void halberd::coop_around_crystal_pose(uint8_t* rdram, recomp_context* ctx, reco
     }
     if (!settings().coop || going_down(0) || first_playing(rdram) == 0) return;
     bool any = false;
+    g.pose_by = 0;
     for_partners([&](int i) {
         if (!playing(rdram, i) || g.k[i].ret.active) return;
+        any = true;
+        if (pose_flies(rdram, ctx, i)) return;  // (it holds it up as it lands)
         catch_up(rdram, i);
         follow_pickup(rdram, i, word(rdram, kPickupByte));
         enter(rdram, i, false);
         original(rdram, ctx);
         leave(rdram);
-        any = true;
     });
     if (!any) return;
     g.pose = true;
-    g.pose_by = 0;
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: crystal pose for everyone\n");
         fflush(stdout);
@@ -6614,7 +6734,7 @@ void other_caught(uint8_t* rdram, int i, int by, uint32_t slot, uint16_t inhalin
 // enemy or a star of its own) and not using its power.
 bool takes_power(uint8_t* rdram, int i) {
     if (i != 0 && (!playing(rdram, i) || g.k[i].ret.active || held(i))) return false;
-    if (going_down(i) || g.pose) return false;
+    if (going_down(i) || g.pose || g.k[i].ret.active) return false;
     return health(rdram, i) > 0.0f && ks_get(rdram, i, kKsMouth, 1) == 0 && ks_get(rdram, i, kAbilityInUse, 4) == 0;
 }
 
@@ -7645,7 +7765,7 @@ void update_ride(uint8_t* rdram) {
     std::fill(std::begin(g_ride_free), std::end(g_ride_free), false);
     for (int p = 0; p < kPlayers; p++) {
         const int person = place_person(p);
-        const bool here = p == 0 ? !going_down(0)
+        const bool here = p == 0 ? !going_down(0) && !g.k[0].ret.active
                                  : playing(rdram, p) && !g.k[p].ret.active && g.k[p].fresh_windows == 0 && !g.k[p].globals.empty();
         // (holding another Kirby in its mouth too: it carries one or rides on as with any mouthful)
         if (person >= 0) g_ride_free[person] = g_ride_on && here && !held(p) && health(rdram, p) > 0.0f;
