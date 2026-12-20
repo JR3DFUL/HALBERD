@@ -1,24 +1,31 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: [graphics] texture_upscale, textures enlarged with xBRZ.
+// halberd-recomp: [graphics] texture_filter_preset, the 2D texture filter:
+// textures enlarged with xBRZ on the CPU ("xbrz-cpu", texture_upscale times
+// larger) or with a shader preset on the GPU (shader_filters.cpp, at the
+// preset's own scale).
 //
 // Done with RT64's own texture pack features, RT64 unmodified:
 //   - its texture dump: with State::dumpingTexturesDirectory set, each texture
 //     RT64 decodes for the first time is saved as <hash>.v5.png, with a
 //     <hash>.v5.tile.json written after it, in <data dir>/textures/dump;
-//   - a worker thread here enlarges each saved texture with xBRZ into
-//     <data dir>/textures/xbrz<N>/<hash>.png;
+//   - a worker thread here enlarges each saved texture with the filter into
+//     the filter's own pack, <data dir>/textures/<filter>/<hash>.png
+//     (xbrz<N> for xBRZ, <preset>-<hash of the preset> for a preset);
 //   - on RT64's present thread (the menu's draw hook, where RT64's own texture
 //     inspector replaces textures as well) each one goes to
 //     TextureCache::addReplacement, and the pack's rt64.json is saved, so the
 //     next session loads the whole pack at the start.
 // Hashes with a saved .tile.json go into RT64's set of dumped textures first,
 // so it does not save them again every session. The original pictures stay
-// in dump/ (another factor is made from them); RT64's other dump files
+// in dump/ (another filter is made from them); RT64's other dump files
 // (.tmem, .rice.*) are removed. A wrapping texture is enlarged with its
 // opposite edge as neighbour (a mirrored one with its mirror image), so its
-// seams stay invisible.
+// seams stay invisible. Shader presets mostly ignore alpha: one with
+// see-through texels is run twice, on its colours (spread into the
+// see-through texels, so no dark fringe is pulled in) and on its alpha as
+// grey, which gives the enlarged alpha.
 
 #include <atomic>
 #include <chrono>
@@ -43,6 +50,7 @@
 
 #include "halberd.hpp"
 #include "settings.hpp"
+#include "shader_filters.hpp"
 
 namespace halberd {
 void xbrz_scale(int factor, const uint32_t* src, uint32_t* dst, int width, int height);  // xbrz_scale.cpp
@@ -51,32 +59,100 @@ void xbrz_scale(int factor, const uint32_t* src, uint32_t* dst, int width, int h
 namespace {
 
 namespace fs = std::filesystem;
+namespace hf = halberd::filters;
 using Clock = std::chrono::steady_clock;
 
-constexpr int kMaxPixels = 1024 * 1024;   // larger pictures are left as they are
-constexpr int kPerPresent = 6;            // replacements handed to RT64 per presented frame
+constexpr int kMaxPixels = 1024 * 1024;        // larger pictures are left as they are
+constexpr int kMaxOutPixels = 4096 * 4096;     // nor made larger than this
+constexpr int kShaderPad = 6;                  // texels of neighbours a preset sees past each edge
+constexpr int kPerPresent = 6;                 // replacements handed to RT64 per presented frame
 constexpr auto kSaveEvery = std::chrono::seconds(2);
 
+// What enlarges the textures.
+struct Choice {
+    enum Kind { Off, Xbrz, Preset } kind = Off;
+    int factor = 0;     // times larger
+    hf::Preset preset;  // kind Preset
+    std::string pack;   // its pack's directory, "" off
+};
+
 struct Done {
-    int factor;
+    std::string pack;
     uint64_t hash;
     std::string file;  // relative to the pack's directory
 };
 
-std::atomic<int> g_factor{0};  // in use (display-list thread sets it), 0: off
-int g_gfx_factor = 0;          // display-list thread: what the dump directory is set for
+std::mutex g_choice_mutex;
+Choice g_choice;                   // the one in use
+std::atomic<uint32_t> g_choice_gen{0};
+std::string g_seen_preset;         // present thread: the settings it was made from
+int g_seen_factor = -1;
+
+std::atomic<RT64::Application*> g_app{nullptr};
+uint32_t g_gfx_gen = 0;            // display-list thread: what the dump directory is set for
+bool g_gfx_on = false;
 bool g_seeded = false;
 std::mutex g_done_mutex;
 std::deque<Done> g_done;
 std::thread g_worker;
 std::atomic<bool> g_stop{false};
-int g_present_factor = 0;      // present thread: the pack RT64 has loaded
+std::string g_present_pack;        // present thread: the pack RT64 has loaded
 bool g_dirty = false;
 Clock::time_point g_saved{};
 
 fs::path root() { return halberd::options().data_dir / "cache" / "textures"; }  // (a cache: never in save backups)
 fs::path dump_dir() { return root() / "dump"; }
-fs::path pack_dir(int factor) { return root() / ("xbrz" + std::to_string(factor)); }
+fs::path pack_dir(const std::string& pack) { return root() / pack; }
+
+Choice current_choice(uint32_t* gen = nullptr) {
+    std::lock_guard lock(g_choice_mutex);
+    if (gen != nullptr) *gen = g_choice_gen.load();
+    return g_choice;
+}
+
+// The choice the settings make (main thread at the start, then the
+// present thread, which the menu changes them on).
+void choose() {
+    const halberd::Settings& s = halberd::settings();
+    if (s.texture_filter_preset == g_seen_preset && s.texture_upscale == g_seen_factor) {
+        return;
+    }
+    g_seen_preset = s.texture_filter_preset;
+    g_seen_factor = s.texture_upscale;
+    Choice c;
+    if (s.texture_filter_preset == hf::kXbrzCpu) {
+        c.kind = Choice::Xbrz;
+        c.factor = (s.texture_upscale >= 2 && s.texture_upscale <= 6) ? s.texture_upscale : 4;
+        c.pack = "xbrz" + std::to_string(c.factor);
+    } else if (!s.texture_filter_preset.empty()) {
+        if (hf::find(s.texture_filter_preset, c.preset)) {
+            c.kind = Choice::Preset;
+            c.factor = c.preset.scale;
+            std::string stem;
+            for (char ch : fs::path(c.preset.id).stem().string()) {
+                const bool plain = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-';
+                stem += plain ? ch : '_';
+            }
+            char tail[24];
+            snprintf(tail, sizeof(tail), "-%016" PRIx64, c.preset.hash);
+            c.pack = stem.substr(0, 40) + tail;
+        } else {
+            fprintf(stdout, "[halberd] texture filter: %s is not in the filters folders; off\n",
+                    s.texture_filter_preset.c_str());
+        }
+    }
+    {
+        std::lock_guard lock(g_choice_mutex);
+        if (c.pack == g_choice.pack) return;
+        g_choice = c;
+        g_choice_gen.fetch_add(1);
+    }
+    fprintf(stdout, "[halberd] texture filter: %s\n",
+            c.kind == Choice::Off    ? "off"
+            : c.kind == Choice::Xbrz ? ("xBRZ (CPU) " + std::to_string(c.factor) + "x").c_str()
+                                     : (c.preset.id + " (" + std::to_string(c.factor) + "x)").c_str());
+    fflush(stdout);
+}
 
 // "<16 hex digits>.<anything>" -> hash
 bool hash_of(const std::string& name, uint64_t& hash) {
@@ -117,35 +193,67 @@ int fold(int i, int n, Edge e) {
     return p < n ? p : 2 * n - 1 - p;
 }
 
-// Enlarges dump/<base>.png into the pack; false: not a picture to enlarge.
-bool enlarge(const fs::path& base, uint64_t hash, int factor, const nlohmann::json& info, std::string& file) {
-    std::vector<uint8_t> png;
-    if (!read_file(fs::path(base.string() + ".png"), png)) return false;
-    int w = 0, h = 0, n = 0;
-    uint8_t* rgba = stbi_load_from_memory(png.data(), static_cast<int>(png.size()), &w, &h, &n, 4);
-    if (rgba == nullptr) return false;
-    if (w <= 0 || h <= 0 || w * h > kMaxPixels) {
-        stbi_image_free(rgba);
-        return false;
-    }
-    const nlohmann::json tile = info.value("tile", nlohmann::json::object());
-    const Edge es = edge(tile, "cms", "masks"), et = edge(tile, "cmt", "maskt");
-    const int px = es == Edge::Clamp ? 0 : 4, py = et == Edge::Clamp ? 0 : 4;  // xBRZ looks 2 pixels out
+// RGBA texels with `px`/`py` of neighbours around (as the edges give them).
+std::vector<uint8_t> padded(const uint8_t* rgba, int w, int h, int px, int py, Edge es, Edge et) {
     const int sw = w + 2 * px, sh = h + 2 * py;
-    std::vector<uint32_t> src(static_cast<size_t>(sw) * sh);
+    std::vector<uint8_t> out(static_cast<size_t>(sw) * sh * 4);
     for (int y = 0; y < sh; y++) {
         const int fy = fold(y - py, h, et);
         for (int x = 0; x < sw; x++) {
-            const uint8_t* p = rgba + (static_cast<size_t>(fy) * w + fold(x - px, w, es)) * 4;
-            src[static_cast<size_t>(y) * sw + x] = (uint32_t(p[3]) << 24) | (uint32_t(p[0]) << 16) |
-                                                   (uint32_t(p[1]) << 8) | uint32_t(p[2]);
+            std::memcpy(&out[(static_cast<size_t>(y) * sw + x) * 4], rgba + (static_cast<size_t>(fy) * w + fold(x - px, w, es)) * 4, 4);
         }
     }
-    stbi_image_free(rgba);
+    return out;
+}
+
+// Colours of see-through texels from their neighbours (a few rounds), all opaque.
+void spread_colours(std::vector<uint8_t>& img, int w, int h) {
+    std::vector<uint8_t> known(static_cast<size_t>(w) * h);
+    for (size_t i = 0; i < known.size(); i++) known[i] = img[i * 4 + 3] != 0;
+    for (int round = 0; round < 8; round++) {
+        std::vector<uint8_t> next = known;
+        bool any = false;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                const size_t i = static_cast<size_t>(y) * w + x;
+                if (known[i]) continue;
+                int sum[3] = {0, 0, 0}, n = 0;
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        const int nx = x + dx, ny = y + dy;
+                        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                        const size_t j = static_cast<size_t>(ny) * w + nx;
+                        if (!known[j]) continue;
+                        for (int c = 0; c < 3; c++) sum[c] += img[j * 4 + c];
+                        n++;
+                    }
+                }
+                if (n > 0) {
+                    for (int c = 0; c < 3; c++) img[i * 4 + c] = static_cast<uint8_t>(sum[c] / n);
+                    next[i] = 1;
+                    any = true;
+                }
+            }
+        }
+        known.swap(next);
+        if (!any) break;
+    }
+    for (size_t i = 0; i < known.size(); i++) img[i * 4 + 3] = 255;
+}
+
+bool enlarge_xbrz(const uint8_t* rgba, int w, int h, int factor, Edge es, Edge et, std::vector<uint8_t>& out) {
+    const int px = es == Edge::Clamp ? 0 : 4, py = et == Edge::Clamp ? 0 : 4;  // xBRZ looks 2 pixels out
+    const int sw = w + 2 * px, sh = h + 2 * py;
+    const std::vector<uint8_t> pad = padded(rgba, w, h, px, py, es, et);
+    std::vector<uint32_t> src(static_cast<size_t>(sw) * sh);
+    for (size_t i = 0; i < src.size(); i++) {
+        const uint8_t* p = &pad[i * 4];
+        src[i] = (uint32_t(p[3]) << 24) | (uint32_t(p[0]) << 16) | (uint32_t(p[1]) << 8) | uint32_t(p[2]);
+    }
     std::vector<uint32_t> big(static_cast<size_t>(sw) * factor * sh * factor);
     halberd::xbrz_scale(factor, src.data(), big.data(), sw, sh);
     const int ow = w * factor, oh = h * factor, bw = sw * factor;
-    std::vector<uint8_t> out(static_cast<size_t>(ow) * oh * 4);
+    out.resize(static_cast<size_t>(ow) * oh * 4);
     for (int y = 0; y < oh; y++) {
         const uint32_t* row = big.data() + static_cast<size_t>(y + py * factor) * bw + px * factor;
         uint8_t* o = out.data() + static_cast<size_t>(y) * ow * 4;
@@ -157,9 +265,73 @@ bool enlarge(const fs::path& base, uint64_t hash, int factor, const nlohmann::js
             o[x * 4 + 3] = uint8_t(c >> 24);
         }
     }
+    return true;
+}
+
+bool enlarge_preset(hf::ImageFilter& gpu, const uint8_t* rgba, int w, int h, int factor, Edge es, Edge et,
+                    std::vector<uint8_t>& out) {
+    const int p = kShaderPad, sw = w + 2 * p, sh = h + 2 * p;
+    if (static_cast<int64_t>(sw) * factor * sh * factor > kMaxOutPixels) {
+        return false;
+    }
+    std::vector<uint8_t> colour = padded(rgba, w, h, p, p, es, et);
+    bool opaque = true;
+    for (size_t i = 3; i < colour.size() && opaque; i += 4) opaque = colour[i] == 255;
+    std::vector<uint8_t> alpha;
+    if (!opaque) {
+        alpha.resize(colour.size());
+        for (size_t i = 0; i < colour.size(); i += 4) {
+            alpha[i] = alpha[i + 1] = alpha[i + 2] = colour[i + 3];
+            alpha[i + 3] = 255;
+        }
+        spread_colours(colour, sw, sh);
+    }
+    std::vector<uint8_t> big, big_alpha;
+    std::string why;
+    if (!gpu.run(colour.data(), sw, sh, factor, big, why) ||
+        (!opaque && !gpu.run(alpha.data(), sw, sh, factor, big_alpha, why))) {
+        static int told = 0;
+        if (told++ < 3) {
+            fprintf(stderr, "[halberd] texture filter: a %dx%d texture failed: %s\n", w, h, why.c_str());
+        }
+        return false;
+    }
+    const int ow = w * factor, oh = h * factor, bw = sw * factor;
+    out.resize(static_cast<size_t>(ow) * oh * 4);
+    for (int y = 0; y < oh; y++) {
+        const size_t row = (static_cast<size_t>(y + p * factor) * bw + p * factor) * 4;
+        uint8_t* o = out.data() + static_cast<size_t>(y) * ow * 4;
+        std::memcpy(o, big.data() + row, static_cast<size_t>(ow) * 4);
+        for (int x = 0; x < ow; x++) {
+            o[x * 4 + 3] = opaque ? 255 : big_alpha[row + static_cast<size_t>(x) * 4];
+        }
+    }
+    return true;
+}
+
+// Enlarges dump/<base>.png into the pack; false: not a picture to enlarge.
+bool enlarge(const fs::path& base, uint64_t hash, const Choice& c, hf::ImageFilter* gpu, const nlohmann::json& info,
+             std::string& file) {
+    std::vector<uint8_t> png;
+    if (!read_file(fs::path(base.string() + ".png"), png)) return false;
+    int w = 0, h = 0, n = 0;
+    uint8_t* rgba = stbi_load_from_memory(png.data(), static_cast<int>(png.size()), &w, &h, &n, 4);
+    if (rgba == nullptr) return false;
+    if (w <= 0 || h <= 0 || w * h > kMaxPixels) {
+        stbi_image_free(rgba);
+        return false;
+    }
+    const nlohmann::json tile = info.value("tile", nlohmann::json::object());
+    const Edge es = edge(tile, "cms", "masks"), et = edge(tile, "cmt", "maskt");
+    std::vector<uint8_t> out;
+    const bool ok = c.kind == Choice::Xbrz ? enlarge_xbrz(rgba, w, h, c.factor, es, et, out)
+                                           : gpu != nullptr && enlarge_preset(*gpu, rgba, w, h, c.factor, es, et, out);
+    stbi_image_free(rgba);
+    if (!ok) return false;
+    const int ow = w * c.factor, oh = h * c.factor;
     char name[32];
     snprintf(name, sizeof(name), "%016" PRIx64 ".png", hash);
-    const fs::path target = pack_dir(factor) / name, part = pack_dir(factor) / (std::string(name) + ".part");
+    const fs::path target = pack_dir(c.pack) / name, part = pack_dir(c.pack) / (std::string(name) + ".part");
     {
         std::ofstream f(part, std::ios::binary);
         if (!f || stbi_write_png_to_func(&write_func, &f, ow, oh, 4, out.data(), ow * 4) == 0) return false;
@@ -172,42 +344,62 @@ bool enlarge(const fs::path& base, uint64_t hash, int factor, const nlohmann::js
 }
 
 void worker() {
-    int factor = 0;
-    std::set<uint64_t> handled;  // for `factor`
+    Choice c;
+    uint32_t gen = 0;
+    bool usable = false;           // c can be made (a preset's chain loaded)
+    std::set<uint64_t> handled;    // for c
     size_t made = 0;
+    hf::ImageFilter gpu;
     while (!g_stop.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        const int want = g_factor.load();
-        if (want == 0) continue;
-        std::error_code ec;
-        if (want != factor) {
-            factor = want;
-            handled.clear();
-            fs::create_directories(pack_dir(factor), ec);
-            // Pictures the pack's rt64.json does not list yet (the program
-            // ended before it was saved) are handed to RT64 again.
-            std::set<std::string> listed;
-            std::vector<uint8_t> text;
-            if (read_file(pack_dir(factor) / "rt64.json", text)) {
-                try {
-                    const nlohmann::json db = nlohmann::json::parse(text.begin(), text.end());
-                    for (const auto& t : db.value("textures", nlohmann::json::array())) {
-                        listed.insert(t.value("hashes", nlohmann::json::object()).value("rt64", std::string()));
+        uint32_t want_gen = 0;
+        if (g_choice_gen.load() != gen) {
+            const Choice want = current_choice(&want_gen);
+            gen = want_gen;
+            if (want.pack != c.pack) {
+                c = want;
+                handled.clear();
+                gpu.close();
+                usable = c.kind == Choice::Xbrz;
+                if (c.kind == Choice::Preset) {
+                    std::string why;
+                    RT64::Application* app = g_app.load();
+                    usable = app != nullptr && gpu.open(app, c.preset, why);
+                    if (!usable) {
+                        fprintf(stderr, "[halberd] texture filter: %s cannot be used: %s\n", c.preset.id.c_str(), why.c_str());
                     }
-                } catch (const std::exception&) {
                 }
-            }
-            for (const auto& e : fs::directory_iterator(pack_dir(factor), ec)) {
-                uint64_t hash = 0;
-                const std::string name = e.path().filename().string();
-                if (!ends_with(name, ".png") || !hash_of(name, hash)) continue;
-                handled.insert(hash);
-                if (listed.count(name.substr(0, 16)) == 0) {
-                    std::lock_guard lock(g_done_mutex);
-                    g_done.push_back({factor, hash, name});
+                if (usable) {
+                    std::error_code ec;
+                    fs::create_directories(pack_dir(c.pack), ec);
+                    // Pictures the pack's rt64.json does not list yet (the program
+                    // ended before it was saved) are handed to RT64 again.
+                    std::set<std::string> listed;
+                    std::vector<uint8_t> text;
+                    if (read_file(pack_dir(c.pack) / "rt64.json", text)) {
+                        try {
+                            const nlohmann::json db = nlohmann::json::parse(text.begin(), text.end());
+                            for (const auto& t : db.value("textures", nlohmann::json::array())) {
+                                listed.insert(t.value("hashes", nlohmann::json::object()).value("rt64", std::string()));
+                            }
+                        } catch (const std::exception&) {
+                        }
+                    }
+                    for (const auto& e : fs::directory_iterator(pack_dir(c.pack), ec)) {
+                        uint64_t hash = 0;
+                        const std::string name = e.path().filename().string();
+                        if (!ends_with(name, ".png") || !hash_of(name, hash)) continue;
+                        handled.insert(hash);
+                        if (listed.count(name.substr(0, 16)) == 0) {
+                            std::lock_guard lock(g_done_mutex);
+                            g_done.push_back({c.pack, hash, name});
+                        }
+                    }
                 }
             }
         }
+        if (c.kind == Choice::Off || !usable) continue;
+        std::error_code ec;
         std::vector<fs::path> ready;
         for (const auto& e : fs::directory_iterator(dump_dir(), ec)) {
             uint64_t hash = 0;
@@ -217,7 +409,7 @@ void worker() {
             }
         }
         for (const fs::path& path : ready) {
-            if (g_stop.load() || g_factor.load() != factor) break;
+            if (g_stop.load() || g_choice_gen.load() != gen) break;
             const std::string name = path.filename().string();
             uint64_t hash = 0;
             hash_of(name, hash);
@@ -235,77 +427,85 @@ void worker() {
             }
             handled.insert(hash);
             std::string file;
-            if (enlarge(base, hash, factor, info, file)) {
+            if (enlarge(base, hash, c, &gpu, info, file)) {
                 std::lock_guard lock(g_done_mutex);
-                g_done.push_back({factor, hash, file});
+                g_done.push_back({c.pack, hash, file});
                 if (++made % 200 == 0) {
-                    fprintf(stdout, "[halberd] texture upscale: %zu textures enlarged this session\n", made);
+                    fprintf(stdout, "[halberd] texture filter: %zu textures enlarged this session\n", made);
                     fflush(stdout);
                 }
             }
         }
     }
+    gpu.close();
 }
 
 }  // namespace
 
+// Main thread, after filters::load: the filter the settings choose.
+void halberd::texture_upscale_init() {
+    choose();
+}
+
 // Display-list thread (send_dl), where RT64 decodes and dumps textures.
 void halberd::texture_upscale_gfx(RT64::Application* app) {
-    int want = settings().texture_upscale;
-    if (want < 2 || want > 6) want = 0;
-    if (want == g_gfx_factor) return;
-    g_gfx_factor = want;
-    if (want == 0) {
+    g_app.store(app);
+    const uint32_t gen = g_choice_gen.load();
+    if (gen == g_gfx_gen) return;
+    g_gfx_gen = gen;
+    const bool on = current_choice().kind != Choice::Off;
+    if (on == g_gfx_on) return;
+    g_gfx_on = on;
+    if (!on) {
         app->state->dumpingTexturesDirectory.clear();
-    } else {
-        std::error_code ec;
-        fs::create_directories(dump_dir(), ec);
-        if (!g_seeded) {
-            g_seeded = true;
-            size_t known = 0;
-            for (const auto& e : fs::directory_iterator(dump_dir(), ec)) {
-                uint64_t hash = 0;
-                const std::string name = e.path().filename().string();
-                if (ends_with(name, ".tile.json") && hash_of(name, hash)) {
-                    app->state->textureManager.dumpedSet.insert(hash);
-                    known++;
-                }
-            }
-            fprintf(stdout, "[halberd] texture upscale: %zu textures already saved\n", known);
-        }
-        app->state->dumpingTexturesDirectory = dump_dir();
-        if (!g_worker.joinable()) g_worker = std::thread(worker);
+        return;
     }
-    g_factor.store(want);
-    fprintf(stdout, "[halberd] texture upscale: %s\n", want ? ("xBRZ " + std::to_string(want) + "x").c_str() : "off");
-    fflush(stdout);
+    std::error_code ec;
+    fs::create_directories(dump_dir(), ec);
+    if (!g_seeded) {
+        g_seeded = true;
+        size_t known = 0;
+        for (const auto& e : fs::directory_iterator(dump_dir(), ec)) {
+            uint64_t hash = 0;
+            const std::string name = e.path().filename().string();
+            if (ends_with(name, ".tile.json") && hash_of(name, hash)) {
+                app->state->textureManager.dumpedSet.insert(hash);
+                known++;
+            }
+        }
+        fprintf(stdout, "[halberd] texture filter: %zu textures already saved\n", known);
+        fflush(stdout);
+    }
+    app->state->dumpingTexturesDirectory = dump_dir();
+    if (!g_worker.joinable()) g_worker = std::thread(worker);
 }
 
 // RT64's present thread (menu_render.cpp's draw hook).
 void halberd::texture_upscale_present(RT64::Application* app) {
-    const int want = g_factor.load();
+    choose();
+    const std::string want = current_choice().pack;
     RT64::TextureCache& cache = *app->textureCache;
-    if (want != g_present_factor) {
-        if (g_present_factor != 0) {
+    if (want != g_present_pack) {
+        if (!g_present_pack.empty()) {
             if (g_dirty) cache.saveReplacementDatabase();
             cache.clearReplacementDirectories();
         }
         g_dirty = false;
-        g_present_factor = want;
-        if (want != 0) {
+        g_present_pack = want;
+        if (!want.empty()) {
             std::error_code ec;
             fs::create_directories(pack_dir(want), ec);
             if (!cache.loadReplacementDirectory(RT64::ReplacementDirectory(pack_dir(want)))) {
-                fprintf(stderr, "[halberd] texture upscale: could not load %s\n", pack_dir(want).string().c_str());
+                fprintf(stderr, "[halberd] texture filter: could not load %s\n", pack_dir(want).string().c_str());
             }
         }
     }
-    if (want == 0) return;
+    if (want.empty()) return;
     std::vector<Done> batch;
     {
         std::lock_guard lock(g_done_mutex);
         while (!g_done.empty() && batch.size() < kPerPresent) {
-            if (g_done.front().factor == want) batch.push_back(g_done.front());
+            if (g_done.front().pack == want) batch.push_back(g_done.front());
             g_done.pop_front();
         }
     }
@@ -323,7 +523,7 @@ void halberd::texture_upscale_present(RT64::Application* app) {
 void halberd::texture_upscale_stop(RT64::Application* app) {
     g_stop.store(true);
     if (g_worker.joinable()) g_worker.join();
-    if (g_present_factor != 0 && app != nullptr) {
+    if (!g_present_pack.empty() && app != nullptr) {
         app->textureCache->saveReplacementDatabase();
     }
 }

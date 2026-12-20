@@ -86,12 +86,16 @@ rights, nothing to build on the player's machine:
 
 | system | file | contents |
 |---|---|---|
-| Windows | `HALBERD-v<ver>-Windows-x64.zip` | `halberd-recomp.exe`, `SDL2.dll`, `dxcompiler.dll`, `dxil.dll` |
-| Linux | `HALBERD-v<ver>-Linux-x64.tar.xz` (+ `.AppImage` of the same folder with `--appimage`, needs `mksquashfs` from squashfs-tools; no appimagetool) | `halberd-recomp`, `lib/libSDL2-2.0.so.0` (found through the binary's `$ORIGIN/lib` runpath) |
-| macOS | `HALBERD-v<ver>-macOS-arm64.zip` | `HALBERD.app` (Homebrew's SDL2/SDL3 dylibs in `Contents/Frameworks`, ad-hoc signed without the hardened runtime, not notarized; notarizing would need the hardened runtime and the `com.apple.security.cs.allow-jit` entitlement for the live recompiler) |
+| Windows | `HALBERD-v<ver>-Windows-x64.zip` | `halberd-recomp.exe`, `SDL2.dll`, `dxcompiler.dll`, `dxil.dll`, `librashader.dll`, `filters/` |
+| Linux | `HALBERD-v<ver>-Linux-x64.tar.xz` (+ `.AppImage` of the same folder with `--appimage`, needs `mksquashfs` from squashfs-tools; no appimagetool) | `halberd-recomp`, `lib/libSDL2-2.0.so.0` (found through the binary's `$ORIGIN/lib` runpath), `lib/librashader.so`, `filters/` |
+| macOS | `HALBERD-v<ver>-macOS-arm64.zip` | `HALBERD.app` (Homebrew's SDL2/SDL3 dylibs and `librashader.dylib` in `Contents/Frameworks`, `filters/` in `Contents/Resources`, ad-hoc signed without the hardened runtime, not notarized; notarizing would need the hardened runtime and the `com.apple.security.cs.allow-jit` entitlement for the live recompiler) |
 
 each with `recomplauncher.json`, `README.txt` (`dist/README.txt`: how to
-play), `COPYING` and `licenses/` at the top. `recomplauncher.json` is
+play), `COPYING` and `licenses/` at the top. `filters/` holds the shader
+presets HALBERD ships (`recomp/filters`, below) and librashader runs them;
+the librashader it packages is the one the build was configured with
+(`-DHALBERD_LIBRASHADER`, made by `tools/librashader.sh`), and without one
+the download simply has the filters off. `recomplauncher.json` is
 RecompLauncher's manifest: the player picks the ROM on the launcher's setup
 screen (`.z64`/`.v64`/`.n64`, checked by its cartridge ID `K4`), the
 launcher starts the program with `--rom=<that file>`, and it backs up
@@ -294,6 +298,18 @@ Pinned in `deps.sh` (and nowhere else), cloned with submodules into
 | rt64 | `d9817c68ffd7328cd0af383af124971489366e18` | MIT |
 | xBRZ (`xbrz.h`, `xbrz.cpp`, `config.h` from PPSSPP's `ext/xbrz`, checked by SHA-256) | `cff8ff8fc30f6402ce731dc8cd92848865925974` | GPL-3.0 |
 | RecompAchievements (`sdk/`: the rl_achievements library, built without RetroAchievements) | `3b95f14d195a56e24cc12608d52b408398bd561a` | Recomp Achievements License 1.0, used under GPL-3.0 (its section 2); rcheevos and cJSON MIT |
+| librashader's C header (`include/librashader.h`) and licence, checked by SHA-256 | `87e8a97b50516d997defeaa168173dcd185d4022` (0.12.0) | MIT (header); the library MPL-2.0 or GPL-3.0 |
+
+The librashader library itself (the shader filters' runtime, loaded when
+the program runs, never linked) is `tools/librashader.sh`'s: it builds the
+same 0.12.0 from source on Linux and Windows (its C API with the Vulkan
+runtime, plus Direct3D 12 on Windows, by a pinned Rust 1.88.0 that
+rustup-init, pinned by SHA-256, installs in its work folder; a few minutes,
+about 1.5 GB while it runs, then only the library is kept) and takes the
+release's own build on macOS (checked by SHA-256). On Windows, if that build
+fails, it falls back to the release's DLL with a warning: that one also
+needs `D3DX9_43.dll` from the DirectX End-User Runtime. CI caches its
+output per job.
 
 N64ModernRuntime carries its own N64Recomp submodule at the same commit
 (`598ce20`); the program is built with that one: its recompiler library,
@@ -580,7 +596,7 @@ one-line summary of the settings in effect.
 | section | settings |
 |---|---|
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
-| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_upscale` (0: off, 2-6: textures enlarged that many times with xBRZ the first time they are drawn, through RT64's texture dump and replacements; kept in `cache/textures/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; `src/texture_upscale.cpp`); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below); `path_tracing` (false: path traced sun and sky light over the game's picture, below) |
+| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_filter_preset` (the 2D texture filter: `""` off, `"xbrz-cpu"`: xBRZ on the CPU, `texture_upscale` (2-6) times larger, or a shader preset's path in a filters folder, e.g. `"scalefx.slangp"`, run at the preset's own scale; each texture is enlarged the first time it is drawn, through RT64's texture dump and replacements, and kept in `cache/textures/<filter>/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; older files' `texture_upscale` = 2-6 without this key mean `"xbrz-cpu"`; `src/texture_upscale.cpp`, Shader filters below); `screen_filter_preset` (a shader preset run on the finished picture every frame, `""` off; below); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below); `path_tracing` (false: path traced sun and sky light over the game's picture, below) |
 | `[audio]` | `volume` (0-100, default 100) |
 | `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false: Kirby's movement) with `kirby_speed` (1.0-3.0, default 1.5) and `infinite_flight` (false); `cutscenes_4_3` (true: in widescreen, story cutscenes and Theater movies stay 4:3; older files' `menus_4_3` is ignored); `remove_black_border` (false); `crystal_tracker` (true: the level's crystal shards under the HUD's lives box); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
 | `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
@@ -671,6 +687,54 @@ kept), `HALBERD_PT_FLOOR`, `HALBERD_PT_MAX` (2), `HALBERD_PT_LAYERS=0`
 1 albedo, 2 normals, 3 factor, 4 sun, 5 indirect, 6 depth, 7 unfiltered,
 8 albedo over the picture, 9 left half lit, 10 colour factor, 11 moving /
 lit / static, 12 light, 13 albedo x light).
+
+### Shader filters
+
+Graphics > Textures has RetroArch's "slang" shader presets (`.slangp`, as
+in [libretro/slang-shaders](https://github.com/libretro/slang-shaders)) as
+two filters (`src/shader_filters.cpp`, `src/texture_upscale.cpp`), run by
+[librashader](https://github.com/SnowflakePowered/librashader) 0.12.0,
+which HALBERD loads when it runs (next to the program: `lib/` on Linux, the
+`.exe`'s folder on Windows, `Contents/Frameworks` in the macOS app; else a
+system install, e.g. the distributions' `librashader` packages; or
+`HALBERD_LIBRASHADER=<file>`):
+
+- **Screen Filter** (`screen_filter_preset`): every picture RT64 presents,
+  in-between frames and widescreen included, before the menu and the FPS
+  counter are drawn. A draw (`shaders/FilterSource*.hlsl`) takes the
+  game's pixels back out of the swap chain image at RT64's internal
+  resolution (240 lines at Resolution 240p (Original), which suits CRT and
+  LCD presets best; the swap chain image is copied first on Direct3D 12,
+  where it can only be a copy source), the way RetroArch hands a core's
+  frame to a preset, and librashader draws the preset from it over the
+  picture's place in the window (the rest black). Filter chains are made
+  on a thread of their own (librashader's deferred creation, its GPU work
+  on a queue of ours), so choosing one never stalls the picture.
+- **2D Texture Filter** (`texture_filter_preset`): as xBRZ (CPU) (kept: it
+  works on every graphics API and without librashader, and keeps its
+  caches), but each dumped texture goes through the preset on RT64's device
+  (a queue of its own) at the preset's scale (its passes' `source` scales
+  multiplied; one that ends at the output's size runs at 4x), with 6 texels
+  of neighbours around it as its wrap/mirror/clamp mode gives them. Presets
+  mostly ignore alpha: a texture with see-through texels is run twice, on
+  its colours (spread into the see-through texels first, so no dark fringe
+  is pulled in) and on its alpha as grey. One cache per preset
+  (`cache/textures/<name>-<hash of the preset>`).
+
+Presets come from `filters/` next to the program (shipped, replaced on
+updates) and `filters/` in the data directory (the player's own: copy
+folders of slang-shaders there; the menu lists every `.slangp` in both by
+name, the player's marked `*`, looked for again each time a list opens).
+Shipped (`recomp/filters`, each shader's licence at its top and in
+`LICENSES.txt`): ScaleFX (MIT), xBRZ 4x and xBRZ Freescale (MIT + xBRZ's
+GPL-3.0), CRT Geom (GPL-2.0-or-later), CRT Lottes (public domain), LCD Grid
+(zfast_lcd, GPL-2.0-or-later); the presets and the pass-through shader are
+HALBERD's own. A preset that does not load or fails is turned off with a
+log line (librashader's compiler message) and a note under its menu row;
+the game carries on. Vulkan and Direct3D 12 (Direct3D 12 untested: no
+GPU here); not on Metal yet (the drawable cannot be read back; the menu
+says so), where xBRZ (CPU) still works. `--check-filters` loads
+librashader and reads every shipped preset (CI).
 
 ### Enhancements
 
@@ -1227,8 +1291,9 @@ Escape or a controller's Back button opens a settings menu over the game
 on the keyboard) and "Resume"; with a drop-down list open, Escape / Back
 close just the list. Pages: **Graphics** (display: fullscreen, window size,
 resolution, supersampling, MSAA, frame rate, vsync, show FPS; textures: 3D
-and 2D filter, distant-texture detail, xBRZ upscaling, 2D upscaling, screen
-scaling; renderer: graphics API, buffering and colour precision, marked
+and 2D filter, distant-texture detail, 2D Texture Filter (Off, xBRZ (CPU) with
+its scale, or any shader preset), 2D upscaling, screen scaling, Screen
+Filter (Off or any shader preset), and the Filters Folder button; renderer: graphics API, buffering and colour precision, marked
 "restart", and path tracing, below), **Enhancements** (see
 Enhancements and Patches), **Audio** (volume), **Controls** (stick,
 deadzone, rumble, keyboard player, re-paired at once; the stick working

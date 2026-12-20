@@ -57,6 +57,7 @@ extern char** environ;
 #include "halberd.hpp"
 #include "menu.hpp"
 #include "settings.hpp"
+#include "shader_filters.hpp"
 
 namespace {
 
@@ -83,6 +84,7 @@ void print_usage(FILE* out) {
 "                             frames for SECONDS (default 3), exit 0 if the\n"
 "                             renderer initialised\n"
 "  --check-recompiler         no ROM: run the live recompiler on a blank image\n"
+"  --check-filters            load librashader and the shipped shader presets, then exit\n"
 "                             (checks the built-in configuration and symbol\n"
 "                             file and the native code generator), exit 0 if\n"
 "                             it works\n"
@@ -154,6 +156,8 @@ bool parse_args(int argc, char** argv, int& exit_now) {
             }
         } else if (a == "--check-recompiler") {
             opt.check_recompiler = true;
+        } else if (a == "--check-filters") {
+            opt.check_filters = true;
         } else if (a == "--quit-after-frames") {
             const char* v = need_value("--quit-after-frames");
             if (v == nullptr) return false;
@@ -1303,11 +1307,16 @@ int main(int argc, char** argv) {
         fprintf(stdout, "[halberd] recompiler check passed\n");
         return 0;
     }
+    if (opt.check_filters) {
+        return halberd::filters::check() ? 0 : 1;  // (shader_filters.cpp)
+    }
 
     recomp::register_config_path(opt.data_dir);
 
     halberd::load_settings(opt.settings_path);
     halberd::patches_load(opt.data_dir / "patches");
+    halberd::filters::load();          // (shader_filters.cpp)
+    halberd::texture_upscale_init();   // (texture_upscale.cpp)
     const halberd::Settings& settings = halberd::settings();
     fprintf(stdout, "[halberd] settings in effect: %s\n", halberd::settings_summary().c_str());
 

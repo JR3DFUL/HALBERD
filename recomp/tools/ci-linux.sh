@@ -9,11 +9,13 @@
 #   BUILD_DIR  default recomp/build-ci (a separate tree: the CI build must
 #              not overwrite a full build in recomp/build)
 #
-# Steps: configure, build, check --version and --check-recompiler,
-# run --renderer-test on Mesa lavapipe (under xvfb-run unless DISPLAY is
-# set), check that a fresh data directory gets a settings.toml and that a
-# broken one is reported and survived, then `cmake --install` into a scratch
-# prefix and check the installed files, then the portable package.
+# Steps: librashader (tools/librashader.sh, into HALBERD_LIBRASHADER_DIR,
+# default BUILD_DIR/librashader), configure, build, check --version,
+# --check-recompiler and --check-filters, run --renderer-test on Mesa
+# lavapipe (under xvfb-run unless DISPLAY is set), with a screen filter too,
+# check that a fresh data directory gets a settings.toml and that a broken
+# one is reported and survived, then `cmake --install` into a scratch prefix
+# and check the installed files, then the portable package.
 #
 # HALBERD_CI_APPIMAGE=1 also makes the AppImage of the package's folder
 # (tools/package.py --appimage; needs mksquashfs and unsquashfs, and curl
@@ -54,12 +56,26 @@ if command -v ccache >/dev/null 2>&1; then
   launcher=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
 fi
 
+step "librashader (tools/librashader.sh: the pinned library the shader filters load)"
+# Not counted: without the library this build has no shader filters (the
+# menu says so) and the rest is checked as before.
+LIBRASHADER_DIR=${HALBERD_LIBRASHADER_DIR:-$BUILD/librashader}
+LIBRASHADER=""
+if CC="${CC:-clang}" CXX="${CXX:-clang++}" "$RECOMP/tools/librashader.sh" "$LIBRASHADER_DIR" 2>&1 | tee "$WORK/librashader.txt"; then
+  LIBRASHADER=$(tail -1 "$WORK/librashader.txt")
+fi
+if [ -z "$LIBRASHADER" ] || [ ! -f "$LIBRASHADER" ]; then
+  LIBRASHADER=""
+  echo "::warning::librashader could not be made; this build has no shader filters"
+fi
+
 step "configure"
 cmake -S "$RECOMP" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER="${CC:-clang}" -DCMAKE_CXX_COMPILER="${CXX:-clang++}" \
   "${launcher[@]}" \
-  -DHALBERD_DEPS_DIR="$DEPS"
+  -DHALBERD_DEPS_DIR="$DEPS" \
+  -DHALBERD_LIBRASHADER="$LIBRASHADER"
 
 step "build"
 ninja -C "$BUILD" halberd-recomp
@@ -74,6 +90,16 @@ step "--check-recompiler (the live recompiler on a blank image: config, symbol f
   || { cat "$WORK/recompiler.txt"; fail "--check-recompiler failed"; }
 grep -q "recompiler check passed" "$WORK/recompiler.txt" || { cat "$WORK/recompiler.txt"; fail "the recompiler check did not pass"; }
 grep "game code:" "$WORK/recompiler.txt"
+
+if [ -n "$LIBRASHADER" ]; then
+step "--check-filters (librashader next to the program, the shipped presets)"
+[ -f "$BUILD/librashader.so" ] || fail "no librashader.so next to the program"
+"$BIN" --check-filters --data-dir "$WORK/filters-data" > "$WORK/filters.txt" 2>&1 \
+  || { cat "$WORK/filters.txt"; fail "--check-filters failed"; }
+cat "$WORK/filters.txt"
+grep -q "filters check passed" "$WORK/filters.txt" || fail "the filters check did not pass"
+grep -q "runtimes: Vulkan" "$WORK/filters.txt" || fail "librashader has no Vulkan runtime"
+fi
 
 # Mesa's software Vulkan driver; the file name differs between releases.
 if [ -z "${VK_ICD_FILENAMES:-}" ]; then
@@ -100,6 +126,17 @@ grep -q 'renderer test passed' "$WORK/renderer.txt" || fail "renderer test did n
 [ -s "$WORK/data/settings.toml" ] || fail "no settings.toml written to the data directory"
 grep -q '^\[graphics\]' "$WORK/data/settings.toml" || fail "settings.toml lacks [graphics]"
 
+if [ -n "$LIBRASHADER" ]; then
+step "--renderer-test with a screen filter (librashader makes the shipped CRT preset's chain on lavapipe)"
+printf '[graphics]\nscreen_filter_preset = "crt-lottes.slangp"\ntexture_filter_preset = "scalefx.slangp"\n' > "$WORK/filter.toml"
+with_display "$BIN" --data-dir "$WORK/data" --settings "$WORK/filter.toml" --renderer-test=10 > "$WORK/filter.txt" 2>&1 \
+  || { cat "$WORK/filter.txt"; fail "the renderer test with a screen filter failed"; }
+grep 'filters:' "$WORK/filter.txt"
+grep -q 'renderer test passed' "$WORK/filter.txt" || { cat "$WORK/filter.txt"; fail "renderer test with a screen filter did not pass"; }
+grep -q 'filters: screen filter on: crt-lottes.slangp' "$WORK/filter.txt" \
+  || { cat "$WORK/filter.txt"; fail "the screen filter did not come on"; }
+fi
+
 step "--renderer-test with a broken settings file (must warn and carry on)"
 printf '[window]\nwidth = "wide"\n[graphics]\nmsaa = "16x"\n[nonsense]\nx = 1\n' > "$WORK/bad.toml"
 cp "$WORK/bad.toml" "$WORK/bad.orig"
@@ -115,6 +152,8 @@ step "cmake --install"
 cmake --install "$BUILD" --prefix "$WORK/prefix"
 for f in bin/halberd-recomp share/doc/halberd-recomp/README.md share/doc/halberd-recomp/COPYING \
          share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt \
+         share/halberd-recomp/filters/scalefx.slangp \
+         ${LIBRASHADER:+share/doc/halberd-recomp/licenses/librashader.txt lib/halberd-recomp/librashader.so} \
          share/applications/halberd-recomp.desktop share/icons/hicolor/256x256/apps/halberd-recomp.png; do
   [ -e "$WORK/prefix/$f" ] || fail "not installed: $f"
 done
@@ -131,7 +170,8 @@ fi
 python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg" "${appimage_flag[@]}"
 pkg=$(ls "$WORK"/pkg/HALBERD-v*-Linux-*.tar.xz)
 mkdir "$WORK/pkgx" && tar -xJf "$pkg" -C "$WORK/pkgx"
-for f in halberd-recomp lib/libSDL2-2.0.so.0 recomplauncher.json README.txt COPYING licenses/rt64.txt; do
+for f in halberd-recomp lib/libSDL2-2.0.so.0 recomplauncher.json README.txt COPYING licenses/rt64.txt \
+         filters/scalefx.slangp filters/LICENSES.txt ${LIBRASHADER:+lib/librashader.so licenses/librashader.txt}; do
   [ -e "$WORK/pkgx/$f" ] || fail "not in the package: $f"
 done
 python3 - "$WORK/pkgx/recomplauncher.json" <<'PYEOF' || fail "recomplauncher.json is wrong"
@@ -144,6 +184,12 @@ ldd "$WORK/pkgx/halberd-recomp" > "$WORK/pkgldd.txt"
 grep -q "$WORK/pkgx/lib/libSDL2-2.0.so.0" "$WORK/pkgldd.txt" \
   || fail "the packaged program does not load its bundled SDL2"
 "$WORK/pkgx/halberd-recomp" --version > "$WORK/pkgver.txt" || fail "packaged binary does not run"
+if [ -n "$LIBRASHADER" ]; then
+"$WORK/pkgx/halberd-recomp" --check-filters --data-dir "$WORK/pkg-filters-data" > "$WORK/pkgfilters.txt" 2>&1 \
+  || { cat "$WORK/pkgfilters.txt"; fail "the packaged program's --check-filters failed"; }
+grep -q "librashader from $WORK/pkgx/lib/librashader.so" "$WORK/pkgfilters.txt" \
+  || { cat "$WORK/pkgfilters.txt"; fail "the packaged program did not load its bundled librashader"; }
+fi
 grep -q "game code : recompiled from your ROM at start" "$WORK/pkgver.txt" || fail "packaged binary does not describe the game code"
 cmp -s "$WORK/pkgx/recomplauncher.json" "$RECOMP/dist/recomplauncher.json" \
   || fail "the package's recomplauncher.json is not recomp/dist's"

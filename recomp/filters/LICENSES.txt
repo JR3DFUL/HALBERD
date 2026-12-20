@@ -1,0 +1,36 @@
+Licences of the shaders in this folder
+======================================
+
+The shaders come unmodified from libretro's slang-shaders collection
+(https://github.com/libretro/slang-shaders, commit
+3f4b8a3570d77de3f954effe053f62e855350885), each with its own notice at its
+top. The presets (*.slangp) and shaders/stock.slang are HALBERD's own
+(GPL-3.0-or-later, as HALBERD; see COPYING).
+
+shaders/scalefx/scalefx-pass0..4.slang
+    ScaleFX, Copyright (c) 2016 Sp00kyFox. MIT licence (in each file).
+    (edge-smoothing/scalefx/shaders/)
+
+shaders/xbrz/4xbrz.slang
+shaders/xbrz/xbrz-freescale-pass0.slang, -resolve.slang, -pass1.slang
+    Hyllian's xBR-vertex code and texel mapping, Copyright (C) 2011/2016
+    Hyllian: MIT licence. Code and concepts from xBRZ, Copyright (C) Zenju:
+    GNU General Public License version 3 (see COPYING), with the MAME
+    exception stated in each file.
+    (edge-smoothing/xbrz/shaders/ and its xbrz-freescale-multipass/)
+
+shaders/crt/crt-geom.slang
+    CRT-Geom, Copyright (C) 2010-2012 cgwg, Themaister and DOLLS. GNU
+    General Public License version 2 or (at your option) any later version;
+    distributed here under version 3 (see COPYING).
+    (crt/shaders/)
+
+shaders/crt/crt-lottes.slang
+    By Timothy Lottes: public domain (as stated in the file).
+    (crt/shaders/)
+
+shaders/handheld/zfast_lcd.slang
+    zfast_lcd, Copyright (C) 2017 Greg Hogan (SoltanGris42). GNU General
+    Public License version 2 or (at your option) any later version;
+    distributed here under version 3 (see COPYING).
+    (handheld/shaders/)
