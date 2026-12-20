@@ -1082,7 +1082,10 @@ entry in `page_enhancements` (`src/menu.cpp`).
   stage select has him once a stage is picked (the camera pulls back from
   the sketchbook to the cast around it: model 0x300B8, the minigames'
   Kirby, waving): the players who will start the stage stand at his left
-  and behind him, each a few frames behind the one before. With co-op on
+  and behind him, each a few frames behind the one before. (In
+  widescreen the backdrop's lists were written over the first copies of
+  the partners' models, so player 2's Kirby there broke into huge yellow
+  and orange polygons; they now have RDRAM of their own.) With co-op on
   a level starts in co-op: when the game starts playing one
   (`func_800F6AD4(0)`: a stage picked, the next, the room again after a
   lost life; not a door to the next area) everyone on a port the game

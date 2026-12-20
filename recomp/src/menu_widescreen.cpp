@@ -77,12 +77,13 @@ constexpr uint32_t kExPushOtherMode = 0x64000019, kExPopOtherMode = 0x6400001A; 
 constexpr uint32_t kSetTexFiltPoint = 0xE3001201;  // G_SETOTHERMODE_H, G_MDSFT_TEXTFILT (12, 2 bits): G_TF_POINT
 constexpr uint32_t kAspectAuto = 0, kAspectStretch = 1, kAspectAdjust = 2;
 
-// Lists: physical RDRAM above the game's 8 MB, after game_code.cpp's sky
-// ring (to 0x00A3E000) and below border_zoom.cpp's copies (0x00B00000).
-// RT64 reads them while send_dl runs; two slots only add slack.
-constexpr uint32_t kListBase = 0x00A40000;
-constexpr uint32_t kSlotBytes = 0x10000;
-constexpr uint32_t kSlotCount = 2;
+// Lists: physical RDRAM above the game's 8 MB, between game_code.cpp's sky
+// ring (to 0x00A3E000) and coop.cpp's ROM scratch and model copies (from
+// 0x00A40000; a list there wrote over a partner's model in the stage
+// select). RT64 reads them while send_dl runs, so one slot is enough.
+constexpr uint32_t kListBase = 0x00A3E000;
+constexpr uint32_t kSlotBytes = 0x2000;
+constexpr uint32_t kSlotCount = 1;
 uint32_t g_slot = 0;
 
 // How a menu's backdrop goes on past the edge: `width` columns (a power of
