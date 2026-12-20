@@ -394,7 +394,12 @@ struct Coop {
     bool pose = false;      // everyone holding up a boss's crystal (coop_around_crystal_pose)
     int pose_by = 0;        // the place whose pickup byte leads
     bool pose_lead_pending = false;  // the lead's pose still to start (coop_frame)
-    float cam_shift[3] = {};  // where the camera leans from the lead now (eased, coop_frame)
+    float cam_shift[3] = {};  // where the camera leans from the lead now (eased as the camera moves)
+    float cam_target[3] = {};  // where it should lean (coop_frame)
+    int cam_node = -1;          // the lead's path node at the last camera tick (-1: none yet in this room)
+    bool cam_new_lead = false;  // another Kirby leads since that tick (swap_roles): its own place on the path
+    float cam_last[2][6] = {};  // the camera's look-at point and eye at the last two ticks
+    float cam_carry[6] = {};    // a jump at a node change, eased out (coop_around_camera_limits)
     bool door_through = false;  // a partner went into its door: that target stands
     uint32_t door_target[5] = {};
     int lead_back = 0;  // player 1 came back as a partner (its place): it leads again once it is set up
@@ -903,6 +908,8 @@ void spawn(uint8_t* rdram, recomp_context* ctx, int i, int person, bool new_room
     for_partners([&](int o) { others = others || (o != i && alive(rdram, o)); });
     if (!others) {  // the first (or a new room): the camera starts on the lead
         g.cam_shift[0] = g.cam_shift[1] = g.cam_shift[2] = 0.0f;
+        g.cam_target[0] = g.cam_target[1] = g.cam_target[2] = 0.0f;
+        g.cam_node = -1;
         g.frames = 0;
     }
     p.far_frames = 0;
@@ -2664,7 +2671,9 @@ void swap_roles(uint8_t* rdram, int i) {
     for (uint32_t k = 0; k < 3; k++) {  // the camera stays put: from the new lead, it leans the difference
         const float d = word_float(rdram, kPosOf[k]) - word_float(rdram, kPosOf[k] + 4 * slot);
         if (std::isfinite(d)) g.cam_shift[k] += d;
+        if (std::isfinite(d)) g.cam_target[k] += d;  // (until coop_frame sets it from the new lead)
     }
+    g.cam_new_lead = true;
     // The HUD's state stays with the screen (lives, what it shows); only
     // the players' health and power targets trade places.
     uint32_t screen[kHudScreen.size / 4];
@@ -4876,6 +4885,8 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
             if (g.k[i].active) despawn(rdram, ctx, i, settings().coop ? "not in a level" : "co-op turned off");
         });
         g.cam_shift[0] = g.cam_shift[1] = g.cam_shift[2] = 0.0f;
+        g.cam_target[0] = g.cam_target[1] = g.cam_target[2] = 0.0f;
+        g.cam_node = -1;
         for (Kirby& p : g.k) p.down = {};
         g.song_pending = false;
         if (!settings().coop || !in_level) music_release();
@@ -5451,18 +5462,73 @@ void halberd::coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func
 // func_800FA5C0(slot, state, out): the camera's focus, the player's
 // position. With partners playing it is between the lead and them, nearer
 // the lead (kCameraPartnerWeight of the way to their middle), so the lead
-// stays near the middle and the partners reach the edge first.
+// stays near the middle and the partners reach the edge first. The lean
+// eases toward its target here, once a camera tick: while the game holds
+// the camera (paused, the lead's fall at its last health and the like)
+// it waits with it, and the camera glides on afterwards instead of
+// snapping to where the lean got to meanwhile.
 void halberd::coop_around_camera_focus(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t slot = static_cast<uint32_t>(ctx->r4), out = static_cast<uint32_t>(ctx->r6);
     original(rdram, ctx);
     if (!settings().coop || g.swapped || slot != 0 || out == 0) return;
-    for (uint32_t k = 0; k < 3; k++) word(rdram, out + 4 * k) = float_bits(word_float(rdram, out + 4 * k) + g.cam_shift[k]);
+    for (uint32_t k = 0; k < 3; k++) {
+        g.cam_shift[k] += (g.cam_target[k] - g.cam_shift[k]) * kCameraEase;
+        if (!std::isfinite(g.cam_shift[k])) g.cam_shift[k] = 0.0f;
+        word(rdram, out + 4 * k) = float_bits(word_float(rdram, out + 4 * k) + g.cam_shift[k]);
+    }
 }
 
-// Once a frame: the camera's lean toward the partners eases to where it
-// should be (nothing toward a Kirby going down, nor while the lead is), so
-// it glides over to those left instead of jumping. In a boss fight it is
-// everyone's middle.
+// func_800FA92C(slot, state, out): the camera's look-at point and eye,
+// final but for the height's easing. Each node of the path has a camera of
+// its own, and the game goes over to the next one where Kirby crosses into
+// its node: in one player the same picture, but a still camera (1-2's start,
+// walking back left: it stands at the node's end) leaves the lean toward
+// the partners out, so crossing jumped by the lean, there and back. So a
+// jump as the lead's node changes, or another Kirby takes the lead (the
+// camera's angle is the new lead's place's), as far as the lean explains
+// it (not a cut of the game's own), is carried and eased out like the lean.
+constexpr uint32_t kOutAt = 0x18;      // Ovl2CamOut: look-at point (x, y, z), then the eye (0x24)
+constexpr float kCarrySlack = 12.0f;   // past the lean: about a frame of Kirby's own way
+constexpr float kCarryLeast = 8.0f;    // smaller jumps are the game's own turns (Kirby's speed changing)
+void halberd::coop_around_camera_limits(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t slot = static_cast<uint32_t>(ctx->r4), out = static_cast<uint32_t>(ctx->r6);
+    original(rdram, ctx);
+    if (!settings().coop || g.swapped || slot != 0 || out == 0) return;
+    const int node = static_cast<int>(static_cast<int32_t>(word(rdram, kRailNode)));
+    float now[6];
+    for (uint32_t k = 0; k < 6; k++) now[k] = word_float(rdram, out + kOutAt + 4 * k);
+    if (g.cam_node >= 0 && (node != g.cam_node || g.cam_new_lead)) {
+        const float lean = std::sqrt(g.cam_shift[0] * g.cam_shift[0] + g.cam_shift[1] * g.cam_shift[1] +
+                                     g.cam_shift[2] * g.cam_shift[2]);
+        const float reach = lean + kCarrySlack;
+        float jump[6];
+        bool carry = lean >= 1.0f, big = false;  // (no lean, nothing of ours to carry)
+        for (uint32_t k = 0; k < 6; k++) {
+            const float expect = 2.0f * g.cam_last[0][k] - g.cam_last[1][k];  // on as it went
+            jump[k] = expect - now[k];
+            carry = carry && std::isfinite(jump[k]) && std::fabs(jump[k]) <= reach;
+            big = big || std::fabs(jump[k]) > kCarryLeast;
+        }
+        if (carry && big) {
+            for (uint32_t k = 0; k < 6; k++) g.cam_carry[k] = jump[k];
+        }
+    }
+    if (g.cam_node < 0) std::fill(std::begin(g.cam_carry), std::end(g.cam_carry), 0.0f);
+    for (uint32_t k = 0; k < 6; k++) {
+        g.cam_carry[k] *= 1.0f - kCameraEase;
+        const float v = now[k] + g.cam_carry[k];
+        word(rdram, out + kOutAt + 4 * k) = float_bits(v);
+        g.cam_last[1][k] = g.cam_node < 0 ? v : g.cam_last[0][k];
+        g.cam_last[0][k] = v;
+    }
+    g.cam_node = node;
+    g.cam_new_lead = false;
+}
+
+// Once a frame: where the camera's lean toward the partners should be
+// (nothing toward a Kirby going down, nor while the lead is); it eases
+// there (above), so it glides over to those left instead of jumping. In a
+// boss fight it is everyone's middle.
 void update_camera_shift(uint8_t* rdram) {
     float target[3] = {0.0f, 0.0f, 0.0f};
     const int n = playing_count(rdram);
@@ -5485,10 +5551,7 @@ void update_camera_shift(uint8_t* rdram) {
             for (float& t : target) t *= scale;
         }
     }
-    for (uint32_t k = 0; k < 3; k++) {
-        g.cam_shift[k] += (target[k] - g.cam_shift[k]) * kCameraEase;
-        if (!std::isfinite(g.cam_shift[k])) g.cam_shift[k] = 0.0f;
-    }
+    for (uint32_t k = 0; k < 3; k++) g.cam_target[k] = target[k];
 }
 
 // func_800BC1FC(health): a boss's health bar starts (the HUD's boss row),
