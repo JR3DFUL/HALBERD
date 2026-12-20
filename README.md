@@ -2,6 +2,10 @@
   <img src="assets/halberd-logo.png" alt="HALBERD" width="640">
 </p>
 
+<p align="center">
+  <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+</p>
+
 # HALBERD
 
 **HALBERD** is an unofficial, non-commercial fan project that lets you play
@@ -165,9 +169,9 @@ Crystal Shards for the Nintendo 64, you cannot build or run this project.
 
 The supported dump:
 
-| Version | SHA-1 |
-|---------|-------|
-| **US** -- NTSC-U | `6cea2d46b929a3bb347b060a77fccc83526fb855` |
+| Version | Game code | Size (.z64) | CRC32 (.z64) | SHA-1 |
+|---------|-----------|-------------|--------------|-------|
+| **US** -- NTSC-U | `NK4E` | 33,554,432 bytes | `20a1c120` | `6cea2d46b929a3bb347b060a77fccc83526fb855` |
 
 `.z64`, `.v64` and `.n64` byte orders are all accepted, zipped or not; any
 other dump is refused with a message saying why.
