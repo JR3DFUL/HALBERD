@@ -96,7 +96,7 @@ struct Settings {
     bool kirby_speed_enabled = false;
     double kirby_speed = 1.5;           // multiple of Kirby's own speed, 1 to 3 (game_code.cpp)
     bool infinite_flight = false;       // with kirby_speed_enabled: puffed up, Kirby never tires (game_code.cpp)
-    bool menus_4_3 = true;              // widescreen only in levels; menus and cutscenes at 4:3
+    bool cutscenes_4_3 = true;          // widescreen: story cutscenes and Theater movies at 4:3
     bool crystal_tracker = true;        // the level's crystal shards under the HUD's lives box (crystal_tracker.cpp)
     bool coop = false;                  // a second Kirby on controller 2 (coop.cpp)
     int coop_boss_scale = 100;          // co-op: % of a boss's own health added per extra player

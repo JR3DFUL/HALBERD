@@ -91,8 +91,10 @@ namespace halberd {
     uint8_t* rdram_now();  // null before the renderer is up
     uint32_t game_state();
     // Whether the picture is widened right now: a wide aspect ratio, and
-    // with [enhancements] menus_4_3 only while a level is played.
+    // in a cutscene only with [enhancements] cutscenes_4_3 off, as it was
+    // when the cutscene started (latch_cutscene_shape).
     bool widescreen_now();
+    void latch_cutscene_shape();  // a cutscene starts (game_code.cpp)
 
     // ------------------------------------------------------------ main.cpp
     // Flips between windowed and fullscreen. Main thread only.
@@ -166,6 +168,13 @@ namespace halberd {
     // frame is just outside the picture. Returns a copy of the task's list
     // made for that (game memory is not changed), or 0 to use the list as it is.
     uint32_t border_zoom(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
+    // ------------------------------------------------------------ menu_widescreen.cpp
+    // A menu is shown widened: not a level, not a cutscene.
+    bool menu_widescreen_now();
+    // Before RT64 reads a task: the menus' 2D backdrops at 4:3, continued
+    // out to the widened sides (in the game's list, as fix_bg_copy).
+    void menu_widescreen(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
+
     // interp_guard.cpp: while a cutscene plays, a list that sends `dl`
     // without RT64's in-between frames (0: send `dl` as it is).
     uint32_t interp_guard(uint8_t* rdram, uint32_t dl_address);

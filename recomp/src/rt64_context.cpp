@@ -552,6 +552,7 @@ public:
             border_seen_ = halberd::settings().remove_black_border;
             settle_tasks_ = kSettleTasks;
         }
+        sync_widescreen();  // a cutscene's first task is drawn at its own shape
         apply_pending_discard();
         if (halberd::stats().gfx_tasks.fetch_add(1, std::memory_order_relaxed) == 0) {
             fprintf(stdout, "[halberd] boot: first graphics task\n");
@@ -559,6 +560,7 @@ public:
         }
         halberd::stats().last_ucode.store(task->t.ucode, std::memory_order_relaxed);
         halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
+        halberd::menu_widescreen(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
         filter_undo_.clear();
         if (halberd::texture_filter_active()) {
             halberd::texture_filter_apply(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF,
@@ -679,8 +681,18 @@ public:
 
     void update_screen() override {
         halberd::stats().screen_updates.fetch_add(1, std::memory_order_relaxed);
-        // [enhancements] menus_4_3: the picture widens only while a level is
-        // played; RT64 is told when that changes.
+        sync_widescreen();
+        apply_menu_changes();
+        update_vi_shadow();
+        note_frame_length();
+        app_->updateScreen();
+        log_frame_rates();
+    }
+
+    // [enhancements] cutscenes_4_3: a cutscene is shown at 4:3 and the rest
+    // widened; RT64 is told when that changes (by the first task drawn at
+    // the new shape, or the screen update before it).
+    void sync_widescreen() {
         const bool wide = halberd::widescreen_now();
         if (wide != widescreen_applied_) {
             widescreen_applied_ = wide;
@@ -688,11 +700,6 @@ public:
             app_->updateUserConfig(false);
             discard_pending_ = true;
         }
-        apply_menu_changes();
-        update_vi_shadow();
-        note_frame_length();
-        app_->updateScreen();
-        log_frame_rates();
     }
 
     // [graphics] show_fps: a log line every ten seconds with what sets the
