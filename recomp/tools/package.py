@@ -235,8 +235,8 @@ def build_appimage(stage, out, name, runtime):
     apprun.write_text(APPRUN, encoding="utf-8")
     apprun.chmod(0o755)
     shutil.copyfile(DIST / "halberd-recomp.desktop", appdir / "halberd-recomp.desktop")
-    shutil.copyfile(DIST / "halberd-recomp.svg", appdir / "halberd-recomp.svg")
-    (appdir / ".DirIcon").symlink_to("halberd-recomp.svg")
+    shutil.copyfile(DIST / "halberd-recomp.png", appdir / "halberd-recomp.png")
+    (appdir / ".DirIcon").symlink_to("halberd-recomp.png")
     payload = work / "payload.squashfs"
     run(["mksquashfs", str(appdir), str(payload), "-root-owned", "-noappend", "-no-xattrs",
          "-comp", "zstd", "-no-progress"], stdout=subprocess.DEVNULL)

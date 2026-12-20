@@ -115,7 +115,7 @@ step "cmake --install"
 cmake --install "$BUILD" --prefix "$WORK/prefix"
 for f in bin/halberd-recomp share/doc/halberd-recomp/README.md share/doc/halberd-recomp/COPYING \
          share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt \
-         share/applications/halberd-recomp.desktop share/icons/hicolor/scalable/apps/halberd-recomp.svg; do
+         share/applications/halberd-recomp.desktop share/icons/hicolor/256x256/apps/halberd-recomp.png; do
   [ -e "$WORK/prefix/$f" ] || fail "not installed: $f"
 done
 [ -z "$(find "$WORK/prefix" -name '*.h' -o -name '*.a' -o -name '*.cmake' | head -1)" ] \
@@ -165,14 +165,14 @@ PYEOF
   ) || fail "the AppImage has no type-2 runtime"
   unsquashfs -no-progress -o "$offset" -d "$WORK/appx" "$appimage" > "$WORK/unsquashfs.txt" 2>&1 \
     || { cat "$WORK/unsquashfs.txt"; fail "unsquashfs could not unpack the AppImage at offset $offset"; }
-  for f in AppRun halberd-recomp.desktop halberd-recomp.svg; do
+  for f in AppRun halberd-recomp.desktop halberd-recomp.png; do
     [ -e "$WORK/appx/$f" ] || fail "not in the AppImage: $f"
   done
   [ -x "$WORK/appx/AppRun" ] || fail "the AppImage's AppRun is not executable"
   cmp -s "$WORK/appx/recomplauncher.json" "$RECOMP/dist/recomplauncher.json" \
     || fail "the AppImage's recomplauncher.json is not recomp/dist's"
   # The tarball's folder, plus AppRun, the .desktop file and the icon.
-  diff -r -x AppRun -x halberd-recomp.desktop -x halberd-recomp.svg -x .DirIcon "$WORK/pkgx" "$WORK/appx" \
+  diff -r -x AppRun -x halberd-recomp.desktop -x halberd-recomp.png -x .DirIcon "$WORK/pkgx" "$WORK/appx" \
     || fail "the AppImage does not hold the tarball's folder"
   appx=$(cd "$WORK/appx" && pwd -P)
   snapshot() { (cd "$appx" && find . -printf '%p %y %s %T@\n' | sort && find . -type f -exec sha256sum {} + | sort); }
