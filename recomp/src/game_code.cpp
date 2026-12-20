@@ -259,6 +259,7 @@ constexpr Wrap kWraps[] = {
     {"func_8011D40C", nullptr, halberd::coop_around_lost},
     {"func_80176490_ovl3", nullptr, halberd::coop_around_death},   // Kirby's death in a level
     {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},
+    {"func_800FA92C", nullptr, halberd::coop_around_camera_limits},  // the camera's eye and look-at point
     {"func_80156050_ovl3", nullptr, halberd::coop_around_door},  // Kirby going into a door
     {"func_8011E438", nullptr, halberd::coop_around_crystal_pose},  // a boss's crystal taken: the pose
     {"func_800F9438", nullptr, halberd::coop_around_door_target},  // where the door on Kirby's path leads

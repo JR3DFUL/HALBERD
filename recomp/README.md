@@ -1174,7 +1174,12 @@ entry in `page_enhancements` (`src/menu.cpp`).
   log (the port not connected for the game, just left, no free place).
   The partner flies back
   when far apart (450 units) as well as off screen, and the camera never
-  leans more than 120 units from the lead; in a boss fight (the boss bar
+  leans more than 120 units from the lead. The lean eases once per camera
+  tick, so it waits while the game holds the camera (paused, the lead's
+  last fall); where the lead crosses into a path node with a camera of its
+  own (1-2's start walking back left stands still) or another Kirby takes
+  the lead, the jump the lean makes there is eased out
+  (`func_800FA92C`) instead of snapping. In a boss fight (the boss bar
   up, the boss standing) the camera is at the plain midpoint and a partner
   flies back only after two seconds out of the picture with the lead in it
   (Acro's arena moves on and leaves a Kirby behind; Whispy Woods' shows it
