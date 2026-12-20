@@ -125,7 +125,7 @@ void choose() {
         c.factor = (s.texture_upscale >= 2 && s.texture_upscale <= 6) ? s.texture_upscale : 4;
         c.pack = "xbrz" + std::to_string(c.factor);
     } else if (!s.texture_filter_preset.empty()) {
-        if (hf::find(s.texture_filter_preset, c.preset)) {
+        if (hf::find(hf::Kind::Texture, s.texture_filter_preset, c.preset)) {
             c.kind = Choice::Preset;
             c.factor = c.preset.scale;
             std::string stem;

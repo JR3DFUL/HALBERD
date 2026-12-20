@@ -25,7 +25,7 @@ sudo_() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
 
 say "Checking what building HALBERD needs"
 if command -v apt-get >/dev/null; then
-  pkgs=(cmake ninja-build clang lld python3 git libsdl2-dev libvulkan-dev libgtk-3-dev libx11-dev libxrandr-dev)
+  pkgs=(cmake ninja-build clang lld python3 git curl libsdl2-dev libvulkan-dev libgtk-3-dev libx11-dev libxrandr-dev)
   missing=()
   for p in "${pkgs[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p"); done
   if [ ${#missing[@]} -gt 0 ]; then
@@ -33,12 +33,12 @@ if command -v apt-get >/dev/null; then
     sudo_ apt-get install -y "${missing[@]}" || { sudo_ apt-get update && sudo_ apt-get install -y "${missing[@]}"; }
   fi
 elif command -v dnf >/dev/null; then
-  sudo_ dnf install -y cmake ninja-build clang lld python3 git SDL2-devel vulkan-loader-devel gtk3-devel libX11-devel libXrandr-devel
+  sudo_ dnf install -y cmake ninja-build clang lld python3 git curl SDL2-devel vulkan-loader-devel gtk3-devel libX11-devel libXrandr-devel
 elif command -v pacman >/dev/null; then
-  sudo_ pacman -S --needed --noconfirm cmake ninja clang lld python git sdl2 vulkan-icd-loader vulkan-headers gtk3 libx11 libxrandr
+  sudo_ pacman -S --needed --noconfirm cmake ninja clang lld python git curl sdl2 vulkan-icd-loader vulkan-headers gtk3 libx11 libxrandr
 else
   echo "Install these with your package manager, then run this again:" >&2
-  echo "  cmake ninja clang lld python3 git, and the SDL2, Vulkan, GTK3, X11 and Xrandr development files" >&2
+  echo "  cmake ninja clang lld python3 git curl, and the SDL2, Vulkan, GTK3, X11 and Xrandr development files" >&2
   exit 1
 fi
 

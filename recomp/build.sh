@@ -5,7 +5,11 @@
 #   recomp/build.sh
 #
 # 1. fetches the pinned dependencies into third_party/ (recomp/deps.sh);
-# 2. configures and builds recomp/build/halberd-recomp.
+# 2. makes librashader, which the shader filters need, in
+#    third_party/librashader-lib (tools/librashader.sh: built from source on
+#    Linux, a few minutes the first time; downloaded on macOS). If that
+#    fails, HALBERD is built without shader filters;
+# 3. configures and builds recomp/build/halberd-recomp.
 #
 # No ROM is needed to build: the program recompiles the game from the ROM
 # it is given when it starts.
@@ -26,10 +30,23 @@ CXX=${CXX:-clang++}
 
 "$HERE/deps.sh" "$ROOT/third_party"
 
+echo "== librashader, for the shader filters (a few minutes the first time)"
+LIBRASHADER=""
+lrs_log=$(mktemp)
+if CC="$CC" CXX="$CXX" "$HERE/tools/librashader.sh" "$ROOT/third_party/librashader-lib" 2>&1 | tee "$lrs_log"; then
+  LIBRASHADER=$(tail -1 "$lrs_log")
+fi
+rm -f "$lrs_log"
+if [ -z "$LIBRASHADER" ] || [ ! -f "$LIBRASHADER" ]; then
+  LIBRASHADER=""
+  echo "warning: librashader could not be made (see above); HALBERD is built without shader filters" >&2
+fi
+
 cmake -S "$HERE" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE="${CMAKE_BUILD_TYPE:-Release}" \
   -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" \
-  -DHALBERD_DEPS_DIR="$ROOT/third_party"
+  -DHALBERD_DEPS_DIR="$ROOT/third_party" \
+  -DHALBERD_LIBRASHADER="$LIBRASHADER"
 ninja -C "$BUILD" -j"$JOBS" halberd-recomp
 
 echo

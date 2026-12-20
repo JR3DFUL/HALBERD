@@ -12,11 +12,15 @@
 #     runtimes HALBERD uses (Vulkan; on Windows also Direct3D 12, so it needs
 #     no D3DX9 runtime), by the pinned Rust toolchain, which rustup-init
 #     (pinned by SHA-256) installs. That work (source, toolchain, build:
-#     about 1.5 GB) is in OUT_DIR/work and removed afterwards
+#     about 1.5 GB) is in OUT_DIR/work (Windows: a short path in %TEMP%, as
+#     MSVC cannot open the deep paths of some crates' C files under a deep
+#     folder; HALBERD_LIBRASHADER_WORK sets either) and is removed afterwards
 #     (HALBERD_LIBRASHADER_KEEP=1 keeps it), so OUT_DIR stays small enough to
 #     cache. Needs git, curl and a C/C++ compiler (Linux: $CC/$CXX, else
 #     cc, clang or gcc; Windows: Visual Studio's, from its developer
-#     environment, in Git Bash). Takes a few minutes. If the Windows build fails,
+#     environment, in Git Bash; Rust is given MSVC's link.exe by its full
+#     path, as Git Bash's coreutils link comes first on PATH). Takes a few
+#     minutes. If the Windows build fails,
 #     the release's own DLL is taken instead, with a warning: that one also
 #     needs D3DX9_43.dll (the DirectX End-User Runtime) to load.
 #   macOS: the release's own build (system libraries only, signed ad hoc),
@@ -52,9 +56,14 @@ fetch() {  # url file sha256
   fi
   mv "$2.part" "$2"
 }
-PY=$(command -v python3 || command -v python || command -v py) || { echo "error: no Python" >&2; exit 1; }
 unzip_one() {  # zip member destination
-  "$PY" -I -c "import sys, zipfile, shutil
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -p "$1" "$2" > "$3"
+    return
+  fi
+  local py
+  py=$(command -v python3 || command -v python || command -v py) || { echo "error: no unzip or Python" >&2; exit 1; }
+  "$py" -I -c "import sys, zipfile, shutil
 with zipfile.ZipFile(sys.argv[1]) as z, z.open(sys.argv[2]) as src, open(sys.argv[3], 'wb') as dst:
     shutil.copyfileobj(src, dst)" "$1" "$2" "$3"
 }
@@ -93,7 +102,12 @@ fi
 rm -f "$OUT/$lib" "$OUT/librashader.stamp"
 # The build's work files (about 1.5 GB) never stay behind, failed or not,
 # so a CI cache of OUT_DIR stays small.
-[ "${HALBERD_LIBRASHADER_KEEP:-}" = 1 ] || trap 'rm -rf "$OUT/work"' EXIT
+work=${HALBERD_LIBRASHADER_WORK:-$OUT/work}
+if [ "$os" = windows ] && [ -z "${HALBERD_LIBRASHADER_WORK:-}" ]; then
+  work=/tmp/halberd-librashader  # Git Bash: %TEMP%
+  [ -n "${LOCALAPPDATA:-}" ] && work="$(cygpath -u "$LOCALAPPDATA")/Temp/halberd-librashader"
+fi
+[ "${HALBERD_LIBRASHADER_KEEP:-}" = 1 ] || trap 'rm -rf "$work"' EXIT
 
 release_dll() {
   echo "== librashader: the release's $release_zip"
@@ -106,7 +120,6 @@ if [ "$os" = macos ]; then
   release_dll
   stamp="$stamp, the release's build"
 else
-  work=$OUT/work
   # The pinned source.
   src=$work/src
   if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" != "$COMMIT" ]; then
@@ -138,6 +151,16 @@ else
     CC=${CC:-$(command -v cc || command -v clang || command -v gcc || echo cc)}
     CXX=${CXX:-$(command -v c++ || command -v clang++ || command -v g++ || echo c++)}
     export "CARGO_TARGET_$(echo "$host" | tr 'a-z-' 'A-Z_')_LINKER=$CC"
+  fi
+  if [ "$os" = windows ] && [ -n "${VCToolsInstallDir:-}" ]; then
+    # In a Visual Studio developer environment (VCINSTALLDIR set) rustc runs
+    # "link.exe" from PATH, where Git Bash has its own (coreutils) link.exe
+    # first: name MSVC's.
+    msvc_link="$(cygpath -u "$VCToolsInstallDir")/bin/Hostx64/x64/link.exe"
+    if [ -f "$msvc_link" ]; then
+      export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$(cygpath -w "$msvc_link")
+    fi
   fi
   echo "== librashader: build $TAG ($features)"
   ok=1

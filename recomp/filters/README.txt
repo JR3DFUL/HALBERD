@@ -2,30 +2,36 @@ HALBERD's filters
 =================
 
 RetroArch "slang" shader presets (.slangp) for the menu's Graphics >
-Textures > 2D Texture Filter and Screen Filter:
+Textures settings. Each list has its own folder:
 
-  ScaleFX           scalefx.slangp        pixel-art edge smoothing, 3x
-  xBRZ 4x           xbrz-4x.slangp        xBRZ, 4x
-  xBRZ Freescale    xbrz-freescale.slangp xBRZ at any size (textures: 4x)
-  CRT Geom          crt-geom.slangp       a curved CRT
-  CRT Lottes        crt-lottes.slangp     scanlines and a shadow mask
-  LCD Grid          lcd-grid.slangp       a handheld LCD's pixel grid
+texture/ - 2D Texture Filter: enlarges each texture once, the first time it
+           is drawn, and keeps the result in cache/textures in the data
+           folder.
+  ScaleFX         scalefx.slangp          3x
+  xBRZ 4x         xbrz-4x.slangp          4x
+  xBRZ Freescale  xbrz-freescale.slangp   4x
 
-A screen filter runs on the whole picture every frame, at the game's own
-resolution (Graphics > Display > Resolution; the CRT and LCD filters look
-best at 240p (Original)). A 2D texture filter enlarges every texture once,
-the first time it is drawn, and keeps the result in cache/textures in the
-data folder.
+screen/ - Screen Filter: runs on the whole picture every frame, at the
+          game's own resolution. The CRT and LCD filters look best with
+          Resolution set to 240p (Original).
+  CRT Geom        crt-geom.slangp         a curved CRT
+  CRT Lottes      crt-lottes.slangp       scanlines and a shadow mask
+  LCD Grid        lcd-grid.slangp         a handheld LCD's pixel grid
+  ScaleFX         scalefx.slangp          pixel-art edge smoothing
+  xBRZ Freescale  xbrz-freescale.slangp   xBRZ at the window's size
+
+shaders/ - the shader files the presets use.
 
 More filters
 ------------
 This folder is replaced when HALBERD is updated. Put your own presets in
 the "filters" folder of HALBERD's data folder instead (Graphics > Filters
-Folder opens it): any preset from libretro's collection works, e.g. copy
-the "crt", "edge-smoothing" or "handheld" folders of
-https://github.com/libretro/slang-shaders there (with the "include" folder
-some of them use). The menu lists every .slangp it finds there, by name
-(a * marks your own), the next time a list is opened.
+Folder opens it): in its "texture" folder for the 2D Texture Filter list,
+in its "screen" folder for the Screen Filter list. Any preset from libretro's
+collection works, e.g. copy folders of
+https://github.com/libretro/slang-shaders (with the "include" folder some
+of them use) into "screen". The lists show every .slangp they find there,
+by name (a * marks your own), the next time a list is opened.
 
 Licences
 --------

@@ -3,7 +3,8 @@
 #
 # The first time, it gets what building needs (Git and Visual Studio 2022
 # Build Tools with clang, through winget, after asking once), downloads the
-# pinned dependencies (recomp/deps.sh), builds HALBERD and starts it. After
+# pinned dependencies (recomp/deps.sh) and the shader filters' library
+# (recomp/tools/librashader.sh), builds HALBERD and starts it. After
 # that it only starts it, and rebuilds by itself when the branch changed.
 # No game files are involved in any of this: HALBERD asks for your ROM when
 # it starts.
@@ -269,6 +270,31 @@ $depsScript = (Join-Path $Repo 'recomp\deps.sh') -replace '\\', '/'
 & $bash $depsScript
 if ($LASTEXITCODE -ne 0) { Fail 'downloading the dependencies failed (see above).' }
 
+# ---------------------------------------------------------------- librashader
+
+# The shader filters' library, built from its pinned source with Visual
+# Studio's compiler (this environment) and a pinned Rust. If it fails,
+# HALBERD is built without shader filters.
+Say 'Building the shader filter library (a few minutes the first time)'
+$librashader = ''
+$lrsDir = Join-Path $Repo 'third_party\librashader-lib'
+$lrsScript = (Join-Path $Repo 'recomp\tools\librashader.sh') -replace '\\', '/'
+try {
+    $lrsLines = @(& $bash $lrsScript ($lrsDir -replace '\\', '/') | ForEach-Object { Write-Host $_; $_ })
+    if ($LASTEXITCODE -eq 0 -and $lrsLines.Count -gt 0) {
+        # Its last line is the library's path (/c/... in Git Bash's form).
+        $path = ([string]$lrsLines[-1]).Trim()
+        if ($path -match '^/([a-zA-Z])/(.*)$') { $path = $Matches[1] + ':/' + $Matches[2] }
+        if (-not (Test-Path $path)) { $path = Join-Path $lrsDir 'librashader.dll' }
+        if (Test-Path $path) { $librashader = (Resolve-Path $path).Path }
+    }
+} catch {
+    Write-Host $_.Exception.Message
+}
+if (-not $librashader) {
+    Write-Host 'The shader filter library could not be built (see above): HALBERD is built without shader filters.' -ForegroundColor Yellow
+}
+
 # ---------------------------------------------------------------- build
 
 # A build folder made with another Windows SDK (or by an older version of
@@ -281,7 +307,7 @@ if ((Test-Path $Build) -and (-not (Test-Path $SdkStamp) -or (Get-Content $SdkSta
 
 Say 'Building HALBERD (the first time takes a while)'
 & cmake -S (Join-Path $Repo 'recomp') -B $Build -G Ninja -DCMAKE_BUILD_TYPE=Release `
-        -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+        -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl "-DHALBERD_LIBRASHADER=$librashader"
 if ($LASTEXITCODE -ne 0) { Fail 'configuring the build failed (see above).' }
 Set-Content -Path $SdkStamp -Value $sdk
 & ninja -C $Build halberd-recomp

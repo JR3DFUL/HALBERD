@@ -181,10 +181,39 @@ void load_library() {
         }
     }
     if (l.handle == nullptr) {
-        l.problem = tried.empty() ? "librashader is not installed" : "librashader did not load (" + tried + ")";
+        if (tried.empty()) {
+            l.problem = "Shader filters need librashader, which this build does not have. Run Play HALBERD again "
+                        "(it now builds it), or use a release download, which comes with it.";
+            log_line("librashader is not installed");
+            return;
+        }
+        log_line("librashader did not load (" + tried + ")");
+        l.problem = "librashader did not load (" + tried + ").";
 #if defined(_WIN32)
-        if (!tried.empty()) {
-            l.problem += "; it may need the Visual C++ runtime";
+        // What it needs that this PC lacks: the release's DLL (tools/
+        // librashader.sh's fallback) needs D3DX9; any build the VC++ runtime.
+        std::string lacking;
+        bool vc = false, dx = false;
+        for (const wchar_t* dll : {L"D3DX9_43.dll", L"MSVCP140.dll", L"VCRUNTIME140.dll", L"VCRUNTIME140_1.dll"}) {
+            HMODULE h = LoadLibraryW(dll);
+            if (h != nullptr) {
+                FreeLibrary(h);
+                continue;
+            }
+            const std::wstring w(dll);
+            lacking += (lacking.empty() ? "" : ", ") + std::string(w.begin(), w.end());
+            (w == L"D3DX9_43.dll" ? dx : vc) = true;
+        }
+        if (!lacking.empty()) {
+            l.problem = "librashader.dll needs " + lacking + ", which this PC does not have.";
+            if (dx) {
+                l.problem += " Run Play HALBERD again to build a librashader without it, or install Microsoft's "
+                             "DirectX End-User Runtime (June 2010).";
+            }
+            if (vc) {
+                l.problem += " Install the Microsoft Visual C++ Redistributable (x64).";
+            }
+            log_line(l.problem);
         }
 #endif
         return;
@@ -273,7 +302,7 @@ std::string short_error(const std::string& text) {
 
 struct Catalogue {
     std::mutex mutex;
-    std::vector<hf::Preset> list;
+    std::vector<hf::Preset> lists[2];  // by Kind
     bool scanned = false;
 };
 Catalogue g_catalogue;
@@ -285,6 +314,10 @@ std::vector<fs::path> shipped_dirs() {
 
 fs::path user_dir() {
     return halberd::options().data_dir / "filters";
+}
+
+const char* kind_folder(hf::Kind kind) {
+    return kind == hf::Kind::Texture ? "texture" : "screen";
 }
 
 std::string lower(std::string s) {
@@ -470,12 +503,12 @@ void scan_dir(const fs::path& root, bool user, std::map<std::string, hf::Preset>
     }
 }
 
-void scan_locked() {
+std::vector<hf::Preset> scan_kind(hf::Kind kind) {
     std::map<std::string, hf::Preset> found;
     for (const fs::path& d : shipped_dirs()) {
-        scan_dir(d, false, found);
+        scan_dir(d / kind_folder(kind), false, found);
     }
-    scan_dir(user_dir(), true, found);
+    scan_dir(user_dir() / kind_folder(kind), true, found);
     std::vector<hf::Preset> list;
     for (auto& [id, p] : found) list.push_back(std::move(p));
     // Same names: told apart by their folder.
@@ -492,8 +525,31 @@ void scan_locked() {
         const std::string la = lower(a.name), lb = lower(b.name);
         return la != lb ? la < lb : a.id < b.id;
     });
-    g_catalogue.list = std::move(list);
+    return list;
+}
+
+void scan_locked() {
+    g_catalogue.lists[0] = scan_kind(hf::Kind::Texture);
+    g_catalogue.lists[1] = scan_kind(hf::Kind::Screen);
     g_catalogue.scanned = true;
+}
+
+bool find_in(const std::vector<hf::Preset>& list, const std::string& id, hf::Preset& out) {
+    for (const hf::Preset& p : list) {
+        if (p.id == id) {
+            out = p;
+            return true;
+        }
+    }
+    // A bare file name: the first preset of that name.
+    const std::string name = fs::path(id).filename().string();
+    for (const hf::Preset& p : list) {
+        if (fs::path(p.id).filename().string() == name) {
+            out = p;
+            return true;
+        }
+    }
+    return false;
 }
 
 // ------------------------------------------------------------------ filter chains
@@ -945,28 +1001,37 @@ void serve_texture_worker(RT64::Application* app) {
 
 // ------------------------------------------------------------------ public
 
-void hf::load() {
+fs::path hf::user_folder() {
     std::error_code ec;
-    fs::create_directories(user_dir(), ec);
+    fs::create_directories(user_dir() / kind_folder(Kind::Texture), ec);
+    fs::create_directories(user_dir() / kind_folder(Kind::Screen), ec);
+    return user_dir();
+}
+
+void hf::load() {
+    user_folder();
     {
         std::lock_guard lock(g_catalogue.mutex);
         scan_locked();
-        log_line(std::to_string(g_catalogue.list.size()) + " presets (" + user_dir().string() + " and the shipped folder)");
+        log_line(std::to_string(g_catalogue.lists[0].size()) + " texture and " + std::to_string(g_catalogue.lists[1].size()) +
+                 " screen presets (" + user_dir().string() + " and the shipped folder)");
     }
     const halberd::Settings& s = halberd::settings();
     Preset p;
     if (!s.screen_filter_preset.empty()) {
-        log_line("screen filter: " + s.screen_filter_preset + (find(s.screen_filter_preset, p) ? "" : " (not found)"));
+        log_line("screen filter: " + s.screen_filter_preset +
+                 (find(Kind::Screen, s.screen_filter_preset, p) ? "" : " (not found)"));
     }
     if (!s.texture_filter_preset.empty() && s.texture_filter_preset != kXbrzCpu) {
-        log_line("2D texture filter: " + s.texture_filter_preset + (find(s.texture_filter_preset, p) ? "" : " (not found)"));
+        log_line("2D texture filter: " + s.texture_filter_preset +
+                 (find(Kind::Texture, s.texture_filter_preset, p) ? "" : " (not found)"));
     }
 }
 
-std::vector<hf::Preset> hf::presets() {
+std::vector<hf::Preset> hf::presets(Kind kind) {
     std::lock_guard lock(g_catalogue.mutex);
     if (!g_catalogue.scanned) scan_locked();
-    return g_catalogue.list;
+    return g_catalogue.lists[kind == Kind::Texture ? 0 : 1];
 }
 
 void hf::rescan() {
@@ -974,24 +1039,12 @@ void hf::rescan() {
     scan_locked();
 }
 
-bool hf::find(const std::string& id, Preset& out) {
+bool hf::find(Kind kind, const std::string& id, Preset& out) {
     if (id.empty()) return false;
     std::lock_guard lock(g_catalogue.mutex);
     if (!g_catalogue.scanned) scan_locked();
-    for (const Preset& p : g_catalogue.list) {
-        if (p.id == id) {
-            out = p;
-            return true;
-        }
-    }
-    // A bare file name: the first preset of that name.
-    for (const Preset& p : g_catalogue.list) {
-        if (fs::path(p.id).filename().string() == id) {
-            out = p;
-            return true;
-        }
-    }
-    return false;
+    const int own = kind == Kind::Texture ? 0 : 1;
+    return find_in(g_catalogue.lists[own], id, out) || find_in(g_catalogue.lists[1 - own], id, out);
 }
 
 bool hf::library_ready(std::string* why) {
@@ -1006,7 +1059,9 @@ bool hf::check() {
         return false;
     }
     int shipped = 0, bad = 0;
-    for (const Preset& p : presets()) {
+    std::vector<Preset> all = presets(Kind::Texture);
+    for (const Preset& p : presets(Kind::Screen)) all.push_back(p);
+    for (const Preset& p : all) {
         if (p.user) continue;
         shipped++;
         libra_shader_preset_t preset = nullptr;
@@ -1084,7 +1139,7 @@ void hf::screen_present(RT64::Application* app, plume::RenderCommandList* list, 
     if (s->chain == nullptr) {
         if (s->loading == nullptr) {
             Preset preset;
-            if (!find(want, preset)) {
+            if (!find(Kind::Screen, want, preset)) {
                 set_screen_problem("Not found in the filters folders.");
                 return;
             }
