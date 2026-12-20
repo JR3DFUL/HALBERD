@@ -97,7 +97,7 @@ texture_filter_2d = "same"
 # on the console).
 sharp_distant_textures = true
 # Textures enlarged with xBRZ: 0 (off) or 2-6 (times larger). Each texture is
-# enlarged the first time it is drawn and kept in the textures folder of the
+# enlarged the first time it is drawn and kept in cache/textures in the
 # data directory.
 texture_upscale = 0
 # Frame rate: "original" (the game's own, 30 or 60), "display" (the

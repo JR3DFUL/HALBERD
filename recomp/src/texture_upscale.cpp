@@ -74,7 +74,7 @@ int g_present_factor = 0;      // present thread: the pack RT64 has loaded
 bool g_dirty = false;
 Clock::time_point g_saved{};
 
-fs::path root() { return halberd::options().data_dir / "textures"; }
+fs::path root() { return halberd::options().data_dir / "cache" / "textures"; }  // (a cache: never in save backups)
 fs::path dump_dir() { return root() / "dump"; }
 fs::path pack_dir(int factor) { return root() / ("xbrz" + std::to_string(factor)); }
 

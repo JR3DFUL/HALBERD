@@ -207,7 +207,12 @@ bool parse_args(int argc, char** argv, int& exit_now) {
 }
 
 bool start_fullscreen() {
-    return halberd::options().fullscreen.value_or(halberd::settings().fullscreen);
+    if (halberd::options().fullscreen) return *halberd::options().fullscreen;
+    // RecompLauncher's Big Picture mode (a controller, the couch): fullscreen.
+    if (const char* m = std::getenv("RECOMPLAUNCHER_MODE"); m != nullptr && std::strcmp(m, "bigpicture") == 0) {
+        return true;
+    }
+    return halberd::settings().fullscreen;
 }
 
 // ------------------------------------------------------------ gfx callbacks
@@ -954,7 +959,8 @@ namespace {
 // With nowhere for output to go -- a windowed Windows build started from
 // Explorer or a launcher (no console, no redirection), or a macOS app
 // started from Finder (stdout is /dev/null) -- the log goes to halberd.log
-// in the data directory, replaced on every start. Output that is a
+// in the data directory (the two runs before keep theirs as halberd.1.log
+// and halberd.2.log). Output that is a
 // terminal, a pipe or a file is left alone, except under RecompLauncher
 // (RECOMPLAUNCHER=1): its crash report sends the newest .log in the data
 // folder, so the log always goes there.
@@ -976,6 +982,10 @@ void log_to_file_without_output(const std::filesystem::path& data_dir) {
     std::error_code ec;
     std::filesystem::create_directories(data_dir, ec);
     const std::filesystem::path log = data_dir / "halberd.log";
+    // The two runs before keep theirs: halberd.1.log, then halberd.2.log.
+    std::filesystem::remove(data_dir / "halberd.2.log", ec);
+    std::filesystem::rename(data_dir / "halberd.1.log", data_dir / "halberd.2.log", ec);
+    std::filesystem::rename(log, data_dir / "halberd.1.log", ec);
     // stderr shares stdout's open file, so both write at one position: two
     // separate opens would each keep their own, and overwrite each other.
 #if defined(_WIN32)
