@@ -696,6 +696,8 @@ void texture_filter_rows(halberd::Settings& s) {
         }
     } else if (!s.texture_filter_preset.empty()) {
         if (const std::string why = halberd::filters::texture_problem(); !why.empty()) note_row(why);
+    } else if (const std::string why = halberd::filters::guard_note(halberd::filters::Kind::Texture); !why.empty()) {
+        note_row(why);
     }
 }
 
@@ -704,6 +706,8 @@ void screen_filter_rows(halberd::Settings& s) {
     preset_combo("##screenpreset", halberd::filters::Kind::Screen, s.screen_filter_preset, {});
     if (!s.screen_filter_preset.empty()) {
         if (const std::string why = halberd::filters::screen_problem(); !why.empty()) note_row(why);
+    } else if (const std::string why = halberd::filters::guard_note(halberd::filters::Kind::Screen); !why.empty()) {
+        note_row(why);
     }
 }
 
