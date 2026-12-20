@@ -82,7 +82,9 @@ All N64 buttons can be remapped in Esc > Controls. Up to four controllers are su
   GameShark-style patches (from the `patches` folder).
 - **Audio and controls:** volume, button remapping, stick deadzone, rumble.
 - **RecompLauncher support:** setup, settings on the game page, save backups, logs in crash
-  reports, fullscreen in Big Picture mode.
+  reports, fullscreen in Big Picture mode, and
+  [Recomp Achievements](https://github.com/elripalda/RecompAchievements) (once a list for Kirby 64
+  exists).
 
 Settings apply immediately.
 
