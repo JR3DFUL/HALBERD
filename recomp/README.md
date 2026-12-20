@@ -1043,7 +1043,11 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the ability box is split into rows the same way (player 1's power on
   top, player 2's below, half size; the whole box, frame included, pink
   above and yellow below); the point-star / boss row and the
-  lives stay as they are. `src/coop.cpp`: the
+  lives stay as they are. In each of the five HUD themes (the file
+  select's display setting) the split follows the theme's own pictures:
+  the bar's pattern stays where it is, an empty slot that is a mark (an
+  X, a ring, a frame) is drawn smaller as it is, and only the theme's
+  panels are tinted (the dark LCD theme's by their lines). `src/coop.cpp`: the
   second Kirby is the game's own player object (job 0x12) in object slot
   0x6F, and whenever the object manager runs it (`omGUpdateObj`,
   `omGDispatchProc`) it impersonates player 1 -- slot 0 and 0x6F trade
