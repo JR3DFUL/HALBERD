@@ -39,19 +39,19 @@ file, or a `.zip` containing one. Other versions are rejected.
 
 ## Controls
 
-| Button              | Keyboard         | Controller                              |
-| ------------------- | ---------------- | --------------------------------------- |
-| D-pad (moves Kirby) | Arrow keys       | D-pad                                   |
-| Control stick       | W A S D          | Left stick                              |
-| A                   | X                | A (bottom face button)                  |
-| B                   | C                | X (left face button)                    |
-| Z                   | Z                | Either trigger                          |
-| L / R               | A / S            | Shoulder buttons                        |
-| C buttons           | I J K L          | Right stick (Y is also C-up, B C-right) |
-| Start               | Enter            | Start                                   |
-| Settings menu       | Esc              | Back                                    |
-| Fullscreen          | F11 or Alt+Enter |                                         |
-| Quit                | Ctrl+Q           |                                         |
+| Button        | Keyboard         | Controller       |
+| ------------- | ---------------- | ---------------- |
+| D-pad         | Arrow keys       | D-pad            |
+| Control stick | W A S D          | Left stick       |
+| A             | X                | A                |
+| B             | C                | X                |
+| Z             | Z                | Either trigger   |
+| L / R         | A / S            | Shoulder buttons |
+| C buttons     | I J K L          | Right stick      |
+| Start         | Enter            | Start            |
+| Settings menu | Esc              | Back             |
+| Fullscreen    | F11 or Alt+Enter |                  |
+| Quit          | Ctrl+Q           |                  |
 
 All N64 buttons can be remapped in Esc > Controls. Up to four controllers are supported.
 
