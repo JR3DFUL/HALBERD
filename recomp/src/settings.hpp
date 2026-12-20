@@ -88,7 +88,6 @@ struct Settings {
     ColorFormat color_format = ColorFormat::Auto;
     Buffering display_buffering = Buffering::Triple;
     bool show_fps = false;
-    bool path_tracing = false;           // path_trace_*.cpp
 
     // [audio]
     double volume = 100.0;  // percent

@@ -76,7 +76,6 @@
 #include <setjmp.h>
 
 #include "halberd.hpp"
-#include "path_trace.hpp"
 #include "settings.hpp"
 
 #if defined(__linux__)
@@ -473,10 +472,9 @@ uint32_t g_draws = 0;
 uint32_t g_cursor = kLists;
 
 // RT64 draws in-between frames (rt64_context.cpp keeps the original rate in
-// cutscenes and while path tracing).
+// cutscenes).
 bool between_frames() {
-    return halberd::settings().refresh_rate != halberd::RefreshMode::Original && !halberd::cutscene_playing() &&
-           !halberd::pt::enabled();
+    return halberd::settings().refresh_rate != halberd::RefreshMode::Original && !halberd::cutscene_playing();
 }
 
 inline uint32_t& word(uint8_t* rdram, uint32_t a) {

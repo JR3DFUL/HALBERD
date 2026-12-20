@@ -560,7 +560,7 @@ one-line summary of the settings in effect.
 | section | settings |
 |---|---|
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
-| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_upscale` (0: off, 2-6: textures enlarged that many times with xBRZ the first time they are drawn, through RT64's texture dump and replacements; kept in `cache/textures/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; `src/texture_upscale.cpp`); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below); `path_tracing` (false: path traced sun and sky light over the game's picture, below) |
+| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_upscale` (0: off, 2-6: textures enlarged that many times with xBRZ the first time they are drawn, through RT64's texture dump and replacements; kept in `cache/textures/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; `src/texture_upscale.cpp`); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below) |
 | `[audio]` | `volume` (0-100, default 100) |
 | `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false: Kirby's movement) with `kirby_speed` (1.0-3.0, default 1.5) and `infinite_flight` (false); `menus_4_3` (true: widescreen only while a level is played); `remove_black_border` (false); `crystal_tracker` (true: the level's crystal shards under the HUD's lives box); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
 | `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
@@ -597,60 +597,6 @@ the log gets a line every ten seconds: pictures presented per second, the
 game's frames per second and the share shown the usual number of VIs,
 and RT64's game rate, target and display rate (target 0 while a cutscene
 plays: RT64 at `original`, above).
-
-### Path tracing
-
-RT64's own path tracer is not in its public code, so HALBERD has one
-(`[graphics] path_tracing`, Graphics > Renderer > Path tracing; any GPU, no
-ray tracing hardware needed). Each frame `src/path_trace_capture.cpp` walks
-the game's display lists as the RSP would (F3DEX2, S2DEX2) and rebuilds the
-3D scene in world space: geometry, textures with the combiner baked in, the
-camera, which pixels 2D is drawn over, the game's light, the colour of the
-backdrop drawn behind the scene, and where each vertex was the frame before
-(each vertex load is matched with the same load of the last frame).
-`src/path_trace_render.cpp` builds a BVH of it on a thread of its own and,
-on RT64's present thread, traces it in compute shaders
-(`shaders/PathTrace*.hlsl`, compiled with RT64's own shader build: SPIR-V,
-DXIL on Windows, Metal on macOS) on a queue of its own: per pixel one path,
-a soft shadow ray toward the sun and a ray that finds the sky or the surface
-light bounces off (lit by the sun, with its own shadow ray, and by ambient
-light), accumulated over frames (moving characters keep their history: it
-follows their vertices) and filtered.
-
-The light is put together as the legacy RT64 (DarioSamo's path tracer that
-sm64rt uses) lights a level, in the picture's own units: the sun (the hue of
-the game's light, warmed), an eye light, unshadowed ambient, the sky's light
-(the backdrop's colour) and the bounce. Every surface gets all of it,
-characters too. RT64's picture is multiplied by that light; a vertex colour
-stays part of the surface's colour, while on surfaces the game lights itself
-(characters, much of the scenery) the game's lighting is first divided out
-and replaced by the same lights without their direction (as sm64rt does with
-the N64 lights). The game's round shadows under characters (dark
-see-through layers) are taken back off, the traced shadows standing in for
-them. Each pixel of the picture is matched with the traced pixels that saw
-the same surface (its own ray is tested against their triangles), so the
-light keeps the picture's edges at a lower internal resolution, and is
-carried to RT64's in-between frames through the camera between the last two
-frames (the user's frame rate stays in effect; tracing runs once a game
-frame). 2D and the backdrop are left as drawn; it lines up with the picture
-in every aspect and border setting. It keeps itself within a GPU budget
-(`HALBERD_PT_BUDGET_MS`, 4 ms) by lowering its internal resolution (0.66,
-0.5 by default, 0.4, 0.33 of the 3D area; each step is logged).
-
-Knobs (environment): `HALBERD_PT_STATS=1` (times per stage, pictures per
-second), `HALBERD_PT_SCALE` (fixed internal resolution), the look:
-`HALBERD_PT_SUN` (0.8), `HALBERD_PT_SUN_RADIUS` (degrees, 4),
-`HALBERD_PT_AMBIENT` (0.2), `HALBERD_PT_EYE` (0.1), `HALBERD_PT_SKY` (0.35),
-`HALBERD_PT_SKY_TINT` (0.3), `HALBERD_PT_TINT` (0.15), `HALBERD_PT_BOUNCE`
-(0.5), `HALBERD_PT_BOUNCE_AMBIENT` (0.3), `HALBERD_PT_EXPOSURE` (0.95),
-`HALBERD_PT_CURVE` (1.3, an exponent on the light: contrast),
-`HALBERD_PT_HIGHLIGHTS` (0.5, how much brightening above the picture is
-kept), `HALBERD_PT_FLOOR`, `HALBERD_PT_MAX` (2), `HALBERD_PT_LAYERS=0`
-(keep the game's round shadows);
-`HALBERD_PT_UPSAMPLE=0` (plain bilinear), `HALBERD_PT_DEBUG=1..13` (views:
-1 albedo, 2 normals, 3 factor, 4 sun, 5 indirect, 6 depth, 7 unfiltered,
-8 albedo over the picture, 9 left half lit, 10 colour factor, 11 moving /
-lit / static, 12 light, 13 albedo x light).
 
 ### Enhancements
 
@@ -1193,7 +1139,7 @@ close just the list. Pages: **Graphics** (display: fullscreen, window size,
 resolution, supersampling, MSAA, frame rate, vsync, show FPS; textures: 3D
 and 2D filter, distant-texture detail, xBRZ upscaling, 2D upscaling, screen
 scaling; renderer: graphics API, buffering and colour precision, marked
-"restart", and path tracing, below), **Enhancements** (see
+"restart"), **Enhancements** (see
 Enhancements and Patches), **Audio** (volume), **Controls** (stick,
 deadzone, rumble, keyboard player, re-paired at once; the stick working
 the D-pad; the Buttons table, below), **General** (version, data folder). At the bottom: Resume on the
@@ -1234,8 +1180,8 @@ only updates while the game presents frames. Checked on Linux with Vulkan
 (lavapipe): drawing, mouse, keyboard and a virtual controller
 (`HALBERD_TEST_PADS`), changes applied live and saved, the game seeing no
 input while it is open. The Direct3D 12 and Metal paths are built in CI
-but have not drawn a menu yet (CI has no GPU that runs the game), and the
-path-tracing switch needs a ray-tracing GPU. `HALBERD_TEST_MENU=1` opens
+but have not drawn a menu yet (CI has no GPU that runs the game).
+`HALBERD_TEST_MENU=1` opens
 the menu at start (for tests).
 
 ### Keys and hotkeys

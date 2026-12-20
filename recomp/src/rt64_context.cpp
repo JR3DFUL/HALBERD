@@ -33,7 +33,6 @@
 
 #include "halberd.hpp"
 #include "menu.hpp"
-#include "path_trace.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -583,9 +582,6 @@ public:
         app_->state->rsp->reset();
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         uint32_t start = zoomed != 0 ? zoomed : dl;
-        if (halberd::pt::enabled()) {
-            halberd::pt::capture(rdram_, start, task->t.ucode_data & 0x3FFFFFF);  // (path_trace_capture.cpp)
-        }
         const uint32_t guarded = halberd::interp_guard(rdram_, start);  // (interp_guard.cpp)
         halberd::texture_upscale_gfx(app_.get());                        // (texture_upscale.cpp)
         // Above the original refresh rate RT64 also matches each frame's
@@ -594,9 +590,7 @@ public:
         // leaves Ripple Star, the glow around the planet came out of that as a
         // white sheet over half the picture or a thin line, changing from frame
         // to frame. So while a cutscene plays RT64 is set to the original
-        // rate, which leaves the matching out. (Path tracing lights the
-        // in-between frames too: path_trace_render.cpp carries the last
-        // frame's light over to them.)
+        // rate, which leaves the matching out.
         if (const bool original = halberd::cutscene_playing();
             original != user_settings::g_original_rate) {
             user_settings::g_original_rate = original;

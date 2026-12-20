@@ -668,8 +668,6 @@ void page_graphics(halberd::Settings& s) {
         static const char* const kColor[] = {"Automatic", "Standard", "High precision"};
         row("Color precision", true);
         enum_combo("##color", s.color_format, kColor, 3);
-        row("Path tracing (beta)");
-        ImGui::Checkbox("##rt", &s.path_tracing);
     }
     hint(info.c_str());
 }
