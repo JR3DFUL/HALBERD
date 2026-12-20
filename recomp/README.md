@@ -115,7 +115,10 @@ publishes it (`.github/workflows/release.yml`):
 2. Write the release notes in `docs/releases/v0.2.1.md` (what changed;
    they become the release's text).
 3. Commit both, tag that commit `v0.2.1` and push the tag
-   (`git tag v0.2.1 && git push origin v0.2.1`).
+   (`git tag v0.2.1 && git push origin v0.2.1`). GitHub starts no workflow
+   for a tag on a commit whose message says `[skip ci]`; then start the
+   workflow by hand instead (Actions > release > Run workflow, on that
+   branch, with the tag `v0.2.1`), which makes the tag on that commit.
 
 The workflow first checks that the tag is `v` + `kVersion` and that the
 notes exist (otherwise nothing is built), then runs the CI build on every
