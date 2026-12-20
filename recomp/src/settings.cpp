@@ -146,7 +146,7 @@ infinite_flight = false
 cutscenes_4_3 = true
 # crystal_tracker: in a level, the HUD shows the level's three crystal
 # shards under the lives box, each one taken filled.
-crystal_tracker = true
+crystal_tracker = false
 # Co-op (experimental): in a level, START on controller 2 drops in a
 # second Kirby; holding START for two seconds drops out.
 # coop_boss_scale: a boss's (and a miniboss's) health grows by this many
