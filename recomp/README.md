@@ -30,7 +30,10 @@ own decomp (`kirby64_decomp`), which HALBERD otherwise does not use.
 
 HALBERD is GPL-3.0 (`../COPYING`). The executable links N64ModernRuntime
 (GPL-3.0), RT64 (MIT) and N64Recomp's headers (MIT). Files adapted from
-Zelda64Recomp (GPL-3.0) say so in their header.
+Zelda64Recomp (GPL-3.0) say so in their header. It also links the Recomp
+Achievements library (Recomp Achievements License 1.0, whose section 2 lets a
+game released under the GPL use it under the GPL; it carries rcheevos and
+cJSON, both MIT).
 
 ## Build and run
 
@@ -149,6 +152,20 @@ To be listed on RecompLauncher, send in the repository at
 <https://recomplauncher.com/submit>; it installs from these releases and
 reads `recomplauncher.json` from each file.
 
+### Achievements (RecompLauncher)
+
+`src/achievements.cpp` links [Recomp Achievements](https://github.com/elripalda/RecompAchievements),
+RecompLauncher's achievement system. The game's list (rules on the N64's
+memory, made in RecompLauncher's List Builder) is hosted by RecompLauncher and
+sent when the launcher starts the game; the library checks it once per game
+update (about 30 a second; the entry of `func_80000510`, on the game thread)
+and reports unlocks to the launcher over a local pipe. Rules use N64 RDRAM addresses
+(`0x000000`-`0x7FFFFF`) and console byte order. Started any other way (no
+`RL_SESSION`) it does nothing: no connection, no files, nothing on screen.
+`RL_ACH_TEST=<list.json>` (or `1`) is the library's Test Mode for list makers:
+unlocks go to the log and to `rl_achievements_test.log`. Its RetroAchievements
+part is not built. The `game` it reports is `halberd`.
+
 ### Installing (Linux)
 
     cmake --install recomp/build --prefix ~/.local      # or /usr/local with sudo
@@ -156,7 +173,7 @@ reads `recomplauncher.json` from each file.
 installs `bin/halberd-recomp`, `share/doc/halberd-recomp/` (this README,
 HALBERD's `COPYING`, and under `licenses/` the licences of everything linked
 into the binary: N64ModernRuntime, N64Recomp, RT64 and their bundled
-libraries, toml++), and a desktop entry plus icon
+libraries, toml++, Recomp Achievements with rcheevos and cJSON), and a desktop entry plus icon
 (`share/applications/halberd-recomp.desktop`,
 `share/icons/hicolor/256x256/apps/halberd-recomp.png`; the icon is the H of
 the HALBERD logo, original artwork, no game assets). The dependencies' own install rules (zstd headers
@@ -273,6 +290,7 @@ Pinned in `deps.sh` (and nowhere else), cloned with submodules into
 | N64ModernRuntime | `e4342ae030a9d94aa97a81aafd3368ed7daa74df` | GPL-3.0 |
 | rt64 | `d9817c68ffd7328cd0af383af124971489366e18` | MIT |
 | xBRZ (`xbrz.h`, `xbrz.cpp`, `config.h` from PPSSPP's `ext/xbrz`, checked by SHA-256) | `cff8ff8fc30f6402ce731dc8cd92848865925974` | GPL-3.0 |
+| RecompAchievements (`sdk/`: the rl_achievements library, built without RetroAchievements) | `3b95f14d195a56e24cc12608d52b408398bd561a` | Recomp Achievements License 1.0, used under GPL-3.0 (its section 2); rcheevos and cJSON MIT |
 
 N64ModernRuntime carries its own N64Recomp submodule at the same commit
 (`598ce20`); the program is built with that one: its recompiler library,

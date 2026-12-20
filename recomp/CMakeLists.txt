@@ -14,6 +14,8 @@
 # HALBERD_DEPS_DIR (default: ../third_party), fetched by recomp/deps.sh:
 #   N64ModernRuntime  (librecomp + ultramodern, GPL-3.0; carries N64Recomp)
 #   rt64              (renderer, MIT)
+#   RecompAchievements (RecompLauncher's achievements, src/achievements.cpp;
+#                      Recomp Achievements License 1.0, used under GPL-3.0)
 # They are used unmodified. Never patch them in place.
 
 cmake_minimum_required(VERSION 3.20)
@@ -104,6 +106,7 @@ get_filename_component(HALBERD_DEPS_DIR "${HALBERD_DEPS_DIR}" ABSOLUTE)
 set(N64MODERNRUNTIME_DIR "${HALBERD_DEPS_DIR}/N64ModernRuntime")
 set(RT64_DIR "${HALBERD_DEPS_DIR}/rt64")
 set(XBRZ_DIR "${HALBERD_DEPS_DIR}/xbrz")
+set(RECOMPACHIEVEMENTS_DIR "${HALBERD_DEPS_DIR}/RecompAchievements")
 
 set(TOMLPLUSPLUS_INCLUDE_DIR "${N64MODERNRUNTIME_DIR}/N64Recomp/lib/tomlplusplus/include")
 
@@ -114,7 +117,8 @@ foreach(dep_file
         "${N64MODERNRUNTIME_DIR}/thirdparty/xxHash/xxh3.h"
         "${RT64_DIR}/CMakeLists.txt"
         "${RT64_DIR}/src/contrib/plume/CMakeLists.txt"
-        "${XBRZ_DIR}/xbrz.cpp")
+        "${XBRZ_DIR}/xbrz.cpp"
+        "${RECOMPACHIEVEMENTS_DIR}/sdk/CMakeLists.txt")
     if (NOT EXISTS "${dep_file}")
         message(FATAL_ERROR
             "Missing ${dep_file}.\n"
@@ -183,6 +187,11 @@ find_package(SDL2 REQUIRED)
 set(THREADS_PREFER_PTHREAD_FLAG TRUE)
 find_package(Threads REQUIRED)
 
+# Recomp Achievements (src/achievements.cpp): the rl_achievements library,
+# without its RetroAchievements part.
+set(RL_ACH_RETROACHIEVEMENTS OFF)
+add_subdirectory("${RECOMPACHIEVEMENTS_DIR}/sdk" ${CMAKE_BINARY_DIR}/rl_achievements EXCLUDE_FROM_ALL)
+
 # The sources include <SDL2/SDL.h>, which every SDL2 package layout provides
 # except SDL's VC development package (SDL.h straight in include/). For that
 # one, forwarding headers under <build>/sdl2-forward/SDL2/ bridge the gap.
@@ -229,6 +238,7 @@ add_executable(halberd-recomp
     src/texture_filter.cpp
     src/coop.cpp
     src/crystal_tracker.cpp
+    src/achievements.cpp
     src/border_zoom.cpp
     src/interp_guard.cpp
     src/texture_upscale.cpp
@@ -311,6 +321,7 @@ target_link_libraries(halberd-recomp PRIVATE
     ultramodern
     rt64
     halberd_xbrz
+    rl_achievements
     nfd
     SDL2::SDL2
     Threads::Threads
@@ -403,6 +414,9 @@ set(HALBERD_THIRD_PARTY_LICENSES
     "ddspp.txt|${RT64_DIR}/src/contrib/ddspp/LICENSE"
     "stb.txt|${RT64_DIR}/src/contrib/stb/LICENSE"
     "xBRZ.txt|${XBRZ_DIR}/xbrz.h"   # GPL-3.0 notice at its top (as HALBERD's COPYING)
+    "RecompAchievements.txt|${RECOMPACHIEVEMENTS_DIR}/LICENSE"
+    "rcheevos.txt|${RECOMPACHIEVEMENTS_DIR}/sdk/third_party/rcheevos/LICENSE"
+    "cJSON.txt|${RECOMPACHIEVEMENTS_DIR}/sdk/third_party/cjson/LICENSE"
 )
 if (WIN32)
     # SDL2.dll is shipped next to the executable on Windows (see above).
