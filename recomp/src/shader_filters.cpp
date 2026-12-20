@@ -552,12 +552,75 @@ bool find_in(const std::vector<hf::Preset>& list, const std::string& id, hf::Pre
     return false;
 }
 
+// ------------------------------------------------------------------ crash guard
+//
+// A driver can crash on a preset (NVIDIA's did, on a bad image format). While
+// a filter's chain is made and its first frames (screen) or textures
+// (texture) run, a marker file in the data folder names it; it is removed
+// after those, on a failure that was caught, and on a clean exit. A start
+// that finds one turns that filter off (and saves that) with a menu note.
+
+constexpr uint64_t kGuardFrames = 120;   // screen: presented frames
+constexpr int kGuardTextures = 16;       // texture: textures filtered
+
+std::mutex g_guard_mutex;
+std::string g_guard_note[2];  // by Kind, set at the start
+std::atomic<bool> g_quitting{false};
+
+fs::path guard_file(hf::Kind kind) {
+    return halberd::options().data_dir / (kind == hf::Kind::Texture ? "texture-filter.running" : "screen-filter.running");
+}
+
+void guard_arm(hf::Kind kind, const std::string& id) {
+    if (g_quitting.load()) return;
+    std::ofstream f(guard_file(kind), std::ios::binary | std::ios::trunc);
+    f << id << "\n";
+}
+
+void guard_clear(hf::Kind kind) {
+    std::error_code ec;
+    fs::remove(guard_file(kind), ec);
+}
+
+// Main thread, at the start: a marker left behind turns its filter off.
+void guard_check() {
+    halberd::Settings& set = halberd::settings_for_menu();
+    const halberd::Settings before = set;
+    for (hf::Kind kind : {hf::Kind::Screen, hf::Kind::Texture}) {
+        std::string id;
+        if (!read_text(guard_file(kind), id)) {
+            continue;
+        }
+        while (!id.empty() && (id.back() == '\n' || id.back() == '\r')) id.pop_back();
+        guard_clear(kind);
+        std::string& preset = kind == hf::Kind::Screen ? set.screen_filter_preset : set.texture_filter_preset;
+        if (preset.empty() || preset == hf::kXbrzCpu) {
+            continue;
+        }
+        const char* what = kind == hf::Kind::Screen ? "screen filter" : "2D texture filter";
+        log_line(std::string("HALBERD closed while the ") + what + " " + id + " was starting; " + what + " " + preset +
+                 " turned off");
+        preset.clear();
+        std::lock_guard lock(g_guard_mutex);
+        g_guard_note[kind == hf::Kind::Texture ? 0 : 1] =
+            std::string("The ") + what + " was turned off because HALBERD closed while it was on (" + id +
+            "). Choose it again to retry.";
+    }
+    std::string why;
+    if ((set.screen_filter_preset != before.screen_filter_preset ||
+         set.texture_filter_preset != before.texture_filter_preset) &&
+        !halberd::save_settings_changes(halberd::options().settings_path, before, set, why)) {
+        log_line("could not save settings.toml: " + why);
+    }
+}
+
 // ------------------------------------------------------------------ filter chains
 
 // A librashader filter chain for RT64's graphics API.
 struct Chain {
     GraphicsAPI api = GraphicsAPI::Automatic;
     libra_vk_filter_chain_t vk = nullptr;
+    VkFormat swap_format = VK_FORMAT_UNDEFINED;  // Vulkan: the swap chain's (see vk_format)
 #if defined(_WIN32)
     libra_d3d12_filter_chain_t d3d12 = nullptr;
 #endif
@@ -573,6 +636,15 @@ struct Chain {
 #endif
     }
 };
+
+// A texture's VkFormat for librashader. plume fills VulkanTexture::imageFormat
+// only for the textures it makes: a swap chain image's stays
+// VK_FORMAT_UNDEFINED, and a render pass or view made with that crashed
+// NVIDIA's driver (an integer division by zero), so the swap chain's own
+// format is taken. VK_FORMAT_UNDEFINED: unknown (the caller skips).
+VkFormat vk_format(const Chain& chain, const plume::VulkanTexture* t) {
+    return t->imageFormat != VK_FORMAT_UNDEFINED ? t->imageFormat : chain.swap_format;
+}
 
 // Why presets cannot run on this API (empty: they can).
 std::string api_problem(Librashader& l, GraphicsAPI api) {
@@ -604,6 +676,9 @@ bool create_chain(Librashader& l, RT64::Application* app, RT64::RenderWorker* wo
         return false;
     }
     chain.api = app->chosenGraphicsAPI;
+    if (chain.api == GraphicsAPI::Vulkan && app->swapChain != nullptr) {
+        chain.swap_format = static_cast<plume::VulkanSwapChain*>(app->swapChain.get())->pickedSurfaceFormat.format;
+    }
     plume::RenderCommandList* list = worker->commandList.get();
     list->begin();
     libra_error_t e = nullptr;
@@ -669,8 +744,14 @@ bool run_chain(Librashader& l, Chain& chain, plume::RenderCommandList* list, uin
     if (chain.api == GraphicsAPI::Vulkan && chain.vk != nullptr) {
         auto* in = static_cast<plume::VulkanTexture*>(input);
         auto* out = static_cast<plume::VulkanTexture*>(output);
-        const libra_image_vk_t src = {in->vk, in->imageFormat, in_w, in_h};
-        const libra_image_vk_t dst = {out->vk, out->imageFormat, out_w, out_h};
+        const VkFormat in_format = vk_format(chain, in), out_format = vk_format(chain, out);
+        if (in_format == VK_FORMAT_UNDEFINED || out_format == VK_FORMAT_UNDEFINED || in_w == 0 || in_h == 0 ||
+            out_w == 0 || out_h == 0 || viewport.width == 0 || viewport.height == 0) {
+            why = "an image of unknown format or no size";
+            return false;
+        }
+        const libra_image_vk_t src = {in->vk, in_format, in_w, in_h};
+        const libra_image_vk_t dst = {out->vk, out_format, out_w, out_h};
         frame_vk_opt_t opt = {};
         opt.version = LIBRASHADER_CURRENT_VERSION;
         opt.clear_history = clear_history;
@@ -753,6 +834,7 @@ struct ScreenFilter {
     std::unique_ptr<Loading> loading;
     std::string failed_id;         // a preset that did not work (not retried until chosen again)
     uint64_t frame = 0;
+    uint64_t good_frames = 0;      // since `chain` came on (crash guard)
     bool clear_history = true;
     // The source image and its draw.
     plume::RenderDescriptorSetBuilder set_builder;
@@ -800,6 +882,7 @@ bool setup_screen(ScreenFilter& s) {
     desc.pixelShader = ps.get();
     desc.renderTargetFormat[0] = plume::RenderFormat::R8G8B8A8_UNORM;
     desc.renderTargetCount = 1;
+    desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();  // (the default's factors are not valid Vulkan values)
     s.pipeline = device->createGraphicsPipeline(desc);
     return s.pipeline != nullptr;
 }
@@ -815,10 +898,12 @@ void finish_loading(ScreenFilter& s) {
         log_line("screen filter " + done->id + " could not be loaded: " + done->why);
         s.failed_id = done->id;
         set_screen_problem("Could not load it: " + short_error(done->why));
+        guard_clear(hf::Kind::Screen);
     } else if (done->id == want) {
         s.chain = std::move(done->chain);
         s.id = done->id;
         s.frame = 0;
+        s.good_frames = 0;
         s.clear_history = true;
         log_line("screen filter on: " + s.id);
         set_screen_problem("");
@@ -835,6 +920,7 @@ void start_loading(ScreenFilter& s, Librashader& l, const hf::Preset& preset) {
     Loading* raw = job.get();
     RT64::Application* app = s.app;
     const fs::path path = preset.path;
+    guard_arm(hf::Kind::Screen, preset.id);
     raw->thread = std::thread([raw, app, path, &l]() {
         auto chain = std::make_unique<Chain>();
         if (create_chain(l, app, raw->worker.get(), path, 0, *chain, raw->why)) {
@@ -911,7 +997,12 @@ void draw_screen(ScreenFilter& s, Librashader& l, plume::RenderCommandList* list
         if (!fb->colorTargets.empty()) swap = const_cast<plume::D3D12Texture*>(fb->colorTargets[0]);
     }
 #endif
-    if (swap == nullptr) {
+    if (swap == nullptr || W == 0 || H == 0 || sw == 0 || sh == 0) {
+        return;
+    }
+    if (api == GraphicsAPI::Vulkan &&
+        vk_format(*s.chain, static_cast<plume::VulkanTexture*>(swap)) == VK_FORMAT_UNDEFINED) {
+        set_screen_problem("Not shown: the window's image format is unknown.");
         return;
     }
     if (s.source == nullptr || s.source_w != sw || s.source_h != sh) {
@@ -975,6 +1066,9 @@ void draw_screen(ScreenFilter& s, Librashader& l, plume::RenderCommandList* list
         set_screen_problem("It failed: " + short_error(why));
         s.chain.reset();
         s.id.clear();
+        guard_clear(hf::Kind::Screen);
+    } else if (++s.good_frames == kGuardFrames) {
+        guard_clear(hf::Kind::Screen);
     }
 }
 
@@ -1008,7 +1102,19 @@ fs::path hf::user_folder() {
     return user_dir();
 }
 
+void hf::quitting() {
+    g_quitting.store(true);
+    guard_clear(Kind::Screen);
+    guard_clear(Kind::Texture);
+}
+
+std::string hf::guard_note(Kind kind) {
+    std::lock_guard lock(g_guard_mutex);
+    return g_guard_note[kind == Kind::Texture ? 0 : 1];
+}
+
 void hf::load() {
+    guard_check();
     user_folder();
     {
         std::lock_guard lock(g_catalogue.mutex);
@@ -1163,6 +1269,7 @@ void hf::screen_shutdown() {
         delete s;
         g_screen = nullptr;
     }
+    guard_clear(Kind::Screen);  // a clean exit
     std::lock_guard lock(g_tex_worker_mutex);
     g_tex_worker.reset();
     g_tex_worker_wanted = false;
@@ -1235,6 +1342,8 @@ struct hf::ImageFilter::Impl {
     uint32_t in_w = 0, in_h = 0, out_w = 0, out_h = 0;
     std::unique_ptr<plume::RenderBuffer> upload, readback;
     uint64_t upload_size = 0, readback_size = 0;
+    int good = 0;          // textures filtered since open (crash guard)
+    bool guarded = false;  // the marker is down
 };
 
 hf::ImageFilter::ImageFilter() : impl_(std::make_unique<Impl>()) {}
@@ -1275,8 +1384,13 @@ bool hf::ImageFilter::open(RT64::Application* app, const Preset& preset, std::st
         m.worker = g_tex_worker.get();
     }
     m.app = app;
+    guard_arm(Kind::Texture, preset.id);
+    m.guarded = true;
+    m.good = 0;
     if (!create_chain(*m.lib, app, m.worker, preset.path, 1, m.chain, why)) {
         set_texture_problem("Could not load it: " + short_error(why));
+        guard_clear(Kind::Texture);
+        m.guarded = false;
         return false;
     }
     set_texture_problem("");
@@ -1286,6 +1400,10 @@ bool hf::ImageFilter::open(RT64::Application* app, const Preset& preset, std::st
 
 void hf::ImageFilter::close() {
     Impl& m = *impl_;
+    if (m.guarded) {
+        guard_clear(Kind::Texture);
+        m.guarded = false;
+    }
     m.chain.release();
     m.input.reset();
     m.output.reset();
@@ -1357,5 +1475,9 @@ bool hf::ImageFilter::run(const uint8_t* rgba, int w, int h, int scale, std::vec
         std::memcpy(out.data() + size_t(y) * ow * 4, rb + size_t(y) * out_pitch, size_t(ow) * 4);
     }
     m.readback->unmap();
+    if (m.guarded && ++m.good == kGuardTextures) {
+        guard_clear(Kind::Texture);
+        m.guarded = false;
+    }
     return true;
 }

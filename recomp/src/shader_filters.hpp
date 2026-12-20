@@ -76,6 +76,11 @@ void screen_shutdown();
 std::string screen_problem();
 // Why presets cannot be texture filters (empty when they can).
 std::string texture_problem();
+// Set at the start when a filter was turned off because HALBERD closed
+// while it was starting (a marker in the data folder).
+std::string guard_note(Kind kind);
+// The main thread, when HALBERD is about to quit normally: the markers go.
+void quitting();
 
 // A preset run on single images, for texture_upscale.cpp's worker thread
 // (one thread uses it). open() on RT64's device; run() takes and gives

@@ -1180,6 +1180,7 @@ void update_gfx(void*) {
 
     if (halberd::quit_requested() && !g_quit_sent) {
         g_quit_sent = true;
+        halberd::filters::quitting();  // a clean exit: the filters' crash markers go (shader_filters.cpp)
         arm_teardown_guard();
         ultramodern::quit();
     }
