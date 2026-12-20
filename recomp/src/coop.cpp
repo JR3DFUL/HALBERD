@@ -3448,6 +3448,9 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                 // game's own hurt and knockback, as from a spit into an enemy).
                 if (u.power != 0) gulp_take_power(rdram, v);
                 const bool down = halberd::settings().coop_friendly_fire || !(health(rdram, v) > 1.0f);
+                // The health gained from a swallow isn't shared: without this the
+                // share code would hand it back to the swallowed player.
+                g.k[h].hp_seen = can_share(rdram, h) ? health(rdram, h) : -1.0f;
                 const uint32_t power = ks_get(rdram, h, kKsAbility, 4);
                 if (power != 0) {
                     fprintf(stdout, "[halberd] co-op: player %c swallowed player %c (health now %.1f, power %u)\n", person_letter(h),
