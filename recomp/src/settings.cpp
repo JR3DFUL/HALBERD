@@ -99,14 +99,13 @@ sharp_distant_textures = true
 # 2D texture filter: each texture is enlarged with it the first time it is
 # drawn and kept in cache/textures in the data directory. "" (off),
 # "xbrz-cpu" (xBRZ on the CPU, texture_upscale times larger), or a shader
-# preset: its path in a filters folder (the filters folder next to the
-# program, or filters in the data directory), e.g.
-# "scalefx.slangp", run at the preset's own scale.
+# preset: its path in filters/texture (next to the program, or in the data
+# directory), e.g. "scalefx.slangp", run at the preset's own scale.
 texture_filter_preset = ""
 # Used with texture_filter_preset = "xbrz-cpu": 2-6 (times larger).
 texture_upscale = 4
-# Screen filter: a shader preset run on the finished picture every frame
-# ("" off), as texture_filter_preset, e.g. "crt-geom.slangp".
+# Screen filter, run on the finished picture every frame: "" (off) or a
+# preset's path in filters/screen, e.g. "crt-geom.slangp".
 screen_filter_preset = ""
 # Frame rate: "original" (the game's own, 30 or 60), "display" (the
 # monitor's refresh rate, with generated in-between frames), "manual"

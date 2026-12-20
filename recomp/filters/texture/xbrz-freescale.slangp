@@ -1,0 +1,21 @@
+# HALBERD: xBRZ at any scale, in three passes, as libretro's edge-smoothing/xbrz/xbrz-freescale-multipass.slangp.
+# As a 2D texture filter it runs at 4x.
+shaders = 4
+
+shader0 = ../shaders/stock.slang
+alias0 = xbrz_fs_refpass
+
+shader1 = ../shaders/xbrz/xbrz-freescale-pass0.slang
+filter_linear1 = false
+scale_type1 = source
+scale1 = 1.0
+
+shader2 = ../shaders/xbrz/xbrz-freescale-resolve.slang
+filter_linear2 = false
+scale_type2 = source
+scale2 = 1.0
+
+shader3 = ../shaders/xbrz/xbrz-freescale-pass1.slang
+filter_linear3 = false
+scale_type3 = viewport
+scale3 = 1.0

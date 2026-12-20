@@ -4,8 +4,9 @@ Licences of the shaders in this folder
 The shaders come unmodified from libretro's slang-shaders collection
 (https://github.com/libretro/slang-shaders, commit
 3f4b8a3570d77de3f954effe053f62e855350885), each with its own notice at its
-top. The presets (*.slangp) and shaders/stock.slang are HALBERD's own
-(GPL-3.0-or-later, as HALBERD; see COPYING).
+top. The presets (texture/*.slangp, screen/*.slangp) and
+shaders/stock.slang are HALBERD's own (GPL-3.0-or-later, as HALBERD; see
+COPYING).
 
 shaders/scalefx/scalefx-pass0..4.slang
     ScaleFX, Copyright (c) 2016 Sp00kyFox. MIT licence (in each file).

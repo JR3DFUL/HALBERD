@@ -7,7 +7,8 @@
 // build or a system without it plays as before, with the filters off.
 //   - presets come from the filters/ folder shipped next to the program and
 //     from <data dir>/filters (the player's own, e.g. folders copied from
-//     libretro's slang-shaders); the menu lists both by name;
+//     libretro's slang-shaders): texture/ holds the 2D texture filters,
+//     screen/ the screen filters, each list in the menu by name;
 //   - Screen Filter: on RT64's present thread (the menu's draw hook), the
 //     picture RT64 drew into the swap chain image is taken back at the
 //     game's resolution and run through the preset into the same image,
@@ -40,8 +41,11 @@ namespace halberd::filters {
 // The value of texture_filter_preset for the built-in CPU xBRZ.
 inline constexpr const char* kXbrzCpu = "xbrz-cpu";
 
+// Which list: each has its own subfolder (texture/, screen/) in both folders.
+enum class Kind { Texture, Screen };
+
 struct Preset {
-    std::string id;              // path in its folder with '/' (the settings value)
+    std::string id;              // path in its kind's folder with '/' (the settings value)
     std::string name;            // for the menu
     std::filesystem::path path;
     bool user = false;           // from <data dir>/filters
@@ -51,11 +55,14 @@ struct Preset {
 
 // Main thread, after load_settings: finds the presets, says what is chosen.
 void load();
-// The presets found, by name. rescan() looks again (the menu, on opening).
-std::vector<Preset> presets();
+// The presets of a list, by name. rescan() looks again (the menu, on opening).
+std::vector<Preset> presets(Kind kind);
 void rescan();
-// The preset with this id (the settings value); false if there is none.
-bool find(const std::string& id, Preset& out);
+// The preset with this id (the settings value): in its own list, else (older
+// settings) the other one; a bare file name matches too. False if none.
+bool find(Kind kind, const std::string& id, Preset& out);
+// <data dir>/filters, with its texture/ and screen/ made.
+std::filesystem::path user_folder();
 
 // librashader, loaded the first time a filter needs it: false and why not.
 bool library_ready(std::string* why = nullptr);

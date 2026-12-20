@@ -1,6 +1,6 @@
 # HALBERD: CRT-Geom (cgwg, Themaister, DOLLS), a curved CRT, as libretro's crt/crt-geom.slangp.
 shaders = 1
 
-shader0 = shaders/crt/crt-geom.slang
+shader0 = ../shaders/crt/crt-geom.slang
 filter_linear0 = false
 scale_type0 = viewport

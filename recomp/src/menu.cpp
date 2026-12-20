@@ -619,13 +619,15 @@ void display_rows(halberd::Settings& s) {
 // Shader presets (shader_filters.cpp) from the shipped filters folder and
 // <data dir>/filters, looked for again each time a list opens.
 
-std::vector<halberd::filters::Preset> g_presets;
+std::vector<halberd::filters::Preset> g_presets[2];  // texture, screen
 bool g_presets_read = false;
 
 void read_presets(bool again) {
+    using halberd::filters::Kind;
     if (again) halberd::filters::rescan();
     if (again || !g_presets_read) {
-        g_presets = halberd::filters::presets();
+        g_presets[0] = halberd::filters::presets(Kind::Texture);
+        g_presets[1] = halberd::filters::presets(Kind::Screen);
         g_presets_read = true;
     }
 }
@@ -642,15 +644,20 @@ void note_row(const std::string& text) {
 
 // A list of Off, `fixed` entries ("" ids: none), then the presets; true
 // when `id` changed.
-bool preset_combo(const char* widget, std::string& id, const std::vector<std::pair<std::string, std::string>>& fixed,
-                  bool with_scale) {
+bool preset_combo(const char* widget, halberd::filters::Kind kind, std::string& id,
+                  const std::vector<std::pair<std::string, std::string>>& fixed) {
+    const bool with_scale = kind == halberd::filters::Kind::Texture;
+    const std::vector<halberd::filters::Preset>& list = g_presets[with_scale ? 0 : 1];
     read_presets(false);
     std::string current = id.empty() ? "Off" : "";
     for (const auto& [fid, label] : fixed) {
         if (fid == id) current = label;
     }
-    for (const halberd::filters::Preset& p : g_presets) {
+    for (const halberd::filters::Preset& p : list) {
         if (current.empty() && p.id == id) current = p.name;
+    }
+    if (halberd::filters::Preset p; current.empty() && halberd::filters::find(kind, id, p)) {
+        current = p.name;  // an older setting's id
     }
     if (current.empty()) current = id + " (Not Found)";
     bool changed = false;
@@ -666,8 +673,8 @@ bool preset_combo(const char* widget, std::string& id, const std::vector<std::pa
         };
         item("", "Off");
         for (const auto& [fid, label] : fixed) item(fid, label);
-        for (size_t i = 0; i < g_presets.size(); i++) {
-            const halberd::filters::Preset& p = g_presets[i];
+        for (size_t i = 0; i < list.size(); i++) {
+            const halberd::filters::Preset& p = list[i];
             ImGui::PushID(static_cast<int>(i));
             item(p.id, with_scale ? p.name + " (" + std::to_string(p.scale) + "x)" : p.name);
             ImGui::PopID();
@@ -679,7 +686,8 @@ bool preset_combo(const char* widget, std::string& id, const std::vector<std::pa
 
 void texture_filter_rows(halberd::Settings& s) {
     row("2D Texture Filter");
-    preset_combo("##texpreset", s.texture_filter_preset, {{halberd::filters::kXbrzCpu, "xBRZ (CPU)"}}, true);
+    preset_combo("##texpreset", halberd::filters::Kind::Texture, s.texture_filter_preset,
+                 {{halberd::filters::kXbrzCpu, "xBRZ (CPU)"}});
     if (s.texture_filter_preset == halberd::filters::kXbrzCpu) {
         static const char* const kXbrz[] = {"2x", "3x", "4x", "5x", "6x"};
         row("xBRZ Scale");
@@ -693,7 +701,7 @@ void texture_filter_rows(halberd::Settings& s) {
 
 void screen_filter_rows(halberd::Settings& s) {
     row("Screen Filter");
-    preset_combo("##screenpreset", s.screen_filter_preset, {}, false);
+    preset_combo("##screenpreset", halberd::filters::Kind::Screen, s.screen_filter_preset, {});
     if (!s.screen_filter_preset.empty()) {
         if (const std::string why = halberd::filters::screen_problem(); !why.empty()) note_row(why);
     }
@@ -736,7 +744,7 @@ void page_graphics(halberd::Settings& s) {
         texture_rows(s);
     }
     if (ImGui::Button("Filters Folder")) {
-        const std::string url = "file://" + (halberd::options().data_dir / "filters").string();
+        const std::string url = "file://" + halberd::filters::user_folder().string();
         SDL_OpenURL(url.c_str());
     }
     section("Renderer");

@@ -40,9 +40,12 @@ cJSON, both MIT).
     recomp/build.sh
     recomp/build/halberd-recomp /path/to/your/kirby64.z64
 
-`build.sh` fetches the pinned dependencies (`deps.sh`) and configures and
+`build.sh` fetches the pinned dependencies (`deps.sh`), makes librashader
+for the shader filters in `third_party/librashader-lib`
+(`tools/librashader.sh`: a few minutes the first time; if it fails,
+HALBERD is built without shader filters, with a warning) and configures and
 builds with CMake + Ninja; no ROM is involved. Host packages
-(Debian/Ubuntu): `cmake ninja-build clang lld python3 libsdl2-dev
+(Debian/Ubuntu): `cmake ninja-build clang lld python3 curl libsdl2-dev
 libvulkan-dev libgtk-3-dev libx11-dev libxrandr-dev`. A Vulkan driver is
 required (Mesa lavapipe works for headless testing). Windows and macOS: see
 "Other platforms" below.
@@ -236,11 +239,17 @@ x86-64 or arm64 through sljit), so there is no per-system generation step.
    lld-link), Python 3, Git for Windows.
 2. In Git Bash: `recomp/deps.sh` (it enables long paths for its own git
    commands; rt64's submodules include SDL2 2.26.3 and DXC for Windows).
-3. In an "x64 Native Tools Command Prompt for VS 2022":
+3. In an "x64 Native Tools Command Prompt for VS 2022", for the shader
+   filters: `"C:\Program Files\Git\bin\bash.exe" recomp/tools/librashader.sh
+   third_party/librashader-lib` (it names MSVC's `link.exe` for Rust, as
+   Git Bash's own `link` comes first on its PATH), then:
 
        cmake -S recomp -B recomp\build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
-             -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+             -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl ^
+             -DHALBERD_LIBRASHADER=third_party\librashader-lib\librashader.dll
        ninja -C recomp\build halberd-recomp
+
+   `Play HALBERD.bat` does all of this by itself.
 
    `recomp\build\halberd-recomp.exe` needs `SDL2.dll`, `dxcompiler.dll` and
    `dxil.dll` next to it; the build copies them there and `cmake --install
@@ -308,8 +317,13 @@ rustup-init, pinned by SHA-256, installs in its work folder; a few minutes,
 about 1.5 GB while it runs, then only the library is kept) and takes the
 release's own build on macOS (checked by SHA-256). On Windows, if that build
 fails, it falls back to the release's DLL with a warning: that one also
-needs `D3DX9_43.dll` from the DirectX End-User Runtime. CI caches its
-output per job.
+needs `D3DX9_43.dll` from the DirectX End-User Runtime, and the menu says
+so on a PC without it. `build.sh` and `Play HALBERD.bat` run it (into
+`third_party/librashader-lib`), and CI caches its output per job. On
+Windows its work folder is in `%TEMP%` (MSVC cannot open some crates' C
+files under a deep folder), and it gives Rust MSVC's `link.exe` by its full
+path (in a Visual Studio developer environment Rust takes `link.exe` from
+PATH, where Git Bash puts coreutils' `link` first).
 
 N64ModernRuntime carries its own N64Recomp submodule at the same commit
 (`598ce20`); the program is built with that one: its recompiler library,
@@ -596,7 +610,7 @@ one-line summary of the settings in effect.
 | section | settings |
 |---|---|
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
-| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_filter_preset` (the 2D texture filter: `""` off, `"xbrz-cpu"`: xBRZ on the CPU, `texture_upscale` (2-6) times larger, or a shader preset's path in a filters folder, e.g. `"scalefx.slangp"`, run at the preset's own scale; each texture is enlarged the first time it is drawn, through RT64's texture dump and replacements, and kept in `cache/textures/<filter>/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; older files' `texture_upscale` = 2-6 without this key mean `"xbrz-cpu"`; `src/texture_upscale.cpp`, Shader filters below); `screen_filter_preset` (a shader preset run on the finished picture every frame, `""` off; below); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below) |
+| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_filter_preset` (the 2D texture filter: `""` off, `"xbrz-cpu"`: xBRZ on the CPU, `texture_upscale` (2-6) times larger, or a shader preset's path in `filters/texture`, e.g. `"scalefx.slangp"`, run at the preset's own scale; each texture is enlarged the first time it is drawn, through RT64's texture dump and replacements, and kept in `cache/textures/<filter>/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; older files' `texture_upscale` = 2-6 without this key mean `"xbrz-cpu"`; `src/texture_upscale.cpp`, Shader filters below); `screen_filter_preset` (a shader preset from `filters/screen` run on the finished picture every frame, e.g. `"crt-geom.slangp"`, `""` off; a value that is not in its own folder is looked for in the other one; below); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below) |
 | `[audio]` | `volume` (0-100, default 100) |
 | `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false: Kirby's movement) with `kirby_speed` (1.0-3.0, default 1.5) and `infinite_flight` (false); `cutscenes_4_3` (true: in widescreen, story cutscenes and Theater movies stay 4:3; older files' `menus_4_3` is ignored); `remove_black_border` (false); `crystal_tracker` (true: the level's crystal shards under the HUD's lives box); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
 | `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
@@ -668,14 +682,18 @@ system install, e.g. the distributions' `librashader` packages; or
   (`cache/textures/<name>-<hash of the preset>`).
 
 Presets come from `filters/` next to the program (shipped, replaced on
-updates) and `filters/` in the data directory (the player's own: copy
-folders of slang-shaders there; the menu lists every `.slangp` in both by
-name, the player's marked `*`, looked for again each time a list opens).
-Shipped (`recomp/filters`, each shader's licence at its top and in
-`LICENSES.txt`): ScaleFX (MIT), xBRZ 4x and xBRZ Freescale (MIT + xBRZ's
-GPL-3.0), CRT Geom (GPL-2.0-or-later), CRT Lottes (public domain), LCD Grid
-(zfast_lcd, GPL-2.0-or-later); the presets and the pass-through shader are
-HALBERD's own. A preset that does not load or fails is turned off with a
+updates) and `filters/` in the data directory (the player's own; the
+Filters Folder button opens it). Each list has its own subfolder in both:
+`texture/` for the 2D Texture Filter, `screen/` for the Screen Filter, so a
+CRT effect is never offered for textures. The menu lists every `.slangp` in
+a list's two folders by name (the player's marked `*`), looked for again
+each time the list opens. Shipped (`recomp/filters`; the shaders in
+`shaders/`, each with its licence at its top and in `LICENSES.txt`):
+texture: ScaleFX (MIT), xBRZ 4x and xBRZ Freescale (MIT + xBRZ's GPL-3.0);
+screen: CRT Geom (GPL-2.0-or-later), CRT Lottes (public domain), LCD Grid
+(zfast_lcd, GPL-2.0-or-later), ScaleFX and xBRZ Freescale. The presets and
+the pass-through shader are HALBERD's own. Without librashader the menu
+says how to get it (run the one-click again, or use a release download). A preset that does not load or fails is turned off with a
 log line (librashader's compiler message) and a note under its menu row;
 the game carries on. Vulkan and Direct3D 12 (Direct3D 12 untested: no
 GPU here); not on Metal yet (the drawable cannot be read back; the menu

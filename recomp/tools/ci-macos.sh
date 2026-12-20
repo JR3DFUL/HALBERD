@@ -113,7 +113,7 @@ grep "game code:" "$WORK/recompiler.txt"
 # filters off and the game as it was (the Linux job counts it). Metal has
 # no screen or shader texture filters yet; xBRZ (CPU) works.
 step "--check-filters (librashader.dylib and the shipped presets; reported only)"
-[ -f "$BUILD/filters/scalefx.slangp" ] || fail "the filters are not next to the program"
+[ -f "$BUILD/filters/texture/scalefx.slangp" ] || fail "the filters are not next to the program"
 if [ -n "$LIBRASHADER" ]; then
   [ -f "$BUILD/librashader.dylib" ] || fail "librashader.dylib is not next to the program"
 fi
@@ -190,7 +190,7 @@ step "cmake --install"
 cmake --install "$BUILD" --prefix "$WORK/prefix"
 for f in bin/halberd-recomp share/doc/halberd-recomp/README.md share/doc/halberd-recomp/COPYING \
          share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt \
-         share/halberd-recomp/filters/scalefx.slangp \
+         share/halberd-recomp/filters/texture/scalefx.slangp share/halberd-recomp/filters/screen/crt-lottes.slangp \
          ${LIBRASHADER:+bin/librashader.dylib share/doc/halberd-recomp/licenses/librashader.txt}; do
   [ -e "$WORK/prefix/$f" ] || fail "not installed: $f"
 done
@@ -204,7 +204,7 @@ pkg=$(ls "$WORK"/pkg/HALBERD-v*-macOS-*.zip)
 mkdir "$WORK/pkgx" && ditto -x -k "$pkg" "$WORK/pkgx"
 APP=$WORK/pkgx/HALBERD.app
 for f in HALBERD.app/Contents/MacOS/halberd-recomp HALBERD.app/Contents/Info.plist recomplauncher.json README.txt COPYING \
-         HALBERD.app/Contents/Resources/filters/scalefx.slangp \
+         HALBERD.app/Contents/Resources/filters/texture/scalefx.slangp HALBERD.app/Contents/Resources/filters/screen/crt-lottes.slangp \
          ${LIBRASHADER:+HALBERD.app/Contents/Frameworks/librashader.dylib licenses/librashader.txt}; do
   [ -e "$WORK/pkgx/$f" ] || fail "not in the package: $f"
 done
