@@ -523,7 +523,6 @@ just exit with code 2.
 
 Data directory (stored ROM, `saves/`, `settings.toml`): `--data-dir`,
 `$HALBERD_DATA_DIR`, `$RECOMPLAUNCHER_DATA` (set by RecompLauncher),
-`halberd-data/` next to the program if a `portable.txt` is there,
 `$XDG_DATA_HOME/halberd-recomp`, or `~/.local/share/halberd-recomp` (on
 Windows `%APPDATA%\halberd-recomp`, on macOS `~/Library/Application
 Support/halberd-recomp`).
