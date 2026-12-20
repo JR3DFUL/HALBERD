@@ -37,6 +37,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 #include "halberd.hpp"
 #include "settings.hpp"
@@ -306,17 +307,51 @@ const Look& look_for(uint32_t state) {
     return kDefaultLook;
 }
 
+// A picture's look is the one of the menu it was first drawn in. Menus set
+// gGameState before their last frames are drawn (the file select's START
+// sets 11, its Options and the rest 22-27, ovl4_3 func_80155C00_ovl4, while
+// the board fades out), and a picture keeps its sides to the end. Pictures
+// are told apart by place, size and first texels (overlays reuse memory).
+struct Seen {
+    uint32_t ptr, w, h;
+    uint32_t head[4];
+    const Look* look;
+};
+constexpr size_t kSeenMax = 32;
+Seen g_seen[kSeenMax];
+size_t g_seen_n = 0, g_seen_next = 0;
+
+// nullptr: leave the picture as it is (one first drawn in a level).
+const Look* look_of(const uint8_t* rdram, const Bg& b, uint32_t state) {
+    Seen key{b.imagePtr, b.imageW, b.imageH, {}, nullptr};
+    for (uint32_t i = 0; i < 4; i++) key.head[i] = rd32(rdram, b.imagePtr + 4 * i);
+    for (size_t i = 0; i < g_seen_n; i++) {
+        const Seen& s = g_seen[i];
+        if (s.ptr == key.ptr && s.w == key.w && s.h == key.h && std::memcmp(s.head, key.head, sizeof key.head) == 0) {
+            return s.look;
+        }
+    }
+    key.look = level_state(state) ? nullptr : &look_for(state);
+    g_seen[g_seen_next] = key;
+    g_seen_next = (g_seen_next + 1) % kSeenMax;
+    g_seen_n = std::max(g_seen_n, g_seen_next == 0 ? kSeenMax : g_seen_next);
+    return key.look;
+}
+
 } // namespace
+
 
 bool halberd::menu_widescreen_now() {
     return widescreen_now() && !cutscene_playing() && !level_state(game_state());
 }
 
 void halberd::menu_widescreen(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
-    if (!menu_widescreen_now()) return;
+    // Also in a level's state: a menu's picture fading out keeps its sides
+    // (look_of: nothing first drawn in a level is touched).
+    if (!widescreen_now() || cutscene_playing()) return;
     const double widen = widescreen_factor();
     if (!(widen > 1.001)) return;
-    const Look& look = look_for(game_state());
+    const uint32_t state = game_state();
 
     uint32_t seg[16] = {};
     uint32_t stack[32];
@@ -342,6 +377,8 @@ void halberd::menu_widescreen(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) 
             const double x0 = std::max(b.frameX, sc.ulx), x1 = std::min(b.frameX + std::min(b.frameW, double(b.imageW)), sc.lrx);
             const bool left = x0 <= sc.ulx + 0.001 && x1 > x0, right = x1 >= sc.lrx - 0.001 && x1 > x0;
             if (!left && !right) continue;
+            const Look* look = look_of(rdram, b, state);
+            if (look == nullptr) continue;
             const uint32_t list = e.cur;
             e.cmd(kExHook, kExEnable);
             e.aspect(kAspectStretch);
@@ -353,8 +390,8 @@ void halberd::menu_widescreen(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) 
                 e.cmd(kExPushOtherMode, 0);
                 e.cmd(kSetTexFiltPoint, 0);
             }
-            if (left) extend(e, b, look, sc, true, x0, widen);
-            if (right) extend(e, b, look, sc, false, x1, widen);
+            if (left) extend(e, b, *look, sc, true, x0, widen);
+            if (right) extend(e, b, *look, sc, false, x1, widen);
             if (sharp) e.cmd(kExPopOtherMode, 0);
             e.aspect(kAspectAdjust);
             e.cmd(w0, w1);  // the game's own, at 4:3
