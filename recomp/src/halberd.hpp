@@ -183,9 +183,10 @@ namespace halberd {
     bool cutscene_playing();  // (rt64_context.cpp: RT64 at the original refresh rate)
 
     // ------------------------------------------------------------ texture_upscale.cpp
-    // [graphics] texture_filter_preset: textures enlarged with xBRZ (CPU) or a
-    // shader preset through RT64's texture dump and replacements. _init: main
-    // thread, after filters::load; _gfx: send_dl's thread, each task;
+    // [graphics] texture_filter_preset: textures enlarged with xBRZ (CPU),
+    // Pixelated or a shader preset through RT64's texture dump and
+    // replacements. _init: main thread, after filters::load; _gfx: send_dl's
+    // thread, each task;
     // _present: RT64's present thread (menu draw hook); _stop: before RT64 ends.
     void texture_upscale_init();
     void texture_upscale_gfx(RT64::Application* app);

@@ -594,7 +594,7 @@ void guard_check() {
         while (!id.empty() && (id.back() == '\n' || id.back() == '\r')) id.pop_back();
         guard_clear(kind);
         std::string& preset = kind == hf::Kind::Screen ? set.screen_filter_preset : set.texture_filter_preset;
-        if (preset.empty() || preset == hf::kXbrzCpu) {
+        if (preset.empty() || hf::cpu_texture_filter(preset)) {
             continue;
         }
         const char* what = kind == hf::Kind::Screen ? "screen filter" : "2D texture filter";
@@ -1128,7 +1128,7 @@ void hf::load() {
         log_line("screen filter: " + s.screen_filter_preset +
                  (find(Kind::Screen, s.screen_filter_preset, p) ? "" : " (not found)"));
     }
-    if (!s.texture_filter_preset.empty() && s.texture_filter_preset != kXbrzCpu) {
+    if (!s.texture_filter_preset.empty() && !cpu_texture_filter(s.texture_filter_preset)) {
         log_line("2D texture filter: " + s.texture_filter_preset +
                  (find(Kind::Texture, s.texture_filter_preset, p) ? "" : " (not found)"));
     }

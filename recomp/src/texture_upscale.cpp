@@ -3,8 +3,9 @@
 //
 // halberd-recomp: [graphics] texture_filter_preset, the 2D texture filter:
 // textures enlarged with xBRZ on the CPU ("xbrz-cpu", texture_upscale times
-// larger) or with a shader preset on the GPU (shader_filters.cpp, at the
-// preset's own scale).
+// larger), pixelated on the CPU ("pixel-<N>": 1/N of their resolution in
+// sharp blocks) or enlarged with a shader preset on the GPU
+// (shader_filters.cpp, at the preset's own scale).
 //
 // Done with RT64's own texture pack features, RT64 unmodified:
 //   - its texture dump: with State::dumpingTexturesDirectory set, each texture
@@ -12,7 +13,8 @@
 //     <hash>.v5.tile.json written after it, in <data dir>/textures/dump;
 //   - a worker thread here enlarges each saved texture with the filter into
 //     the filter's own pack, <data dir>/textures/<filter>/<hash>.png
-//     (xbrz<N> for xBRZ, <preset>-<hash of the preset> for a preset);
+//     (xbrz<N> for xBRZ, pixel-<N> for Pixelated, <preset>-<hash of the
+//     preset> for a preset);
 //   - on RT64's present thread (the menu's draw hook, where RT64's own texture
 //     inspector replaces textures as well) each one goes to
 //     TextureCache::addReplacement, and the pack's rt64.json is saved, so the
@@ -22,11 +24,13 @@
 // in dump/ (another filter is made from them); RT64's other dump files
 // (.tmem, .rice.*) are removed. A wrapping texture is enlarged with its
 // opposite edge as neighbour (a mirrored one with its mirror image), so its
-// seams stay invisible. Shader presets mostly ignore alpha: one with
-// see-through texels is run twice, on its colours (spread into the
+// seams stay invisible (Pixelated needs no neighbours: its blocks start at
+// texel 0 and repeat with the texture). Shader presets mostly ignore alpha:
+// one with see-through texels is run twice, on its colours (spread into the
 // see-through texels, so no dark fringe is pulled in) and on its alpha as
 // grey, which gives the enlarged alpha.
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cinttypes>
@@ -70,8 +74,9 @@ constexpr auto kSaveEvery = std::chrono::seconds(2);
 
 // What enlarges the textures.
 struct Choice {
-    enum Kind { Off, Xbrz, Preset } kind = Off;
+    enum Kind { Off, Xbrz, Pixel, Preset } kind = Off;
     int factor = 0;     // times larger
+    const hf::PixelFilter* pixel = nullptr;  // kind Pixel
     hf::Preset preset;  // kind Preset
     std::string pack;   // its pack's directory, "" off
 };
@@ -124,6 +129,12 @@ void choose() {
         c.kind = Choice::Xbrz;
         c.factor = (s.texture_upscale >= 2 && s.texture_upscale <= 6) ? s.texture_upscale : 4;
         c.pack = "xbrz" + std::to_string(c.factor);
+    } else if ((c.pixel = hf::pixel_filter(s.texture_filter_preset)) != nullptr) {
+        // RT64's bilinear or three-point sampling softens 1/factor of a texel
+        // at the blocks' edges.
+        c.kind = Choice::Pixel;
+        c.factor = c.pixel->block == 1 ? 8 : 4;
+        c.pack = c.pixel->id;
     } else if (!s.texture_filter_preset.empty()) {
         if (hf::find(hf::Kind::Texture, s.texture_filter_preset, c.preset)) {
             c.kind = Choice::Preset;
@@ -147,10 +158,12 @@ void choose() {
         g_choice = c;
         g_choice_gen.fetch_add(1);
     }
+    const std::string scale = " (" + std::to_string(c.factor) + "x)";
     fprintf(stdout, "[halberd] texture filter: %s\n",
-            c.kind == Choice::Off    ? "off"
-            : c.kind == Choice::Xbrz ? ("xBRZ (CPU) " + std::to_string(c.factor) + "x").c_str()
-                                     : (c.preset.id + " (" + std::to_string(c.factor) + "x)").c_str());
+            c.kind == Choice::Off     ? "off"
+            : c.kind == Choice::Xbrz  ? ("xBRZ (CPU) " + std::to_string(c.factor) + "x").c_str()
+            : c.kind == Choice::Pixel ? (c.pixel->name + scale).c_str()
+                                      : (c.preset.id + scale).c_str());
     fflush(stdout);
 }
 
@@ -268,6 +281,28 @@ bool enlarge_xbrz(const uint8_t* rgba, int w, int h, int factor, Edge es, Edge e
     return true;
 }
 
+// Each block x block square (from texel 0; at the right and bottom edges
+// what is left, at most the whole texture) as its centre texel, the way
+// nearest sampling at 1/block of the resolution picks it (no average: cut-out
+// alpha stays sharp), `factor` times larger with nearest neighbour.
+void pixelate(const uint8_t* rgba, int w, int h, int block, int factor, std::vector<uint8_t>& out) {
+    const auto centre = [block](int i, int n) {
+        const int first = i / block * block;
+        return first + (std::min(first + block, n) - first) / 2;
+    };
+    const int ow = w * factor, oh = h * factor;
+    std::vector<int> from(ow);
+    for (int x = 0; x < ow; x++) from[x] = centre(x / factor, w);
+    out.resize(static_cast<size_t>(ow) * oh * 4);
+    for (int y = 0; y < oh; y++) {
+        const uint8_t* row = rgba + static_cast<size_t>(centre(y / factor, h)) * w * 4;
+        uint8_t* o = out.data() + static_cast<size_t>(y) * ow * 4;
+        for (int x = 0; x < ow; x++) {
+            std::memcpy(o + static_cast<size_t>(x) * 4, row + static_cast<size_t>(from[x]) * 4, 4);
+        }
+    }
+}
+
 bool enlarge_preset(hf::ImageFilter& gpu, const uint8_t* rgba, int w, int h, int factor, Edge es, Edge et,
                     std::vector<uint8_t>& out) {
     const int p = kShaderPad, sw = w + 2 * p, sh = h + 2 * p;
@@ -324,11 +359,18 @@ bool enlarge(const fs::path& base, uint64_t hash, const Choice& c, hf::ImageFilt
     const nlohmann::json tile = info.value("tile", nlohmann::json::object());
     const Edge es = edge(tile, "cms", "masks"), et = edge(tile, "cmt", "maskt");
     std::vector<uint8_t> out;
-    const bool ok = c.kind == Choice::Xbrz ? enlarge_xbrz(rgba, w, h, c.factor, es, et, out)
-                                           : gpu != nullptr && enlarge_preset(*gpu, rgba, w, h, c.factor, es, et, out);
+    int factor = c.factor;
+    bool ok = true;
+    if (c.kind == Choice::Pixel) {
+        while (factor > 1 && static_cast<int64_t>(w) * factor * h * factor > kMaxOutPixels) factor--;
+        pixelate(rgba, w, h, c.pixel->block, factor, out);
+    } else {
+        ok = c.kind == Choice::Xbrz ? enlarge_xbrz(rgba, w, h, factor, es, et, out)
+                                    : gpu != nullptr && enlarge_preset(*gpu, rgba, w, h, factor, es, et, out);
+    }
     stbi_image_free(rgba);
     if (!ok) return false;
-    const int ow = w * c.factor, oh = h * c.factor;
+    const int ow = w * factor, oh = h * factor;
     char name[32];
     snprintf(name, sizeof(name), "%016" PRIx64 ".png", hash);
     const fs::path target = pack_dir(c.pack) / name, part = pack_dir(c.pack) / (std::string(name) + ".part");
@@ -360,7 +402,7 @@ void worker() {
                 c = want;
                 handled.clear();
                 gpu.close();
-                usable = c.kind == Choice::Xbrz;
+                usable = c.kind == Choice::Xbrz || c.kind == Choice::Pixel;
                 if (c.kind == Choice::Preset) {
                     std::string why;
                     RT64::Application* app = g_app.load();
@@ -480,6 +522,19 @@ void halberd::texture_upscale_gfx(RT64::Application* app) {
     if (!g_worker.joinable()) g_worker = std::thread(worker);
 }
 
+namespace {
+// A new pack gets an empty rt64.json first: RT64 matches a texture it decodes
+// later against the pack only by the hash version its database names, and a
+// folder without one has none (only textures in use when added were replaced).
+void seed_database(const fs::path& dir) {
+    const fs::path file = dir / RT64::ReplacementDatabaseFilename;
+    std::error_code ec;
+    if (fs::exists(file, ec)) return;
+    std::ofstream f(file, std::ios::binary);
+    f << nlohmann::json(RT64::ReplacementDatabase()).dump(1);
+}
+}  // namespace
+
 // RT64's present thread (menu_render.cpp's draw hook).
 void halberd::texture_upscale_present(RT64::Application* app) {
     choose();
@@ -495,6 +550,7 @@ void halberd::texture_upscale_present(RT64::Application* app) {
         if (!want.empty()) {
             std::error_code ec;
             fs::create_directories(pack_dir(want), ec);
+            seed_database(pack_dir(want));
             if (!cache.loadReplacementDirectory(RT64::ReplacementDirectory(pack_dir(want)))) {
                 fprintf(stderr, "[halberd] texture filter: could not load %s\n", pack_dir(want).string().c_str());
             }

@@ -6,7 +6,8 @@ Textures settings. Each list has its own folder:
 
 texture/ - 2D Texture Filter: enlarges each texture once, the first time it
            is drawn, and keeps the result in cache/textures in the data
-           folder.
+           folder. Built in (no preset needed): xBRZ (CPU) and Pixelated
+           1:1, 1/2, 1/4, 1/8 and 1/16.
   ScaleFX         scalefx.slangp          3x
   xBRZ 4x         xbrz-4x.slangp          4x
   xBRZ Freescale  xbrz-freescale.slangp   4x

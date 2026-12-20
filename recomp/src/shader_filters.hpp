@@ -41,6 +41,29 @@ namespace halberd::filters {
 // The value of texture_filter_preset for the built-in CPU xBRZ.
 inline constexpr const char* kXbrzCpu = "xbrz-cpu";
 
+// The built-in CPU pixelation: textures at 1/block of their resolution, in
+// sharp blocks of one colour (block 1: every texel sharp).
+struct PixelFilter {
+    const char* id;    // the value of texture_filter_preset
+    const char* name;  // for the menu
+    int block;
+};
+inline constexpr PixelFilter kPixelFilters[] = {
+    {"pixel-1", "Pixelated 1:1", 1}, {"pixel-2", "Pixelated 1/2", 2},   {"pixel-4", "Pixelated 1/4", 4},
+    {"pixel-8", "Pixelated 1/8", 8}, {"pixel-16", "Pixelated 1/16", 16},
+};
+// The Pixelated entry of a value, nullptr for any other.
+inline const PixelFilter* pixel_filter(const std::string& id) {
+    for (const PixelFilter& p : kPixelFilters) {
+        if (id == p.id) return &p;
+    }
+    return nullptr;
+}
+// True for the 2D texture filters made on the CPU (no shader preset).
+inline bool cpu_texture_filter(const std::string& id) {
+    return id == kXbrzCpu || pixel_filter(id) != nullptr;
+}
+
 // Which list: each has its own subfolder (texture/, screen/) in both folders.
 enum class Kind { Texture, Screen };
 
