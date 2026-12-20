@@ -3,8 +3,8 @@
 //
 // halberd-recomp: [graphics] texture_filter_preset, the 2D texture filter:
 // textures enlarged with xBRZ on the CPU ("xbrz-cpu", texture_upscale times
-// larger), pixelated on the CPU ("pixel-<N>": 1/N of their resolution in
-// sharp blocks) or enlarged with a shader preset on the GPU
+// larger), pixelated on the CPU ("pixel-1", "pixel-2", "pixel-4": 1/N of
+// their resolution in sharp blocks) or enlarged with a shader preset on the GPU
 // (shader_filters.cpp, at the preset's own scale).
 //
 // Done with RT64's own texture pack features, RT64 unmodified:
@@ -13,8 +13,8 @@
 //     <hash>.v5.tile.json written after it, in <data dir>/textures/dump;
 //   - a worker thread here enlarges each saved texture with the filter into
 //     the filter's own pack, <data dir>/textures/<filter>/<hash>.png
-//     (xbrz<N> for xBRZ, pixel-<N> for Pixelated, <preset>-<hash of the
-//     preset> for a preset);
+//     (xbrz<N> for xBRZ, pixel-<N>-v2 for Pixelated, <preset>-<hash of
+//     the preset> for a preset);
 //   - on RT64's present thread (the menu's draw hook, where RT64's own texture
 //     inspector replaces textures as well) each one goes to
 //     TextureCache::addReplacement, and the pack's rt64.json is saved, so the
@@ -28,7 +28,8 @@
 // texel 0 and repeat with the texture). Shader presets mostly ignore alpha:
 // one with see-through texels is run twice, on its colours (spread into the
 // see-through texels, so no dark fringe is pulled in) and on its alpha as
-// grey, which gives the enlarged alpha.
+// grey, which gives the enlarged alpha. Clear Filter Cache (the menu) deletes
+// every pack and the dump, and the filter starts again from what is drawn.
 
 #include <algorithm>
 #include <atomic>
@@ -102,12 +103,36 @@ std::deque<Done> g_done;
 std::thread g_worker;
 std::atomic<bool> g_stop{false};
 std::string g_present_pack;        // present thread: the pack RT64 has loaded
+// Clear Filter Cache: asked for on the menu, done on the present thread
+// (packs, RT64's replacements), finished on the display-list thread (the
+// dump, RT64's set of dumped textures); the worker waits meanwhile, and
+// starts its pack again after. g_files_mutex: the worker holds it while it
+// reads or writes files.
+std::mutex g_files_mutex;
+std::atomic<bool> g_clear_asked{false};
+std::atomic<bool> g_clearing{false};
+std::atomic<uint32_t> g_cache_gen{0};
+std::atomic<uint64_t> g_cache_bytes{0};
 bool g_dirty = false;
 Clock::time_point g_saved{};
 
 fs::path root() { return halberd::options().data_dir / "cache" / "textures"; }  // (a cache: never in save backups)
 fs::path dump_dir() { return root() / "dump"; }
 fs::path pack_dir(const std::string& pack) { return root() / pack; }
+fs::path old_root() { return halberd::options().data_dir / "textures"; }  // before 0.2.1
+
+uint64_t bytes_in(const fs::path& dir) {
+    uint64_t total = 0;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code size_ec;
+        if (it->is_regular_file(size_ec)) {
+            const uintmax_t n = it->file_size(size_ec);
+            if (!size_ec) total += n;
+        }
+    }
+    return total;
+}
 
 Choice current_choice(uint32_t* gen = nullptr) {
     std::lock_guard lock(g_choice_mutex);
@@ -134,7 +159,7 @@ void choose() {
         // at the blocks' edges.
         c.kind = Choice::Pixel;
         c.factor = c.pixel->block == 1 ? 8 : 4;
-        c.pack = c.pixel->id;
+        c.pack = std::string(c.pixel->id) + "-v2";  // (-v2: clamped edges; older packs had streaks)
     } else if (!s.texture_filter_preset.empty()) {
         if (hf::find(hf::Kind::Texture, s.texture_filter_preset, c.preset)) {
             c.kind = Choice::Preset;
@@ -284,18 +309,23 @@ bool enlarge_xbrz(const uint8_t* rgba, int w, int h, int factor, Edge es, Edge e
 // Each block x block square (from texel 0; at the right and bottom edges
 // what is left, at most the whole texture) as its centre texel, the way
 // nearest sampling at 1/block of the resolution picks it (no average: cut-out
-// alpha stays sharp), `factor` times larger with nearest neighbour.
-void pixelate(const uint8_t* rgba, int w, int h, int block, int factor, std::vector<uint8_t>& out) {
-    const auto centre = [block](int i, int n) {
-        const int first = i / block * block;
-        return first + (std::min(first + block, n) - first) / 2;
+// alpha stays sharp), `factor` times larger with nearest neighbour. On a
+// clamped axis the first and last blocks take the edge texel instead: the
+// RDP repeats it past the edge (Kirby's face is one clamped 32x32 texture
+// stretched over the body), so a blush texel there drew a line across him.
+void pixelate(const uint8_t* rgba, int w, int h, int block, int factor, Edge es, Edge et, std::vector<uint8_t>& out) {
+    const auto pick = [block](int i, int n, Edge e) {
+        const int first = i / block * block, end = std::min(first + block, n);
+        if (e == Edge::Clamp && first == 0) return 0;
+        if (e == Edge::Clamp && end == n) return n - 1;
+        return first + (end - first) / 2;
     };
     const int ow = w * factor, oh = h * factor;
     std::vector<int> from(ow);
-    for (int x = 0; x < ow; x++) from[x] = centre(x / factor, w);
+    for (int x = 0; x < ow; x++) from[x] = pick(x / factor, w, es);
     out.resize(static_cast<size_t>(ow) * oh * 4);
     for (int y = 0; y < oh; y++) {
-        const uint8_t* row = rgba + static_cast<size_t>(centre(y / factor, h)) * w * 4;
+        const uint8_t* row = rgba + static_cast<size_t>(pick(y / factor, h, et)) * w * 4;
         uint8_t* o = out.data() + static_cast<size_t>(y) * ow * 4;
         for (int x = 0; x < ow; x++) {
             std::memcpy(o + static_cast<size_t>(x) * 4, row + static_cast<size_t>(from[x]) * 4, 4);
@@ -363,7 +393,7 @@ bool enlarge(const fs::path& base, uint64_t hash, const Choice& c, hf::ImageFilt
     bool ok = true;
     if (c.kind == Choice::Pixel) {
         while (factor > 1 && static_cast<int64_t>(w) * factor * h * factor > kMaxOutPixels) factor--;
-        pixelate(rgba, w, h, c.pixel->block, factor, out);
+        pixelate(rgba, w, h, c.pixel->block, factor, es, et, out);
     } else {
         ok = c.kind == Choice::Xbrz ? enlarge_xbrz(rgba, w, h, factor, es, et, out)
                                     : gpu != nullptr && enlarge_preset(*gpu, rgba, w, h, factor, es, et, out);
@@ -388,19 +418,23 @@ bool enlarge(const fs::path& base, uint64_t hash, const Choice& c, hf::ImageFilt
 void worker() {
     Choice c;
     uint32_t gen = 0;
+    uint32_t cache_gen = g_cache_gen.load();
     bool usable = false;           // c can be made (a preset's chain loaded)
     std::set<uint64_t> handled;    // for c
     size_t made = 0;
     hf::ImageFilter gpu;
     while (!g_stop.load()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        if (g_clearing.load()) continue;
         uint32_t want_gen = 0;
-        if (g_choice_gen.load() != gen) {
+        if (g_choice_gen.load() != gen || g_cache_gen.load() != cache_gen) {
             const Choice want = current_choice(&want_gen);
             gen = want_gen;
-            if (want.pack != c.pack) {
+            const bool cleared = g_cache_gen.load() != cache_gen;
+            cache_gen = g_cache_gen.load();
+            const bool fresh = want.pack != c.pack;
+            if (fresh) {
                 c = want;
-                handled.clear();
                 gpu.close();
                 usable = c.kind == Choice::Xbrz || c.kind == Choice::Pixel;
                 if (c.kind == Choice::Preset) {
@@ -411,31 +445,33 @@ void worker() {
                         fprintf(stderr, "[halberd] texture filter: %s cannot be used: %s\n", c.preset.id.c_str(), why.c_str());
                     }
                 }
-                if (usable) {
-                    std::error_code ec;
-                    fs::create_directories(pack_dir(c.pack), ec);
-                    // Pictures the pack's rt64.json does not list yet (the program
-                    // ended before it was saved) are handed to RT64 again.
-                    std::set<std::string> listed;
-                    std::vector<uint8_t> text;
-                    if (read_file(pack_dir(c.pack) / "rt64.json", text)) {
-                        try {
-                            const nlohmann::json db = nlohmann::json::parse(text.begin(), text.end());
-                            for (const auto& t : db.value("textures", nlohmann::json::array())) {
-                                listed.insert(t.value("hashes", nlohmann::json::object()).value("rt64", std::string()));
-                            }
-                        } catch (const std::exception&) {
+            }
+            std::lock_guard files(g_files_mutex);
+            if ((fresh || cleared) && usable && !g_clearing.load()) {
+                handled.clear();
+                std::error_code ec;
+                fs::create_directories(pack_dir(c.pack), ec);
+                // Pictures the pack's rt64.json does not list yet (the program
+                // ended before it was saved) are handed to RT64 again.
+                std::set<std::string> listed;
+                std::vector<uint8_t> text;
+                if (read_file(pack_dir(c.pack) / "rt64.json", text)) {
+                    try {
+                        const nlohmann::json db = nlohmann::json::parse(text.begin(), text.end());
+                        for (const auto& t : db.value("textures", nlohmann::json::array())) {
+                            listed.insert(t.value("hashes", nlohmann::json::object()).value("rt64", std::string()));
                         }
+                    } catch (const std::exception&) {
                     }
-                    for (const auto& e : fs::directory_iterator(pack_dir(c.pack), ec)) {
-                        uint64_t hash = 0;
-                        const std::string name = e.path().filename().string();
-                        if (!ends_with(name, ".png") || !hash_of(name, hash)) continue;
-                        handled.insert(hash);
-                        if (listed.count(name.substr(0, 16)) == 0) {
-                            std::lock_guard lock(g_done_mutex);
-                            g_done.push_back({c.pack, hash, name});
-                        }
+                }
+                for (const auto& e : fs::directory_iterator(pack_dir(c.pack), ec)) {
+                    uint64_t hash = 0;
+                    const std::string name = e.path().filename().string();
+                    if (!ends_with(name, ".png") || !hash_of(name, hash)) continue;
+                    handled.insert(hash);
+                    if (listed.count(name.substr(0, 16)) == 0) {
+                        std::lock_guard lock(g_done_mutex);
+                        g_done.push_back({c.pack, hash, name});
                     }
                 }
             }
@@ -451,7 +487,9 @@ void worker() {
             }
         }
         for (const fs::path& path : ready) {
-            if (g_stop.load() || g_choice_gen.load() != gen) break;
+            if (g_stop.load() || g_choice_gen.load() != gen || g_cache_gen.load() != cache_gen) break;
+            std::lock_guard files(g_files_mutex);
+            if (g_clearing.load()) break;
             const std::string name = path.filename().string();
             uint64_t hash = 0;
             hash_of(name, hash);
@@ -492,6 +530,17 @@ void halberd::texture_upscale_init() {
 // Display-list thread (send_dl), where RT64 decodes and dumps textures.
 void halberd::texture_upscale_gfx(RT64::Application* app) {
     g_app.store(app);
+    if (g_clearing.load()) {
+        // Here no texture is being dumped: the dump goes, and RT64 dumps
+        // again whatever it draws next.
+        std::lock_guard files(g_files_mutex);
+        std::error_code ec;
+        fs::remove_all(dump_dir(), ec);
+        app->state->textureManager.dumpedSet.clear();
+        if (g_gfx_on) fs::create_directories(dump_dir(), ec);
+        g_cache_gen.fetch_add(1);  // (before g_clearing: the worker starts its pack again)
+        g_clearing.store(false);
+    }
     const uint32_t gen = g_choice_gen.load();
     if (gen == g_gfx_gen) return;
     g_gfx_gen = gen;
@@ -533,13 +582,61 @@ void seed_database(const fs::path& dir) {
     std::ofstream f(file, std::ios::binary);
     f << nlohmann::json(RT64::ReplacementDatabase()).dump(1);
 }
+
+// Clear Filter Cache, on the present thread: RT64 lets go of the pack, every
+// file goes (the dump again on the display-list thread, where it is safe).
+void clear_cache(RT64::TextureCache& cache) {
+    const uint64_t before = bytes_in(root()) + bytes_in(old_root());
+    {
+        std::lock_guard files(g_files_mutex);
+        if (!g_present_pack.empty()) {
+            cache.clearReplacementDirectories();
+            g_present_pack.clear();
+            g_dirty = false;
+        }
+        {
+            std::lock_guard lock(g_done_mutex);
+            g_done.clear();
+        }
+        std::error_code ec;
+        std::vector<fs::path> all;
+        for (const auto& e : fs::directory_iterator(root(), ec)) all.push_back(e.path());
+        // The pre-0.2.1 cache, only when it looks like one (its dump or an
+        // xBRZ pack), never some other "textures" folder.
+        bool old_cache = fs::exists(old_root() / "dump", ec);
+        for (const auto& e : fs::directory_iterator(old_root(), ec)) {
+            if (e.path().filename().string().rfind("xbrz", 0) == 0) old_cache = true;
+        }
+        if (old_cache) all.push_back(old_root());
+        for (const fs::path& path : all) fs::remove_all(path, ec);
+        g_clearing.store(true);
+    }
+    const uint64_t after = bytes_in(root()) + bytes_in(old_root());
+    g_cache_bytes.store(after);
+    fprintf(stdout, "[halberd] texture filter: cache cleared, %.1f MB freed\n",
+            static_cast<double>(before > after ? before - after : 0) / (1024.0 * 1024.0));
+    fflush(stdout);
+}
 }  // namespace
+
+uint64_t halberd::texture_cache_bytes() {
+    return g_cache_bytes.load();
+}
+
+void halberd::texture_cache_measure() {
+    g_cache_bytes.store(bytes_in(root()) + bytes_in(old_root()));
+}
+
+void halberd::texture_cache_clear() {
+    g_clear_asked.store(true);
+}
 
 // RT64's present thread (menu_render.cpp's draw hook).
 void halberd::texture_upscale_present(RT64::Application* app) {
     choose();
     const std::string want = current_choice().pack;
     RT64::TextureCache& cache = *app->textureCache;
+    if (g_clear_asked.exchange(false)) clear_cache(cache);
     if (want != g_present_pack) {
         if (!g_present_pack.empty()) {
             if (g_dirty) cache.saveReplacementDatabase();

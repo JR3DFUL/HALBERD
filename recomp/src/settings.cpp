@@ -99,8 +99,8 @@ sharp_distant_textures = true
 # 2D texture filter: each texture is enlarged with it the first time it is
 # drawn and kept in cache/textures in the data directory. "" (off),
 # "xbrz-cpu" (xBRZ on the CPU, texture_upscale times larger), "pixel-1",
-# "pixel-2", "pixel-4", "pixel-8", "pixel-16" (Pixelated: sharp blocks at
-# 1/1 to 1/16 of the texture's resolution), or a shader preset: its path in
+# "pixel-2", "pixel-4" (Pixelated: sharp blocks at 1/1, 1/2 or 1/4 of the
+# texture's resolution), or a shader preset: its path in
 # filters/texture (next to the program, or in the data directory), e.g.
 # "scalefx.slangp", run at the preset's own scale.
 texture_filter_preset = ""
@@ -658,6 +658,10 @@ private:
         get_bool(g, "sharp_distant_textures", s_.sharp_distant_textures);
         get_int(g, "texture_upscale", s_.texture_upscale, 0, 6);
         get_string(g, "texture_filter_preset", s_.texture_filter_preset);
+        // Pixelated 1/8 and 1/16 were removed: the nearest left.
+        if (s_.texture_filter_preset == "pixel-8" || s_.texture_filter_preset == "pixel-16") {
+            s_.texture_filter_preset = "pixel-4";
+        }
         get_string(g, "screen_filter_preset", s_.screen_filter_preset);
         // Older files: texture_upscale = 2-6 was xBRZ on, 0 off.
         if (find(g, "texture_filter_preset") == nullptr && find(g, "texture_upscale") != nullptr) {

@@ -610,7 +610,7 @@ one-line summary of the settings in effect.
 | section | settings |
 |---|---|
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
-| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_filter_preset` (the 2D texture filter: `""` off, `"xbrz-cpu"`: xBRZ on the CPU, `texture_upscale` (2-6) times larger, `"pixel-1"` / `"pixel-2"` / `"pixel-4"` / `"pixel-8"` / `"pixel-16"`: Pixelated 1:1 to 1/16 on the CPU, or a shader preset's path in `filters/texture`, e.g. `"scalefx.slangp"`, run at the preset's own scale; each texture is enlarged the first time it is drawn, through RT64's texture dump and replacements, and kept in `cache/textures/<filter>/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; older files' `texture_upscale` = 2-6 without this key mean `"xbrz-cpu"`; `src/texture_upscale.cpp`, Shader filters below); `screen_filter_preset` (a shader preset from `filters/screen` run on the finished picture every frame, e.g. `"crt-geom.slangp"`, `""` off; a value that is not in its own folder is looked for in the other one; below); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below) |
+| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_filter_preset` (the 2D texture filter: `""` off, `"xbrz-cpu"`: xBRZ on the CPU, `texture_upscale` (2-6) times larger, `"pixel-1"` / `"pixel-2"` / `"pixel-4"`: Pixelated 1:1, 1/2 or 1/4 on the CPU (`"pixel-8"` / `"pixel-16"` of 0.2.1 load as `"pixel-4"`), or a shader preset's path in `filters/texture`, e.g. `"scalefx.slangp"`, run at the preset's own scale; each texture is enlarged the first time it is drawn, through RT64's texture dump and replacements, and kept in `cache/textures/<filter>/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; older files' `texture_upscale` = 2-6 without this key mean `"xbrz-cpu"`; `src/texture_upscale.cpp`, Shader filters below); `screen_filter_preset` (a shader preset from `filters/screen` run on the finished picture every frame, e.g. `"crt-geom.slangp"`, `""` off; a value that is not in its own folder is looked for in the other one; below); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below) |
 | `[audio]` | `volume` (0-100, default 100) |
 | `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false: Kirby's movement) with `kirby_speed` (1.0-3.0, default 1.5) and `infinite_flight` (false); `cutscenes_4_3` (true: in widescreen, story cutscenes and Theater movies stay 4:3; older files' `menus_4_3` is ignored); `remove_black_border` (false); `crystal_tracker` (false: the level's crystal shards under the HUD's lives box); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
 | `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
@@ -672,10 +672,14 @@ system install, e.g. the distributions' `librashader` packages; or
   on a queue of ours), so choosing one never stalls the picture.
 - **2D Texture Filter** (`texture_filter_preset`): besides the presets, two
   built-in filters made on the CPU, which work on every graphics API and
-  without librashader: xBRZ (CPU), and Pixelated 1:1, 1/2, 1/4, 1/8 and
-  1/16 (`pixel-<N>`): each N x N block of a texture (from texel 0; at the
-  edges what is left, at most the whole texture) becomes its centre texel,
-  no average, so cut-out edges stay sharp; then nearest neighbour 8 times
+  without librashader: xBRZ (CPU), and Pixelated 1:1, 1/2 and 1/4
+  (`pixel-<N>`): each N x N block of a texture (from texel 0; at the edges
+  what is left, at most the whole texture) becomes its centre texel, no
+  average, so cut-out edges stay sharp. On a clamped axis the first and
+  last blocks take the edge texel instead, since the RDP repeats it past
+  the edge: Kirby's face is one clamped 32x32 texture stretched over his
+  body, and a blush texel there drew a line around him. Then nearest
+  neighbour 8 times
   larger (1:1) or 4 times (the rest), so RT64's filtering of the result
   hardly softens the blocks. 1:1 looks like 3D Textures: Nearest (Sharp)
   whatever that setting is. A preset works like xBRZ (CPU), but each
@@ -686,9 +690,15 @@ system install, e.g. the distributions' `librashader` packages; or
   mostly ignore alpha: a texture with see-through texels is run twice, on
   its colours (spread into the see-through texels first, so no dark fringe
   is pulled in) and on its alpha as grey. One cache per filter
-  (`cache/textures/xbrz<N>`, `pixel-<N>`, `<name>-<hash of the preset>`);
-  a new one starts with an empty `rt64.json`, without which RT64 replaced
-  only the textures in use while it was made, until the next start.
+  (`cache/textures/xbrz<N>`, `pixel-<N>-v2` (`pixel-<N>` had the streaks),
+  `<name>-<hash of the preset>`); a new one starts with an empty
+  `rt64.json`, without which RT64 replaced only the textures in use while
+  it was made, until the next start. **Clear Filter Cache** (next to
+  Filters Folder, with the size of `cache/textures`, measured when the
+  menu opens) deletes all of it and the older `textures/` folder: RT64
+  lets go of the pack, the worker waits, the dump goes on the display-list
+  thread (where RT64 writes it) with RT64's set of dumped textures, and a
+  filter that is on makes again what is drawn next.
 
 Presets come from `filters/` next to the program (shipped, replaced on
 updates) and `filters/` in the data directory (the player's own; the
@@ -1276,8 +1286,8 @@ on the keyboard) and "Resume"; with a drop-down list open, Escape / Back
 close just the list. Pages: **Graphics** (display: fullscreen, window size,
 resolution, supersampling, MSAA, frame rate, vsync, show FPS; textures: 3D
 and 2D filter, distant-texture detail, 2D Texture Filter (Off, xBRZ (CPU) with
-its scale, Pixelated 1:1 to 1/16, or any shader preset), 2D upscaling, screen scaling, Screen
-Filter (Off or any shader preset), and the Filters Folder button; renderer: graphics API, buffering and colour precision, marked
+its scale, Pixelated 1:1, 1/2 or 1/4, or any shader preset), 2D upscaling, screen scaling, Screen
+Filter (Off or any shader preset), and the Filters Folder and Clear Filter Cache buttons; renderer: graphics API, buffering and colour precision, marked
 "restart"), **Enhancements** (see
 Enhancements and Patches), **Audio** (volume), **Controls** (stick,
 deadzone, rumble, keyboard player, re-paired at once; the stick working
