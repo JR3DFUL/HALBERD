@@ -8,7 +8,7 @@
 Writes, into --out (default recomp/gen/dist):
   Windows  HALBERD-v<ver>-Windows-x64.zip       halberd-recomp.exe + DLLs
   Linux    HALBERD-v<ver>-Linux-x64.tar.xz      halberd-recomp + lib/libSDL2
-           HALBERD-v<ver>-Linux-x64.AppImage    (--appimage; needs appimagetool)
+           HALBERD-v<ver>-Linux-x64.AppImage    (--appimage) the same folder
   macOS    HALBERD-v<ver>-macOS-arm64.zip       HALBERD.app
 each with recomplauncher.json (RecompLauncher's manifest), README.txt,
 COPYING and licenses/ at the top. Nothing is installed and nothing needs
@@ -18,8 +18,16 @@ The package holds the program only. The game code is built on the
 player's machine from the player's own ROM (the game-code module,
 halberd-game.dll/.so/.dylib), so it is never packaged: a module in the build
 directory is left out, and so is anything else generated from a ROM.
+
+The AppImage (Linux, --appimage) packs the tarball's folder plus AppRun, the
+.desktop file and the icon, recomplauncher.json at its root. It is built
+without appimagetool: mksquashfs (squashfs-tools) makes the payload, which
+is appended to AppImage's type-2 runtime, a pinned file checked by SHA-256
+(downloaded with curl unless --appimage-runtime names a copy). The runtime
+is only copied, never run.
 """
 import argparse
+import hashlib
 import os
 import platform
 import re
@@ -33,6 +41,22 @@ from pathlib import Path
 
 RECOMP = Path(__file__).resolve().parent.parent
 DIST = RECOMP / "dist"
+
+# AppImage's type-2 runtime (MIT; squashfuse with zlib and zstd), release
+# 20251108 of github.com/AppImage/type2-runtime.
+APPIMAGE_RUNTIME_URL = "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
+APPIMAGE_RUNTIME_SHA256 = "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+
+# The AppImage's AppRun. halberd-recomp finds the SDL2 in lib/ through its
+# $ORIGIN/lib run path, so nothing is put on LD_LIBRARY_PATH (which would
+# reach every program it starts). Also how RecompLauncher starts the
+# unpacked folder (no APPIMAGE set).
+APPRUN = """#!/bin/sh
+# HALBERD: starts the program in this folder (an AppImage's mount, or the
+# folder it was unpacked to), with the arguments given.
+here=$(dirname "$(readlink -f "$0")")
+exec "$here/halberd-recomp" "$@"
+"""
 
 
 def die(msg):
@@ -182,17 +206,47 @@ def macos_bundle(stage, binary):
     return sorted(p.name for p in copied.values())
 
 
-def build_appimage(stage, out, name, appimagetool):
-    appdir = Path(tempfile.mkdtemp()) / "HALBERD.AppDir"
+def appimage_runtime(path):
+    """The pinned type-2 runtime's bytes: from `path`, or downloaded."""
+    if path:
+        data = Path(path).read_bytes()
+    else:
+        with tempfile.TemporaryDirectory() as tmp:
+            dl = Path(tmp) / "runtime"
+            run(["curl", "-fsSL", "--retry", "3", "-o", str(dl), APPIMAGE_RUNTIME_URL])
+            data = dl.read_bytes()
+    if hashlib.sha256(data).hexdigest() != APPIMAGE_RUNTIME_SHA256:
+        die("the AppImage runtime does not match its pinned SHA-256 (%s)" % APPIMAGE_RUNTIME_URL)
+    # The payload starts where the runtime's ELF image ends (its section
+    # header table is last): the end of the file.
+    shoff = int.from_bytes(data[0x28:0x30], "little")
+    shentsize = int.from_bytes(data[0x3A:0x3C], "little")
+    shnum = int.from_bytes(data[0x3C:0x3E], "little")
+    if data[:4] != b"\x7fELF" or data[8:11] != b"AI\x02" or shoff + shentsize * shnum != len(data):
+        die("the AppImage runtime is not a type-2 runtime ending at its section headers")
+    return data
+
+
+def build_appimage(stage, out, name, runtime):
+    work = Path(tempfile.mkdtemp())
+    appdir = work / "HALBERD.AppDir"
     shutil.copytree(stage, appdir, symlinks=True)
-    (appdir / "AppRun").symlink_to("halberd-recomp")
+    apprun = appdir / "AppRun"
+    apprun.write_text(APPRUN, encoding="utf-8")
+    apprun.chmod(0o755)
     shutil.copyfile(DIST / "halberd-recomp.desktop", appdir / "halberd-recomp.desktop")
     shutil.copyfile(DIST / "halberd-recomp.svg", appdir / "halberd-recomp.svg")
     (appdir / ".DirIcon").symlink_to("halberd-recomp.svg")
+    payload = work / "payload.squashfs"
+    run(["mksquashfs", str(appdir), str(payload), "-root-owned", "-noappend", "-no-xattrs",
+         "-comp", "zstd", "-no-progress"], stdout=subprocess.DEVNULL)
     target = out / (name + ".AppImage")
-    env = dict(os.environ, ARCH="x86_64", APPIMAGE_EXTRACT_AND_RUN="1")
-    run([appimagetool, "--no-appstream", str(appdir), str(target)], env=env)
-    shutil.rmtree(appdir.parent)
+    with open(target, "wb") as f:
+        f.write(runtime)
+        with open(payload, "rb") as p:
+            shutil.copyfileobj(p, f)
+    target.chmod(0o755)
+    shutil.rmtree(work)
     return target
 
 
@@ -200,9 +254,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--build-dir", required=True)
     ap.add_argument("--out", default=str(RECOMP / "gen" / "dist"))
-    ap.add_argument("--appimage", action="store_true", help="Linux: also an AppImage (appimagetool)")
-    ap.add_argument("--appimagetool", default=os.environ.get("APPIMAGETOOL", "appimagetool"))
+    ap.add_argument("--appimage", action="store_true",
+                    help="Linux: also an AppImage of the same folder (needs mksquashfs, and curl for the runtime)")
+    ap.add_argument("--appimage-runtime", default=os.environ.get("APPIMAGE_RUNTIME"),
+                    help="a copy of the pinned AppImage runtime file (otherwise downloaded)")
     a = ap.parse_args()
+    if a.appimage and system() != "Linux":
+        die("--appimage is for Linux")
+    if a.appimage and shutil.which("mksquashfs") is None:
+        die("--appimage needs mksquashfs (squashfs-tools)")
 
     build_dir = Path(a.build_dir).resolve()
     sysname = system()
@@ -247,7 +307,7 @@ def main():
                 tar.add(p, arcname=p.name)
         made.append(target)
         if a.appimage:
-            made.append(build_appimage(stage, out, name, a.appimagetool))
+            made.append(build_appimage(stage, out, name, appimage_runtime(a.appimage_runtime)))
     elif sysname == "macOS":
         target = out / (name + ".zip")
         target.unlink(missing_ok=True)

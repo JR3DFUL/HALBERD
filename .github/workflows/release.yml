@@ -1,0 +1,89 @@
+# Publish a release when a version tag (v0.2.1, v0.3.0-beta1, ...) is pushed.
+#
+# 1. check: the tag is "v" + kVersion (recomp/src/halberd.hpp) and its notes
+#    are in docs/releases/<tag>.md; otherwise nothing is built.
+# 2. build: the same build and checks as every push, recomp-host.yml (Linux
+#    on Ubuntu 22.04 with the tarball and AppImage, Windows, macOS).
+# 3. publish: the four downloads, each checked for recomplauncher.json at its
+#    top and for no ROM inside (recomp/tools/release.py), go into a GitHub
+#    release for the tag; a tag with a "-" (v0.3.0-beta1) makes a
+#    pre-release, which RecompLauncher offers as a beta.
+#
+# Nothing here involves the ROM or anything derived from it. See
+# recomp/README.md, "Making a release".
+
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Tag and release notes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The tag is v + kVersion, and docs/releases/<tag>.md exists
+        run: python3 recomp/tools/release.py check "$TAG"
+        env:
+          TAG: ${{ github.ref_name }}
+
+  build:
+    name: Build
+    needs: check
+    uses: ./.github/workflows/recomp-host.yml
+    permissions:
+      contents: read
+
+  publish:
+    name: Publish the release
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # unsquashfs lists the AppImage's files without running it.
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends squashfs-tools
+
+      # One folder per artifact: artifacts/HALBERD-Windows-x64/ (the unpacked
+      # folder), artifacts/HALBERD-Linux-x64/, artifacts/HALBERD-macOS-arm64/.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: HALBERD-*
+          path: artifacts
+
+      - name: Make and check the release files
+        run: |
+          find artifacts -maxdepth 2 | sort
+          python3 recomp/tools/release.py files "$TAG" artifacts release
+          ls -la release
+        env:
+          TAG: ${{ github.ref_name }}
+
+      - name: Create the release
+        run: |
+          pre=()
+          case "$TAG" in
+            *-*) pre=(--prerelease) ;;
+          esac
+          gh release create "$TAG" release/* --title "HALBERD $TAG" \
+            --notes-file "docs/releases/$TAG.md" --verify-tag "${pre[@]}"
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

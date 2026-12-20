@@ -13,11 +13,18 @@
 # run --renderer-test on Mesa lavapipe (under xvfb-run unless DISPLAY is
 # set), check that a fresh data directory gets a settings.toml and that a
 # broken one is reported and survived, then `cmake --install` into a scratch
-# prefix and check the installed files.
+# prefix and check the installed files, then the portable package.
+#
+# HALBERD_CI_APPIMAGE=1 also makes the AppImage of the package's folder
+# (tools/package.py --appimage; needs mksquashfs and unsquashfs, and curl
+# for the pinned runtime) and checks it the way RecompLauncher uses it:
+# unpacked (unsquashfs at the payload's offset), started as
+# `env -u APPIMAGE <folder>/AppRun` from another directory, writing nothing
+# into that folder.
 #
 # Packages (Debian/Ubuntu): cmake ninja-build clang lld python3 libsdl2-dev
 #   libvulkan-dev libgtk-3-dev libx11-dev libxrandr-dev mesa-vulkan-drivers
-#   xvfb xauth (ccache optional)
+#   xvfb xauth (ccache optional; squashfs-tools and curl for the AppImage)
 #
 # Copyright (C) 2026 HALBERD contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
@@ -116,7 +123,12 @@ done
 "$WORK/prefix/bin/halberd-recomp" --version >/dev/null || fail "installed binary does not run"
 
 step "portable package (tools/package.py)"
-python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg"
+APPIMAGE_CHECK=${HALBERD_CI_APPIMAGE:-}
+appimage_flag=()
+if [ "$APPIMAGE_CHECK" = 1 ]; then
+  appimage_flag=(--appimage)
+fi
+python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg" "${appimage_flag[@]}"
 pkg=$(ls "$WORK"/pkg/HALBERD-v*-Linux-*.tar.xz)
 mkdir "$WORK/pkgx" && tar -xJf "$pkg" -C "$WORK/pkgx"
 for f in halberd-recomp lib/libSDL2-2.0.so.0 recomplauncher.json README.txt COPYING licenses/rt64.txt; do
@@ -133,11 +145,71 @@ grep -q "$WORK/pkgx/lib/libSDL2-2.0.so.0" "$WORK/pkgldd.txt" \
   || fail "the packaged program does not load its bundled SDL2"
 "$WORK/pkgx/halberd-recomp" --version > "$WORK/pkgver.txt" || fail "packaged binary does not run"
 grep -q "game code : recompiled from your ROM at start" "$WORK/pkgver.txt" || fail "packaged binary does not describe the game code"
+cmp -s "$WORK/pkgx/recomplauncher.json" "$RECOMP/dist/recomplauncher.json" \
+  || fail "the package's recomplauncher.json is not recomp/dist's"
+
+appimage=""
+if [ "$APPIMAGE_CHECK" = 1 ]; then
+  step "AppImage: unpacked and started from its folder, as RecompLauncher does"
+  appimage=${pkg%.tar.xz}.AppImage
+  [ -f "$appimage" ] || fail "no $(basename "$appimage") next to the tarball"
+  # Where the squashfs payload starts: the end of the runtime's ELF image.
+  offset=$(python3 - "$appimage" <<'PYEOF'
+import struct, sys
+h = open(sys.argv[1], "rb").read(64)
+assert h[:4] == b"\x7fELF" and h[8:11] == b"AI\x02", "not a type-2 AppImage"
+shoff, = struct.unpack_from("<Q", h, 0x28)
+shentsize, shnum = struct.unpack_from("<HH", h, 0x3A)
+print(shoff + shentsize * shnum)
+PYEOF
+  ) || fail "the AppImage has no type-2 runtime"
+  unsquashfs -no-progress -o "$offset" -d "$WORK/appx" "$appimage" > "$WORK/unsquashfs.txt" 2>&1 \
+    || { cat "$WORK/unsquashfs.txt"; fail "unsquashfs could not unpack the AppImage at offset $offset"; }
+  for f in AppRun halberd-recomp.desktop halberd-recomp.svg; do
+    [ -e "$WORK/appx/$f" ] || fail "not in the AppImage: $f"
+  done
+  [ -x "$WORK/appx/AppRun" ] || fail "the AppImage's AppRun is not executable"
+  cmp -s "$WORK/appx/recomplauncher.json" "$RECOMP/dist/recomplauncher.json" \
+    || fail "the AppImage's recomplauncher.json is not recomp/dist's"
+  # The tarball's folder, plus AppRun, the .desktop file and the icon.
+  diff -r -x AppRun -x halberd-recomp.desktop -x halberd-recomp.svg -x .DirIcon "$WORK/pkgx" "$WORK/appx" \
+    || fail "the AppImage does not hold the tarball's folder"
+  appx=$(cd "$WORK/appx" && pwd -P)
+  snapshot() { (cd "$appx" && find . -printf '%p %y %s %T@\n' | sort && find . -type f -exec sha256sum {} + | sort); }
+  snapshot > "$WORK/appx-before.txt"
+  mkdir -p "$WORK/elsewhere" "$WORK/home"
+  # LD_DEBUG shows which SDL2 the program loads (the shell's own lines too).
+  (cd "$WORK/elsewhere" && env -u APPIMAGE LD_DEBUG=libs "$appx/AppRun" --version) \
+    > "$WORK/appver.txt" 2> "$WORK/appld.txt" || { cat "$WORK/appver.txt"; fail "AppRun --version failed"; }
+  cat "$WORK/appver.txt"
+  grep -q "game code : recompiled from your ROM at start" "$WORK/appver.txt" || fail "AppRun --version does not describe the game code"
+  grep -q "init: $appx/lib/libSDL2-2.0.so.0" "$WORK/appld.txt" \
+    || { grep -i sdl "$WORK/appld.txt" | head -20; fail "AppRun did not start halberd-recomp with the bundled SDL2"; }
+  # As RecompLauncher starts it: its data folder in RECOMPLAUNCHER_DATA, the
+  # log in halberd.log there.
+  (cd "$WORK/elsewhere" && env -u APPIMAGE RECOMPLAUNCHER=1 RECOMPLAUNCHER_DATA="$WORK/rldata" \
+     "$appx/AppRun" --check-recompiler) > "$WORK/apprc.txt" 2>&1 \
+    || { cat "$WORK/apprc.txt" "$WORK/rldata/halberd.log"; fail "AppRun --check-recompiler failed (RecompLauncher's data folder)"; }
+  grep -q "recompiler check passed" "$WORK/rldata/halberd.log" \
+    || { cat "$WORK/apprc.txt" "$WORK/rldata/halberd.log"; fail "no passed recompiler check in RECOMPLAUNCHER_DATA/halberd.log"; }
+  grep "game code:" "$WORK/rldata/halberd.log"
+  # Without a launcher: the usual per-user place.
+  (cd "$WORK/elsewhere" && env -u APPIMAGE -u RECOMPLAUNCHER -u RECOMPLAUNCHER_DATA -u HALBERD_DATA_DIR -u XDG_DATA_HOME \
+     HOME="$WORK/home" "$appx/AppRun" --check-recompiler) > "$WORK/apprc2.txt" 2>&1 \
+    || { cat "$WORK/apprc2.txt"; fail "AppRun --check-recompiler failed"; }
+  grep -q "recompiler check passed" "$WORK/apprc2.txt" || { cat "$WORK/apprc2.txt"; fail "the recompiler check did not pass from AppRun"; }
+  snapshot > "$WORK/appx-after.txt"
+  cmp -s "$WORK/appx-before.txt" "$WORK/appx-after.txt" \
+    || { diff "$WORK/appx-before.txt" "$WORK/appx-after.txt" | head -20; fail "the program wrote into the AppImage's folder"; }
+fi
 
 # CI keeps the download that passed the checks above (HALBERD_CI_PACKAGE_OUT,
 # uploaded by .github/workflows/recomp-host.yml).
 if [ -n "$PACKAGE_OUT" ]; then
   cp "$pkg" "$PACKAGE_OUT/"
+  if [ -n "$appimage" ]; then
+    cp "$appimage" "$PACKAGE_OUT/"
+  fi
   ls -la "$PACKAGE_OUT"
 fi
 

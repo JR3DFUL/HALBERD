@@ -84,7 +84,7 @@ rights, nothing to build on the player's machine:
 | system | file | contents |
 |---|---|---|
 | Windows | `HALBERD-v<ver>-Windows-x64.zip` | `halberd-recomp.exe`, `SDL2.dll`, `dxcompiler.dll`, `dxil.dll` |
-| Linux | `HALBERD-v<ver>-Linux-x64.tar.xz` (+ `.AppImage` with `--appimage`, needs `appimagetool`) | `halberd-recomp`, `lib/libSDL2-2.0.so.0` (found through the binary's `$ORIGIN/lib` runpath) |
+| Linux | `HALBERD-v<ver>-Linux-x64.tar.xz` (+ `.AppImage` of the same folder with `--appimage`, needs `mksquashfs` from squashfs-tools; no appimagetool) | `halberd-recomp`, `lib/libSDL2-2.0.so.0` (found through the binary's `$ORIGIN/lib` runpath) |
 | macOS | `HALBERD-v<ver>-macOS-arm64.zip` | `HALBERD.app` (Homebrew's SDL2/SDL3 dylibs in `Contents/Frameworks`, ad-hoc signed without the hardened runtime, not notarized; notarizing would need the hardened runtime and the `com.apple.security.cs.allow-jit` entitlement for the live recompiler) |
 
 each with `recomplauncher.json`, `README.txt` (`dist/README.txt`: how to
@@ -105,15 +105,37 @@ glibc it was built against or newer.
 ### Making a release
 
 A release is the program alone, built without any game files; the ROM is
-never involved and never uploaded anywhere.
+never involved and never uploaded anywhere. GitHub Actions builds and
+publishes it (`.github/workflows/release.yml`):
 
-1. Set the version in `src/halberd.hpp` (`kVersion`, e.g. `0.2.0`) and
-   commit; tag that commit `v0.2.0`.
+1. Set the version in `src/halberd.hpp` (`kVersion`, e.g. `0.2.1`).
+2. Write the release notes in `docs/releases/v0.2.1.md` (what changed;
+   they become the release's text).
+3. Commit both, tag that commit `v0.2.1` and push the tag
+   (`git tag v0.2.1 && git push origin v0.2.1`).
+
+The workflow first checks that the tag is `v` + `kVersion` and that the
+notes exist (otherwise nothing is built), then runs the CI build on every
+system (`recomp-host.yml`; the Linux download is built on Ubuntu 22.04, so
+it runs on older distributions too) and publishes the four downloads:
+`HALBERD-v<ver>-Windows-x64.zip`, `HALBERD-v<ver>-Linux-x64.tar.xz`,
+`HALBERD-v<ver>-Linux-x64.AppImage` (the tarball's folder, which
+RecompLauncher unpacks and starts from its `AppRun`) and
+`HALBERD-v<ver>-macOS-arm64.zip`. It checks each for `recomplauncher.json`
+at its top (`recomp/dist/recomplauncher.json`, byte for byte) and for no ROM
+inside. A tag with a `-` (`v0.3.0-beta1`) makes a GitHub pre-release, which
+RecompLauncher offers as a beta. Play-test a build with your own ROM before
+tagging (CI has no ROM); the CI run of the commit has the same downloads as
+artifacts.
+
+By hand, when Actions is not an option:
+
+1. Set `kVersion` and commit; tag that commit.
 2. On each system (Windows x64, Linux x64, macOS arm64), at that tag:
    `recomp/build.sh` (or the Windows steps under "Other platforms"), then
    `recomp/tools/package.py --build-dir recomp/build` (Linux: add
-   `--appimage` with `appimagetool` installed). Play-test it with your own
-   ROM before publishing.
+   `--appimage`, which needs `mksquashfs` and fetches AppImage's pinned,
+   checksum-checked runtime with curl). Play-test it with your own ROM.
    Build the Linux one on Ubuntu 22.04 (or a container of it) so it runs
    on older distributions too. Its SDL2 (2.0.20) is too old for RT64, so
    first run `sudo recomp/tools/build-sdl2.sh`, which builds SDL2 2.30.11
@@ -122,9 +144,10 @@ never involved and never uploaded anywhere.
 3. Create a GitHub release for the tag, attach the files from
    `recomp/gen/dist/` exactly as named, and say what changed. A GitHub
    pre-release is offered as a beta by RecompLauncher.
-4. To be listed on RecompLauncher, send in the repository at
-   <https://recomplauncher.com/submit>; it installs from these releases and
-   reads `recomplauncher.json` from each file.
+
+To be listed on RecompLauncher, send in the repository at
+<https://recomplauncher.com/submit>; it installs from these releases and
+reads `recomplauncher.json` from each file.
 
 ### Installing (Linux)
 

@@ -11,11 +11,17 @@
 # recomp/README.md, "Other platforms", for why). The steps are
 # recomp/tools/ci-{linux,windows,macos}.sh, which run the same way on a
 # developer machine.
+#
+# release.yml calls this workflow on a version tag to build the release's
+# downloads (the artifacts below). A tag push itself does not start it:
+# path filters are not applied to tags, so `branches` keeps tags out.
 
 name: recomp host build
 
 on:
   push:
+    branches:
+      - "**"
     paths:
       - "recomp/**"
       - ".github/workflows/recomp-host.yml"
@@ -24,6 +30,7 @@ on:
       - "recomp/**"
       - ".github/workflows/recomp-host.yml"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -96,7 +103,7 @@ jobs:
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev \
             libxss-dev libxkbcommon-dev libwayland-dev wayland-protocols libegl-dev \
             libdecor-0-dev libdbus-1-dev libudev-dev libpulse-dev libpipewire-0.3-dev \
-            libasound2-dev
+            libasound2-dev squashfs-tools
           git config --global --add safe.directory '*'
 
       - uses: actions/checkout@v4
@@ -120,9 +127,11 @@ jobs:
           recomp/tools/ci-linux.sh
         env:
           HALBERD_CI_PACKAGE_OUT: download
+          HALBERD_CI_APPIMAGE: "1"
 
       # The ready-to-run download (built here, on 22.04, so it runs on older
-      # distributions too): a .tar.xz, which keeps the program executable.
+      # distributions too): a .tar.xz, which keeps the program executable,
+      # and the AppImage of the same folder.
       - name: Keep the download
         uses: actions/upload-artifact@v4
         with:
