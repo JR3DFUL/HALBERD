@@ -90,9 +90,9 @@ cell, then press the key or button. Up to four controllers work (Xbox, PlayStati
 ## Co-op (experimental)
 
 > [!WARNING]
-> **Co-op is a large, experimental and still buggy feature set.** The game was made for one Kirby,
-> and co-op teaches every part of it about up to four. Expect rough edges, and please report what
-> you find (the level, what happened, and `halberd.log` from the data folder).
+> **Co-op is a large, experimental and still buggy feature set.** Kirby 64 was made for one player,
+> so adding up to four touches nearly every part of the game. Expect rough edges, and please report
+> what you find (the level, what happened, and `halberd.log` from the data folder).
 
 Switch it on in the menu's Enhancements. Then:
 
