@@ -85,7 +85,7 @@ Enable it in Esc > Enhancements.
 - After eating food, touch another player to share health.
 - Players can inhale and spit each other, and combine ability stars.
 - Everyone can ride King Dedede and Waddle Dee's vehicles.
-- Settings: boss health per extra player, friendly fire, and "Riders tire flight" (riders shorten the carrier's flight).
+- Settings: Boss Health (per extra player), Friendly Fire, and Piggyback Flight Exhaustion (riders shorten the carrier's flight).
 
 Known issues: little testing with more than two controllers, and some boss and helper scenes were
 only partly tested. Details are in [`recomp/README.md`](recomp/README.md).
