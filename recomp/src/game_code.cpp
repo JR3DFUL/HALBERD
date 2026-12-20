@@ -233,6 +233,7 @@ void around_sky_layers(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origi
 // The game's cutscene player, which returns when the cutscene is over: no
 // in-between frames meanwhile (interp_guard.cpp), and co-op's partner in it.
 void around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    halberd::latch_cutscene_shape();  // (app_state.cpp: 4:3 or widened, for the whole cutscene)
     halberd::set_cutscene_playing(true);
     halberd::coop_around_cutscene(rdram, ctx, original);  // (co-op: player 2 beside Kirby)
     halberd::set_cutscene_playing(false);

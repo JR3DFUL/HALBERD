@@ -759,8 +759,8 @@ void page_enhancements(halberd::Settings& s) {
                 if (chosen >= 1) s.aspect_ratio_target = kRatios[chosen];
                 mark(halberd::kMenuChangeGraphics);
             }
-            sub_row("4:3 Menus & Cutscenes");
-            ImGui::Checkbox("##menus43", &s.menus_4_3);
+            sub_row("4:3 Cutscenes");
+            ImGui::Checkbox("##cutscenes43", &s.cutscenes_4_3);
         }
 
         if (entry("Remove Black Border", s.remove_black_border)) {

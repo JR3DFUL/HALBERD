@@ -245,6 +245,7 @@ add_executable(halberd-recomp
     src/patches.cpp
     src/restart.cpp
     src/frame_margins.cpp
+    src/menu_widescreen.cpp
     src/path_trace_capture.cpp
     src/input.cpp
     src/input_script.cpp
