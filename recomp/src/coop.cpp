@@ -7270,8 +7270,8 @@ void test_p2_input(int person, uint16_t& buttons, float& x) {
 // D_800BE548, as func_8019E9F0_ovl7 does) at its end.
 constexpr uint32_t kFlybackModel = 0x20002;
 constexpr uint32_t kFlybackDraw = 0x2B, kFlybackDrawArg = 0x10;  // (func_800AF9B8's, through func_800A9864)
-constexpr float kFlybackScale = 1.0f;        // as held up (D_801C7EA4_ovl7; spat, 0.8)
-constexpr float kFlybackSpin = 0.45f;        // radians a frame in the picture (flyback_star_face)
+constexpr float kFlybackScale = 0.8f;        // as spat (held up, 1.0: D_801C7EA4_ovl7)
+constexpr float kFlybackSpin = 0.3f;         // radians a frame in the picture (flyback_star_face)
 constexpr uint32_t kNoProcess = 0x800B1878;  // objSleepForever: sleeps for good
 constexpr uint32_t kModelSpecOf = 0x800E02D0;  // D_800E02D0, per slot: the model func_800A9864 set
 constexpr uint32_t kObjFlags = 0x800DD8D0;   // D_800DD8D0, per slot
