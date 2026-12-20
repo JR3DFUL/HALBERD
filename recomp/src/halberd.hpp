@@ -192,6 +192,13 @@ namespace halberd {
     void texture_upscale_gfx(RT64::Application* app);
     void texture_upscale_present(RT64::Application* app);
     void texture_upscale_stop(RT64::Application* app);
+    // Clear Filter Cache (the menu, on the present thread): the size of
+    // cache/textures (and the older textures/ folder) when last measured;
+    // _measure: measure it now; _clear: delete it all on the next frame, and
+    // a filter that is on starts again from what is drawn.
+    uint64_t texture_cache_bytes();
+    void texture_cache_measure();
+    void texture_cache_clear();
     // Rows of the game's frame shown with it on (the VI registers RT64 is
     // given say so, which also makes 320 x 228 RT64's source shape).
     inline constexpr int kBorderCropRows = 228;

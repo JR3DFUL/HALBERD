@@ -756,6 +756,16 @@ void page_graphics(halberd::Settings& s) {
         const std::string url = "file://" + halberd::filters::user_folder().string();
         SDL_OpenURL(url.c_str());
     }
+    // The saved filtered textures (measured when the menu opens and after
+    // clearing); they are made again as they are drawn.
+    ImGui::SameLine();
+    const uint64_t bytes = halberd::texture_cache_bytes();
+    const double mb = static_cast<double>(bytes) / (1024.0 * 1024.0);
+    char clear_label[64] = "Clear Filter Cache (empty)";
+    if (bytes != 0) snprintf(clear_label, sizeof(clear_label), "Clear Filter Cache (%.*f MB)", mb < 10.0 ? 1 : 0, mb);
+    ImGui::BeginDisabled(bytes == 0);
+    if (ImGui::Button(clear_label)) halberd::texture_cache_clear();
+    ImGui::EndDisabled();
     section("Renderer");
     std::string info;
     {
@@ -1476,6 +1486,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
     ImGuiIO& io = ImGui::GetIO();
     if (open && !g_frame.was_open) {
         g_frame.was_open = true;
+        halberd::texture_cache_measure();  // (Clear Filter Cache's size)
         g_frame.before = settings();
         g_frame.last = now;
         g_focus_first = true;

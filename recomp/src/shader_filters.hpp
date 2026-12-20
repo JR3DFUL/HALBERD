@@ -49,8 +49,9 @@ struct PixelFilter {
     int block;
 };
 inline constexpr PixelFilter kPixelFilters[] = {
-    {"pixel-1", "Pixelated 1:1", 1}, {"pixel-2", "Pixelated 1/2", 2},   {"pixel-4", "Pixelated 1/4", 4},
-    {"pixel-8", "Pixelated 1/8", 8}, {"pixel-16", "Pixelated 1/16", 16},
+    {"pixel-1", "Pixelated 1:1", 1},
+    {"pixel-2", "Pixelated 1/2", 2},
+    {"pixel-4", "Pixelated 1/4", 4},
 };
 // The Pixelated entry of a value, nullptr for any other.
 inline const PixelFilter* pixel_filter(const std::string& id) {
