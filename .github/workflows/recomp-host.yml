@@ -194,7 +194,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: vk-sw
-          key: vk-sw-mesa-25.1.5-vulkanrt-1.3.296.0
+          key: vk-sw-mesa-25.1.5-vulkanrt-1.4.370.0
 
       - name: Software Vulkan driver (Mesa lavapipe + Vulkan loader)
         run: |
@@ -203,13 +203,13 @@ jobs:
             curl -fsSL -o vk-sw/dl/mesa.7z \
               https://github.com/pal1000/mesa-dist-win/releases/download/25.1.5/mesa3d-25.1.5-release-msvc.7z
             curl -fsSL -o vk-sw/dl/vulkanrt.zip \
-              https://sdk.lunarg.com/sdk/download/1.3.296.0/windows/VulkanRT-1.3.296.0-Components.zip
+              https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/VulkanRT-X64-1.4.370.0-Components.zip
             sha256sum -c - <<'EOF'
           607eee32b60396b8ed75494d0635034f270a0d42c66d52c1d9ce46c33296b894 *vk-sw/dl/mesa.7z
-          e0429f91cf356fe99e381f7d22e568ac81945669f1be1772d933a0d189230452 *vk-sw/dl/vulkanrt.zip
+          c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f *vk-sw/dl/vulkanrt.zip
           EOF
             7z x -y -ovk-sw/mesa vk-sw/dl/mesa.7z > /dev/null
-            7z e -y -ovk-sw/loader vk-sw/dl/vulkanrt.zip 'VulkanRT-1.3.296.0-Components/x64/vulkan-1.dll' > /dev/null
+            7z e -y -ovk-sw/loader vk-sw/dl/vulkanrt.zip 'VulkanRT-X64-1.4.370.0-Components/x64/vulkan-1.dll' > /dev/null
             rm -rf vk-sw/dl
             touch vk-sw/ok
           fi
