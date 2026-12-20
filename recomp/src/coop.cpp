@@ -8101,17 +8101,25 @@ void ride_turn(uint8_t* rdram, const recomp_context* ctx) {
 }
 
 // Kirby in its turn floating (before the float's handler counts its
-// timer down a frame, func_80170D88_ovl3): a frame less for each Kirby on
-// it, so with 1, 2, 3 on it the float lasts 1/2, 1/3, 1/4 as long; its
-// tired flap (at exactly kTiredAt) still comes. Infinite flight wins;
-// [enhancements] coop_riders_tire off, no such thing.
+// timer down a frame, func_80170D88_ovl3): [enhancements]
+// coop_flight_exhaustion percent of a frame more for each Kirby on it
+// (fractions carried to the next frame), so at 100 with 1, 2, 3 on it the
+// float lasts 1/2, 1/3, 1/4 as long; its tired flap (at exactly kTiredAt)
+// still comes. Infinite flight wins; at 0, no such thing.
+float g_float_debt[kPlayers] = {};
 void ride_float(uint8_t* rdram) {
-    if (!halberd::settings().coop_riders_tire || halberd::infinite_flight_now() || byte_at(rdram, kKirbyAction) != kFloatAction) return;
+    const int percent = halberd::settings().coop_flight_exhaustion;
+    if (percent <= 0 || halberd::infinite_flight_now() || byte_at(rdram, kKirbyAction) != kFloatAction) return;
     const int person = place_person(g.swapped ? g.in : 0);
-    const int n = person >= 0 ? ride_riders(person) : 0;
+    const int riders = person >= 0 ? ride_riders(person) : 0;
     const uint32_t t = word(rdram, kFloatTimer);
-    if (n <= 0 || t == 0 || t > 0xF0) return;
-    uint32_t to = t > static_cast<uint32_t>(n) ? t - static_cast<uint32_t>(n) : 0u;
+    if (riders <= 0 || t == 0 || t > 0xF0) return;
+    float& debt = g_float_debt[person];
+    debt += static_cast<float>(riders) * static_cast<float>(percent) / 100.0f;
+    const uint32_t n = static_cast<uint32_t>(debt);
+    debt -= static_cast<float>(n);
+    if (n == 0) return;
+    uint32_t to = t > n ? t - n : 0u;
     if (t > kTiredAt && to < kTiredAt) to = kTiredAt;
     word(rdram, kFloatTimer) = to;
 }

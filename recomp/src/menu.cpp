@@ -400,7 +400,7 @@ void row(const char* label, bool restart = false) {
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
         ImGui::PushFont(nullptr, ImGui::GetFontSize() * 0.75f);
-        ImGui::TextUnformatted("restart");
+        ImGui::TextUnformatted("Restart");
         ImGui::PopFont();
         ImGui::PopStyleColor();
     }
@@ -548,14 +548,14 @@ void display_rows(halberd::Settings& s) {
     }
     char other[32];
     snprintf(other, sizeof(other), "%d x %d", ww, wh);
-    row("Window size");
+    row("Window Size");
     if (int chosen = 0; pick("##winsize", chosen, kSizeNames, 6, current, other)) {
         s.window_width = kSizes[chosen][0];
         s.window_height = kSizes[chosen][1];
         g_window_size_request.store((s.window_width << 16) | s.window_height);
     }
 
-    static const char* const kRes[] = {"Match the window", "240p (original)", "480p", "720p", "960p",
+    static const char* const kRes[] = {"Match the Window", "240p (Original)", "480p", "720p", "960p",
                                        "1080p", "1440p", "4K (2160p)"};
     static const double kScales[] = {0, 1, 2, 3, 4, 4.5, 6, 9};
     current = s.resolution == halberd::ResolutionMode::Window     ? 0
@@ -582,13 +582,13 @@ void display_rows(halberd::Settings& s) {
         }
     }
     static const char* const kMsaa[] = {"Off", "2x", "4x", "8x"};
-    row("Anti-aliasing (MSAA)");
+    row("Anti-Aliasing (MSAA)");
     if (enum_combo("##msaa", s.msaa, kMsaa, 4)) {
         mark(halberd::kMenuChangeMsaa | halberd::kMenuChangeGraphics);
     }
 
-    static const char* const kRates[] = {"Original", "Match the display", "60 fps", "90 fps", "120 fps",
-                                         "144 fps", "165 fps", "240 fps"};
+    static const char* const kRates[] = {"Original", "Match the Display", "60 FPS", "90 FPS", "120 FPS",
+                                         "144 FPS", "165 FPS", "240 FPS"};
     static const int kRateValues[] = {0, 0, 60, 90, 120, 144, 165, 240};
     current = s.refresh_rate == halberd::RefreshMode::Original  ? 0
               : s.refresh_rate == halberd::RefreshMode::Display ? 1
@@ -597,7 +597,7 @@ void display_rows(halberd::Settings& s) {
         if (s.refresh_rate_target == kRateValues[i]) current = i;
     }
     snprintf(other, sizeof(other), "%d fps", s.refresh_rate_target);
-    row("Frame rate");
+    row("Frame Rate");
     if (int chosen = 0; pick("##rate", chosen, kRates, 8, current, other)) {
         s.refresh_rate = chosen == 0   ? halberd::RefreshMode::Original
                          : chosen == 1 ? halberd::RefreshMode::Display
@@ -605,7 +605,7 @@ void display_rows(halberd::Settings& s) {
         if (chosen >= 2) s.refresh_rate_target = kRateValues[chosen];
         mark(halberd::kMenuChangeGraphics);
     }
-    row("Vertical sync");
+    row("Vertical Sync");
     if (ImGui::Checkbox("##vsync", &s.vsync)) {
         mark(halberd::kMenuChangeVsync);
     }
@@ -614,30 +614,30 @@ void display_rows(halberd::Settings& s) {
 }
 
 void texture_rows(halberd::Settings& s) {
-    static const char* const kFilter3d[] = {"N64 three-point", "Bilinear", "Nearest (sharp)"};
-    row("3D textures");
+    static const char* const kFilter3d[] = {"N64 Three-Point", "Bilinear", "Nearest (Sharp)"};
+    row("3D Textures");
     if (enum_combo("##tex3d", s.texture_filter, kFilter3d, 3)) {
         mark(halberd::kMenuChangeGraphics);
     }
-    static const char* const kFilter2d[] = {"Same as 3D", "Nearest (sharp)", "As the game sets"};
-    row("2D images");
+    static const char* const kFilter2d[] = {"Same as 3D", "Nearest (Sharp)", "As the Game Sets"};
+    row("2D Images");
     enum_combo("##tex2d", s.texture_filter_2d, kFilter2d, 3);
-    row("Sharp distant textures");
+    row("Sharp Distant Textures");
     if (ImGui::Checkbox("##lod", &s.sharp_distant_textures)) {
         mark(halberd::kMenuChangeGraphics);
     }
     static const char* const kXbrz[] = {"Off", "xBRZ 2x", "xBRZ 3x", "xBRZ 4x", "xBRZ 5x", "xBRZ 6x"};
-    row("Upscale textures");
+    row("Upscale Textures");
     if (int chosen = 0; pick("##xbrz", chosen, kXbrz, 6, s.texture_upscale >= 2 ? s.texture_upscale - 1 : 0)) {
         s.texture_upscale = chosen == 0 ? 0 : chosen + 1;
     }
-    static const char* const kUpscale[] = {"Original", "Scaled images", "All"};
-    row("Upscale 2D images");
+    static const char* const kUpscale[] = {"Original", "Scaled Images", "All"};
+    row("Upscale 2D Images");
     if (enum_combo("##up2d", s.upscale_2d, kUpscale, 3)) {
         mark(halberd::kMenuChangeGraphics);
     }
-    static const char* const kScreen[] = {"Nearest", "Linear", "Pixel scaling"};
-    row("Screen scaling");
+    static const char* const kScreen[] = {"Nearest", "Linear", "Pixel Scaling"};
+    row("Screen Scaling");
     if (enum_combo("##filter", s.filtering, kScreen, 3)) {
         mark(halberd::kMenuChangeGraphics);
     }
@@ -665,10 +665,10 @@ void page_graphics(halberd::Settings& s) {
         static const char* const kBuf[] = {"Double", "Triple"};
         row("Buffering", true);
         enum_combo("##buffering", s.display_buffering, kBuf, 2);
-        static const char* const kColor[] = {"Automatic", "Standard", "High precision"};
-        row("Color precision", true);
+        static const char* const kColor[] = {"Automatic", "Standard", "High Precision"};
+        row("Color Precision", true);
         enum_combo("##color", s.color_format, kColor, 3);
-        row("Path tracing (beta)");
+        row("Path Tracing (Beta)");
         ImGui::Checkbox("##rt", &s.path_tracing);
     }
     hint(info.c_str());
@@ -721,14 +721,14 @@ double g_wide_target = 16.0 / 9.0;
 
 void page_enhancements(halberd::Settings& s) {
     if (Rows rows{"##enhancements"}) {
-        entry("Kirby's movement", s.kirby_speed_enabled);
+        entry("Kirby's Movement", s.kirby_speed_enabled);
         if (s.kirby_speed_enabled) {
             float speed = static_cast<float>(s.kirby_speed);
             sub_row("Speed");
             if (ImGui::SliderFloat("##kirbyspeed", &speed, 1.0f, 3.0f, "%.2fx")) {
                 s.kirby_speed = std::clamp(std::round(speed * 4.0) / 4.0, 1.0, 3.0);
             }
-            sub_row("Infinite flight");
+            sub_row("Infinite Flight");
             ImGui::Checkbox("##infflight", &s.infinite_flight);
         }
 
@@ -745,7 +745,7 @@ void page_enhancements(halberd::Settings& s) {
             mark(halberd::kMenuChangeGraphics);
         }
         if (wide) {
-            static const char* const kShapes[] = {"Match the window", "16:9", "16:10", "21:9", "32:9"};
+            static const char* const kShapes[] = {"Match the Window", "16:9", "16:10", "21:9", "32:9"};
             static const double kRatios[] = {0, 16.0 / 9.0, 16.0 / 10.0, 21.0 / 9.0, 32.0 / 9.0};
             int current = s.aspect_ratio == halberd::AspectMode::Expand ? 0 : -1;
             for (int i = 1; i < 5 && current < 0; i++) {
@@ -759,32 +759,37 @@ void page_enhancements(halberd::Settings& s) {
                 if (chosen >= 1) s.aspect_ratio_target = kRatios[chosen];
                 mark(halberd::kMenuChangeGraphics);
             }
-            sub_row("4:3 menus & cutscenes");
+            sub_row("4:3 Menus & Cutscenes");
             ImGui::Checkbox("##menus43", &s.menus_4_3);
         }
 
-        if (entry("Remove black border", s.remove_black_border)) {
+        if (entry("Remove Black Border", s.remove_black_border)) {
             mark(halberd::kMenuChangeGraphics);  // RT64's border option and the margins' repaint
         }
-        entry("Crystal tracker", s.crystal_tracker);
-        entry("Co-op (experimental)", s.coop);
+        entry("Crystal Tracker", s.crystal_tracker);
+        entry("Co-Op (Experimental)", s.coop);
         if (s.coop) {
-            sub_row("Boss health");
+            sub_row("Boss Health");
             float scale = static_cast<float>(s.coop_boss_scale);
-            if (ImGui::SliderFloat("##coopboss", &scale, 0.0f, 200.0f, "+%.0f%% per extra player")) {
+            if (ImGui::SliderFloat("##coopboss", &scale, 0.0f, 200.0f, "+%.0f%% per player")) {
                 s.coop_boss_scale = static_cast<int>(std::clamp(std::round(scale / 25.0f) * 25.0f, 0.0f, 200.0f));
             }
-            sub_row("Friendly fire");
+            sub_row("Friendly Fire");
             ImGui::Checkbox("##coopff", &s.coop_friendly_fire);
-            sub_row("Riders tire flight");
-            ImGui::Checkbox("##coopridetire", &s.coop_riders_tire);
+            sub_row("Piggyback Flight Exhaustion");
+            ImGui::BeginDisabled(halberd::infinite_flight_now());  // (infinite flight: no exhaustion at all)
+            float exhaustion = static_cast<float>(s.coop_flight_exhaustion);
+            if (ImGui::SliderFloat("##coopexhaust", &exhaustion, 0.0f, 200.0f, "+%.0f%% per rider")) {
+                s.coop_flight_exhaustion = static_cast<int>(std::clamp(std::round(exhaustion / 25.0f) * 25.0f, 0.0f, 200.0f));
+            }
+            ImGui::EndDisabled();
         }
 
         for (size_t i = 0; i < halberd::patch_count(); i++) {
             const halberd::PatchInfo& p = halberd::patch_info(i);
             bool on = halberd::patch_enabled(i);
             ImGui::PushID(static_cast<int>(i));
-            const char* tag = !p.problem.empty() ? "can't load" : p.changes_code ? "restart" : nullptr;
+            const char* tag = !p.problem.empty() ? "Can't Load" : p.changes_code ? "Restart" : nullptr;
             if (entry(p.name.c_str(), on, tag, p.problem.empty())) {
                 halberd::patch_set_enabled(i, on);
             }
@@ -795,7 +800,7 @@ void page_enhancements(halberd::Settings& s) {
         }
     }
     ImGui::Spacing();
-    if (ImGui::Button("Patches folder")) {
+    if (ImGui::Button("Patches Folder")) {
         const std::string url = "file://" + (halberd::options().data_dir / "patches").string();
         SDL_OpenURL(url.c_str());
     }
@@ -820,8 +825,8 @@ void page_audio(halberd::Settings& s) {
 // above); right-click, Backspace or a controller's Y clears a cell.
 
 const char* const kControlLabels[halberd::kControlCount] = {
-    "A (jump)", "B (inhale)", "Z", "Start", "L", "R",
-    "D-pad \x01", "D-pad \x02", "D-pad \x03", "D-pad \x04",
+    "A (Jump)", "B (Inhale)", "Z", "Start", "L", "R",
+    "D-Pad \x01", "D-Pad \x02", "D-Pad \x03", "D-Pad \x04",
     "C \x01", "C \x02", "C \x03", "C \x04",
     "Stick \x01", "Stick \x02", "Stick \x03", "Stick \x04",
 };
@@ -838,14 +843,14 @@ std::string pad_label(const halberd::PadInput& in) {
             case SDL_CONTROLLER_BUTTON_BACK: return "Back";
             case SDL_CONTROLLER_BUTTON_GUIDE: return "Guide";
             case SDL_CONTROLLER_BUTTON_START: return "Start";
-            case SDL_CONTROLLER_BUTTON_LEFTSTICK: return "Left stick click";
-            case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return "Right stick click";
+            case SDL_CONTROLLER_BUTTON_LEFTSTICK: return "Left Stick Click";
+            case SDL_CONTROLLER_BUTTON_RIGHTSTICK: return "Right Stick Click";
             case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return "LB";
             case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return "RB";
-            case SDL_CONTROLLER_BUTTON_DPAD_UP: return "D-pad \x01";
-            case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return "D-pad \x02";
-            case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return "D-pad \x03";
-            case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return "D-pad \x04";
+            case SDL_CONTROLLER_BUTTON_DPAD_UP: return "D-Pad \x01";
+            case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return "D-Pad \x02";
+            case SDL_CONTROLLER_BUTTON_DPAD_LEFT: return "D-Pad \x03";
+            case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: return "D-Pad \x04";
             case SDL_CONTROLLER_BUTTON_MISC1: return "Share";
             case SDL_CONTROLLER_BUTTON_PADDLE1: return "Paddle 1";
             case SDL_CONTROLLER_BUTTON_PADDLE2: return "Paddle 2";
@@ -857,10 +862,10 @@ std::string pad_label(const halberd::PadInput& in) {
     }
     const bool plus = in.kind == Kind::AxisPositive;
     switch (in.index) {
-        case SDL_CONTROLLER_AXIS_LEFTX: return plus ? "Left stick \x04" : "Left stick \x03";
-        case SDL_CONTROLLER_AXIS_LEFTY: return plus ? "Left stick \x02" : "Left stick \x01";
-        case SDL_CONTROLLER_AXIS_RIGHTX: return plus ? "Right stick \x04" : "Right stick \x03";
-        case SDL_CONTROLLER_AXIS_RIGHTY: return plus ? "Right stick \x02" : "Right stick \x01";
+        case SDL_CONTROLLER_AXIS_LEFTX: return plus ? "Left Stick \x04" : "Left Stick \x03";
+        case SDL_CONTROLLER_AXIS_LEFTY: return plus ? "Left Stick \x02" : "Left Stick \x01";
+        case SDL_CONTROLLER_AXIS_RIGHTX: return plus ? "Right Stick \x04" : "Right Stick \x03";
+        case SDL_CONTROLLER_AXIS_RIGHTY: return plus ? "Right Stick \x02" : "Right Stick \x01";
         case SDL_CONTROLLER_AXIS_TRIGGERLEFT: return "LT";
         case SDL_CONTROLLER_AXIS_TRIGGERRIGHT: return "RT";
         default: return "?";
@@ -1053,7 +1058,7 @@ void buttons_table(halberd::Settings& s) {
         stop_waiting();
     }
 
-    if (ImGui::Button("Reset to defaults")) {
+    if (ImGui::Button("Reset to Defaults")) {
         stop_waiting();
         const halberd::Settings& d = halberd::default_settings();
         {
@@ -1081,13 +1086,13 @@ std::string rebind_hint() {
 void page_controls(halberd::Settings& s) {
     section("Controllers");
     if (Rows rows{"##pads"}) {
-        static const char* const kStick[] = {"Left stick", "Right stick", "None"};
-        row("N64 stick");
+        static const char* const kStick[] = {"Left Stick", "Right Stick", "None"};
+        row("N64 Stick");
         enum_combo("##stick", s.stick, kStick, 3);
-        row("Stick works the D-pad");
+        row("Stick Works the D-Pad");
         ImGui::Checkbox("##stickdpad", &s.stick_as_dpad);
         float dz = static_cast<float>(s.deadzone);
-        row("Stick deadzone");
+        row("Stick Deadzone");
         if (ImGui::SliderFloat("##deadzone", &dz, 0.0f, 0.5f, "%.2f")) {
             s.deadzone = std::round(dz * 100.0f) / 100.0f;
         }
@@ -1101,7 +1106,7 @@ void page_controls(halberd::Settings& s) {
     section("Keyboard");
     if (Rows rows{"##keyboard"}) {
         static const char* const kPorts[] = {"Off", "Player 1", "Player 2", "Player 3", "Player 4"};
-        row("Keyboard plays as");
+        row("Keyboard Plays As");
         if (pick("##kbport", s.keyboard_port, kPorts, 5, s.keyboard_port)) {
             halberd::input_reassign_ports();
         }
@@ -1117,10 +1122,10 @@ void page_general() {
     if (Rows rows{"##about"}) {
         row("Version");
         ImGui::TextUnformatted(halberd::kVersion);
-        row("Data folder");
+        row("Data Folder");
         ImGui::TextWrapped("%s", data.c_str());
     }
-    if (ImGui::Button("Open the data folder")) {
+    if (ImGui::Button("Open the Data Folder")) {
         std::string url = "file://" + data;
         SDL_OpenURL(url.c_str());
     }

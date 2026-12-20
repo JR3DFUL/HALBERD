@@ -146,11 +146,13 @@ crystal_tracker = true
 # give it twice the health; 50: one and a half times; 0: as for one).
 # coop_friendly_fire: a Kirby's copy-ability attacks hurt the other Kirby
 # (not the inhale, the air puff or a spat star; a spat or thrown Kirby does).
-# coop_riders_tire: a floating Kirby tires sooner with others on its head.
+# coop_flight_exhaustion: a floating Kirby carrying others tires faster by
+# this many percent for each one on its head (100: with one rider the float
+# lasts half as long; 0: riders don't tire it).
 coop = false
 coop_boss_scale = 100
 coop_friendly_fire = false
-coop_riders_tire = true
+coop_flight_exhaustion = 100
 # Zoom the picture slightly so the game's black frame is out of view.
 remove_black_border = false
 
@@ -722,7 +724,12 @@ private:
         }
         get_int(e, "coop_boss_scale", s_.coop_boss_scale, 0, 400);
         get_bool(e, "coop_friendly_fire", s_.coop_friendly_fire);
-        get_bool(e, "coop_riders_tire", s_.coop_riders_tire);
+        {
+            bool old = true;  // older files' coop_riders_tire = false: no exhaustion
+            get_bool(e, "coop_riders_tire", old);
+            if (!old) s_.coop_flight_exhaustion = 0;
+        }
+        get_int(e, "coop_flight_exhaustion", s_.coop_flight_exhaustion, 0, 400);
         bool cutscenes = true;  // older files' coop_cutscenes: partners are always in cutscenes now
         get_bool(e, "coop_cutscenes", cutscenes);
         get_bool(e, "remove_black_border", s_.remove_black_border);
@@ -1081,7 +1088,8 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.coop_boss_scale != b.coop_boss_scale, "enhancements", "coop_boss_scale", std::to_string(b.coop_boss_scale));
     add(a.coop_friendly_fire != b.coop_friendly_fire, "enhancements", "coop_friendly_fire",
         boolean(b.coop_friendly_fire));
-    add(a.coop_riders_tire != b.coop_riders_tire, "enhancements", "coop_riders_tire", boolean(b.coop_riders_tire));
+    add(a.coop_flight_exhaustion != b.coop_flight_exhaustion, "enhancements", "coop_flight_exhaustion",
+        std::to_string(b.coop_flight_exhaustion));
     add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
     add(a.connected_ports != b.connected_ports, "input", "connected_ports",
         b.connected_ports == 0 ? quoted("auto") : std::to_string(b.connected_ports));
