@@ -33,6 +33,10 @@ Or download it from the [Releases page](https://github.com/JR3DFUL/HALBERD/relea
 Start HALBERD and select your ROM. Only the USA version is supported, as a `.z64`, `.v64` or `.n64`
 file, or a `.zip` containing one. Other versions are rejected.
 
+| Version | Game code | Size (.z64)      | CRC32 (.z64) | SHA-1                                      |
+| ------- | --------- | ---------------- | ------------ | ------------------------------------------ |
+| USA     | `NK4E`    | 33,554,432 bytes | `20a1c120`   | `6cea2d46b929a3bb347b060a77fccc83526fb855` |
+
 ## Controls
 
 | Button              | Keyboard         | Controller                              |
