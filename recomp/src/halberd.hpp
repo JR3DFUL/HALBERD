@@ -302,6 +302,11 @@ namespace halberd {
     // HUD's lives box, made shorter (wraps draw_kirby_lives).
     void crystal_tracker_around_lives(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 
+    // ------------------------------------------------------------ achievements.cpp
+    // Recomp Achievements (RecompLauncher): once per game update, the entry
+    // of func_80000510 (gtlMain's stack check). Does nothing off the launcher.
+    void achievements_frame(uint8_t* rdram, recomp_context* ctx);
+
     // ------------------------------------------------------------ coop.cpp
     // [enhancements] coop: up to three more Kirbys on controllers 2-4 (see coop.cpp).
     void coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,

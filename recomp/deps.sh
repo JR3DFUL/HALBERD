@@ -3,8 +3,8 @@
 #
 #   recomp/deps.sh [DEPS_DIR]        (default: <repo>/third_party)
 #
-# Clones (or re-pins) N64Recomp, N64ModernRuntime and rt64 with all their
-# submodules, and fetches xBRZ's three files. third_party/ is gitignored; recomp/CMakeLists.txt finds the
+# Clones (or re-pins) N64Recomp, N64ModernRuntime, rt64 and
+# RecompAchievements with all their submodules, and fetches xBRZ's three files. third_party/ is gitignored; recomp/CMakeLists.txt finds the
 # clones there (or wherever -DHALBERD_DEPS_DIR points).
 #
 # Runs on Linux, macOS, and Windows from Git Bash (Git for Windows).
@@ -25,6 +25,7 @@ PINS=(
   "N64Recomp https://github.com/N64Recomp/N64Recomp 598ce2080004a5672d604dceadbda436045307b7"
   "N64ModernRuntime https://github.com/N64Recomp/N64ModernRuntime e4342ae030a9d94aa97a81aafd3368ed7daa74df"
   "rt64 https://github.com/rt64/rt64 d9817c68ffd7328cd0af383af124971489366e18"
+  "RecompAchievements https://github.com/elripalda/RecompAchievements 3b95f14d195a56e24cc12608d52b408398bd561a"
 )
 
 # Git for Windows: some files in rt64's submodules (spirv-cross test
