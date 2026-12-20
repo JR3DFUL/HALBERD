@@ -1,4 +1,8 @@
 <p align="center">
+  <img src="assets/halberd-icon.png" alt="HALBERD icon" width="128">
+</p>
+
+<p align="center">
   <img src="assets/halberd-logo.png" alt="HALBERD" width="560">
 </p>
 

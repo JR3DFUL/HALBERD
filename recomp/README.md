@@ -158,8 +158,8 @@ HALBERD's `COPYING`, and under `licenses/` the licences of everything linked
 into the binary: N64ModernRuntime, N64Recomp, RT64 and their bundled
 libraries, toml++), and a desktop entry plus icon
 (`share/applications/halberd-recomp.desktop`,
-`share/icons/hicolor/scalable/apps/halberd-recomp.svg`; the icon is original
-artwork, no game assets). The dependencies' own install rules (zstd headers
+`share/icons/hicolor/256x256/apps/halberd-recomp.png`; the icon is the H of
+the HALBERD logo, original artwork, no game assets). The dependencies' own install rules (zstd headers
 and the like) are excluded. The ROM is not installed: the program asks
 every player for their own ROM at start. `recomp/tools/ci-linux.sh` checks the install step.
 
