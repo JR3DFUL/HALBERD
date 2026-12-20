@@ -865,7 +865,10 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the lights': an ambient and a light in a solid version of the player's
   colour, and a white glint that whitens a facet or two) and puts the
   game's lights back after it, gone when the partner
-  lands; one climbing a vine or
+  lands. The star always faces the camera and spins in the picture like a
+  shuriken (its turns, for the model's kind 28 RPY matrix, worked out each
+  frame from `D_800D799C`'s eye), its lights set from the camera's way so
+  it is lit alike whichever way the camera looks; one climbing a vine or
   a ladder, action 0xD, lets go there and falls, or its climb would pull
   it back onto its vine), a pit costs one
   health and brings that Kirby back by the other, and a new room (or the

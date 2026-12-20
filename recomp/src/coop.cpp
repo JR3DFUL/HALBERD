@@ -7271,7 +7271,7 @@ void test_p2_input(int person, uint16_t& buttons, float& x) {
 constexpr uint32_t kFlybackModel = 0x20002;
 constexpr uint32_t kFlybackDraw = 0x2B, kFlybackDrawArg = 0x10;  // (func_800AF9B8's, through func_800A9864)
 constexpr float kFlybackScale = 1.0f;        // as held up (D_801C7EA4_ovl7; spat, 0.8)
-constexpr float kFlybackSpin = 0.45f;        // radians a frame about the vertical
+constexpr float kFlybackSpin = 0.45f;        // radians a frame in the picture (flyback_star_face)
 constexpr uint32_t kNoProcess = 0x800B1878;  // objSleepForever: sleeps for good
 constexpr uint32_t kModelSpecOf = 0x800E02D0;  // D_800E02D0, per slot: the model func_800A9864 set
 constexpr uint32_t kObjFlags = 0x800DD8D0;   // D_800DD8D0, per slot
@@ -7283,12 +7283,15 @@ constexpr uint32_t kGameLight = 0x800BE550, kGameAmbient = 0x800BE548;  // the l
 // The star's lights (the model is lit only): an ambient and a light in its
 // player's colour (kStarColour, the HUD colour made solid), which shade
 // its facets in that colour, and a white glint from the side, which turns
-// the one or two facets facing it white as the star turns.
+// the one or two facets facing it white as the star turns. Their ways are
+// the camera's (across the picture, up, to the eye; flyback_star_face sets
+// them in the world each frame): as 1-1's camera sees them, whichever way
+// it looks.
 constexpr uint8_t kStarColour[kPlayers][3] = {{0xFF, 0x50, 0xA0}, {0xFF, 0xF0, 0x00}, {0x40, 0xE0, 0x20}, {0x30, 0x70, 0xFF}};
 constexpr float kStarAmbientShare = 0.7f, kStarLightShare = 0.5f;
-constexpr int8_t kStarLightDir[3] = {0, 100, 80};
+constexpr int8_t kStarLightDir[3] = {-40, 70, 95};
 constexpr uint8_t kStarGlint = 0xFF;
-constexpr int8_t kStarGlintDir[3] = {120, 40, -40};
+constexpr int8_t kStarGlintDir[3] = {115, 35, 20};
 // The copies, one a player, after the Keeby models and below 0x80AF8000
 // (the Keeby palette copies). The model takes the first kStarModelBytes of
 // a copy (it is 0x508); the lists and lights added sit after it.
@@ -7404,18 +7407,75 @@ uint32_t flyback_star_make(uint8_t* rdram, const recomp_context* ctx, int person
     return static_cast<uint32_t>(star);
 }
 
+// The star faces the camera and spins in the picture, like a thrown
+// shuriken. The model lies in its own y-z plane, a point up its y (its
+// facets bulge to +-x), and both its parts are turned by kind 28
+// (MTX_TYPE_ROTATE_RPY_TRANSLATE_SCALE, render.c): HS64_MtxRotate-
+// TransformSRT_RPY puts its x, y and z at rows (cp ch, cp sh, -sp),
+// (sr sp ch - cr sh, sr sp sh + cr ch, sr cp) and their cross, r p h being
+// the turns x y z (row vectors: world = Rz(h) Ry(p) Rx(r) model). So its x
+// is put along the way to the eye (D_800D799C's Camera, the one
+// func_800F6830 builds the level's view from), its y along the world's up
+// across that way turned by the spin, and the three turns read back off
+// those (r from y once p and h are undone: right as the eye looks along
+// the world's z too, where h and r are one).
+void flyback_star_face(uint8_t* rdram, uint32_t star, const float at[3], float spin) {
+    float d[3] = {0.0f, 0.0f, 1.0f};
+    const uint32_t camera = word(rdram, kSceneCamera);
+    const uint32_t cam = in_kseg0(camera) ? word(rdram, camera + kGObjDObj) : 0;
+    if (in_kseg0(cam)) {
+        float e[3], n2 = 0.0f;
+        for (int k = 0; k < 3; k++) e[k] = word_float(rdram, cam + kCameraEye + 4 * k) - at[k], n2 += e[k] * e[k];
+        if (std::isfinite(n2) && n2 > 1.0f) {
+            for (int k = 0; k < 3; k++) d[k] = e[k] / std::sqrt(n2);
+        }
+    }
+    float u[3] = {-d[1] * d[0], 1.0f - d[1] * d[1], -d[1] * d[2]};  // the world's up across d
+    float u2 = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+    if (u2 < 1e-4f) {  // (straight down or up: the world's z)
+        u[0] = -d[2] * d[0], u[1] = -d[2] * d[1], u[2] = 1.0f - d[2] * d[2];
+        u2 = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+    }
+    for (float& c : u) c /= std::sqrt(u2);
+    const float w[3] = {d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]};  // d x u
+    const float cs = std::cos(spin), sn = std::sin(spin);
+    const float y[3] = {u[0] * cs + w[0] * sn, u[1] * cs + w[1] * sn, u[2] * cs + w[2] * sn};
+    const float p = std::atan2(-d[2], std::sqrt(d[0] * d[0] + d[1] * d[1]));
+    const float h = d[0] * d[0] + d[1] * d[1] > 1e-8f ? std::atan2(d[1], d[0]) : 0.0f;
+    const float cp = std::cos(p), sp = std::sin(p), ch = std::cos(h), sh = std::sin(h);
+    const float q[3] = {ch * y[0] + sh * y[1], -sh * y[0] + ch * y[1], y[2]};  // Rz(h)^T y
+    const float r = std::atan2(sp * q[0] + cp * q[2], q[1]);                   // (Ry(p)^T q).z, .y
+    word(rdram, kTurnX + 4 * star) = float_bits(r);
+    word(rdram, kTurnY + 4 * star) = float_bits(p);
+    word(rdram, kTurnZ + 4 * star) = float_bits(h);
+    // Its lights, the camera's way (the view is on the projection, so a
+    // light's way is the world's).
+    const uint32_t copy = word(rdram, kModelOf + 4 * star);
+    if (copy < kStarCopies || copy >= kStarCopies + kStarCopyBytes * kPlayers || (copy - kStarCopies) % kStarCopyBytes != 0) return;
+    const float across[3] = {u[1] * d[2] - u[2] * d[1], u[2] * d[0] - u[0] * d[2], u[0] * d[1] - u[1] * d[0]};  // u x d
+    auto light = [&](uint32_t at_light, const int8_t* v) {
+        uint32_t bits = 0;
+        for (int k = 0; k < 3; k++) {
+            const float c = across[k] * v[0] + u[k] * v[1] + d[k] * v[2];
+            bits |= static_cast<uint32_t>(static_cast<uint8_t>(static_cast<int8_t>(std::clamp(std::lround(c), -127L, 127L)))) << (24 - 8 * k);
+        }
+        word(rdram, copy + at_light + 8) = bits;
+    };
+    light(kStarLight, kStarLightDir);
+    light(kStarGlintLight, kStarGlintDir);
+}
+
 // Once a frame of the way back: the star at the sparkles, turned a little
 // further.
 void flyback_star_place(uint8_t* rdram, uint32_t star, const float pos[3], int frame) {
     if (!flyback_star(rdram, star)) return;
     word(rdram, kObjFlags + 4 * star) |= kNoUpdate | kNoMove;
-    word(rdram, kPosX + 4 * star) = float_bits(pos[0]);
-    word(rdram, kPosY + 4 * star) = float_bits(pos[1] + kStarHeight);
-    word(rdram, kPosZ + 4 * star) = float_bits(pos[2]);
+    const float at[3] = {pos[0], pos[1] + kStarHeight, pos[2]};
+    word(rdram, kPosX + 4 * star) = float_bits(at[0]);
+    word(rdram, kPosY + 4 * star) = float_bits(at[1]);
+    word(rdram, kPosZ + 4 * star) = float_bits(at[2]);
     for (const uint32_t a : kSpeeds) word(rdram, a + 4 * star) = 0;
-    word(rdram, kTurnX + 4 * star) = 0;
-    word(rdram, kTurnZ + 4 * star) = 0;
-    word(rdram, kTurnY + 4 * star) = float_bits(std::fmod(kFlybackSpin * static_cast<float>(frame), 6.2831855f));
+    flyback_star_face(rdram, star, at, -std::fmod(kFlybackSpin * static_cast<float>(frame), 6.2831855f));  // (clockwise)
 }
 
 // The star goes at once when its partner lands (or leaves the game); a new
