@@ -20,7 +20,6 @@ halberd-game.dll/.so/.dylib), so it is never packaged: a module in the build
 directory is left out, and so is anything else generated from a ROM.
 """
 import argparse
-import json
 import os
 import platform
 import re
@@ -34,7 +33,6 @@ from pathlib import Path
 
 RECOMP = Path(__file__).resolve().parent.parent
 DIST = RECOMP / "dist"
-REPO = "JR3DFUL/HALBERD"
 
 
 def die(msg):
@@ -65,30 +63,11 @@ def version():
     return re.search(r'kVersion = "([^"]+)"', text).group(1)
 
 
-def manifest(program):
-    """RecompLauncher's recomplauncher.json for this system's download."""
-    return {
-        "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
-        "format": 1,
-        "name": "Kirby 64: The Crystal Shards (HALBERD)",
-        "repo": REPO,
-        "inputs": [{
-            "id": "game",
-            "label": "Kirby 64: The Crystal Shards ROM (USA)",
-            "help": "Your own dump of the US cartridge, as a .z64, .v64 or .n64 file.",
-            "formats": [{"type": "file", "extensions": ["z64", "v64", "n64"]}],
-            "check": {"n64_id": "K4"},
-        }],
-        "start": {"program": [program], "args": ["--rom={input:game}"]},
-        "saves": ["{data}/saves", "{data}/settings.toml"],
-    }
-
-
 def run(cmd, **kw):
     return subprocess.run(cmd, check=True, **kw)
 
 
-def common_files(stage, build_dir, program):
+def common_files(stage, build_dir):
     """README, COPYING, licences (from `cmake --install`) and the manifest."""
     with tempfile.TemporaryDirectory() as tmp:
         run(["cmake", "--install", str(build_dir), "--prefix", tmp], stdout=subprocess.DEVNULL)
@@ -99,7 +78,9 @@ def common_files(stage, build_dir, program):
             for dll in (Path(tmp) / "bin").glob("*.dll"):
                 shutil.copyfile(dll, stage / dll.name)
     shutil.copyfile(DIST / "README.txt", stage / "README.txt")
-    (stage / "recomplauncher.json").write_text(json.dumps(manifest(program), indent=2) + "\n", encoding="utf-8")
+    # RecompLauncher's manifest, the same for every system (start.program
+    # lists each system's program; the launcher runs the one that is there).
+    shutil.copyfile(DIST / "recomplauncher.json", stage / "recomplauncher.json")
 
 
 def linux_libs(binary):
@@ -240,7 +221,7 @@ def main():
 
     if sysname == "macOS":
         libs = macos_bundle(stage, binary)
-        common_files(stage, build_dir, "HALBERD.app")
+        common_files(stage, build_dir)
     else:
         shutil.copyfile(binary, stage / exe_name)
         (stage / exe_name).chmod(0o755)
@@ -250,7 +231,7 @@ def main():
             for soname, path in linux_libs(binary):
                 shutil.copyfile(path, stage / "lib" / soname)
                 libs.append(soname)
-        common_files(stage, build_dir, exe_name)
+        common_files(stage, build_dir)
     if libs:
         say("bundled: %s" % ", ".join(libs))
     # Nothing generated from a ROM may ship.

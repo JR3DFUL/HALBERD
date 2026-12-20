@@ -125,7 +125,7 @@ done
 python3 - "$WORK/pkgx/recomplauncher.json" <<'PYEOF' || fail "recomplauncher.json is wrong"
 import json, sys
 m = json.load(open(sys.argv[1]))
-assert m["format"] == 1 and m["start"]["program"] == ["halberd-recomp"], m
+assert m["format"] == 1 and "halberd-recomp" in m["start"]["program"], m
 assert m["start"]["args"] == ["--rom={input:game}"] and m["inputs"][0]["id"] == "game", m
 PYEOF
 ldd "$WORK/pkgx/halberd-recomp" > "$WORK/pkgldd.txt"

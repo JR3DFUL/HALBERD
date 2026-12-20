@@ -1,0 +1,98 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Kirby 64: The Crystal Shards (HALBERD)",
+  "repo": "JR3DFUL/HALBERD",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Kirby 64: The Crystal Shards ROM (USA, NK4E)",
+      "help": "Your own dump of the US cartridge: a .z64, .v64 or .n64 file, or a .zip holding one.",
+      "formats": [{ "type": "file", "extensions": ["z64", "v64", "n64", "zip"] }],
+      "check": { "ids": ["NK4E"] },
+      "dumps": [{ "name": "USA", "size": 33554432, "crc32": "20a1c120" }]
+    }
+  ],
+  "start": {
+    "program": ["halberd-recomp.exe", "HALBERD.app", "halberd-recomp"],
+    "args": ["--rom={input:game}"]
+  },
+  "saves": ["{data}/saves", "{data}/settings.toml"],
+  "config": [{ "id": "main", "format": "toml", "file": [{ "path": "{data}/settings.toml" }] }],
+  "settings": [
+    {
+      "id": "window", "label": "Window", "group": "Display",
+      "help": "Fullscreen fills your screen. F11 or Alt+Enter switches while you play.",
+      "choices": [
+        { "label": "Windowed", "set": { "window/fullscreen": "false" } },
+        { "label": "Fullscreen", "set": { "window/fullscreen": "true" } }
+      ],
+      "defaults": { "window/fullscreen": "false" }
+    },
+    {
+      "id": "vsync", "label": "V-Sync", "group": "Display",
+      "help": "On stops tearing. Off only takes effect where the driver allows it.",
+      "choices": [
+        { "label": "On", "set": { "window/vsync": "true" } },
+        { "label": "Off", "set": { "window/vsync": "false" } }
+      ],
+      "defaults": { "window/vsync": "true" }
+    },
+    {
+      "id": "resolution", "label": "Resolution", "group": "Graphics",
+      "help": "What the game draws at. Original is the console's 240 lines; higher needs a faster graphics card.",
+      "choices": [
+        { "label": "Original (240p)", "set": { "graphics/resolution": "\"original\"" } },
+        { "label": "Match the window", "set": { "graphics/resolution": "\"window\"" } },
+        { "label": "480p", "set": { "graphics/resolution": "\"manual\"", "graphics/resolution_scale": "2.0" } },
+        { "label": "960p", "set": { "graphics/resolution": "\"manual\"", "graphics/resolution_scale": "4.0" } },
+        { "label": "1440p", "set": { "graphics/resolution": "\"manual\"", "graphics/resolution_scale": "6.0" } },
+        { "label": "2160p", "set": { "graphics/resolution": "\"manual\"", "graphics/resolution_scale": "9.0" } }
+      ],
+      "defaults": { "graphics/resolution": "\"original\"", "graphics/resolution_scale": "2.0" }
+    },
+    {
+      "id": "aspect", "label": "Aspect ratio", "group": "Graphics",
+      "help": "Widescreen widens the 3D view to fill the window; Original keeps the game's 4:3.",
+      "choices": [
+        { "label": "Original (4:3)", "set": { "graphics/aspect_ratio": "\"original\"" } },
+        { "label": "Widescreen", "set": { "graphics/aspect_ratio": "\"expand\"" } }
+      ],
+      "defaults": { "graphics/aspect_ratio": "\"original\"" }
+    },
+    {
+      "id": "msaa", "label": "Anti-aliasing", "group": "Graphics",
+      "help": "Smooths edges. Falls back to off if your graphics card can't do the chosen level.",
+      "choices": [
+        { "label": "Off", "set": { "graphics/msaa": "\"none\"" } },
+        { "label": "2x", "set": { "graphics/msaa": "\"2x\"" } },
+        { "label": "4x", "set": { "graphics/msaa": "\"4x\"" } },
+        { "label": "8x", "set": { "graphics/msaa": "\"8x\"" } }
+      ],
+      "defaults": { "graphics/msaa": "\"none\"" }
+    },
+    {
+      "id": "frame_rate", "label": "Frame rate", "group": "Graphics",
+      "help": "Monitor's rate adds generated in-between frames up to your refresh rate; the game itself still runs at its own speed.",
+      "choices": [
+        { "label": "As on console", "set": { "graphics/refresh_rate": "\"original\"" } },
+        { "label": "Monitor's rate", "set": { "graphics/refresh_rate": "\"display\"" } }
+      ],
+      "defaults": { "graphics/refresh_rate": "\"original\"" }
+    }
+  ],
+  "folders": {
+    "logs": [{ "path": "{data}" }],
+    "patches": [{ "path": "{data}/patches" }]
+  },
+  "actions": [{ "id": "patches", "label": "Open Patches Folder", "open": "patches" }],
+  "exit_codes": {
+    "2": "HALBERD couldn't use your ROM or make its data folder. It needs the USA release of Kirby 64; halberd.log in its data folder says which.",
+    "3": "HALBERD couldn't recompile the game from your ROM. halberd.log in its data folder has the details."
+  },
+  "system": {
+    "linux": { "glibc": "2.35" },
+    "macos": { "version": "13" },
+    "minimum": { "gpu": "A graphics card with Vulkan (Windows: Direct3D 12 or Vulkan; macOS: Metal)" }
+  }
+}
