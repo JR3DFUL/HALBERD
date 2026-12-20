@@ -16,6 +16,8 @@
 #   rt64              (renderer, MIT)
 #   RecompAchievements (RecompLauncher's achievements, src/achievements.cpp;
 #                      Recomp Achievements License 1.0, used under GPL-3.0)
+#   librashader's C header (MIT; src/shader_filters.cpp loads the library,
+#                      MPL-2.0, at run time: HALBERD_LIBRASHADER below)
 # They are used unmodified. Never patch them in place.
 
 cmake_minimum_required(VERSION 3.20)
@@ -107,6 +109,7 @@ set(N64MODERNRUNTIME_DIR "${HALBERD_DEPS_DIR}/N64ModernRuntime")
 set(RT64_DIR "${HALBERD_DEPS_DIR}/rt64")
 set(XBRZ_DIR "${HALBERD_DEPS_DIR}/xbrz")
 set(RECOMPACHIEVEMENTS_DIR "${HALBERD_DEPS_DIR}/RecompAchievements")
+set(LIBRASHADER_DIR "${HALBERD_DEPS_DIR}/librashader")
 
 set(TOMLPLUSPLUS_INCLUDE_DIR "${N64MODERNRUNTIME_DIR}/N64Recomp/lib/tomlplusplus/include")
 
@@ -118,6 +121,7 @@ foreach(dep_file
         "${RT64_DIR}/CMakeLists.txt"
         "${RT64_DIR}/src/contrib/plume/CMakeLists.txt"
         "${XBRZ_DIR}/xbrz.cpp"
+        "${LIBRASHADER_DIR}/include/librashader.h"
         "${RECOMPACHIEVEMENTS_DIR}/sdk/CMakeLists.txt")
     if (NOT EXISTS "${dep_file}")
         message(FATAL_ERROR
@@ -128,7 +132,8 @@ foreach(dep_file
 endforeach()
 
 # ---------------------------------------------------------------- xBRZ
-# Texture upscaling ([graphics] texture_upscale, src/texture_upscale.cpp):
+# The xBRZ (CPU) 2D texture filter ([graphics] texture_filter_preset =
+# "xbrz-cpu", src/texture_upscale.cpp):
 # xBRZ (GPL-3.0) as PPSSPP carries it, fetched unmodified by deps.sh. Its own
 # library, so its "config.h" never meets N64Recomp's; src/xbrz_shim stands in
 # for PPSSPP's platform header.
@@ -252,6 +257,7 @@ add_executable(halberd-recomp
     src/rom_picker.cpp
     src/menu.cpp
     src/menu_render.cpp
+    src/shader_filters.cpp
     src/audio.cpp
     src/rsp_ucode.cpp
     src/rsp_interp.cpp
@@ -263,6 +269,40 @@ add_executable(halberd-recomp
     "${N64MODERNRUNTIME_DIR}/N64Recomp/src/config.cpp"
 )
 
+# ---------------------------------------------------------------- shaders
+# HALBERD's shaders (shaders/, src/shader_filters.cpp), compiled as
+# RT64 compiles its own: its build_shader() runs RT64's DXC (SPIR-V
+# everywhere, DXIL on Windows, Metal on macOS) and file_to_c makes C arrays
+# of them. The DXC variables it reads are RT64's directory's, so they are
+# set again here the way RT64 sets them.
+if (WIN32)
+    set(DXC "${RT64_DIR}/src/contrib/dxc/bin/x64/dxc.exe")
+elseif (APPLE)
+    if (CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+        find_library(ZLIB_LIBRARY NAMES z)
+        get_filename_component(ZLIB_PATH ${ZLIB_LIBRARY} DIRECTORY)
+        set(DXC "DYLD_LIBRARY_PATH=${RT64_DIR}/src/contrib/dxc/lib/x64:${ZLIB_PATH}" "${RT64_DIR}/src/contrib/dxc/bin/x64/dxc-macos")
+    else()
+        set(DXC "DYLD_LIBRARY_PATH=${RT64_DIR}/src/contrib/dxc/lib/arm64:${ZLIB_PATH}" "${RT64_DIR}/src/contrib/dxc/bin/arm64/dxc-macos")
+    endif()
+else()
+    if (CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+        set(DXC "LD_LIBRARY_PATH=${RT64_DIR}/src/contrib/dxc/lib/x64" "${RT64_DIR}/src/contrib/dxc/bin/x64/dxc-linux")
+    else()
+        set(DXC "LD_LIBRARY_PATH=${RT64_DIR}/src/contrib/dxc/lib/arm64" "${RT64_DIR}/src/contrib/dxc/bin/arm64/dxc-linux")
+    endif()
+endif()
+set(DXC_DXIL_OPTS "-Wno-ignored-attributes")
+set(DXC_SPV_OPTS "-spirv" "-fspv-target-env=vulkan1.0" "-fvk-use-dx-layout")
+set(HALBERD_DXC_VS_OPTS "-E" "VSMain" "-T" "vs_6_3" "-fvk-invert-y")
+set(HALBERD_DXC_PS_OPTS "-E" "PSMain" "-T" "ps_6_3")
+# -> <build>/halberd_shaders/<name>.hlsl.{spirv,dxil,metal}.h, <name>Blob{SPIRV,DXIL,MSL}
+function(halberd_shader name)
+    build_shader(halberd-recomp "shaders/${name}.hlsl" "${ARGN}" "halberd_shaders/${name}.hlsl")
+endfunction()
+# The screen filter's source image (src/shader_filters.cpp).
+halberd_shader(FilterSourceVS ${HALBERD_DXC_VS_OPTS})
+halberd_shader(FilterSourcePS ${HALBERD_DXC_PS_OPTS})
 target_include_directories(halberd-recomp PRIVATE "${CMAKE_BINARY_DIR}")
 
 if (CMAKE_SYSTEM_NAME MATCHES "Linux")
@@ -287,6 +327,7 @@ target_include_directories(halberd-recomp PRIVATE
     "${RT64_DIR}/src/contrib/hlslpp/include"
     "${RT64_DIR}/src/contrib/dxc/inc"
     "${RT64_DIR}/src/contrib/plume"
+    "${LIBRASHADER_DIR}/include"
     "${CMAKE_BINARY_DIR}/rt64/src"
     # toml++ (MIT, header-only) for settings.toml, from N64ModernRuntime's
     # N64Recomp submodule: no extra dependency to fetch.
@@ -373,6 +414,39 @@ if (WIN32)
     endif()
 endif()
 
+# ---------------------------------------------------------------- filters
+# The shader presets shipped with HALBERD (filters/, each shader's licence
+# beside it) are copied next to the program, where src/shader_filters.cpp
+# looks for them (and the packages put them, tools/package.py).
+# HALBERD_LIBRASHADER: a librashader library (tools/librashader.sh builds or
+# fetches the pinned one) to put next to the program as well; without it the
+# filters are off unless the system has librashader.
+set(HALBERD_FILTERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/filters")
+add_custom_command(TARGET halberd-recomp POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "$<TARGET_FILE_DIR:halberd-recomp>/filters"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${HALBERD_FILTERS_DIR}" "$<TARGET_FILE_DIR:halberd-recomp>/filters"
+    VERBATIM)
+set(HALBERD_LIBRASHADER "" CACHE FILEPATH "librashader library to ship next to halberd-recomp (tools/librashader.sh)")
+if (HALBERD_LIBRASHADER)
+    if (NOT EXISTS "${HALBERD_LIBRASHADER}")
+        message(FATAL_ERROR "HALBERD_LIBRASHADER: ${HALBERD_LIBRASHADER} does not exist")
+    endif()
+    if (WIN32)
+        set(HALBERD_LIBRASHADER_NAME "librashader.dll")
+    elseif (APPLE)
+        set(HALBERD_LIBRASHADER_NAME "librashader.dylib")
+    else()
+        set(HALBERD_LIBRASHADER_NAME "librashader.so")
+    endif()
+    add_custom_command(TARGET halberd-recomp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${HALBERD_LIBRASHADER}"
+                "$<TARGET_FILE_DIR:halberd-recomp>/${HALBERD_LIBRASHADER_NAME}"
+        VERBATIM)
+    message(STATUS "halberd-recomp: librashader from ${HALBERD_LIBRASHADER}")
+else()
+    message(STATUS "halberd-recomp: no HALBERD_LIBRASHADER; shader filters need a system librashader")
+endif()
+
 # ---------------------------------------------------------------- install
 #
 #   cmake --install recomp/build --prefix ~/.local     (or /usr/local, ...)
@@ -391,6 +465,16 @@ install(TARGETS halberd-recomp RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 if (WIN32)
     install(FILES "$<TARGET_FILE:SDL2::SDL2>" ${HALBERD_WIN_RUNTIME_DLLS}
             DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
+# The filters folder, and librashader where src/shader_filters.cpp looks
+# from bin/: share/halberd-recomp/filters and lib/halberd-recomp (Linux).
+install(DIRECTORY "${HALBERD_FILTERS_DIR}/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/filters")
+if (HALBERD_LIBRASHADER)
+    if (WIN32 OR APPLE)
+        install(FILES "${HALBERD_LIBRASHADER}" DESTINATION "${CMAKE_INSTALL_BINDIR}" RENAME "${HALBERD_LIBRASHADER_NAME}")
+    else()
+        install(FILES "${HALBERD_LIBRASHADER}" DESTINATION "lib/halberd-recomp" RENAME "${HALBERD_LIBRASHADER_NAME}")
+    endif()
 endif()
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/README.md" DESTINATION "${HALBERD_INSTALL_DOCDIR}")
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../COPYING" DESTINATION "${HALBERD_INSTALL_DOCDIR}")
@@ -418,7 +502,14 @@ set(HALBERD_THIRD_PARTY_LICENSES
     "RecompAchievements.txt|${RECOMPACHIEVEMENTS_DIR}/LICENSE"
     "rcheevos.txt|${RECOMPACHIEVEMENTS_DIR}/sdk/third_party/rcheevos/LICENSE"
     "cJSON.txt|${RECOMPACHIEVEMENTS_DIR}/sdk/third_party/cjson/LICENSE"
+    "librashader-header.txt|${LIBRASHADER_DIR}/include/librashader.h"   # MIT notice at its top
 )
+if (HALBERD_LIBRASHADER)
+    # The library itself (MPL-2.0); where its source is: the notice file.
+    list(APPEND HALBERD_THIRD_PARTY_LICENSES
+         "librashader.txt|${LIBRASHADER_DIR}/LICENSE.md"
+         "librashader-source.txt|${CMAKE_CURRENT_SOURCE_DIR}/dist/librashader-source.txt")
+endif()
 if (WIN32)
     # SDL2.dll is shipped next to the executable on Windows (see above).
     list(APPEND HALBERD_THIRD_PARTY_LICENSES "SDL2.txt|${SDL2_DIR}/../COPYING.txt")

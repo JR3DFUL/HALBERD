@@ -1,0 +1,14 @@
+librashader 0.12.0 (librashader.so / .dll / .dylib next to the program)
+
+librashader runs HALBERD's screen and 2D texture filters (RetroArch slang
+shader presets). It is Copyright (C) 2022 chyyran and contributors and is
+distributed under the Mozilla Public License 2.0 (librashader.txt). Its
+source code:
+
+  https://github.com/SnowflakePowered/librashader/tree/librashader-v0.12.0
+  (commit 87e8a97b50516d997defeaa168173dcd185d4022)
+
+HALBERD ships it unmodified: recomp/tools/librashader.sh in HALBERD's source
+builds it from that source (Linux, Windows: the C API crate with the Vulkan
+runtime, plus Direct3D 12 on Windows) or takes the release's own build
+(macOS), and says exactly how.

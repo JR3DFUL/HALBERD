@@ -78,8 +78,20 @@ jobs:
           restore-keys: |
             recomp-ccache-linux-${{ hashFiles('recomp/deps.sh') }}-
 
+      # librashader (the shader filters' library) is built from its pinned
+      # source with a pinned Rust by recomp/tools/librashader.sh, whose hash
+      # keys the cache; only the library is kept. Per job: the 22.04 one's
+      # must be built there.
+      - name: Cache librashader
+        uses: actions/cache@v4
+        with:
+          path: librashader
+          key: librashader-linux-${{ hashFiles('recomp/tools/librashader.sh') }}
+
       - name: Build and smoke-test
         run: recomp/tools/ci-linux.sh
+        env:
+          HALBERD_LIBRASHADER_DIR: librashader
 
       - name: ccache statistics
         if: always()
@@ -121,6 +133,12 @@ jobs:
       - name: Fetch pinned dependencies
         run: recomp/deps.sh
 
+      - name: Cache librashader
+        uses: actions/cache@v4
+        with:
+          path: librashader
+          key: librashader-linux-2204-${{ hashFiles('recomp/tools/librashader.sh') }}
+
       - name: Build and smoke-test
         run: |
           ldd --version | head -1
@@ -128,6 +146,7 @@ jobs:
         env:
           HALBERD_CI_PACKAGE_OUT: download
           HALBERD_CI_APPIMAGE: "1"
+          HALBERD_LIBRASHADER_DIR: librashader
 
       # The ready-to-run download (built here, on 22.04, so it runs on older
       # distributions too): a .tar.xz, which keeps the program executable,
@@ -228,11 +247,18 @@ jobs:
           reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' /v "$env:LAVAPIPE_ICD" /t REG_DWORD /d 0 /f
           reg query 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers'
 
+      - name: Cache librashader
+        uses: actions/cache@v4
+        with:
+          path: librashader
+          key: librashader-windows-${{ hashFiles('recomp/tools/librashader.sh') }}
+
       - name: Build and smoke-test
         run: recomp/tools/ci-windows.sh
         env:
           HALBERD_CI_RENDERER: "Vulkan D3D12:setup"
           HALBERD_CI_PACKAGE_OUT: download
+          HALBERD_LIBRASHADER_DIR: librashader
           LP_NUM_THREADS: "2"
           VK_LOADER_DEBUG: error,warn
 
@@ -281,11 +307,18 @@ jobs:
           restore-keys: |
             recomp-ccache-macos-${{ hashFiles('recomp/deps.sh') }}-
 
+      - name: Cache librashader
+        uses: actions/cache@v4
+        with:
+          path: librashader
+          key: librashader-macos-${{ hashFiles('recomp/tools/librashader.sh') }}
+
       - name: Build and smoke-test
         run: recomp/tools/ci-macos.sh
         env:
           HALBERD_CI_RENDERER: Metal:setup
           HALBERD_CI_PACKAGE_OUT: download
+          HALBERD_LIBRASHADER_DIR: librashader
 
       # The ready-to-run download: the package's .zip, which keeps the app
       # executable (an artifact by itself does not keep file permissions).

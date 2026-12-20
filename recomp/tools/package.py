@@ -11,8 +11,12 @@ Writes, into --out (default recomp/gen/dist):
            HALBERD-v<ver>-Linux-x64.AppImage    (--appimage) the same folder
   macOS    HALBERD-v<ver>-macOS-arm64.zip       HALBERD.app
 each with recomplauncher.json (RecompLauncher's manifest), README.txt,
-COPYING and licenses/ at the top. Nothing is installed and nothing needs
-administrator rights; the player's ROM is never part of it.
+COPYING and licenses/ at the top, and the shipped shader presets in
+filters/ (macOS: in the app's Resources/), with librashader (which runs
+them) when the build has it (tools/librashader.sh, -DHALBERD_LIBRASHADER):
+lib/ on Linux, next to the .exe on Windows, the app's Frameworks/ on macOS.
+Nothing is installed and nothing needs administrator rights; the player's
+ROM is never part of it.
 
 The package holds the program only. The game code is built on the
 player's machine from the player's own ROM (the game-code module,
@@ -41,6 +45,7 @@ from pathlib import Path
 
 RECOMP = Path(__file__).resolve().parent.parent
 DIST = RECOMP / "dist"
+FILTERS = RECOMP / "filters"
 
 # AppImage's type-2 runtime (MIT; squashfuse with zlib and zstd), release
 # 20251108 of github.com/AppImage/type2-runtime.
@@ -129,6 +134,13 @@ def macos_bundle(stage, binary):
     exe = app / "MacOS" / "halberd-recomp"
     shutil.copyfile(binary, exe)
     exe.chmod(0o755)
+    shutil.copytree(FILTERS, app / "Resources" / "filters")
+    # librashader is loaded at run time (src/shader_filters.cpp), not linked.
+    librashader = binary.parent / "librashader.dylib"
+    if librashader.exists():
+        dst = app / "Frameworks" / "librashader.dylib"
+        shutil.copyfile(librashader, dst)
+        dst.chmod(0o755)
     (app / "Info.plist").write_text("""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -182,6 +194,9 @@ def macos_bundle(stage, binary):
         copied[str(sdl3)] = dst
     # Point every reference at Frameworks/ and re-sign (ad hoc): arm64
     # refuses to run modified code without a signature.
+    names = sorted(p.name for p in copied.values())
+    if librashader.exists():
+        names.append("librashader.dylib")
     for f in [exe] + list(copied.values()):
         for dep in deps(f):
             if dep in copied:
@@ -203,7 +218,7 @@ def macos_bundle(stage, binary):
     if "@executable_path/../Frameworks" not in rpaths(exe):
         run(["install_name_tool", "-add_rpath", "@executable_path/../Frameworks", str(exe)])
     run(["codesign", "--force", "--deep", "--sign", "-", str(stage / "HALBERD.app")])
-    return sorted(p.name for p in copied.values())
+    return names
 
 
 def appimage_runtime(path):
@@ -291,7 +306,15 @@ def main():
             for soname, path in linux_libs(binary):
                 shutil.copyfile(path, stage / "lib" / soname)
                 libs.append(soname)
+            # librashader is loaded at run time (src/shader_filters.cpp), not linked.
+            librashader = build_dir / "librashader.so"
+            if librashader.exists():
+                shutil.copyfile(librashader, stage / "lib" / "librashader.so")
+                libs.append("librashader.so")
         common_files(stage, build_dir)
+        shutil.copytree(FILTERS, stage / "filters")
+        if sysname == "Windows" and (stage / "librashader.dll").exists():
+            libs.append("librashader.dll")
     if libs:
         say("bundled: %s" % ", ".join(libs))
     # Nothing generated from a ROM may ship.

@@ -40,6 +40,7 @@ namespace halberd {
         std::filesystem::path data_dir;                 // --data-dir / see default_data_dir()
         bool renderer_test = false;                     // --renderer-test
         bool check_recompiler = false;                  // --check-recompiler
+        bool check_filters = false;                     // --check-filters
         double renderer_test_seconds = 3.0;
         uint64_t quit_after_frames = 0;                 // --quit-after-frames / HALBERD_QUIT_AFTER_FRAMES
         std::optional<bool> fullscreen;                 // --fullscreen / --windowed (else settings.toml)
@@ -182,9 +183,11 @@ namespace halberd {
     bool cutscene_playing();  // (rt64_context.cpp: RT64 at the original refresh rate)
 
     // ------------------------------------------------------------ texture_upscale.cpp
-    // [graphics] texture_upscale: textures enlarged with xBRZ through RT64's
-    // texture dump and replacements. _gfx: send_dl's thread, each task;
+    // [graphics] texture_filter_preset: textures enlarged with xBRZ (CPU) or a
+    // shader preset through RT64's texture dump and replacements. _init: main
+    // thread, after filters::load; _gfx: send_dl's thread, each task;
     // _present: RT64's present thread (menu draw hook); _stop: before RT64 ends.
+    void texture_upscale_init();
     void texture_upscale_gfx(RT64::Application* app);
     void texture_upscale_present(RT64::Application* app);
     void texture_upscale_stop(RT64::Application* app);

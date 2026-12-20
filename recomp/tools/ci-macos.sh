@@ -12,7 +12,10 @@
 # with: `xcrun -sdk macosx metal`), CMake, Ninja, Python 3 and SDL2
 # (Homebrew: `brew install cmake ninja sdl2`); ccache is used when present.
 #
-# Steps: configure, build, check --version and --check-recompiler,
+# Steps: librashader (tools/librashader.sh: the release's pinned build, into
+# HALBERD_LIBRASHADER_DIR, default BUILD_DIR/librashader), configure, build,
+# check --version, --check-recompiler and --check-filters (reported, not
+# counted),
 # check that a fresh data directory gets a settings.toml and that a broken
 # one is reported and survived (no ROM: these runs end with exit code 2 at
 # the ROM lookup, after the settings are read), optionally --renderer-test
@@ -70,13 +73,26 @@ xcrun -sdk macosx metal --version 2>&1 | head -1 || fail "no Metal compiler (xcr
 cmake --version | head -1
 echo "ninja $(ninja --version)"
 
+step "librashader (tools/librashader.sh: the pinned library the shader filters load)"
+# Not counted: without the library this build has no shader filters.
+LIBRASHADER_DIR=${HALBERD_LIBRASHADER_DIR:-$BUILD/librashader}
+LIBRASHADER=""
+if "$RECOMP/tools/librashader.sh" "$LIBRASHADER_DIR" 2>&1 | tee "$WORK/librashader.txt"; then
+  LIBRASHADER=$(tail -1 "$WORK/librashader.txt")
+fi
+if [ -z "$LIBRASHADER" ] || [ ! -f "$LIBRASHADER" ]; then
+  LIBRASHADER=""
+  echo "::warning::librashader could not be fetched; this build has no shader filters"
+fi
+
 step "configure"
 cmake -S "$RECOMP" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER="${CC:-clang}" -DCMAKE_CXX_COMPILER="${CXX:-clang++}" \
   -DCMAKE_C_COMPILER_LAUNCHER="$launcher" -DCMAKE_CXX_COMPILER_LAUNCHER="$launcher" \
   -DCMAKE_OBJC_COMPILER_LAUNCHER="$launcher" -DCMAKE_OBJCXX_COMPILER_LAUNCHER="$launcher" \
-  -DHALBERD_DEPS_DIR="$DEPS"
+  -DHALBERD_DEPS_DIR="$DEPS" \
+  -DHALBERD_LIBRASHADER="$LIBRASHADER"
 
 step "build"
 ninja -C "$BUILD" halberd-recomp
@@ -92,6 +108,19 @@ with_timeout 300 "$BIN" --check-recompiler --data-dir "$WORK/recompiler-data" > 
   || { cat "$WORK/recompiler.txt"; fail "--check-recompiler failed"; }
 grep -q "recompiler check passed" "$WORK/recompiler.txt" || { cat "$WORK/recompiler.txt"; fail "the recompiler check did not pass"; }
 grep "game code:" "$WORK/recompiler.txt"
+
+# Reported, not counted: a librashader.dylib that does not load leaves the
+# filters off and the game as it was (the Linux job counts it). Metal has
+# no screen or shader texture filters yet; xBRZ (CPU) works.
+step "--check-filters (librashader.dylib and the shipped presets; reported only)"
+[ -f "$BUILD/filters/scalefx.slangp" ] || fail "the filters are not next to the program"
+if [ -n "$LIBRASHADER" ]; then
+  [ -f "$BUILD/librashader.dylib" ] || fail "librashader.dylib is not next to the program"
+fi
+rc=0
+with_timeout 60 "$BIN" --check-filters --data-dir "$WORK/filters-data" > "$WORK/filters.txt" 2>&1 || rc=$?
+cat "$WORK/filters.txt"
+echo "--check-filters: exit code $rc"
 
 # Without a ROM (none next to the binary, none in the working directory,
 # KIRBY_ROM unset, fresh data directory) the program stops with exit code 2
@@ -160,7 +189,9 @@ esac
 step "cmake --install"
 cmake --install "$BUILD" --prefix "$WORK/prefix"
 for f in bin/halberd-recomp share/doc/halberd-recomp/README.md share/doc/halberd-recomp/COPYING \
-         share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt; do
+         share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt \
+         share/halberd-recomp/filters/scalefx.slangp \
+         ${LIBRASHADER:+bin/librashader.dylib share/doc/halberd-recomp/licenses/librashader.txt}; do
   [ -e "$WORK/prefix/$f" ] || fail "not installed: $f"
 done
 [ -z "$(find "$WORK/prefix" -name '*.h' -o -name '*.a' -o -name '*.cmake' | head -1)" ] \
@@ -172,7 +203,9 @@ python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg"
 pkg=$(ls "$WORK"/pkg/HALBERD-v*-macOS-*.zip)
 mkdir "$WORK/pkgx" && ditto -x -k "$pkg" "$WORK/pkgx"
 APP=$WORK/pkgx/HALBERD.app
-for f in HALBERD.app/Contents/MacOS/halberd-recomp HALBERD.app/Contents/Info.plist recomplauncher.json README.txt COPYING; do
+for f in HALBERD.app/Contents/MacOS/halberd-recomp HALBERD.app/Contents/Info.plist recomplauncher.json README.txt COPYING \
+         HALBERD.app/Contents/Resources/filters/scalefx.slangp \
+         ${LIBRASHADER:+HALBERD.app/Contents/Frameworks/librashader.dylib licenses/librashader.txt}; do
   [ -e "$WORK/pkgx/$f" ] || fail "not in the package: $f"
 done
 ls "$APP/Contents/Frameworks"

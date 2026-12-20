@@ -24,6 +24,7 @@
 
 #include "halberd.hpp"
 #include "settings.hpp"
+#include "shader_filters.hpp"
 
 namespace {
 
@@ -613,6 +614,91 @@ void display_rows(halberd::Settings& s) {
     ImGui::Checkbox("##showfps", &s.show_fps);
 }
 
+// ------------------------------------------------------------ filters
+//
+// Shader presets (shader_filters.cpp) from the shipped filters folder and
+// <data dir>/filters, looked for again each time a list opens.
+
+std::vector<halberd::filters::Preset> g_presets;
+bool g_presets_read = false;
+
+void read_presets(bool again) {
+    if (again) halberd::filters::rescan();
+    if (again || !g_presets_read) {
+        g_presets = halberd::filters::presets();
+        g_presets_read = true;
+    }
+}
+
+// A muted line under the row above, in its value column.
+void note_row(const std::string& text) {
+    focus_if_first();
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(1);
+    ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+    ImGui::TextWrapped("%s", text.c_str());
+    ImGui::PopStyleColor();
+}
+
+// A list of Off, `fixed` entries ("" ids: none), then the presets; true
+// when `id` changed.
+bool preset_combo(const char* widget, std::string& id, const std::vector<std::pair<std::string, std::string>>& fixed,
+                  bool with_scale) {
+    read_presets(false);
+    std::string current = id.empty() ? "Off" : "";
+    for (const auto& [fid, label] : fixed) {
+        if (fid == id) current = label;
+    }
+    for (const halberd::filters::Preset& p : g_presets) {
+        if (current.empty() && p.id == id) current = p.name;
+    }
+    if (current.empty()) current = id + " (Not Found)";
+    bool changed = false;
+    if (ImGui::BeginCombo(widget, current.c_str())) {
+        if (ImGui::IsWindowAppearing()) read_presets(true);
+        auto item = [&](const std::string& value, const std::string& label) {
+            const bool selected = value == id;
+            if (ImGui::Selectable(label.c_str(), selected) && !selected) {
+                id = value;
+                changed = true;
+            }
+            if (selected) ImGui::SetItemDefaultFocus();
+        };
+        item("", "Off");
+        for (const auto& [fid, label] : fixed) item(fid, label);
+        for (size_t i = 0; i < g_presets.size(); i++) {
+            const halberd::filters::Preset& p = g_presets[i];
+            ImGui::PushID(static_cast<int>(i));
+            item(p.id, with_scale ? p.name + " (" + std::to_string(p.scale) + "x)" : p.name);
+            ImGui::PopID();
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+void texture_filter_rows(halberd::Settings& s) {
+    row("2D Texture Filter");
+    preset_combo("##texpreset", s.texture_filter_preset, {{halberd::filters::kXbrzCpu, "xBRZ (CPU)"}}, true);
+    if (s.texture_filter_preset == halberd::filters::kXbrzCpu) {
+        static const char* const kXbrz[] = {"2x", "3x", "4x", "5x", "6x"};
+        row("xBRZ Scale");
+        if (int chosen = 0; pick("##xbrz", chosen, kXbrz, 5, std::clamp(s.texture_upscale, 2, 6) - 2)) {
+            s.texture_upscale = chosen + 2;
+        }
+    } else if (!s.texture_filter_preset.empty()) {
+        if (const std::string why = halberd::filters::texture_problem(); !why.empty()) note_row(why);
+    }
+}
+
+void screen_filter_rows(halberd::Settings& s) {
+    row("Screen Filter");
+    preset_combo("##screenpreset", s.screen_filter_preset, {}, false);
+    if (!s.screen_filter_preset.empty()) {
+        if (const std::string why = halberd::filters::screen_problem(); !why.empty()) note_row(why);
+    }
+}
+
 void texture_rows(halberd::Settings& s) {
     static const char* const kFilter3d[] = {"N64 Three-Point", "Bilinear", "Nearest (Sharp)"};
     row("3D Textures");
@@ -626,11 +712,7 @@ void texture_rows(halberd::Settings& s) {
     if (ImGui::Checkbox("##lod", &s.sharp_distant_textures)) {
         mark(halberd::kMenuChangeGraphics);
     }
-    static const char* const kXbrz[] = {"Off", "xBRZ 2x", "xBRZ 3x", "xBRZ 4x", "xBRZ 5x", "xBRZ 6x"};
-    row("Upscale Textures");
-    if (int chosen = 0; pick("##xbrz", chosen, kXbrz, 6, s.texture_upscale >= 2 ? s.texture_upscale - 1 : 0)) {
-        s.texture_upscale = chosen == 0 ? 0 : chosen + 1;
-    }
+    texture_filter_rows(s);
     static const char* const kUpscale[] = {"Original", "Scaled Images", "All"};
     row("Upscale 2D Images");
     if (enum_combo("##up2d", s.upscale_2d, kUpscale, 3)) {
@@ -641,6 +723,7 @@ void texture_rows(halberd::Settings& s) {
     if (enum_combo("##filter", s.filtering, kScreen, 3)) {
         mark(halberd::kMenuChangeGraphics);
     }
+    screen_filter_rows(s);
 }
 
 void page_graphics(halberd::Settings& s) {
@@ -651,6 +734,10 @@ void page_graphics(halberd::Settings& s) {
     section("Textures");
     if (Rows rows{"##textures"}) {
         texture_rows(s);
+    }
+    if (ImGui::Button("Filters Folder")) {
+        const std::string url = "file://" + (halberd::options().data_dir / "filters").string();
+        SDL_OpenURL(url.c_str());
     }
     section("Renderer");
     std::string info;

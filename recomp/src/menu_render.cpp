@@ -35,6 +35,7 @@
 #include "halberd.hpp"
 #include "menu.hpp"
 #include "settings.hpp"
+#include "shader_filters.hpp"
 
 namespace {
 
@@ -219,7 +220,8 @@ void backend_new_frame() {
 void draw_hook(plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer) {
     halberd::stats().presented_frames.fetch_add(1, std::memory_order_relaxed);
     if (g_r.app != nullptr) {
-        halberd::texture_upscale_present(g_r.app);  // (texture_upscale.cpp)
+        halberd::texture_upscale_present(g_r.app);                   // (texture_upscale.cpp)
+        halberd::filters::screen_present(g_r.app, list, framebuffer);  // before the menu (shader_filters.cpp)
     }
     if (g_r.failed || list == nullptr || framebuffer == nullptr) {
         return;
@@ -259,6 +261,7 @@ void draw_hook(plume::RenderCommandList* list, plume::RenderFramebuffer* framebu
 }
 
 void deinit_hook() {
+    halberd::filters::screen_shutdown();
     shutdown_backend();
 }
 

@@ -58,7 +58,9 @@ All N64 buttons can be remapped in Esc > Controls. Up to four controllers are su
 ## Features
 
 - **Graphics:** resolution scaling, supersampling, MSAA, widescreen, frame rates above 30
-  (interpolated), texture filtering, xBRZ texture upscaling, FPS counter.
+  (interpolated), texture filtering, FPS counter, 2D texture filters and screen filters
+  (RetroArch slang presets: xBRZ, ScaleFX, CRT, LCD, or your own in the data folder's
+  `filters` folder).
 - **Enhancements:** Kirby speed, infinite flight, black border removal, crystal tracker,
   GameShark-style patches (from the `patches` folder).
 - **Audio and controls:** volume, button remapping, stick deadzone, rumble.

@@ -4,8 +4,11 @@
 #   recomp/deps.sh [DEPS_DIR]        (default: <repo>/third_party)
 #
 # Clones (or re-pins) N64Recomp, N64ModernRuntime, rt64 and
-# RecompAchievements with all their submodules, and fetches xBRZ's three files. third_party/ is gitignored; recomp/CMakeLists.txt finds the
-# clones there (or wherever -DHALBERD_DEPS_DIR points).
+# RecompAchievements with all their submodules, and fetches xBRZ's three files
+# and librashader's C header and licence. third_party/ is gitignored;
+# recomp/CMakeLists.txt finds the clones there (or wherever
+# -DHALBERD_DEPS_DIR points). The librashader library itself is
+# recomp/tools/librashader.sh's.
 #
 # Runs on Linux, macOS, and Windows from Git Bash (Git for Windows).
 #
@@ -69,6 +72,31 @@ for entry in "${XBRZ_FILES[@]}"; do
   fi
 done
 echo "xbrz ppsspp@cff8ff8"
+
+# librashader's C header (MIT) at its 0.12.0 release, and its licence
+# (MPL-2.0, shipped with the library); keep in sync with
+# recomp/tools/librashader.sh.
+LIBRASHADER_URL=https://raw.githubusercontent.com/SnowflakePowered/librashader/87e8a97b50516d997defeaa168173dcd185d4022
+LIBRASHADER_FILES=(
+  "include/librashader.h 5d478897c391af3f60015810b67785ae1a286d262a845485276e36ded9f21e62"
+  "LICENSE.md 69c15395f33bc9ce8e1d8b6cef42b7e49cdec4c6f5233d4b9cfc4bfa335f97f9"
+)
+mkdir -p "$DEPS/librashader/include"
+for entry in "${LIBRASHADER_FILES[@]}"; do
+  read -r file sum <<<"$entry"
+  dst=$DEPS/librashader/$file
+  if [ ! -f "$dst" ] || [ "$(sha256 "$dst")" != "$sum" ]; then
+    echo "== fetch librashader/$file"
+    curl -fsSL -o "$dst.part" "$LIBRASHADER_URL/$file"
+    if [ "$(sha256 "$dst.part")" != "$sum" ]; then
+      rm -f "$dst.part"
+      echo "error: librashader/$file does not match its pinned checksum" >&2
+      exit 1
+    fi
+    mv "$dst.part" "$dst"
+  fi
+done
+echo "librashader header 0.12.0"
 
 for pin in "${PINS[@]}"; do
   read -r name url sha <<<"$pin"

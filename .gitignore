@@ -11,3 +11,6 @@ recomp/RecompiledFuncs/
 
 # CI keeps the finished download here (recomp/tools/ci-*.sh)
 /download/
+
+# CI keeps the librashader it built here (recomp/tools/librashader.sh)
+/librashader/

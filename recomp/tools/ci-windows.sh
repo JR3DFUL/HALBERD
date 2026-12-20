@@ -13,8 +13,11 @@
 # (clang-cl, lld-link), plus CMake, Ninja and Python 3 on PATH; ccache is
 # used when present.
 #
-# Steps: configure with clang-cl, build, check --version (which also proves
-# SDL2.dll and RT64's dxcompiler.dll load) and --check-recompiler,
+# Steps: librashader (tools/librashader.sh, into HALBERD_LIBRASHADER_DIR,
+# default BUILD_DIR/librashader; built with Visual Studio's own compiler and
+# a pinned Rust), configure with clang-cl, build, check --version (which
+# also proves SDL2.dll and RT64's dxcompiler.dll load), --check-recompiler
+# and --check-filters (reported, not counted: see below),
 # check that a fresh data directory gets a settings.toml and that a broken
 # one is reported and survived (no ROM: these runs end with exit code 2 at
 # the ROM lookup, after the settings are read), optionally --renderer-test
@@ -77,18 +80,31 @@ echo "ninja $(ninja --version)"
 PY=$(command -v python3 || command -v python || command -v py) || fail "no Python on PATH"
 "$PY" --version
 
+step "librashader (tools/librashader.sh: the pinned library the shader filters load)"
+# Not counted: without the library this build has no shader filters.
+LIBRASHADER_DIR=${HALBERD_LIBRASHADER_DIR:-$BUILD/librashader}
+LIBRASHADER=""
+if "$RECOMP/tools/librashader.sh" "$LIBRASHADER_DIR" 2>&1 | tee "$WORK/librashader.txt"; then
+  LIBRASHADER=$(tail -1 "$WORK/librashader.txt")
+fi
+if [ -z "$LIBRASHADER" ] || [ ! -f "$LIBRASHADER" ]; then
+  LIBRASHADER=""
+  echo "::warning::librashader could not be made; this build has no shader filters"
+fi
+
 step "configure (clang-cl)"
 cmake -S "$(win "$RECOMP")" -B "$(win "$BUILD")" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_LINKER=lld-link \
   -DCMAKE_EXE_LINKER_FLAGS="/machine:x64 /DEBUG" \
   "${launcher[@]}" \
-  -DHALBERD_DEPS_DIR="$(win "$DEPS")"
+  -DHALBERD_DEPS_DIR="$(win "$DEPS")" \
+  -DHALBERD_LIBRASHADER="${LIBRASHADER:+$(win "$LIBRASHADER")}"
 
 step "build"
 ninja -C "$(win "$BUILD")" halberd-recomp
 BIN=$BUILD/halberd-recomp.exe
-for f in halberd-recomp.exe SDL2.dll dxcompiler.dll dxil.dll; do
+for f in halberd-recomp.exe SDL2.dll dxcompiler.dll dxil.dll filters/scalefx.slangp ${LIBRASHADER:+librashader.dll}; do
   [ -f "$BUILD/$f" ] || fail "not in the build directory: $f"
 done
 
@@ -114,6 +130,14 @@ run_no_rom() {
   [ "$rc" -eq 2 ] || fail "expected exit code 2 (no ROM), got $rc"
   grep -q 'no usable Kirby 64 ROM' "$out" || fail "no 'no usable Kirby 64 ROM' message"
 }
+
+# Reported, not counted: a librashader.dll that does not load leaves the
+# filters off and the game as it was (the Linux job counts it).
+step "--check-filters (librashader.dll and the shipped presets; reported only)"
+rc=0
+timeout 120 "$BIN" --check-filters --data-dir "$(win "$WORK/filters-data")" > "$WORK/filters.txt" 2>&1 || rc=$?
+cat "$WORK/filters.txt"
+echo "--check-filters: exit code $rc"
 
 step "settings file: written with the defaults to a fresh data directory"
 run_no_rom "$WORK/fresh.txt" --data-dir "$(win "$WORK/data")"
@@ -181,7 +205,8 @@ fi
 
 step "cmake --install"
 cmake --install "$(win "$BUILD")" --prefix "$(win "$WORK/prefix")"
-for f in bin/halberd-recomp.exe bin/SDL2.dll bin/dxcompiler.dll bin/dxil.dll \
+for f in bin/halberd-recomp.exe bin/SDL2.dll bin/dxcompiler.dll bin/dxil.dll share/halberd-recomp/filters/scalefx.slangp \
+         ${LIBRASHADER:+bin/librashader.dll share/doc/halberd-recomp/licenses/librashader.txt} \
          share/doc/halberd-recomp/README.md share/doc/halberd-recomp/COPYING \
          share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt \
          share/doc/halberd-recomp/licenses/SDL2.txt; do
@@ -195,7 +220,8 @@ step "portable package (tools/package.py)"
 "$PY" "$(win "$RECOMP")/tools/package.py" --build-dir "$(win "$BUILD")" --out "$(win "$WORK/pkg")"
 pkg=$(ls "$WORK"/pkg/HALBERD-v*-Windows-*.zip)
 "$PY" -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$(win "$pkg")" "$(win "$WORK/pkgx")"
-for f in halberd-recomp.exe SDL2.dll dxcompiler.dll dxil.dll recomplauncher.json README.txt COPYING licenses/rt64.txt; do
+for f in halberd-recomp.exe SDL2.dll dxcompiler.dll dxil.dll recomplauncher.json README.txt COPYING licenses/rt64.txt \
+         filters/scalefx.slangp filters/LICENSES.txt ${LIBRASHADER:+librashader.dll licenses/librashader.txt}; do
   [ -e "$WORK/pkgx/$f" ] || fail "not in the package: $f"
 done
 grep -q '"halberd-recomp.exe"' "$WORK/pkgx/recomplauncher.json" || fail "recomplauncher.json does not start halberd-recomp.exe"

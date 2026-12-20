@@ -1,0 +1,6 @@
+# HALBERD: an LCD pixel grid (zfast_lcd, Greg Hogan), as libretro's handheld/zfast-lcd.slangp.
+shaders = 1
+
+shader0 = shaders/handheld/zfast_lcd.slang
+filter_linear0 = true
+scale_type0 = viewport

@@ -96,10 +96,18 @@ texture_filter_2d = "same"
 # Keep distant textures detailed at high resolutions (false: they blur as
 # on the console).
 sharp_distant_textures = true
-# Textures enlarged with xBRZ: 0 (off) or 2-6 (times larger). Each texture is
-# enlarged the first time it is drawn and kept in cache/textures in the
-# data directory.
-texture_upscale = 0
+# 2D texture filter: each texture is enlarged with it the first time it is
+# drawn and kept in cache/textures in the data directory. "" (off),
+# "xbrz-cpu" (xBRZ on the CPU, texture_upscale times larger), or a shader
+# preset: its path in a filters folder (the filters folder next to the
+# program, or filters in the data directory), e.g.
+# "scalefx.slangp", run at the preset's own scale.
+texture_filter_preset = ""
+# Used with texture_filter_preset = "xbrz-cpu": 2-6 (times larger).
+texture_upscale = 4
+# Screen filter: a shader preset run on the finished picture every frame
+# ("" off), as texture_filter_preset, e.g. "crt-geom.slangp".
+screen_filter_preset = ""
 # Frame rate: "original" (the game's own, 30 or 60), "display" (the
 # monitor's refresh rate, with generated in-between frames), "manual"
 # (refresh_rate_target, capped at the monitor's rate).
@@ -558,6 +566,16 @@ private:
         out = v;
     }
 
+    void get_string(const char* section, const char* key, std::string& out) {
+        const toml::node* n = find(section, key);
+        if (n == nullptr) return;
+        if (!n->is_string()) {
+            bad(n, section, key, "expected a name in quotes", "\"" + out + "\"");
+            return;
+        }
+        out = trim(n->as_string()->get());
+    }
+
     template <typename T, size_t N>
     void get_enum(const char* section, const char* key, T& out, const EnumName<T> (&names)[N]) {
         const toml::node* n = find(section, key);
@@ -638,7 +656,13 @@ private:
         get_enum(g, "texture_filter_2d", s_.texture_filter_2d, kTextureFilter2DNames);
         get_bool(g, "sharp_distant_textures", s_.sharp_distant_textures);
         get_int(g, "texture_upscale", s_.texture_upscale, 0, 6);
-        if (s_.texture_upscale == 1) s_.texture_upscale = 0;
+        get_string(g, "texture_filter_preset", s_.texture_filter_preset);
+        get_string(g, "screen_filter_preset", s_.screen_filter_preset);
+        // Older files: texture_upscale = 2-6 was xBRZ on, 0 off.
+        if (find(g, "texture_filter_preset") == nullptr && find(g, "texture_upscale") != nullptr) {
+            s_.texture_filter_preset = s_.texture_upscale >= 2 ? "xbrz-cpu" : "";
+        }
+        if (s_.texture_upscale < 2) s_.texture_upscale = 4;
         get_bool(g, "remove_black_border", s_.remove_black_border);  // older files; now [enhancements]
         // Older files: three_point_filtering = true/false, when texture_filter is not there.
         if (find(g, "three_point_filtering") != nullptr && find(g, "texture_filter") == nullptr) {
@@ -994,6 +1018,16 @@ std::string quoted(const char* s) {
     return std::string("\"") + s + "\"";
 }
 
+// Any text as a TOML basic string.
+std::string toml_string(const std::string& s) {
+    std::string t = "\"";
+    for (char c : s) {
+        if (c == '"' || c == '\\') t += '\\';
+        if (static_cast<unsigned char>(c) >= 0x20) t += c;
+    }
+    return t + "\"";
+}
+
 // A list of names as a TOML array of strings: ["X", "Left Shift"].
 std::string name_list(const std::vector<std::string>& names) {
     std::string t = "[";
@@ -1065,6 +1099,10 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.sharp_distant_textures != b.sharp_distant_textures, "graphics", "sharp_distant_textures",
         boolean(b.sharp_distant_textures));
     add(a.texture_upscale != b.texture_upscale, "graphics", "texture_upscale", std::to_string(b.texture_upscale));
+    add(a.texture_filter_preset != b.texture_filter_preset, "graphics", "texture_filter_preset",
+        toml_string(b.texture_filter_preset));
+    add(a.screen_filter_preset != b.screen_filter_preset, "graphics", "screen_filter_preset",
+        toml_string(b.screen_filter_preset));
     add(a.window_width != b.window_width, "window", "width", std::to_string(b.window_width));
     add(a.window_height != b.window_height, "window", "height", std::to_string(b.window_height));
     add(a.refresh_rate != b.refresh_rate, "graphics", "refresh_rate", quoted(enum_name(kRefreshNames, b.refresh_rate)));
