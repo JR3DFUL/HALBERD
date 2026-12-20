@@ -955,16 +955,21 @@ namespace {
 // Explorer or a launcher (no console, no redirection), or a macOS app
 // started from Finder (stdout is /dev/null) -- the log goes to halberd.log
 // in the data directory, replaced on every start. Output that is a
-// terminal, a pipe or a file is left alone.
+// terminal, a pipe or a file is left alone, except under RecompLauncher
+// (RECOMPLAUNCHER=1): its crash report sends the newest .log in the data
+// folder, so the log always goes there.
 void log_to_file_without_output(const std::filesystem::path& data_dir) {
+    const char* launcher = std::getenv("RECOMPLAUNCHER");
+    const bool under_launcher = launcher != nullptr && std::strcmp(launcher, "1") == 0;
 #if defined(_WIN32)
     HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
-    if (h != nullptr && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_UNKNOWN) {
+    if (!under_launcher && h != nullptr && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_UNKNOWN) {
         return;
     }
 #else
     struct stat st{};
-    if (isatty(STDOUT_FILENO) || fstat(STDOUT_FILENO, &st) != 0 || !S_ISCHR(st.st_mode)) {
+    if (!under_launcher &&
+        (isatty(STDOUT_FILENO) || fstat(STDOUT_FILENO, &st) != 0 || !S_ISCHR(st.st_mode))) {
         return;  // a terminal, a pipe or a file (or no fd at all: leave it)
     }
 #endif
