@@ -686,8 +686,12 @@ bool preset_combo(const char* widget, halberd::filters::Kind kind, std::string& 
 
 void texture_filter_rows(halberd::Settings& s) {
     row("2D Texture Filter");
-    preset_combo("##texpreset", halberd::filters::Kind::Texture, s.texture_filter_preset,
-                 {{halberd::filters::kXbrzCpu, "xBRZ (CPU)"}});
+    static const std::vector<std::pair<std::string, std::string>> kBuiltin = [] {
+        std::vector<std::pair<std::string, std::string>> list = {{halberd::filters::kXbrzCpu, "xBRZ (CPU)"}};
+        for (const halberd::filters::PixelFilter& p : halberd::filters::kPixelFilters) list.emplace_back(p.id, p.name);
+        return list;
+    }();
+    preset_combo("##texpreset", halberd::filters::Kind::Texture, s.texture_filter_preset, kBuiltin);
     if (s.texture_filter_preset == halberd::filters::kXbrzCpu) {
         static const char* const kXbrz[] = {"2x", "3x", "4x", "5x", "6x"};
         row("xBRZ Scale");
@@ -695,7 +699,8 @@ void texture_filter_rows(halberd::Settings& s) {
             s.texture_upscale = chosen + 2;
         }
     } else if (!s.texture_filter_preset.empty()) {
-        if (const std::string why = halberd::filters::texture_problem(); !why.empty()) note_row(why);
+        const bool shader = !halberd::filters::cpu_texture_filter(s.texture_filter_preset);  // (Pixelated: no options)
+        if (const std::string why = halberd::filters::texture_problem(); shader && !why.empty()) note_row(why);
     } else if (const std::string why = halberd::filters::guard_note(halberd::filters::Kind::Texture); !why.empty()) {
         note_row(why);
     }

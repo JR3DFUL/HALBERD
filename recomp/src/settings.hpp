@@ -84,7 +84,7 @@ struct Settings {
     bool sharp_distant_textures = true;  // RT64's texture LOD scaling
     int texture_upscale = 4;             // xBRZ (CPU): textures this many times larger (2-6)
     // Shader presets (shader_filters.cpp): ids, paths in a filters folder
-    // ("" off; texture_filter_preset also "xbrz-cpu"). Strings: the menu
+    // ("" off; texture_filter_preset also "xbrz-cpu", "pixel-<N>"). Strings: the menu
     // changes them on the present thread, where they are read.
     std::string texture_filter_preset;
     std::string screen_filter_preset;
