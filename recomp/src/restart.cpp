@@ -11,6 +11,7 @@
 // marker, which leaves the crash window to the launcher) is cleared for it,
 // since the launcher stops waiting when this process exits.
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +37,7 @@ extern char** environ;
 namespace {
 
 std::atomic<bool> g_restart{false};
+std::atomic<bool> g_vanilla{false};
 
 #if defined(_WIN32)
 std::wstring g_exe;
@@ -83,7 +85,8 @@ void halberd::restart_prepare(int argc, char** argv) {
 #endif
 }
 
-void halberd::request_restart() {
+void halberd::request_restart(bool vanilla) {
+    g_vanilla.store(vanilla);
     g_restart.store(true);
     request_quit(0, "restart from the menu");
 }
@@ -95,6 +98,9 @@ void halberd::restart_if_requested() {
 #if defined(_WIN32)
     SetEnvironmentVariableW(L"HALBERD_LAUNCHER", nullptr);
     std::wstring cmd = g_command_line;
+    const std::wstring flag = L" --vanilla";
+    for (size_t at; (at = cmd.find(flag)) != std::wstring::npos;) cmd.erase(at, flag.size());
+    if (g_vanilla.load()) cmd += flag;
     cmd.push_back(L'\0');
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -108,12 +114,12 @@ void halberd::restart_if_requested() {
     }
 #else
     unsetenv("HALBERD_LAUNCHER");
+    g_args.erase(std::remove(g_args.begin(), g_args.end(), "--vanilla"), g_args.end());
+    if (g_args.empty()) g_args.push_back(g_exe);
+    if (g_vanilla.load()) g_args.emplace_back("--vanilla");
     std::vector<char*> argv;
     for (std::string& a : g_args) {
         argv.push_back(a.data());
-    }
-    if (argv.empty()) {
-        argv.push_back(g_exe.data());
     }
     argv.push_back(nullptr);
     pid_t pid = 0;

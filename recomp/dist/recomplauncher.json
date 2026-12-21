@@ -83,9 +83,13 @@
   ],
   "folders": {
     "logs": [{ "path": "{data}" }],
-    "patches": [{ "path": "{data}/patches" }]
+    "mods": [{ "path": "{data}/mods" }],
+    "cheats": [{ "path": "{data}/cheats" }]
   },
-  "actions": [{ "id": "patches", "label": "Open Patches Folder", "open": "patches" }],
+  "actions": [
+    { "id": "mods", "label": "Open Mods Folder", "open": "mods" },
+    { "id": "cheats", "label": "Open Cheats Folder", "open": "cheats" }
+  ],
   "exit_codes": {
     "2": "HALBERD couldn't use your ROM or make its data folder. It needs the USA release of Kirby 64; halberd.log in its data folder says which.",
     "3": "HALBERD couldn't recompile the game from your ROM. halberd.log in its data folder has the details."

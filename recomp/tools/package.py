@@ -46,6 +46,7 @@ from pathlib import Path
 RECOMP = Path(__file__).resolve().parent.parent
 DIST = RECOMP / "dist"
 FILTERS = RECOMP / "filters"
+MODS = RECOMP / "mods"
 
 # AppImage's type-2 runtime (MIT; squashfuse with zlib and zstd), release
 # 20251108 of github.com/AppImage/type2-runtime.
@@ -135,6 +136,7 @@ def macos_bundle(stage, binary):
     shutil.copyfile(binary, exe)
     exe.chmod(0o755)
     shutil.copytree(FILTERS, app / "Resources" / "filters")
+    shutil.copytree(MODS, app / "Resources" / "mods")
     # librashader is loaded at run time (src/shader_filters.cpp), not linked.
     librashader = binary.parent / "librashader.dylib"
     if librashader.exists():
@@ -313,6 +315,7 @@ def main():
                 libs.append("librashader.so")
         common_files(stage, build_dir)
         shutil.copytree(FILTERS, stage / "filters")
+        shutil.copytree(MODS, stage / "mods")
         if sysname == "Windows" and (stage / "librashader.dll").exists():
             libs.append("librashader.dll")
     if libs:

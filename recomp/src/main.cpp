@@ -99,6 +99,8 @@ void print_usage(FILE* out) {
 "  --settings FILE            read settings from FILE instead of\n"
 "                             DATA_DIR/settings.toml (written with the\n"
 "                             commented defaults if missing)\n"
+"  --vanilla                  the game as it was: no mods or cheats, the original\n"
+"                             picture (settings stay as they are)\n"
 "  --fullscreen, --windowed   override [window] fullscreen for this run\n"
 "\n"
 "environment:\n"
@@ -180,6 +182,8 @@ bool parse_args(int argc, char** argv, int& exit_now) {
                 return false;
             }
             opt.rom_path = std::filesystem::u8path(v);
+        } else if (a == "--vanilla") {
+            opt.vanilla = true;
         } else if (a == "--fullscreen") {
             opt.fullscreen = true;
         } else if (a == "--windowed") {
@@ -397,6 +401,7 @@ int g_log_fd = 2;
     struct timespec ts{0, 100 * 1000 * 1000};
     nanosleep(&ts, nullptr);
 #endif
+    halberd::portable_finish();
     halberd::restart_if_requested();
     _exit(halberd::exit_code());
 }
@@ -1116,6 +1121,7 @@ void update_gfx(void*) {
     }
 
     // Fullscreen switched in the menu.
+    halberd::menu_main_thread();
     if (bool want_fullscreen = false; halberd::menu_take_fullscreen_request(want_fullscreen)) {
         SDL_Window* w = halberd::window();
         const bool is_fullscreen = w != nullptr && (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
@@ -1164,6 +1170,10 @@ void update_gfx(void*) {
         g_game_pending = false;
         fprintf(stdout, "[halberd] starting %s\n", halberd::kDisplayName);
         fflush(stdout);
+        halberd::mods_before_game();
+        recomp::start_game(halberd::kGameId, "");
+    }
+    if (halberd::mods_retry_start()) {
         recomp::start_game(halberd::kGameId, "");
     }
 
@@ -1192,12 +1202,15 @@ void update_gfx(void*) {
 void message_box(const char* msg) {
     fprintf(stderr, "[halberd] %s\n", msg);
     fflush(stderr);
+    if (halberd::mods_load_failed(msg)) {
+        return;
+    }
     halberd::show_error(msg);
 }
 
 void on_vi() {
     halberd::input_on_vi();
-    halberd::patches_apply_ram(halberd::rdram_now());
+    halberd::cheats_apply_ram(halberd::rdram_now());
 }
 
 std::string thread_name(const OSThread* t) {
@@ -1316,7 +1329,9 @@ int main(int argc, char** argv) {
     recomp::register_config_path(opt.data_dir);
 
     halberd::load_settings(opt.settings_path);
-    halberd::patches_load(opt.data_dir / "patches");
+    if (opt.vanilla) halberd::use_vanilla_settings();
+    halberd::cheats_load();
+    halberd::mods_prepare();
     halberd::filters::load();          // (shader_filters.cpp)
     halberd::texture_upscale_init();   // (texture_upscale.cpp)
     const halberd::Settings& settings = halberd::settings();
@@ -1380,7 +1395,7 @@ int main(int argc, char** argv) {
     recomp::Configuration cfg{};
     cfg.argc = 0;  // librecomp's own --game parsing is not used: the game is started directly
     cfg.argv = nullptr;
-    cfg.project_version = recomp::Version{0, 1, 0};
+    recomp::Version::from_string(halberd::kVersion, cfg.project_version);  // (mods ask for a minimum)
     cfg.rsp_callbacks = recomp::rsp::callbacks_t{
         .get_rsp_microcode = halberd::get_rsp_microcode,
     };
@@ -1423,6 +1438,7 @@ int main(int argc, char** argv) {
     }
     SDL_Quit();
     fprintf(stdout, "[halberd] exit %d\n", halberd::exit_code());
+    halberd::portable_finish();
     halberd::restart_if_requested();
     return halberd::exit_code();
 }

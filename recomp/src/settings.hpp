@@ -98,19 +98,28 @@ struct Settings {
     // [audio]
     double volume = 100.0;  // percent
 
-    // [enhancements]  (each on its own; the menu lists them with the user's patches)
+    // The mods HALBERD comes with: their switches and options, which are
+    // [mods] and librecomp's (mods.cpp copies them here). Older files have
+    // them in [enhancements].
     bool kirby_speed_enabled = false;
     double kirby_speed = 1.5;           // multiple of Kirby's own speed, 1 to 3 (game_code.cpp)
-    bool infinite_flight = false;       // with kirby_speed_enabled: puffed up, Kirby never tires (game_code.cpp)
+    bool infinite_flight = false;       // a cheat of HALBERD's own (cheats.cpp): puffed up, Kirby never tires (game_code.cpp)
     bool crystal_tracker = false;       // the level's crystal shards under the HUD's lives box (crystal_tracker.cpp)
     bool coop = false;                  // a second Kirby on controller 2 (coop.cpp)
     int coop_boss_scale = 100;          // co-op: % of a boss's own health added per extra player
+    int coop_starting_health = 3;       // co-op: health a Kirby joins with, 1 to 6
+    bool coop_deaths_use_lives = true;  // co-op: a Kirby going down while others play on costs a life
     bool coop_friendly_fire = false;    // co-op: a Kirby's ability attacks hurt the other Kirby
     int coop_flight_exhaustion = 100;   // co-op: % of a floating Kirby's tiring added per Kirby on its head (coop.cpp, "ride")
+
+    // [enhancements]
     bool remove_black_border = false;   // zoom the black frame out of view (border_zoom.cpp)
 
-    // [patches]  file name (without .toml) in <data>/patches -> enabled (patches.cpp)
-    std::vector<std::pair<std::string, bool>> patches;
+    // [mods]  a mod's id -> on (mods.cpp)
+    std::vector<std::pair<std::string, bool>> mods;
+    // [cheats]  file name (without .toml) in <data>/cheats -> on; [cheat_values] the value picked (cheats.cpp)
+    std::vector<std::pair<std::string, bool>> cheats;
+    std::vector<std::pair<std::string, int>> cheat_values;
 
     // [input]
     int keyboard_port = 1;                       // 1-4, 0 = keyboard off
@@ -162,18 +171,17 @@ bool save_settings_changes(const std::filesystem::path& file, const Settings& be
 // setting keeps its default. Returns the number of problems reported.
 int load_settings(const std::filesystem::path& file);
 
-// The default settings file, comments included.
-const char* default_settings_text();
-
 // Kirby's speed multiple in effect: 1 unless the enhancement is on.
 double kirby_speed_now();
 bool infinite_flight_now();
 
+// --vanilla: the picture settings as the console's, for this run (window,
+// sound and controls stay the player's; mods and cheats: their own files).
+void use_vanilla_settings();
+
 // One line describing the settings in effect, for the startup log.
 std::string settings_summary();
 
-// Names used in the file, for messages elsewhere.
-std::string hotkey_list(const std::vector<Hotkey>& keys);
 
 } // namespace halberd
 

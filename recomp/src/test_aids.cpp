@@ -193,10 +193,6 @@ extern "C" void halberd_test_state_hook(uint8_t* rdram) {
     }
 }
 
-bool halberd::test_ram_attached() {
-    return g_rdram.load() != nullptr;
-}
-
 bool halberd::test_ram_read(uint32_t vaddr, int size, uint32_t& out) {
     uint8_t* rdram = g_rdram.load();
     if (rdram == nullptr || vaddr < kRdramBase || vaddr - kRdramBase + static_cast<uint32_t>(size) > kRdramSize ||

@@ -8,8 +8,7 @@ live recompiler (well under a second), runs it on N64ModernRuntime
 lists, and runs the game's audio microcode with a small RSP interpreter.
 Function names and boundaries come from a symbol file committed here
 (`symbols/`). The program itself holds nothing from the game, so it builds
-without a ROM and can be shared as it is. The older native port (`src/pc`,
-`tools/pc`, `Makefile.pc`, `port/`) is separate and unaffected.
+without a ROM and can be shared as it is.
 
 ## Not affiliated — do not report HALBERD problems upstream
 
@@ -613,8 +612,9 @@ one-line summary of the settings in effect.
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
 | `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_filter_preset` (the 2D texture filter: `""` off, `"xbrz-cpu"`: xBRZ on the CPU, `texture_upscale` (2-6) times larger, `"pixel-1"` / `"pixel-2"` / `"pixel-4"`: Pixelated 1:1, 1/2 or 1/4 on the CPU (`"pixel-8"` / `"pixel-16"` of 0.2.1 load as `"pixel-4"`), or a shader preset's path in `filters/texture`, e.g. `"scalefx.slangp"`, run at the preset's own scale; each texture is enlarged the first time it is drawn, through RT64's texture dump and replacements, and kept in `cache/textures/<filter>/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; older files' `texture_upscale` = 2-6 without this key mean `"xbrz-cpu"`; `src/texture_upscale.cpp`, Shader filters below); `screen_filter_preset` (a shader preset from `filters/screen` run on the finished picture every frame, e.g. `"crt-geom.slangp"`, `""` off; a value that is not in its own folder is looked for in the other one; below); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below); `path_tracing` (false: path traced sun and sky light over the game's picture, below) |
 | `[audio]` | `volume` (0-100, default 100) |
-| `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false: Kirby's movement) with `kirby_speed` (1.0-3.0, default 1.5) and `infinite_flight` (false); `remove_black_border` (false); `crystal_tracker` (false: the level's crystal shards under the HUD's lives box); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
-| `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
+| `[enhancements]` | `remove_black_border` (false) |
+| `[mods]` | `<id> = true/false` per mod, see Mods; a mod's options are in `mod_config/<id>.json` |
+| `[cheats]` | `<file name> = true/false` per cheat, see Cheats; `[cheat_values]` has the value picked for one |
 | `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `connected_ports` (`"auto"` or 1-4; see Controllers) |
 | `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
 | `[controller]` | the same controls as SDL game-controller names (`"a"`, `"start"`, `"leftshoulder"`, `"lefttrigger"`, `"righty-"`, ...); `stick` (`left`/`right`/`none`); `deadzone` (0.12, radial, rescaled); `axis_threshold` (0.5, for triggers and stick directions bound to buttons); `rumble` (0-100); `stick_as_dpad` (true: the stick also presses the D-pad directions past half way) |
@@ -774,23 +774,34 @@ GPU here); not on Metal yet (the drawable cannot be read back; the menu
 says so), where xBRZ (CPU) still works. `--check-filters` loads
 librashader and reads every shipped preset (CI).
 
-### Enhancements
+### Mods
 
-The menu's Enhancements page is one list: the built-in enhancements, then
-the patches in the `patches` folder. Each is switched on or off by itself,
-and an enhancement's own settings show under it while it is on. All of them
-change while the game runs, except patches that change game code (marked
-"restart"). The built-in ones are hooks in the live-recompiled code
-(`src/game_code.cpp`): an instruction patch in `kirby64.toml` turns one game
-instruction into a call to the hook, which does that instruction's work
-adjusted by its setting, read on every call. Off, the game runs as on the
-console. Adding one: find the instruction in the decomp, add a hook
-function to `kHookFuncs` and the patch to `kirby64.toml`, a setting, and an
-entry in `page_enhancements` (`src/menu.cpp`).
+Everything that changes the game beyond its picture is a mod: a folder (or
+an `.nrm` file) in the data directory's `mods` with a `mod.json`,
+N64ModernRuntime's manifest. The menu's Mods page lists them; each is
+switched on or off by itself and shows its options (the manifest's
+`config_schema`) while it is on. `src/mods.cpp`.
 
-- Kirby's movement (`kirby_speed_enabled`; the menu's "Kirby's movement"
-  with Speed and Infinite flight under it). Speed (`kirby_speed` 1.0-3.0,
-  default 1.5): Kirby's movement tick (`func_800B531C`) stores each frame's speed
+HALBERD's own -- co-op, Kirby's movement, the crystal tracker -- are in
+`recomp/mods`, one folder each, and are put in the player's mods folder at
+startup. What they do is built into the program (hooks in the live-recompiled
+code, `src/game_code.cpp`), so their switches and options are copied into the
+settings that code reads, and they change while the game runs.
+
+A mod with game code (`docs/mod-template` is a small one) hooks or replaces
+the game's functions by the names in `symbols/`; it is loaded at startup, so
+switching it takes a restart. Functions HALBERD hooks can be hooked too: a
+mod changes the function's body, and HALBERD's hook runs around it
+(`game_code_offer_to_mods`). libultra functions, and the few HALBERD leaves
+out, cannot. A mod that fails to load is switched off with its reason on the
+page, and the game starts without it. ROM patches (`patch.bps`) are not
+supported yet.
+
+`--vanilla` (the menu's Play Vanilla) runs without mods and cheats and with
+the console's picture settings; nothing is saved from it but what is changed
+in the menu.
+
+- Kirby's movement. Speed (1.0-3.0, default 1.5): Kirby's movement tick (`func_800B531C`) stores each frame's speed
   along the path (his own plus any push) at 0x800B54C8 and moves him by it,
   then puts his own speed back; the hook stores it multiplied. So he covers
   that many times the ground per frame (walking, running, flying), with his
@@ -917,7 +928,7 @@ entry in `page_enhancements` (`src/menu.cpp`).
   how each part of it was taught about up to four, with what was and
   wasn't verified. In a level, START on
   controller 2 drops in a second Kirby, drawn as Keeby (yellow), with 3
-  health, multiplayer's starting health: a Kirby with more drops to 3
+  health (Starting Health, 1-6): a Kirby with more drops to 3
   (player 1's 6 split between the two), one with less keeps it (coming
   back after going down too);
   holding START
@@ -1338,12 +1349,11 @@ entry in `page_enhancements` (`src/menu.cpp`).
   `HALBERD_COOP_TEST_RAIL=<frame>:<place>` puts a partner off the path to
   try it.
 
-### Patches
+### Cheats
 
-A patch is a `.toml` file in the `patches` folder of the data directory
-(the menu's Enhancements page has a button that opens it), listed in the
-Enhancements page under its `name`, off until switched on there (saved in
-`[patches]` by file name):
+A cheat is a `.toml` file in the data directory's `cheats` (the menu's
+Cheats page writes one from pasted codes, and has a button that opens the
+folder), listed there under its `name`, off until switched on:
 
 ```toml
 name = "Infinite health"
@@ -1353,19 +1363,25 @@ codes = """
 """
 ```
 
-`codes` are GameShark-style codes for the US 1.0 game, one per line,
-anything after them or after `#` a comment: `80aaaaaa 00vv` / `A0` / `F0`
-write a byte, `81aaaaaa vvvv` / `A1` / `F1` a halfword; `D0` / `D1` run the
-next code only if the byte / halfword there is `vv`, `D2` / `D3` only if it
-is not; `5000nnss vvvv` repeats the next write `nn` times, the address
-advancing `ss` and the value `vvvv`. A write to game data is done every VI
-while the patch is on, as a GameShark does. A write into the game's code
-(an address inside a function of the symbol file) changes the instruction
-the live recompiler compiles, so it takes effect at the next start (the
-menu marks such patches "restart" and lights its Restart button); a code
-address that several overlays share, or one behind a condition, is skipped
-with a message. A file that cannot be used shows as "can't load", with the
-reason when pointed at, and in the log. `src/patches.cpp`.
+`codes` are GameShark codes for the US 1.0 game, one per line, anything
+after them or after `#` a comment: `80aaaaaa 00vv` / `A0` / `F0` write a
+byte, `81aaaaaa vvvv` / `A1` / `F1` a halfword; `D0` / `D1` run the next
+write only if the byte / halfword there is `vv`, `D2` / `D3` only if it is
+not (several in a row: all of them); `5000nnss vvvv` repeats the next write
+`nn` times, the address advancing `ss` and the value `vvvv`; `DE` and the
+other cartridge setup codes are left out. A value with `?`s is picked in the
+menu. Button conditions (`D0098AB4`, `D0098AB5`) read the controllers.
+
+A write to game data is done every VI while the cheat is on, as a GameShark
+does. A write into the game's code changes the instruction the live
+recompiler compiles, so it takes effect at the next start. The game loads
+its parts over one another, so an address can be code in one and data in
+another (the minigames' variables): the write is then made to the data;
+`code = true` in the file means the code. If the game's code does not
+compile with a cheat, the cheat is switched off and the game starts. Before
+a cheat that changes the save is first used, the save is kept as
+`saves/<name>.bin.before-cheats`. Infinite Flight is HALBERD's own, a hook
+instead of a code. `src/cheats.cpp`.
 
 Texture filters RT64 lacks (`texture_filter = "nearest"`, a different
 filter for 2D images): RT64 filters each draw as the game's othermode says,
@@ -1380,18 +1396,20 @@ back once RT64 has read the list (synchronously, in `send_dl`).
 Escape or a controller's Back button opens a settings menu over the game
 (`src/menu.cpp`), in the game's colours; the same key closes it, as do B (C
 on the keyboard) and "Resume"; with a drop-down list open, Escape / Back
-close just the list. Pages: **Graphics** (display: fullscreen, window size,
-resolution, supersampling, MSAA, frame rate, vsync, show FPS; textures: 3D
-and 2D filter, distant-texture detail, 2D Texture Filter (Off, xBRZ (CPU) with
-its scale, Pixelated 1:1, 1/2 or 1/4, or any shader preset), 2D upscaling, screen scaling, Screen
-Filter (Off or any shader preset), and the Filters Folder and Clear Filter Cache buttons; renderer: graphics API, buffering and colour precision, marked
-"restart", and path tracing, below), **Enhancements** (see
-Enhancements and Patches), **Audio** (volume), **Controls** (stick,
-deadzone, rumble, keyboard player, re-paired at once; the stick working
-the D-pad; the Buttons table, below), **General** (version, data folder). At the bottom: Resume on the
+close just the list. Pages: **Display** (screen: fullscreen, window size,
+aspect ratio, black border, FPS counter; quality: resolution, supersampling,
+MSAA, frame rate, vsync; textures: smoothing, distant-texture detail,
+Texture Filter, 2D upscaling; picture: Screen Filter, screen scaling; the
+Filters Folder and Clear Filter Cache buttons; advanced: buffering, colour
+precision and, on Windows, graphics API, marked "restart", and path tracing,
+below), **Mods**, **Cheats** (above), **Controls** (stick, deadzone, rumble,
+keyboard player, re-paired at once; the stick working the D-pad; the Buttons
+table, below), **General** (volume, version, Portable Mode, data folder,
+licences, reset). Portable Mode makes or removes `portable.txt` as HALBERD
+closes and copies the data folder's files along (`src/portable.cpp`). At the bottom: Resume on the
 left; Restart (lit when a change waits for it; HALBERD quits as usual and
-starts itself again with the same command line, `src/restart.cpp`) and
-Quit together on the right. Resolution, widescreen shape, frame rate and window size are lists of
+starts itself again with the same command line, `src/restart.cpp`), Play
+Vanilla and Quit together on the right. Resolution, widescreen shape, frame rate and window size are lists of
 common values ("Match the window" / "Match the display" among them); a
 value set in settings.toml that is not on a list shows as itself. Every
 other change takes effect while the game runs: RT64 options are applied on

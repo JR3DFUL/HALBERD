@@ -374,10 +374,6 @@ static void unpatch(uint8_t* rdram) {
     g_patched_n = 0;
 }
 
-bool halberd::menu_widescreen_now() {
-    return widescreen_now() && !cutscene_playing() && !level_state(game_state());
-}
-
 void halberd::menu_widescreen(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
     // Also in a level's state: a menu's picture fading out keeps its sides
     // (look_of: nothing first drawn in a level is touched).

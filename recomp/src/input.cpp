@@ -527,10 +527,6 @@ void halberd::input_set_lead(int player) {
     if (g_lead_player.exchange(lead) != lead) g_lead_start_held.store(true);
 }
 
-void halberd::input_swap_players(bool swapped) {
-    input_set_lead(swapped ? 1 : 0);
-}
-
 bool halberd::input_get_player(int player, uint16_t* buttons, float* x, float* y) {
     if (player < 0 || player >= kPorts || (connected_mask() & (1 << player)) == 0) {
         return false;

@@ -30,6 +30,7 @@ struct Application;
 
 namespace halberd {
     inline constexpr const char* kVersion = "0.2.2";
+    inline constexpr const char* kModGameId = "kirby64";  // a mod.json's game_id
     inline constexpr const char* kExpectedRomSha1 = "6cea2d46b929a3bb347b060a77fccc83526fb855";
     inline constexpr const char8_t* kGameId = u8"kirby64.n64.us.1.0";
     inline constexpr const char* kDisplayName = "Kirby 64: The Crystal Shards (US)";
@@ -45,11 +46,21 @@ namespace halberd {
         uint64_t quit_after_frames = 0;                 // --quit-after-frames / HALBERD_QUIT_AFTER_FRAMES
         std::optional<bool> fullscreen;                 // --fullscreen / --windowed (else settings.toml)
         std::filesystem::path settings_path;            // --settings (else <data dir>/settings.toml)
+        bool vanilla = false;                           // --vanilla: no mods or cheats, the original picture
     };
 
     Options& options();
     std::filesystem::path executable_dir();
+    std::filesystem::path program_folder();     // the AppImage's or .app's own folder, else executable_dir()
     std::filesystem::path default_data_dir();
+    std::filesystem::path standard_data_dir();  // not portable: the system's place for it
+
+    // ------------------------------------------------------------ portable.cpp
+    bool portable_now();
+    bool portable_wanted();  // as the menu's switch has it, for the next start
+    bool portable_can_switch(std::string& why);
+    bool portable_request(bool on, std::string& why);
+    void portable_finish();  // as the process ends
 
     // ------------------------------------------------------------ rom_picker.cpp
     // Message boxes for a player who started the program by double-clicking.
@@ -69,7 +80,7 @@ namespace halberd {
     // The command line to start HALBERD again with (main, at startup), then
     // quit and start it again (menu), done as the process ends.
     void restart_prepare(int argc, char** argv);
-    void request_restart();
+    void request_restart(bool vanilla);  // with or without --vanilla
     void restart_if_requested();  // just before the process exits
 
     void set_window(SDL_Window* window);
@@ -137,27 +148,39 @@ namespace halberd {
                               std::vector<FilterUndo>& undo);
     void texture_filter_restore(uint8_t* rdram, const std::vector<FilterUndo>& undo);
 
-    // ------------------------------------------------------------ patches.cpp
-    // User patches (<data>/patches/*.toml, GameShark-style codes); see the file.
-    struct PatchInfo {
-        std::string id;       // the file name without .toml; its key in [patches]
+    // ------------------------------------------------------------ cheats.cpp
+    struct CheatInfo {
+        std::string id;       // the file name without .toml; its key in [cheats]
         std::string name;
         std::string author;
         std::string problem;  // why it cannot be used, empty if it can
         bool enabled_at_start = false;
         bool changes_code = false;  // writes game code: takes effect at the next start
+        bool changes_save = false;
+        bool uses_buttons = false;
+        bool needs_value = false;   // it has ?s: 0 to value_max
+        bool picks_power = false;   // the value is a copy ability (power_names)
+        int value_max = 0;
+        bool enabled = false;       // (cheats_list) now
+        int value = 0;
     };
-    void patches_load(const std::filesystem::path& dir);  // main thread, after load_settings
-    // Called by the game code build with the functions containing an address
-    // and a way to change their code: compiles in the code writes of the
-    // patches that are on.
-    void patches_apply_code(const std::function<int(uint32_t)>& functions_at,
-                            const std::function<void(uint32_t, uint32_t, int)>& poke);
-    void patches_apply_ram(uint8_t* rdram);  // each VI
-    size_t patch_count();
-    const PatchInfo& patch_info(size_t i);
-    bool patch_enabled(size_t i);
-    void patch_set_enabled(size_t i, bool on);  // the menu: also its [patches] entry
+    struct CodeRange {
+        uint32_t start, end;
+    };
+    const std::vector<std::string>& power_names();  // Kirby's copy abilities by the game's number
+    void cheats_load();  // main thread, after load_settings, before mods_before_game
+    // Called by the game code build with the game's functions and loaded
+    // parts, and a way to change an instruction's bytes: compiles in the
+    // code writes of the cheats that are on. True if there were any.
+    bool cheats_apply_code(std::vector<CodeRange> functions, std::vector<CodeRange> parts,
+                           const std::function<void(uint32_t, uint32_t, int)>& poke);
+    void cheats_code_failed();  // the build did not work with them: off
+    void cheats_apply_ram(uint8_t* rdram);  // each VI
+    std::vector<CheatInfo> cheats_list();
+    void cheat_set_enabled(const std::string& id, bool on);  // the menu: also its [cheats] entry
+    void cheat_set_value(const std::string& id, int value);
+    // Writes pasted codes to the cheats folder and lists them; false and why.
+    bool cheats_add(const std::string& name, const std::string& text, std::string& why);
 
     // ------------------------------------------------------------ border_zoom.cpp
     // [enhancements] remove_black_border: the game leaves a 10-pixel black
@@ -167,8 +190,6 @@ namespace halberd {
     // made for that (game memory is not changed), or 0 to use the list as it is.
     uint32_t border_zoom(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
     // ------------------------------------------------------------ menu_widescreen.cpp
-    // A menu is shown widened: not a level, not a cutscene.
-    bool menu_widescreen_now();
     // Before RT64 reads a task: the menus' 2D backdrops at 4:3, continued
     // out to the widened sides (in the game's list, as fix_bg_copy).
     void menu_widescreen(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
@@ -250,9 +271,7 @@ namespace halberd {
     void input_sync_game_ports(uint8_t* rdram, recomp_context* ctx);
     // Co-op: player `player` (0-3) plays as the game's player, so the
     // game's controller 1 and theirs trade places (0: as they are).
-    // input_swap_players(b) is input_set_lead(b ? 1 : 0).
     void input_set_lead(int player);
-    void input_swap_players(bool swapped);
     // A player's own controller (port `player`), whoever leads.
     bool input_get_player(int player, uint16_t* buttons, float* x, float* y);
     // A port's buttons whether or not the game counts it (co-op's log).
@@ -285,7 +304,6 @@ namespace halberd {
     // Game RAM as the N64 sees it (vaddr 0x80000000.., big-endian values),
     // available once the game has started; false before that or when the
     // address is out of range or misaligned. size is 1, 2 or 4.
-    bool test_ram_attached();
     bool test_ram_read(uint32_t vaddr, int size, uint32_t& out);
     bool test_ram_write(uint32_t vaddr, int size, uint32_t value);
 
@@ -310,9 +328,36 @@ namespace halberd {
     // ------------------------------------------------------------ game_code.cpp
     // Recompiles the game code from the ROM (N64Recomp's live recompiler).
     bool game_code_build(std::vector<uint8_t>&& rom, std::string& why);
-    bool game_code_ready();
     void register_game_code();
+    void game_code_offer_to_mods(bool loading);  // around librecomp's mod loading (game_registration.cpp)
     recomp_func_t* game_code_entrypoint();
+
+    // ------------------------------------------------------------ mods.cpp
+    struct ModInfo {
+        std::string id;           // empty: it could not be opened
+        std::string name;
+        std::string version;
+        std::string authors;
+        std::string description;
+        std::string problem;      // why it is off
+        bool usable = true;
+        bool included = false;    // comes with HALBERD (recomp/mods)
+        bool live = false;        // switches while the game runs (else at the next start)
+        bool on_at_start = false;
+    };
+    void mods_prepare();       // before the runtime starts
+    void mods_before_game();   // before recomp::start_game
+    bool mods_with_code();     // one of the mods that are on has game code
+    bool mods_load_failed(const std::string& message);
+    bool mods_retry_start();
+    void mods_game_starts();   // game thread, the game's entry point
+    // The menu's: a mod's options are librecomp's (get_mod_config).
+    std::vector<ModInfo> mods_list();
+    bool mod_enabled(const std::string& id);
+    void mod_set_enabled(const std::string& id, bool on);
+    void mod_options_changed();
+    std::vector<std::string> mods_load_order();
+    void mod_move(const std::string& id, int by);
 
     // ------------------------------------------------------------ crystal_tracker.cpp
     // [enhancements] crystal_tracker: the level's crystal shards under the

@@ -130,45 +130,22 @@ path_tracing = false
 volume = 100
 
 [enhancements]
-# Each enhancement is off or on by itself; the menu (Esc) lists them with
-# the patches from the patches folder, and changes them while playing.
-#
-# Kirby's movement (kirby_speed_enabled turns these on): kirby_speed, his
-# speed along the path (walking, running, flying, sliding) as a multiple of
-# the original, 1.0 to 3.0 (only Kirby: enemies, platforms and the rest of
-# the game keep their pace); infinite_flight, puffed up he never tires and
-# sinks, and lets the air out only when told.
-kirby_speed_enabled = false
-kirby_speed = 1.5
-infinite_flight = false
-# Widescreen is aspect_ratio in [graphics]; enemies and objects in the extra
-# width act as they would on screen, and the menus' backdrops reach the
-# sides; story cutscenes and Theater movies keep their 4:3 picture, with
-# its border reaching the sides.
-# crystal_tracker: in a level, the HUD shows the level's three crystal
-# shards under the lives box, each one taken filled.
-crystal_tracker = false
-# Co-op (experimental): in a level, START on controller 2 drops in a
-# second Kirby; holding START for two seconds drops out.
-# coop_boss_scale: a boss's (and a miniboss's) health grows by this many
-# percent of its own for each player after the first (100: two players
-# give it twice the health; 50: one and a half times; 0: as for one).
-# coop_friendly_fire: a Kirby's copy-ability attacks hurt the other Kirby
-# (not the inhale, the air puff or a spat star; a spat or thrown Kirby does).
-# coop_flight_exhaustion: a floating Kirby carrying others tires faster by
-# this many percent for each one on its head (100: with one rider the float
-# lasts half as long; 0: riders don't tire it).
-coop = false
-coop_boss_scale = 100
-coop_friendly_fire = false
-coop_flight_exhaustion = 100
 # Zoom the picture slightly so the game's black frame is out of view.
 remove_black_border = false
 
-[patches]
-# Patches from the "patches" folder next to this file: one .toml file per
-# patch, listed here by file name as it is turned on (true) or off (false).
-# The format is in README.md, "Patches".
+[mods]
+# Mods from the "mods" folder next to this file, by id: on (true) or off
+# (false). The menu's Mods page (Esc) lists them; their options are in
+# mod_config. HALBERD's own (co-op, Kirby's movement, crystal tracker) are
+# mods too.
+
+[cheats]
+# Cheats from the "cheats" folder next to this file: one .toml file per
+# cheat, listed here by file name: on (true) or off (false). The format is
+# in README.md, "Cheats"; the menu's Cheats page adds them.
+
+[cheat_values]
+# The value picked for a cheat that has one to pick.
 
 [input]
 # N64 controller port (1-4) the keyboard plays on; 0 turns the keyboard off.
@@ -464,7 +441,8 @@ public:
         graphics();
         audio();
         enhancements();
-        patches();
+        mods();
+        cheats();
         input();
         keyboard();
         controller();
@@ -765,22 +743,43 @@ private:
         get_bool(e, "remove_black_border", s_.remove_black_border);
     }
 
-    // Any key: a patch file's name. Patch files that are not there are
+    // Any key: a mod's id, a cheat's file name. Ones that are not there are
     // kept (and saved back) as they are.
-    void patches() {
-        known_.insert("patches.*");  // the section is known even when empty
-        const toml::node* sec = root_.get("patches");
-        if (sec == nullptr || !sec->is_table()) {
-            return;
-        }
+    void named_switches(const char* section, std::vector<std::pair<std::string, bool>>& out) {
+        known_.insert(std::string(section) + ".*");  // the section is known even when empty
+        const toml::node* sec = root_.get(section);
+        if (sec == nullptr || !sec->is_table()) return;
         for (const auto& [key, node] : *sec->as_table()) {
             const std::string name(key.str());
-            known_.insert("patches." + name);
+            known_.insert(std::string(section) + "." + name);
             if (!node.is_boolean()) {
-                problem(&node, "[patches] " + name + ": expected true or false; ignored");
+                problem(&node, std::string("[") + section + "] " + name + ": expected true or false; ignored");
                 continue;
             }
-            s_.patches.emplace_back(name, node.as_boolean()->get());
+            if (std::none_of(out.begin(), out.end(), [&](const auto& e) { return e.first == name; })) {
+                out.emplace_back(name, node.as_boolean()->get());
+            }
+        }
+    }
+
+    void mods() {
+        named_switches("mods", s_.mods);
+    }
+
+    void cheats() {
+        named_switches("cheats", s_.cheats);
+        named_switches("patches", s_.cheats);  // older files' name for them
+        known_.insert("cheat_values.*");
+        const toml::node* sec = root_.get("cheat_values");
+        if (sec == nullptr || !sec->is_table()) return;
+        for (const auto& [key, node] : *sec->as_table()) {
+            const std::string name(key.str());
+            known_.insert("cheat_values." + name);
+            if (const auto v = node.value<int64_t>(); node.is_integer() && v && *v >= 0 && *v <= 0xFFFF) {
+                s_.cheat_values.emplace_back(name, static_cast<int>(*v));
+            } else {
+                problem(&node, "[cheat_values] " + name + ": expected a whole number from 0 to 65535; ignored");
+            }
         }
     }
 
@@ -942,10 +941,6 @@ std::mutex& bindings_mutex() {
 const Settings& default_settings() {
     static const Settings d = make_defaults();
     return d;
-}
-
-const char* default_settings_text() {
-    return kDefaultSettings;
 }
 
 int load_settings(const std::filesystem::path& file) {
@@ -1120,19 +1115,8 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.show_fps != b.show_fps, "graphics", "show_fps", boolean(b.show_fps));
     add(a.path_tracing != b.path_tracing, "graphics", "path_tracing", boolean(b.path_tracing));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
-    add(a.kirby_speed_enabled != b.kirby_speed_enabled, "enhancements", "kirby_speed_enabled",
-        boolean(b.kirby_speed_enabled));
-    add(a.kirby_speed != b.kirby_speed, "enhancements", "kirby_speed", float_text(b.kirby_speed));
-    add(a.infinite_flight != b.infinite_flight, "enhancements", "infinite_flight", boolean(b.infinite_flight));
     add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
         boolean(b.remove_black_border));
-    add(a.crystal_tracker != b.crystal_tracker, "enhancements", "crystal_tracker", boolean(b.crystal_tracker));
-    add(a.coop != b.coop, "enhancements", "coop", boolean(b.coop));
-    add(a.coop_boss_scale != b.coop_boss_scale, "enhancements", "coop_boss_scale", std::to_string(b.coop_boss_scale));
-    add(a.coop_friendly_fire != b.coop_friendly_fire, "enhancements", "coop_friendly_fire",
-        boolean(b.coop_friendly_fire));
-    add(a.coop_flight_exhaustion != b.coop_flight_exhaustion, "enhancements", "coop_flight_exhaustion",
-        std::to_string(b.coop_flight_exhaustion));
     add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
     add(a.connected_ports != b.connected_ports, "input", "connected_ports",
         b.connected_ports == 0 ? quoted("auto") : std::to_string(b.connected_ports));
@@ -1145,19 +1129,16 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
         add(a.keys[c] != b.keys[c], "keyboard", kControlNames[c], key_list(b.keys[c]));
         add(a.pad[c] != b.pad[c], "controller", kControlNames[c], pad_list(b.pad[c]));
     }
-    for (const auto& [name, on] : b.patches) {
-        bool was = false;
-        bool listed = false;
-        for (const auto& [n, o] : a.patches) {
-            if (n == name) {
-                was = o;
-                listed = true;
-            }
+    // Named entries: the new and the changed ones.
+    auto named = [&](const char* section, const auto& before, const auto& after, auto text) {
+        for (const auto& [name, value] : after) {
+            const auto was = std::find_if(before.begin(), before.end(), [&n = name](const auto& e) { return e.first == n; });
+            if (was == before.end() || was->second != value) out.push_back({section, key_text(name), text(value)});
         }
-        if (!listed || was != on) {
-            out.push_back({"patches", key_text(name), boolean(on)});
-        }
-    }
+    };
+    named("mods", a.mods, b.mods, [&](bool on) { return boolean(on); });
+    named("cheats", a.cheats, b.cheats, [&](bool on) { return boolean(on); });
+    named("cheat_values", a.cheat_values, b.cheat_values, [](int v) { return std::to_string(v); });
     return out;
 }
 
@@ -1304,20 +1285,29 @@ bool save_settings_changes(const std::filesystem::path& file, const Settings& be
     return true;
 }
 
-std::string hotkey_list(const std::vector<Hotkey>& keys) {
-    std::string s;
-    for (const auto& k : keys) {
-        s += (s.empty() ? "" : ", ") + k.text;
-    }
-    return s.empty() ? "none" : s;
-}
-
 double kirby_speed_now() {
     return g_settings.kirby_speed_enabled ? g_settings.kirby_speed : 1.0;
 }
 
+void use_vanilla_settings() {
+    Settings& s = g_settings;
+    s.resolution = ResolutionMode::Original;
+    s.supersampling = 1;
+    s.msaa = Msaa::None;
+    s.aspect_ratio = AspectMode::Original;
+    s.upscale_2d = Upscale2D::Original;
+    s.texture_filter = TextureFilter::N64;
+    s.texture_filter_2d = TextureFilter2D::Game;
+    s.sharp_distant_textures = false;
+    s.texture_filter_preset.clear();
+    s.screen_filter_preset.clear();
+    s.refresh_rate = RefreshMode::Original;
+    s.path_tracing = false;
+    s.remove_black_border = false;
+}
+
 bool infinite_flight_now() {
-    return g_settings.kirby_speed_enabled && g_settings.infinite_flight;
+    return g_settings.infinite_flight;
 }
 
 std::string settings_summary() {

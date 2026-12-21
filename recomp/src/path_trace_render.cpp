@@ -146,7 +146,6 @@ constexpr uint32_t kTriNoShadow = 0x40000000u;
 constexpr uint32_t kTriTwoSided = 0x20000000u;
 constexpr uint32_t kTriMoving = 0x10000000u;
 constexpr uint32_t kTriLayer = 0x08000000u;
-constexpr uint32_t kTriMaterial = 0x07FFFFFFu;
 
 // A captured frame, ready for the GPU (builder thread).
 struct Scene {

@@ -53,6 +53,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -69,6 +70,7 @@
 #undef UNUSED
 
 #include "recomp.h"
+#include "librecomp/game.hpp"
 #include "librecomp/overlays.hpp"
 #include "librecomp/sections.h"
 #include "ultramodern/ultramodern.hpp"
@@ -1190,6 +1192,9 @@ void run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
         return;
     }
     g_hooks[slot](rdram, ctx);
+    if (g_wrap_original[slot] != nullptr) {  // (an entry hook's function)
+        g_wrap_original[slot](rdram, ctx);
+    }
 }
 
 void missing_libultra(uint8_t*, recomp_context*) {}  // never runs: g_hook_missing
@@ -1209,8 +1214,21 @@ struct Built {
     size_t num_functions = 0;
     size_t code_size = 0;
     double ms = 0;
+    // For mods (game_code_offer_to_mods): the hooked functions' entries in
+    // `funcs` with the stub the game calls and the body mods may change, and
+    // the instruction words HALBERD compiled in (ROM offset, word as stored).
+    struct Hooked {
+        FuncEntry* entry;
+        recomp_func_t* stub;
+        recomp_func_t* body;
+        uint32_t body_size;
+    };
+    std::vector<Hooked> hooked;
+    std::vector<std::pair<uint32_t, uint32_t>> changed_words;
+    bool cheats_compiled = false;  // a cheat's writes are in the code
 };
 Built g_built;
+recomp_func_t* g_hook_code[16] = {};  // kHookFuncs, compiled
 
 // For crash reports: function start addresses (sorted) and their names.
 std::vector<std::pair<uintptr_t, std::string>> g_func_names;
@@ -1557,17 +1575,18 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
         }
         f->words[index] = byteswap(patch.value);
     }
-    // User patches that write game code (patches.cpp): the instruction words
+    // Cheats that write game code (cheats.cpp): the instruction words
     // themselves, so they are compiled in.
-    halberd::patches_apply_code(
-        [&](uint32_t vram) {
-            int n = 0;
-            for (const N64Recomp::Function& f : context.functions) {
-                if (f.ignored || f.reimplemented || f.words.empty()) continue;
-                if (vram >= f.vram && vram < f.vram + 4 * f.words.size()) n++;
-            }
-            return n;
-        },
+    std::vector<halberd::CodeRange> functions, parts;
+    for (const N64Recomp::Function& f : context.functions) {
+        if (f.ignored || f.reimplemented || f.words.empty()) continue;
+        functions.push_back({f.vram, f.vram + 4 * static_cast<uint32_t>(f.words.size())});
+    }
+    for (const N64Recomp::Section& section : context.sections) {
+        if (section.ram_addr >= 0x80000000u && section.size != 0) parts.push_back({section.ram_addr, section.ram_addr + section.size});
+    }
+    out.cheats_compiled = halberd::cheats_apply_code(
+        std::move(functions), std::move(parts),
         [&](uint32_t vram, uint32_t value, int bytes) {
             for (N64Recomp::Function& f : context.functions) {
                 if (f.ignored || f.reimplemented || f.words.empty()) continue;
@@ -1583,10 +1602,6 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     if (!config.function_hooks.empty()) {
         why = "kirby64.toml has C text hooks, which the live recompiler cannot run";
         return false;
-    }
-    for (const EntryHook& h : kEntryHooks) {
-        if (find_func(context, h.func, why) == nullptr) return false;
-        add_slot(context.functions_by_name.at(h.func), h.hook, nullptr);
     }
     // HALBERD's hook functions, in a section of their own at kHookBase. They
     // are not registered with librecomp: only the patched jals reach them.
@@ -1610,18 +1625,39 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
         }
     }
 
-    // A wrapped function becomes a stub that runs the wrap; its body is
-    // compiled again as a copy nothing else calls.
-    std::vector<size_t> wrap_copies;
-    for (const Wrap& w : kWraps) {
-        N64Recomp::Function* f = find_func(context, w.func, why);
+    // Game code HALBERD changed (kirby64.toml's instruction patches, code
+    // writes of cheats), for functions rebuilt from the ROM for a mod.
+    out.changed_words.clear();
+    for (const N64Recomp::Function& f : context.functions) {
+        if (f.ignored || f.reimplemented || f.stubbed || f.rom == 0 || f.words.size() <= 2) continue;
+        if (f.rom + 4 * f.words.size() > context.rom.size()) continue;
+        const auto* original = reinterpret_cast<const uint32_t*>(context.rom.data() + f.rom);
+        for (size_t w = 0; w < f.words.size(); w++) {
+            if (f.words[w] != original[w]) out.changed_words.emplace_back(f.rom + 4 * static_cast<uint32_t>(w), f.words[w]);
+        }
+    }
+
+    // A hooked function becomes a stub that runs the hook; its body is
+    // compiled again as a copy only the hook calls. (Entry hooks too: a mod
+    // may rebuild the body, which would drop a hook compiled into it.)
+    std::vector<std::pair<size_t, size_t>> bodies;  // the function, its body's copy
+    auto split_body = [&](const char* name) -> bool {
+        N64Recomp::Function* f = find_func(context, name, why);
         if (f == nullptr) return false;
         N64Recomp::Function copy = *f;
-        copy.name = std::string(w.func) + "_halberd_body";
+        copy.name = std::string(name) + "_halberd_body";
         make_stub(*f);
-        add_slot(context.functions_by_name.at(w.func), nullptr, w.hook, false, w.around);
-        wrap_copies.push_back(context.functions.size());
+        bodies.emplace_back(context.functions_by_name.at(name), context.functions.size());
         context.functions.push_back(std::move(copy));
+        return true;
+    };
+    for (const EntryHook& h : kEntryHooks) {
+        if (!split_body(h.func)) return false;
+        add_slot(context.functions_by_name.at(h.func), h.hook, nullptr);
+    }
+    for (const Wrap& w : kWraps) {
+        if (!split_body(w.func)) return false;
+        add_slot(context.functions_by_name.at(w.func), nullptr, w.hook, false, w.around);
     }
 
     // Functions only reached by a jal into a section's unnamed code (N64Recomp
@@ -1738,31 +1774,45 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
         return false;
     }
 
-    // Wrapped bodies, entrypoint, and librecomp's section table.
-    for (size_t k = 0; k < wrap_copies.size(); k++) {
-        const size_t slot = inputs.entry_func_hooks.at(context.functions_by_name.at(kWraps[k].func));
-        g_wrap_original[slot] = code->functions[wrap_copies[k]];
+    static_assert(sizeof(kHookFuncs) / sizeof(kHookFuncs[0]) <= sizeof(g_hook_code) / sizeof(g_hook_code[0]));
+    for (size_t n = 0; n < sizeof(kHookFuncs) / sizeof(kHookFuncs[0]); n++) {
+        g_hook_code[n] = code->functions[context.functions_by_name.at(kHookFuncs[n].name)];
+    }
+
+    // Hooked functions' bodies, entrypoint, and librecomp's section table.
+    std::unordered_map<size_t, size_t> body_of;
+    for (const auto& [index, body] : bodies) {
+        g_wrap_original[inputs.entry_func_hooks.at(index)] = code->functions[body];
+        body_of.emplace(index, body);
     }
     out.entrypoint = code->functions[entry_index];
     out.entrypoint_address = config.entrypoint;
     out.funcs.clear();
     out.sections.clear();
+    out.hooked.clear();
     out.funcs.reserve(context.sections.size());
     for (size_t s = 0; s < context.sections.size(); s++) {
         const N64Recomp::Section& section = context.sections[s];
         std::vector<FuncEntry> entries;
+        std::vector<std::pair<size_t, size_t>> hooked_here;  // entry, body
         for (size_t fi : context.section_functions[s]) {
             const N64Recomp::Function& f = context.functions[fi];
             if (f.reimplemented || (!f.name.empty() && !f.ignored && !f.words.empty())) {
                 FuncEntry e{};
                 e.func = code->functions[fi];
                 e.offset = f.rom - section.rom_addr;
-                e.rom_size = f.reimplemented ? 0 : static_cast<uint32_t>(f.words.size() * 4);
+                // 0: mods cannot hook it (the runtime's, or stubbed out).
+                e.rom_size = f.reimplemented || f.words.size() <= 2 ? 0 : static_cast<uint32_t>(f.words.size() * 4);
+                if (auto body = body_of.find(fi); body != body_of.end()) hooked_here.emplace_back(entries.size(), body->second);
                 entries.push_back(e);
             }
         }
         if (entries.empty()) continue;
         out.funcs.push_back(std::move(entries));
+        for (const auto& [at, body] : hooked_here) {
+            FuncEntry* e = &out.funcs.back()[at];
+            out.hooked.push_back({e, e->func, code->functions[body], static_cast<uint32_t>(context.functions[body].words.size() * 4)});
+        }
         SectionTableEntry t{};
         t.rom_addr = section.rom_addr;
         t.ram_addr = section.ram_addr;
@@ -1834,9 +1884,20 @@ bool halberd::game_code_build(std::vector<uint8_t>&& rom, std::string& why) {
     if (g_built.ok) {
         return true;
     }
+    const std::vector<uint8_t> kept = rom;
     if (!build(std::move(rom), g_built)) {
-        why = g_built.why;
-        return false;
+        // A cheat can make an instruction the recompiler cannot use: again
+        // without the ones that change the code.
+        if (!g_built.cheats_compiled) {
+            why = g_built.why;
+            return false;
+        }
+        halberd::cheats_code_failed();
+        g_built = Built{};
+        if (!build(std::vector<uint8_t>(kept), g_built)) {
+            why = g_built.why;
+            return false;
+        }
     }
     fprintf(stdout, "[halberd] game code: %zu functions recompiled from the ROM in %.0f ms (%.1f MB native code)\n",
             g_built.num_functions, g_built.ms, g_built.code_size / (1024.0 * 1024.0));
@@ -1860,10 +1921,6 @@ bool halberd::game_code_describe(const void* address, char* out, size_t out_size
     return true;
 }
 
-bool halberd::game_code_ready() {
-    return g_built.ok;
-}
-
 void halberd::register_game_code() {
     recomp::overlays::overlay_section_table_data_t sections{
         .code_sections = g_built.sections.data(),
@@ -1877,8 +1934,39 @@ void halberd::register_game_code() {
     recomp::overlays::register_overlays(sections, overlays);
 }
 
+// Mods change functions through librecomp's section table: a replacement
+// writes a jump at the function's start, a hook rebuilds it from the ROM and
+// does the same. While mods load, a function HALBERD hooks stands there as
+// its body, so HALBERD's hook runs around whatever a mod made of it; and the
+// ROM in memory has HALBERD's instruction words, so a rebuilt function keeps
+// them. While the game runs the table has the stubs the game must call.
+void halberd::game_code_offer_to_mods(bool loading) {
+    for (const Built::Hooked& h : g_built.hooked) {
+        h.entry->func = loading ? h.body : h.stub;
+        h.entry->rom_size = loading ? h.body_size : 0;
+    }
+    if (!loading) return;
+    const std::span<const uint8_t> rom = recomp::get_rom();
+    std::vector<uint8_t> changed(rom.begin(), rom.end());
+    for (const auto& [at, word] : g_built.changed_words) {
+        if (at + 4 <= changed.size()) std::memcpy(changed.data() + at, &word, 4);
+    }
+    recomp::set_rom_contents(std::move(changed));
+    for (size_t n = 0; n < sizeof(kHookFuncs) / sizeof(kHookFuncs[0]); n++) {  // (what those words call)
+        recomp::overlays::add_loaded_function(static_cast<int32_t>(kHookBase + 8 * static_cast<uint32_t>(n)), g_hook_code[n]);
+    }
+}
+
+namespace {
+void start_game_code(uint8_t* rdram, recomp_context* ctx) {
+    halberd::mods_game_starts();
+    halberd::game_code_offer_to_mods(false);
+    g_built.entrypoint(rdram, ctx);
+}
+} // namespace
+
 recomp_func_t* halberd::game_code_entrypoint() {
-    return g_built.entrypoint;
+    return g_built.entrypoint != nullptr ? start_game_code : nullptr;
 }
 
 int32_t halberd::game_code_entrypoint_address() {

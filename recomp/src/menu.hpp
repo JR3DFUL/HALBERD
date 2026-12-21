@@ -37,6 +37,9 @@ void menu_set_open(bool open);
 // True if the event was the menu toggle, or a press taken for a key or
 // button binding (nothing else should act on it).
 bool menu_handle_event(const SDL_Event& event);
+// Each main loop pass: the clipboard, when the menu wants it.
+void menu_main_thread();
+bool menu_take_clipboard(std::string& text);  // (present thread) the text, once it is there
 // A fullscreen change made in the menu: true once, with the wanted state.
 bool menu_take_fullscreen_request(bool& fullscreen);
 // A window size picked in the menu: true once, with the size.

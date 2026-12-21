@@ -1,0 +1,29 @@
+{
+    "game_id": "kirby64",
+    "id": "halberd_kirbys_movement",
+    "version": "1.0.0",
+    "display_name": "Kirby's Movement",
+    "short_description": "Speed.",
+    "description": "Kirby's speed along the path.",
+    "authors": [
+        "HALBERD"
+    ],
+    "minimum_recomp_version": "0.2.2",
+    "enabled_by_default": false,
+    "config_schema": {
+        "options": [
+            {
+                "id": "speed",
+                "name": "Speed",
+                "description": "Kirby's speed, as a multiple of the original.",
+                "type": "Number",
+                "min": 1,
+                "max": 3,
+                "step": 0.25,
+                "precision": 2,
+                "percent": false,
+                "default": 1.5
+            }
+        ]
+    }
+}

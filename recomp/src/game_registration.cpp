@@ -66,6 +66,10 @@ extern "C" void halberd_boot_low_rdram(uint8_t* rdram, recomp_context* ctx) {
     if (!ok) {
         fprintf(stderr, "[halberd] could not map the KSEG1 view of RDRAM page 0\n");
     }
+    // Mods load next.
+    if (halberd::mods_with_code()) {
+        halberd::game_code_offer_to_mods(true);
+    }
 }
 
 recomp::GameEntry halberd::make_game_entry(const RomInfo& rom) {
@@ -74,8 +78,7 @@ recomp::GameEntry halberd::make_game_entry(const RomInfo& rom) {
     e.internal_name = rom.internal_name;
     e.display_name = kDisplayName;
     e.game_id = kGameId;
-    // Empty: no mod support. librecomp skips mod loading for such a game.
-    e.mod_game_id = "";
+    e.mod_game_id = kModGameId;
     // Kirby 64 needs a 16 Kbit EEPROM (256 blocks of 8 bytes). Through the
     // osEeprom* calls in src/main/contpad.c, src/ovl1/save_file.c writes its
     // 0x58-byte save files at the blocks in D_800D5150/D_800D5157: 2, 13, 24

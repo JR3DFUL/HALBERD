@@ -116,7 +116,6 @@ constexpr Region kPlayerGlobals[] = {
 // lowest free first), and an effect skips a taken one.
 constexpr int kPlayers = 4;
 constexpr uint32_t kSlotOf[kPlayers] = {0, 0x6F, 0x6E, 0x6D};
-constexpr uint32_t kP2Slot = kSlotOf[1];
 constexpr uint32_t kKirbyJob = 0x12;
 
 constexpr uint32_t kGameState = 0x800BE4F0;
@@ -361,6 +360,7 @@ struct Person {
     bool own = false;    // its controller moves it (this frame)
     int start_held = 0;
     int cooldown = 0;
+    bool poor = false;   // went down with no life to spare: comes back with half (join_health)
 };
 
 struct Coop {
@@ -2326,8 +2326,12 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
 
 // ---------------------------------------------------------------- lives
 //
-// Joining (and coming back after going down) gives a Kirby 3 health,
-// multiplayer's starting health, and brings anyone above 3 down to it. A Kirby that goes down while another plays on (Down)
+// Joining (and coming back after going down) gives a Kirby the starting
+// health (coop_starting_health, 3 of 6), and brings anyone above it down to
+// it. With coop_deaths_use_lives a Kirby that goes down while another plays
+// on costs a life; with none to spare it costs nothing, but that Kirby comes
+// back with half the starting health (Return to Dream Land's rule for joining
+// with no lives left). A Kirby that goes down while another plays on (Down)
 // goes through the game's own death -- its animation and cry, the death
 // music a little quieter, interrupting the level's song (see "music") --
 // without what would end the level (the world
@@ -2335,6 +2339,8 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
 // go in. If it was the lead, a Kirby playing on takes its place at once.
 // When all are down the game's own death runs whole: that costs a life.
 
+constexpr uint32_t kLives = 0x800D6E4C;         // gKirbyLives, the one being played included
+constexpr uint32_t kLivesShown = 0x800D6E88;    // D_800D6E88: what the HUD shows of it
 constexpr uint32_t kSongNow = 0x800D6B44;       // D_800D6B44: the song play_music started last
 constexpr uint32_t kLevelEnd = 0x800D6B54;      // D_800D6B54: the level is ending
 constexpr uint32_t kLevelEndTimer = 0x800D6B58; // D_800D6B58: frames to the fade
@@ -2656,7 +2662,16 @@ void begin_down(uint8_t* rdram, const recomp_context* ctx, int i, uint32_t gobj,
     }
     music_interrupt();  // the death music (the death's own play_music is left out)
     const int person = g.k[i].person < 0 ? 0 : g.k[i].person;
-    fprintf(stdout, "[halberd] co-op: player %c is down\n", 'A' + person);
+    g.people[person].poor = false;
+    if (halberd::settings().coop_deaths_use_lives) {
+        uint32_t& lives = word(rdram, kLives);  // (1: none to spare, the HUD's 00)
+        if (static_cast<int32_t>(lives) > 1) {
+            word(rdram, kLivesShown) = --lives;
+        } else {
+            g.people[person].poor = true;
+        }
+    }
+    fprintf(stdout, "[halberd] co-op: player %c is down (lives %d)\n", 'A' + person, static_cast<int>(word(rdram, kLives)));
     if (g_trace) fprintf(stdout, "[halberd] co-op trace: down: place %d anim %d gobj %08X song %u\n", i, anim, gobj, g.song);
     fflush(stdout);
 }
@@ -4716,11 +4731,16 @@ void follow_pickup(uint8_t* rdram, int i, uint32_t from) {
     }
 }
 
-// Person `person` (not in the game) joins in a free place with 3 health,
-// multiplayer's starting health; a Kirby with more drops to 3 (player 1's 6
-// split between the two), one with less keeps what it has. The same when
-// coming back after going down.
-constexpr float kJoinHealth = 3.0f;
+// The health a Kirby joins with ("lives").
+float join_health(int person) {
+    const int full = std::clamp(halberd::settings().coop_starting_health, 1, 6);
+    const bool half = person >= 0 && person < kPlayers && g.people[person].poor && halberd::settings().coop_deaths_use_lives;
+    return static_cast<float>(half ? (full + 1) / 2 : full);
+}
+
+// Person `person` (not in the game) joins in a free place with the starting
+// health; a Kirby with more drops to it, one with less keeps what it has.
+// The same when coming back after going down.
 void join(uint8_t* rdram, recomp_context* ctx, int person) {
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: START (player %d)\n", person + 1);
@@ -4739,10 +4759,12 @@ void join(uint8_t* rdram, recomp_context* ctx, int person) {
     spawn(rdram, ctx, place, person);
     if (!g.k[place].active) return;
     if (person == 0 && lead_person() != 0) g.lead_back = place;  // player 1 again: the lead, once set up
-    set_partner_health(place, kJoinHealth);
-    if (health(rdram, 0) > kJoinHealth && g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, kJoinHealth - health(rdram, 0));
+    set_partner_health(place, join_health(person));
+    g.people[person].poor = false;
+    const float most = join_health(-1);
+    if (health(rdram, 0) > most && g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, most - health(rdram, 0));
     for_partners([&](int i) {
-        if (i != place && playing(rdram, i) && health(rdram, i) > kJoinHealth) set_partner_health(i, kJoinHealth);
+        if (i != place && playing(rdram, i) && health(rdram, i) > most) set_partner_health(i, most);
     });
     // Test aids: HALBERD_COOP_P2_HP / HALBERD_COOP_LEAD_HP=<health> after a join.
     if (const char* t = std::getenv("HALBERD_COOP_P2_HP"); t != nullptr) set_partner_health(place, std::strtof(t, nullptr));
@@ -6966,7 +6988,7 @@ void halberd::coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, rec
 // one, the room again after a lost life; not a door to the next area,
 // D_800BE4F8 2 after the last), each player on a controller port the game
 // counts (as the title does; port 1, the keyboard's, always) who is not in
-// joins at once, as START would (join: everyone at 3 health), in the
+// joins at once, as START would (join: everyone at the starting health), in the
 // level's first frames, where a new room brings the partners back. A
 // player who dropped out (holding START) stays out, level after level,
 // until START again. The story cutscenes and the Theater's movies
