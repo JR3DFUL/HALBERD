@@ -1246,7 +1246,13 @@ supported yet.
   new room's walk out of its door it eases from where its copy was drawn.
   In 4-5's lava each takes a stepping stone of its own. The goal game's
   camera (the prize wheel's process) waits until every Kirby has landed,
-  not only the lead (`D_800E9C60[0]`).
+  not only the lead (`D_800E9C60[0]`). In the goal room each Kirby walks
+  in on its own lane from the start (no sideways slide). A room entered by
+  a ladder (MapIn with `gKirbyState.unkB` 5) draws the partners on the
+  ladder behind the lead's climb, and they stay on it. A Kirby that flew
+  back stays with the one it flew to (the ground there may move, 5-3's
+  lift); a walk out of the lead, where one is still needed, stops after
+  1.5 s, its own distance, or when the lead's player moves.
   The partner flies back
   when far apart (450 units) as well as off screen, and the camera never
   leans more than 120 units from the lead. The lean eases once per camera

@@ -2071,17 +2071,10 @@ void end_return(uint8_t* rdram, const recomp_context* ctx, int i, bool arrived) 
             g.k[i].stacked = false;
         }
     } else if (i == 0) {
-        if (alive(rdram, done.to)) {  // (by the partner, a pit), which steps out of its spot
-            lead_to_partner(rdram, done.to);
-            Kirby& p = g.k[done.to];
-            p.stacked = true;
-            p.step_frames = 0;
-            p.step_best = 0.0f;
-            p.step_back = false;
-        }
+        if (alive(rdram, done.to)) lead_to_partner(rdram, done.to);  // (by the partner, a pit)
     } else {
         catch_up(rdram, i);
-        if (boss_fight(rdram)) g.k[i].stacked = false;  // (a boss's arena: no stepping out of the picture again)
+        g.k[i].stacked = false;  // it stays with the Kirby it flew to (the ground there may move: 5-3's lift)
     }
     show_partner(rdram, i, true);
     if (done.pose && g.pose && g_crystal_pose != nullptr && i != 0 && playing(rdram, i)) {  // the crystal pose, now it is there
@@ -6009,17 +6002,15 @@ namespace {
 // blanket's near corner (+x, at the z of the room's entry) and aims from
 // the corner. With partners, the Kirbys walk in and aim in a row across
 // that line, kGoalLane apart and centred on it, the lead nearest the
-// middle and the partners by place on alternate sides; once in, every
-// other one in the row steps kGoalBack back from the blanket, so that
-// neighbours stand clear of each other as the camera looks down on them
-// (with four, the outer ones are still clear of Adeleine and Waddle Dee,
-// about 105 to the sides). All face the blanket as the game has them. One
+// middle and the partners by place on alternate sides (with four, the
+// outer ones are still clear of Adeleine and Waddle Dee, about 105 to the
+// sides). Each is put on its lane as its walk in starts (off screen), so
+// it walks straight to its place. All face the blanket as the game has them. One
 // that lands where the camera would show it on another (state 5: its
 // landing, then the wait for the others) steps aside to kGoalApart across
 // the view before its prize is held up over it. Each Kirby moves itself, a little a frame, in its own turn
 // (slot 0).
 constexpr float kGoalLane = 46.0f;
-constexpr float kGoalBack = 28.0f;
 constexpr float kGoalApart = 54.0f;
 constexpr float kGoalStep = 4.0f;
 constexpr float kGoalDepth = 140.0f;              // (before or behind, as the camera sees them)
@@ -6059,9 +6050,8 @@ void goal_move(uint8_t* rdram, float dx, float dz) {
     for (uint32_t a : {kPosZ, kCurPosZ}) word(rdram, a) = float_bits(word_float(rdram, a) + dz);
 }
 
-// Where place `me` stands, with the Kirbys in the game: across the line
-// (z) and back from the corner (x).
-void goal_lane(int me, float& across, float& back) {
+// Where place `me` stands, with the Kirbys in the game: across the line (z).
+float goal_lane(int me) {
     int n = 0, rank = 0;
     for (int i = 0; i < kPlayers; i++) {
         if (i != 0 && !g.k[i].active) continue;
@@ -6073,10 +6063,7 @@ void goal_lane(int me, float& across, float& back) {
     std::sort(lanes, lanes + n, [](float a, float b) {
         return std::fabs(a) != std::fabs(b) ? std::fabs(a) < std::fabs(b) : a < b;
     });
-    across = lanes[rank];
-    // every other one in the row from the lead's (lanes[0])
-    const float steps = std::fabs(across - lanes[0]) / kGoalLane;
-    back = (static_cast<int>(std::lround(steps)) % 2) != 0 ? kGoalBack : 0.0f;
+    return lanes[rank];
 }
 
 void goal_spot(uint8_t* rdram) {
@@ -6094,11 +6081,10 @@ void goal_spot(uint8_t* rdram) {
             g.goal_in_x[me] = x;
             g.goal_in_set[me] = true;
         }
-        float across = 0.0f, back = 0.0f;
-        goal_lane(me, across, back);
-        const float dx = g.goal_in_set[me] ? g.goal_in_x[me] - back - x : 0.0f;
-        const float dz = g.goal_line_set ? g.goal_line + across - z : 0.0f;
-        goal_move(rdram, std::clamp(dx, -kGoalStep, kGoalStep), std::clamp(dz, -kGoalStep, kGoalStep));
+        const float dx = g.goal_in_set[me] ? g.goal_in_x[me] - x : 0.0f;
+        const float dz = g.goal_line_set ? g.goal_line + goal_lane(me) - z : 0.0f;
+        const float step = state == 0 ? 1000.0f : kGoalStep;  // (walking in: on its lane at once)
+        goal_move(rdram, std::clamp(dx, -kGoalStep, kGoalStep), std::clamp(dz, -step, step));
         return;
     }
     if (state != 5) return;
@@ -6602,7 +6588,7 @@ struct FreshMatrices {
 // (segment 4), in player `person`'s colours (0: Kirby's own), the root
 // moved by (dx, dz) for the draw. `draw` is the object's draw.
 void draw_copy(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_t gobj, uint32_t slot, int person,
-               float dx, float dz) {
+               float dx, float dz, float dy = 0.0f) {
     const uint32_t dobj = word(rdram, gobj + kGObjDObj);
     if (dobj == 0 || slot >= kSlots || !std::isfinite(dx + dz)) return;
     const uint32_t current = word(rdram, kModelOf + 4 * slot);
@@ -6616,7 +6602,9 @@ void draw_copy(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_
         if (model == 0) return;
     }
     const uint32_t saved_x = word(rdram, dobj + kDObjPosX), saved_z = word(rdram, dobj + kDObjPosZ);
+    const uint32_t saved_y = word(rdram, dobj + kDObjPosZ - 4);
     word(rdram, kModelOf + 4 * slot) = model;
+    word(rdram, dobj + kDObjPosZ - 4) = float_bits(word_float(rdram, dobj + kDObjPosZ - 4) + dy);
     word(rdram, dobj + kDObjPosX) = float_bits(word_float(rdram, dobj + kDObjPosX) + dx);
     word(rdram, dobj + kDObjPosZ) = float_bits(word_float(rdram, dobj + kDObjPosZ) + dz);
     // A model linked at absolute addresses: its parts' lists into the copy.
@@ -6647,6 +6635,7 @@ void draw_copy(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_
     if (model != src) keeby_emitted(rdram, from, word(rdram, kDisplayListHead), 0, person);
     for (int i = 0; i < n_redirected; i++) word(rdram, redirected[i][0] + kDObjDisplayList) = redirected[i][1];
     word(rdram, dobj + kDObjPosX) = saved_x;
+    word(rdram, dobj + kDObjPosZ - 4) = saved_y;
     word(rdram, dobj + kDObjPosZ) = saved_z;
     word(rdram, kModelOf + 4 * slot) = current;
 }
@@ -6670,11 +6659,28 @@ bool unit(float& x, float& z) {
     return true;
 }
 
+// A room entered by a ladder (MapIn, action 0x47, with gKirbyState.unkB 5:
+// func_8016BF60_ovl3 for entrance kinds 5 and 6, the climb's animations):
+// the copies are drawn on the ladder below the lead as it climbs up, above
+// it as it climbs down (g_scene_dy, the glide after it starts from there).
+constexpr uint32_t kMapIn = 0x47;
+constexpr uint32_t kMapInKind = 0x8012E7CB;  // gKirbyState.unkB
+constexpr uint8_t kMapInLadder = 5;
+constexpr float kLadderGap = 24.0f;
+float g_scene_dy[kPlayers] = {};
+bool g_ladder_scene = false;  // the scene now is a ladder's
+bool g_ladder_up = true;
+float g_ladder_y = 0.0f;
+
 // Once a level frame (the top of coop_frame): the partners hidden while
 // the lead is in a scene, each held unless it is in one too (or still
 // starting: a new room's), and set down by the lead after.
 void scene_frame(uint8_t* rdram) {
     const bool in_level = word(rdram, kGameState) == kStateInLevel;
+    const float lead_y = word_float(rdram, kPosY);  // (which way a ladder's climb goes)
+    if (lead_y > g_ladder_y + 0.5f) g_ladder_up = true;
+    if (lead_y < g_ladder_y - 0.5f) g_ladder_up = false;
+    g_ladder_y = lead_y;
     for_partners([&](int i) {
         if (in_level && g.k[i].active && g.k[i].person >= 0) g_scene.seen[g.k[i].person] = true;
     });
@@ -6689,7 +6695,7 @@ void scene_frame(uint8_t* rdram) {
         if (changed) {
             g_scene.lead_action = lead;
             for_partners([&](int i) { g_scene.partner_action[i] = actions[i]; });
-            fprintf(stdout, "[halberd] co-op trace: scene: lead action 0x%X, partner 0x%X", lead, actions[1]);
+            fprintf(stdout, "[halberd] co-op trace: scene: lead action 0x%X (kind %u), partner 0x%X", lead, byte_at(rdram, kMapInKind), actions[1]);
             for (int i = 2; i < kPlayers; i++) {
                 if (g.k[i].active) fprintf(stdout, ", partner %d 0x%X", i, actions[i]);
             }
@@ -6739,6 +6745,9 @@ void scene_frame(uint8_t* rdram) {
         }
         g_scene.hidden[i] = g_scene.held[i] = g_scene.was_held[i] = false;
     });
+    bool any_hidden = false;
+    for_partners([&](int i) { any_hidden = any_hidden || g_scene.hidden[i]; });
+    if (!any_hidden) g_ladder_scene = false;
 }
 
 // Partner i put on the lead's spot (as it joins, a room starts, a boss's
@@ -6754,7 +6763,10 @@ constexpr float kStepGap = 50.0f;  // between the partners' spots (clear gaps wh
 constexpr float kStepCrowded = 24.0f;  // stopped nearer than this to another Kirby, its spot is taken
 constexpr uint32_t kWaterOf = 0x800E8AE0;  // D_800E8AE0, per slot: & 6 in water
 constexpr int kStepOutStall = 10, kStepOutStart = 120;  // frames without getting further (before it starts)
+constexpr int kStepOutMost = 45;  // frames of walking at most (the lead may walk along with it)
 void step_out(uint8_t* rdram) {
+    static int walked[kPlayers] = {};  // by place: frames it has walked out
+    static float from[kPlayers][2] = {};
     bool stepping[kPlayers] = {};
     for_partners([&](int i) {
         if (g.k[i].stacked && g.k[i].person >= 0) stepping[g.k[i].person] = true;
@@ -6764,9 +6776,33 @@ void step_out(uint8_t* rdram) {
     }
     for_partners([&](int i) {
         Kirby& k = g.k[i];
-        if (!k.stacked) return;
+        if (!k.stacked) {
+            walked[i] = 0;
+            return;
+        }
         if (k.fresh_windows > 0 || !alive(rdram, i)) return;  // still being set up on the lead's spot
         Person& who = g.people[k.person < 0 ? 0 : k.person];
+        const uint32_t at = kSlotOf[i];
+        if (walked[i] == 0) {
+            from[i][0] = word_float(rdram, kPosX + 4 * at);
+            from[i][1] = word_float(rdram, kPosZ + 4 * at);
+        }
+        // Over once it walked its way (from where it started, the lead
+        // walking along or not), for long enough, or the lead's player moves.
+        const float wx = word_float(rdram, kPosX + 4 * at) - from[i][0], wz = word_float(rdram, kPosZ + 4 * at) - from[i][1];
+        const float walk = kStepOut + kStepGap * static_cast<float>(i - 1);
+        if (walked[i] > 0 && (++walked[i] > kStepOutMost || wx * wx + wz * wz >= walk * walk || g.people[lead_person()].own)) {
+            k.stacked = false;
+            who.step = 0.0f;
+            walked[i] = 0;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: player %d stops walking out (%s)\n", k.person + 1,
+                        g.people[lead_person()].own ? "the lead moves" : "far or long enough");
+                fflush(stdout);
+            }
+            return;
+        }
+        if (walked[i] == 0) walked[i] = 1;
         if (k.gulp.phase != Gulp::kNone || k.ret.active || going_down(i) ||
             (word(rdram, kWaterOf + 4 * kSlotOf[i]) & 6) != 0) {  // not its own to move; under water it swims on (no step)
             k.stacked = false;
@@ -6851,8 +6887,19 @@ void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
     bool any = false;
     for_partners([&](int i) { any = any || g_scene.hidden[i]; });
     if (!any || !unit(right[0], right[1]) || !unit(away[0], away[1])) return;
+    // (kept to the scene's end: the lead's last frame of it is drawn after its action changed)
+    g_ladder_scene = g_ladder_scene || (word(rdram, kActionOf) == kMapIn && byte_at(rdram, kMapInKind) == kMapInLadder);
+    const bool ladder = g_ladder_scene;
+    int rank = 0;
     for_partners([&](int i) {
-        if (g_scene.hidden[i] && !dedede_aboard(i)) draw_partner(rdram, ctx, original, gobj, 0, right, away, kSceneWidth, i - 1, std::max(0, g.k[i].person));
+        if (!g_scene.hidden[i] || dedede_aboard(i)) return;
+        g_scene_dy[i] = 0.0f;
+        if (ladder) {  // on the ladder, one after another behind the lead's climb
+            g_scene_dy[i] = (g_ladder_up ? -kLadderGap : kLadderGap) * static_cast<float>(++rank);
+            draw_copy(rdram, ctx, original, gobj, 0, std::max(0, g.k[i].person), 0.0f, 0.0f, g_scene_dy[i]);
+            return;
+        }
+        draw_partner(rdram, ctx, original, gobj, 0, right, away, kSceneWidth, i - 1, std::max(0, g.k[i].person));
     });
 }
 
@@ -7483,7 +7530,7 @@ struct Spot {
     bool pending = false;     // to be put at its spot (made on the lead's spot)
     bool after_scene = false; // the lead's scene just ended: from its copy's place
     float side = 0.0f;        // its side (in Kirby's widths, + the picture's left) while it holds it; 0 none
-    float glide[2] = {};      // drawn this far from where it is, easing to nothing
+    float glide[3] = {};      // drawn this far from where it is (x, z, y), easing to nothing
     int glide_frames = 0;
     int watch = 0;            // frames left of kSpotWatch
     float put_y = 0.0f;       // the height it was put at
@@ -7753,7 +7800,35 @@ void spot_frame(uint8_t* rdram, const recomp_context* ctx) {
             return;
         }
         s.pending = false;
-        const float from[2] = {word_float(rdram, kPosX), word_float(rdram, kPosZ)};
+        const float from[2] = {word_float(rdram, kPosX), word_float(rdram, kPosZ)}, from_y = word_float(rdram, kPosY);
+        if (s.after_scene && g_scene_dy[i] != 0.0f) {  // a ladder: on it with the lead, climbing as it climbed in, drawn from its copy
+            const uint32_t slot = kSlotOf[i];
+            s.after_scene = false;
+            if (node_ok(rdram, word(rdram, kRailNode))) {  // (catch_up, but not let go of the ladder)
+                for (uint32_t a : kRailArrays) copy_slot_word(rdram, a, 0, slot);
+                for (uint32_t a : kVelocities) word(rdram, a + 4 * slot) = 0;
+                set_bytes(rdram, i, kPositionState, kPositionStateSize, kPositionState);
+                // and where its copy was: on the ladder (a climb keeps x and z), below or above
+                PathAt at;
+                at.node = word(rdram, kRailNode);
+                at.progress = word_float(rdram, kRailProgress);
+                at.pos[0] = word_float(rdram, kPosX);
+                at.pos[1] = g_scene_dy[i];
+                at.pos[2] = word_float(rdram, kPosZ);
+                spot_put(rdram, i, at, 0.0f);
+            }
+            k.stacked = false;
+            s.glide[0] = from[0] - word_float(rdram, kPosX + 4 * slot);
+            s.glide[1] = from[1] - word_float(rdram, kPosZ + 4 * slot);
+            s.glide[2] = from_y + g_scene_dy[i] - word_float(rdram, kPosY + 4 * slot);
+            g_scene_dy[i] = 0.0f;
+            s.glide_frames = std::isfinite(s.glide[0] + s.glide[1] + s.glide[2]) ? kGlideFrames : 0;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: player %d stays on the ladder after the scene\n", k.person + 1);
+                fflush(stdout);
+            }
+            return;
+        }
         if (!spot_place(rdram, ctx, i)) {
             spot_trace(i, false, s.after_scene ? "after the scene" : "now");
             s.after_scene = false;
@@ -7768,9 +7843,13 @@ void spot_frame(uint8_t* rdram, const recomp_context* ctx) {
         if (!unit(right[0], right[1]) || !unit(away[0], away[1])) return;
         const ScenePlace& p = kScenePlaces[i - 1];
         const uint32_t slot = kSlotOf[i];
-        s.glide[0] = from[0] + (-p.side * right[0] + p.back * away[0]) * kSceneWidth - word_float(rdram, kPosX + 4 * slot);
-        s.glide[1] = from[1] + (-p.side * right[1] + p.back * away[1]) * kSceneWidth - word_float(rdram, kPosZ + 4 * slot);
-        s.glide_frames = std::isfinite(s.glide[0] + s.glide[1]) ? kGlideFrames : 0;
+        const bool ladder = g_scene_dy[i] != 0.0f;  // (its copy was on the ladder)
+        const float side = ladder ? 0.0f : p.side, back = ladder ? 0.0f : p.back;
+        s.glide[0] = from[0] + (-side * right[0] + back * away[0]) * kSceneWidth - word_float(rdram, kPosX + 4 * slot);
+        s.glide[1] = from[1] + (-side * right[1] + back * away[1]) * kSceneWidth - word_float(rdram, kPosZ + 4 * slot);
+        s.glide[2] = from_y + g_scene_dy[i] - word_float(rdram, kPosY + 4 * slot);
+        g_scene_dy[i] = 0.0f;
+        s.glide_frames = std::isfinite(s.glide[0] + s.glide[1] + s.glide[2]) ? kGlideFrames : 0;
     });
 }
 
@@ -7782,6 +7861,7 @@ void spot_glide(int i, uint8_t* rdram, uint32_t dobj) {
     t = t * t * (3.0f - 2.0f * t);
     word(rdram, dobj + kDObjPosX) = float_bits(word_float(rdram, dobj + kDObjPosX) + s.glide[0] * t);
     word(rdram, dobj + kDObjPosZ) = float_bits(word_float(rdram, dobj + kDObjPosZ) + s.glide[1] * t);
+    word(rdram, dobj + kDObjPosZ - 4) = float_bits(word_float(rdram, dobj + kDObjPosZ - 4) + s.glide[2] * t);  // (y)
 }
 
 }  // namespace
