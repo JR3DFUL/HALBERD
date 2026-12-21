@@ -992,7 +992,15 @@ entry in `page_enhancements` (`src/menu.cpp`).
   sits each flies to its seat as a star (as one flies back to the lead)
   and rides from when it lands, as does one joining on the way; the stack
   is in the order they sat, and those above one that gets off ease down
-  into its place. Everyone aboard steers
+  into its place. The helper's own Kirby (hopping in, riding) is drawn in
+  the lead's colours, and the helper stays the lead's when players trade
+  places (before, a partner could get on alone and a player 2-4 lead hopped
+  in as pink Kirby); a lead riding a partner's head when a raft or sled
+  claims it is first put at the partner's feet (it hung in the air, a
+  softlock). In piggyback each Kirby in a stack faces its own way (its own
+  stick turns it, an ability's side pose or aim turns only it), and an
+  ability ending with the stick still held stands on the head instead of
+  walking off. Everyone aboard steers
   (buttons ORed, the d-pad and stick of whoever pushes furthest, the lead
   first on a tie); a swap of places trades only who plays which; the
   lead's pit or death is everyone's; a new room (the ride's end) brings

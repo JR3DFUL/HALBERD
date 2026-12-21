@@ -527,6 +527,8 @@ bool lead_boards(uint8_t* rdram);
 void dedede_pad(uint8_t* rdram);
 bool dedede_swap(uint8_t* rdram, int i);
 void dedede_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_t gobj);
+bool helper_stays(uint8_t* rdram, uint32_t slot);
+void helper_colours(uint8_t* rdram, uint32_t gobj);
 void start_frame(uint8_t* rdram, recomp_context* ctx);  // start, below
 void start_out(int person, bool out);
 void start_refused(int person, int cooldown);
@@ -2688,7 +2690,7 @@ void swap_roles(uint8_t* rdram, int i) {
     word(rdram, lead_gobj + kGObjObjId) = slot;
     g.k[i].gobj = lead_gobj;
     for (uint32_t s = 1; s < kSlots; s++) {
-        if (is_partner_slot(s)) continue;
+        if (is_partner_slot(s) || helper_stays(rdram, s)) continue;  // (a helper stays the lead's, "dedede")
         uint32_t& parent = word(rdram, kParentOf + 4 * s);
         if (parent == 0) {
             parent = slot;
@@ -5271,6 +5273,7 @@ void halberd::coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_
     if (!g.swapped && gobj != 0) {  // each player's colours, wherever they are
         if (lead_person() != 0 && gobj == word(rdram, kGObjOf)) keeby_slot(rdram, 0, true, lead_person());
         if (partner && g.k[i].person > 0) keeby_slot(rdram, kSlotOf[i], true, g.k[i].person);
+        if (i == 0) helper_colours(rdram, gobj);  // (a helper's Kirby is the lead's, "dedede")
     }
     if (partner) swap_region(rdram, i, kLight, kLightSize);
     // A partner is drawn a little to Kirby's left, away from the camera on
@@ -7896,7 +7899,8 @@ void halberd::coop_around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_
 // game the rider stands on the ground: each frame its collision commit
 // (func_801529C0_ovl3, which sets D_800E8920, "on the ground") is followed
 // by setting it at the carrier's place on the path, a Kirby's height
-// above the carrier's feet, on the ground, facing the carrier's way. So
+// above the carrier's feet, on the ground, facing its own way (ride_face:
+// its own stick turns it, its ability's pose and aim are its own). So
 // the game's own landing, standing and fidgets play, A jumps off (the
 // ground's jump, func_80151160_ovl3) and B inhales or uses the ability
 // where it stands; its stick and d-pad do nothing meanwhile (down stays
@@ -7983,6 +7987,7 @@ constexpr uint8_t kLandActions[] = {5, 6, 8, 9};
 constexpr uint8_t kCarryStart[] = {0, 1, 7};
 constexpr uint8_t kCarryNot[] = {0x15, 0x16, 0x17, 0x1B, 0x1C, 0x1D, 0x1F};
 constexpr uint8_t kRideAbility = 0x1A;  // using its ability (B, func_80151448_ovl3)
+constexpr uint8_t kRideWalks[] = {3, 4};  // walking, running: off a head only from an ability's end, the stick held
 constexpr uint8_t kRideLanding = 7;
 constexpr uint8_t kRideDoor = 0x1D;  // the carrier going into a door (func_80156050_ovl3)
 const char* const kRideDoorWhy = "the carrier's door or scene";  // (ride_turn: through it, not off)
@@ -8174,8 +8179,43 @@ void ride_pin(uint8_t* rdram, int c, bool landing = false) {
     if (landing) word(rdram, kVelocities[1]) = float_bits(-kRideSettle);
     word(rdram, kPathSpeed) = 0;
     word(rdram, kOnGround) = 1;
-    if (byte_at(rdram, kKirbyAction) != kRideAbility) {  // (its ability turns and aims it as it likes)
-        for (uint32_t a : {kFacing, kHeading, kAngleY}) word(rdram, a) = word(rdram, a + 4 * cs);
+}
+
+// The rider in its turn on carrier c: it faces its own way (only its place
+// follows the carrier, so neither one's turn, an ability's to the side or
+// its aim, turns the other). Its heading stays the path's for its own
+// facing (the carrier's heading, the path's for the carrier's facing,
+// ovl2_3.c; half a turn on if they face apart; not while the carrier's
+// ability may turn it), its turn that heading but in its own ability; its
+// own stick (left, right) turns it round as it stands, as smooch_face.
+void ride_face(uint8_t* rdram, int person, int c) {
+    constexpr float kHalfTurn = 3.1415927f, kTurn = 6.2831855f;
+    const uint32_t cs = ride_slot(c);
+    const uint8_t action = byte_at(rdram, kKirbyAction);
+    float facing = word_float(rdram, kFacing);
+    const float carrier_facing = word_float(rdram, kFacing + 4 * cs), carrier_heading = word_float(rdram, kHeading + 4 * cs);
+    if (facing != 0.0f && carrier_facing != 0.0f && std::isfinite(carrier_heading) && ride_byte(rdram, c, kKirbyAction) != kRideAbility) {
+        float h = (facing > 0.0f) == (carrier_facing > 0.0f) ? carrier_heading : carrier_heading + kHalfTurn;
+        if (h >= kTurn) h -= kTurn;
+        word(rdram, kHeading) = float_bits(h);
+    }
+    const Person& who = g.people[person];
+    const uint16_t way = who.own ? who.pad.held & 0x0300 : 0;  // (R_JPAD, L_JPAD: the stick too)
+    const bool stands = action == 0 || action == 1 || action == kRideLanding;  // (ride_sits)
+    if (stands && facing != 0.0f && ((way == 0x0100 && facing < 0.0f) || (way == 0x0200 && facing > 0.0f))) {
+        float h = word_float(rdram, kHeading) + kHalfTurn;
+        if (h >= kTurn) h -= kTurn;
+        facing = -facing;
+        word(rdram, kFacing) = float_bits(facing);
+        word(rdram, kHeading) = float_bits(h);
+        word(rdram, kKsTurnDirection) = 0;
+        word(rdram, kKsTurnTo) = word(rdram, kKsTurnAt) = float_bits(h);
+        word(rdram, kKsTurning) &= ~1u;
+    }
+    if (action != kRideAbility && std::isfinite(word_float(rdram, kHeading))) {
+        word(rdram, kAngleY) = word(rdram, kHeading);
+        const uint32_t gobj = word(rdram, kOmCurrentObj), dobj = gobj != 0 ? word(rdram, gobj + kGObjDObj) : 0;
+        if (dobj != 0) word(rdram, dobj + kDObjAngleY) = word(rdram, kHeading);
     }
 }
 
@@ -8204,9 +8244,9 @@ void ride_drawn_at(uint8_t* rdram, int p, float& x, float& z) {
     z = word_float(rdram, kPosZ + 4 * sl);
     const int person = place_person(p);
     int depth = 0;
-    if (person >= 0) ride_bottom(person, &depth);
-    if (depth > 0) {
-        const float yaw = word_float(rdram, kAngleY + 4 * sl);
+    const int bottom = person >= 0 ? ride_place(ride_bottom(person, &depth)) : -1;
+    if (depth > 0 && bottom >= 0) {
+        const float yaw = word_float(rdram, kHeading + 4 * ride_slot(bottom));  // (the bottom's way along the path, ride_draw_on_head)
         x -= static_cast<float>(depth) * kRideBack * std::sin(yaw);
         z -= static_cast<float>(depth) * kRideBack * std::cos(yaw);
     }
@@ -8300,6 +8340,19 @@ void ride_turn(uint8_t* rdram, const recomp_context* ctx) {
                 fflush(stdout);
             }
         }
+        // Its ability over with the stick still held (the ability has the
+        // stick, ride_pad: its aim), the game walks it on, off the head:
+        // still aiming, still riding. It stands there (as ride_sit makes a
+        // landing standing; its thread is held while it sits, ride_process).
+        if (listed(kRideWalks, own) && byte_at(rdram, kKsPrevAction) == kRideAbility) {
+            word(rdram, kKsActionChange) = 0;
+            byte_at(rdram, kKsPrevAction) = own;
+            byte_at(rdram, kKirbyAction) = 1;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: ride: player %c's ability ends walking (%u), stands on\n", 'A' + person, own);
+                fflush(stdout);
+            }
+        }
         const char* why = !g_ride_on || !g_ride_free[person] || c < 0 || !g_ride_free[me.carrier] ? "gone" : ride_lets_go(rdram, c);
         if (why == kRideDoorWhy) {  // (the carrier's walk in: it goes with it)
             me.through = true;
@@ -8320,6 +8373,7 @@ void ride_turn(uint8_t* rdram, const recomp_context* ctx) {
             return;
         }
         ride_pin(rdram, c);
+        ride_face(rdram, person, c);
         me.frames++;
         ride_sit(rdram, ctx, person);
         return;
@@ -8606,7 +8660,7 @@ bool ride_draw_on_head(uint8_t* rdram, uint32_t gobj) {
             at[2] += kPartnerSide * static_cast<float>(bottom) * wz / len;
         }
     }
-    const float yaw = word_float(rdram, carrier + kDObjAngleY);
+    const float yaw = word_float(rdram, kHeading + 4 * ride_slot(bottom));  // (each faces its own way: the stack leans back from its bottom's way along the path)
     for (int k = n - 1; k >= 0; k--) {
         const int below = ride_place(chain[k]);
         const float seat = g_ride[k == 0 ? person : chain[k - 1]].seat;  // (the rider at this level's)
@@ -8620,8 +8674,7 @@ bool ride_draw_on_head(uint8_t* rdram, uint32_t gobj) {
         s.saved[k] = word(rdram, dobj + kDObjPosX + 4 * k);
         word(rdram, dobj + kDObjPosX + 4 * k) = float_bits(at[k]);
     }
-    s.saved[3] = word(rdram, dobj + kDObjAngleY);
-    word(rdram, dobj + kDObjAngleY) = word(rdram, carrier + kDObjAngleY);
+    s.saved[3] = word(rdram, dobj + kDObjAngleY);  // (turned its own way, ride_face)
     if (g_ride[person].pose == gobj) ride_draw_pose(rdram, dobj, at);
     return true;
 }
@@ -8852,6 +8905,29 @@ int vehicle_of(uint32_t model) {
     return -1;
 }
 
+// A helper's object (job 0x13, ovl19's), made by the lead: it stays the
+// lead's when places trade (swap_roles), so the area's ride (Waddle Dee's
+// raft or sled, func_80228C44 / 802284EC_ovl19: slot 0's piece of path)
+// waits for whoever leads, and nobody gets on alone as a partner.
+bool helper_stays(uint8_t* rdram, uint32_t slot) {
+    return slot > 0 && slot < kSlots && word(rdram, kJobKind + 4 * slot) == kHelperJob;
+}
+
+// A helper's own Kirby (Kirby's model: the one hopping into Waddle Dee's
+// ride or onto King Dedede, the vehicle's rider) stands for the game's
+// player: drawn in the lead's colours (player 1's own when it leads).
+void helper_colours(uint8_t* rdram, uint32_t gobj) {
+    if (!halberd::settings().coop || g.swapped || gobj == 0) return;
+    const uint32_t slot = word(rdram, gobj + kGObjObjId);
+    if (!helper_stays(rdram, slot) || word(rdram, kGObjOf + 4 * slot) != gobj || word(rdram, kModelIdOf + 4 * slot) != kKirbyModel) return;
+    uint32_t& model = word(rdram, kModelOf + 4 * slot);
+    if (lead_person() > 0) {
+        keeby_slot(rdram, slot, true, lead_person());
+    } else if (is_copy(model) && g.slot_model[slot] != 0) {
+        model = g.slot_model[slot];
+    }
+}
+
 // The lead getting on a helper's ride: Kirby's own move ("Kirby gets on";
 // Dedede's object is the lead's from when he runs in).
 bool lead_boards(uint8_t* rdram) {
@@ -8982,6 +9058,18 @@ void dedede_seated(int i) {
 
 // Once a frame (coop_frame, after the scenes): who rides, where each is.
 void update_dedede(uint8_t* rdram, const recomp_context* ctx) {
+    // Test aid: HALBERD_COOP_TEST_LEAD=<frame>:<place>: that partner leads from
+    // that level frame on, as after it took a door first (swap_roles).
+    static const char* test_lead = std::getenv("HALBERD_COOP_TEST_LEAD");
+    if (test_lead != nullptr && !g.swapped) {
+        char* end = nullptr;
+        const long at = std::strtol(test_lead, &end, 10);
+        const int i = *end == ':' ? std::clamp(std::atoi(end + 1), 1, kPlayers - 1) : 1;
+        if (at == g.frames && playing(rdram, i) && !g.k[i].ret.active) {
+            swap_roles(rdram, i);
+            test_lead = nullptr;  // (once)
+        }
+    }
     Dedede& d = g_dedede;
     const uint16_t actions = half(rdram, kHelperMode + 2);
     const uint32_t model = word(rdram, kModelIdOf);
@@ -8992,13 +9080,16 @@ void update_dedede(uint8_t* rdram, const recomp_context* ctx) {
                                    (action >= kHelperSceneFirst && action <= kHelperSceneLast));
     // A helper claims the lead (helper.c: gKirbyState.unk17 and the move
     // to make) while it rode on a partner's head: it hangs there, scripted,
-    // and never starts the move (3-3's launch platform). Down to the
-    // partner's feet, on the ground.
+    // and never starts the move (3-3's launch platform; Waddle Dee's raft and
+    // sled, the move started only on the ground, plydemo.c's
+    // set_kirby_action_1(abilityState, 0x1C), a softlock). Down to the
+    // partner's feet, on the ground, it gets on as it would from there.
     const int under = ride_under(0);
     if (under > 0) d.lead_on = under;
     const uint8_t pending = byte_at(rdram, kKsPending);
-    if (free && under < 0 && d.lead_on > 0 && byte_at(rdram, kKsScripted) != 0 && pending >= kHelperSceneFirst &&
-        pending <= kHelperSceneLast && alive(rdram, d.lead_on)) {
+    if (free && under < 0 && d.lead_on > 0 && byte_at(rdram, kKsScripted) != 0 &&
+        ((pending >= kHelperSceneFirst && pending <= kHelperSceneLast) || (pending > kGetOn && pending <= kGetOnLast)) &&
+        alive(rdram, d.lead_on)) {
         const float dy = word_float(rdram, kPosY + 4 * kSlotOf[d.lead_on]) - word_float(rdram, kPosY);
         if (std::isfinite(dy) && dy < -1.0f) {
             for (uint32_t a : {kPosY, kCurPosY}) word(rdram, a) = float_bits(word_float(rdram, a) + dy);
