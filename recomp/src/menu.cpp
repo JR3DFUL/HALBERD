@@ -855,10 +855,19 @@ bool entry(const char* name, bool& on, const char* tag = nullptr, bool usable = 
         g_focus_first = false;
         g_focus_now = true;
     }
+    // With no tag beside it, a long name runs on into that column.
+    const bool wide = tag == nullptr || *tag == '\0';
+    if (wide) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const ImGuiTable* table = ImGui::GetCurrentTable();
+        ImGui::PushClipRect(ImVec2(at.x, table->InnerClipRect.Min.y), table->InnerClipRect.Max, false);
+    }
     ImGui::BeginDisabled(!usable);
     const bool changed = ImGui::Checkbox(name, &on);
     ImGui::EndDisabled();
-    if (tag != nullptr) {
+    if (wide) {
+        ImGui::PopClipRect();
+    } else {
         ImGui::TableSetColumnIndex(1);
         ImGui::AlignTextToFramePadding();
         ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
@@ -901,10 +910,9 @@ void open_folder(const std::filesystem::path& folder) {
 // How a number option reads; the mods HALBERD comes with say more.
 std::string number_format(const std::string& mod, const std::string& option, const recomp::config::ConfigOptionNumber& n) {
     static const std::map<std::pair<std::string, std::string>, const char*> kFormats = {
-        {{"halberd_co_op", "join_health"}, "%.0f/6"},
         {{"halberd_co_op", "boss_health"}, "+%.0f%% per player"},
         {{"halberd_co_op", "flight_exhaustion"}, "+%.0f%% per rider"},
-        {{"halberd_kirbys_movement", "speed"}, "%.2fx"},
+        {{"halberd_kirby_tweaks", "speed"}, "%.2fx"},
     };
     if (auto it = kFormats.find({mod, option}); it != kFormats.end()) return it->second;
     return "%." + std::to_string(std::clamp(n.precision, 0, 6)) + "f" + (n.percent ? "%%" : "");
@@ -1056,9 +1064,9 @@ void page_cheats() {
             }
             problem_line(c.problem);
             if (on && c.needs_value) {
-                sub_row(c.picks_power ? "Power" : "Value");
-                if (c.picks_power) {
-                    const std::vector<std::string>& names = halberd::power_names();
+                sub_row(c.picks_power ? "Power" : c.choices.empty() ? "Value" : "Which");
+                if (c.picks_power || !c.choices.empty()) {
+                    const std::vector<std::string>& names = c.picks_power ? halberd::power_names() : c.choices;
                     if (ImGui::BeginCombo("##value", names[static_cast<size_t>(c.value)].c_str())) {
                         for (int v = 0; v <= c.value_max; v++) {
                             if (ImGui::Selectable(names[static_cast<size_t>(v)].c_str(), v == c.value)) {

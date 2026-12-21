@@ -1,0 +1,4 @@
+name = "Infinite Health"
+codes = """
+810D6E50 40C0    # gKirbyHp = 6.0
+"""

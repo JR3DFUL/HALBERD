@@ -201,6 +201,7 @@ constexpr uint32_t kHudIconIds = 0x800D5310;
 constexpr uint32_t kPowerIcons = 0x800D55F8;
 constexpr uint32_t kHudPower = 0x800D6E90;
 constexpr uint32_t kHudHpShown = 0x800D6EA4;
+constexpr uint32_t kHpOfSlot = 0x800E7B20;  // D_800E7B20[0]: an object's health, Kirby's in his slot
 constexpr uint32_t kHudPowerDrawn = 0x800D6EA8;
 constexpr uint32_t kPanelX[2] = {228, 264};
 // The ability box in the HUD picture (x, y, w, h), every theme's panels in
@@ -361,6 +362,7 @@ struct Person {
     bool own = false;    // its controller moves it (this frame)
     int start_held = 0;
     int cooldown = 0;
+    float left_with = 0.0f;  // the health it had as it left the game (0: it did not)
     enum class Life { None, Paid, Owed } life = Life::None;  // went down: with a life to spare or not ("lives")
 };
 
@@ -2134,6 +2136,19 @@ int candy_left(uint8_t* rdram, int i) {
     return (ks_get(rdram, i, kKsCandyOn, 1) & 1) != 0 ? static_cast<int>(ks_get(rdram, i, kKsCandyLeft, 2)) : 0;
 }
 
+// Kirby Tweaks' Max Health: gKirbyHp (whose turn it is in co-op) no higher,
+// in a level the player plays. True if it was.
+bool g_health_capped = false;
+float full_health() {
+    return static_cast<float>(halberd::settings().kirby_max_health);
+}
+bool cap_health(uint8_t* rdram) {
+    if (!g_health_capped || !(word_float(rdram, kKirbyHp) > full_health())) return false;
+    word(rdram, kKirbyHp) = word(rdram, kHpOfSlot) = float_bits(full_health());
+    word(rdram, kHudHpTarget) = static_cast<uint32_t>(full_health());
+    return true;
+}
+
 // Kirby t takes `gain` health from the share (each pip ticking up with
 // the HUD's sound, tick_partner_pips; the lead's is the game's own), and
 // Kirby `candy`'s invincibility for as long as it has left (-1 none);
@@ -2141,7 +2156,7 @@ int candy_left(uint8_t* rdram, int i) {
 void give_share(uint8_t* rdram, const recomp_context* ctx, int t, float gain, int candy, const float mid[3]) {
     Coop::Share& s = g.share;
     const float hp = health(rdram, t);
-    gain = std::min(gain, 6.0f - hp);
+    gain = std::min(gain, full_health() - hp);
     if (gain > 0.0f && hp > 0.0f) {
         if (t == 0) {
             if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, gain);  // (the HUD fills, with its sound)
@@ -2195,7 +2210,7 @@ void give_share(uint8_t* rdram, const recomp_context* ctx, int t, float gain, in
 // What Kirby t would take from the share: health, or the invincibility.
 bool share_needed(uint8_t* rdram, int t, float hp) {
     const Coop::Share& s = g.share;
-    return (s.amount > 0.0f && hp > 0.0f && hp < 6.0f) || (s.candy && hp > 0.0f && candy_left(rdram, t) < candy_left(rdram, s.giver));
+    return (s.amount > 0.0f && hp > 0.0f && hp < full_health()) || (s.candy && hp > 0.0f && candy_left(rdram, t) < candy_left(rdram, s.giver));
 }
 
 // With the HUD's own health tick (func_800BD6E0, coop_around_hud_tick):
@@ -2341,12 +2356,12 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
 
 // ---------------------------------------------------------------- lives
 //
-// Joining gives a Kirby the starting health (coop_starting_health, all 6).
+// Joining gives a Kirby full health.
 // With coop_deaths_use_lives a Kirby going down while others play on costs a
 // life; one that went down with none to spare, or joins (START) with none
 // left, has half. Everyone in at a level's start is free of that but those
 // down at the last one's end, and all start full again after the game took
-// a life (all down).
+// a life (all down). A player who left comes back with the health it had.
 // A Kirby that goes down while another plays on (Down)
 // goes through the game's own death -- its animation and cry, the death
 // music a little quieter, interrupting the level's song (see "music") --
@@ -4857,6 +4872,13 @@ void halberd::coop_around_hud_pip(uint8_t* rdram, recomp_context* ctx, recomp_fu
 }
 // func_800BD6E0: the HUD's health, a pip at a time toward its target (the
 // lead's); the partners' pips go along.
+// change_kirby_hp(health): co-op's rides ("dedede"), then Max Health (the
+// game stops it at 6 itself).
+void halberd::around_change_hp(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    coop_around_change_hp(rdram, ctx, original);
+    if (cap_health(rdram)) ctx->r2 = static_cast<int32_t>(word(rdram, kHudHpTarget));
+}
+
 void halberd::coop_around_hud_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     original(rdram, ctx);
     if (settings().coop && !g.swapped) tick_partner_pips(rdram, ctx);
@@ -4902,19 +4924,16 @@ void follow_pickup(uint8_t* rdram, int i, uint32_t from) {
 
 // The health player `person` joins with ("lives"); `late`: with START, not
 // at a level's start.
-float full_health() {
-    return static_cast<float>(std::clamp(halberd::settings().coop_starting_health, 1, 6));
-}
 float join_health(uint8_t* rdram, int person, bool late) {
     const Person::Life life = std::exchange(g.people[person].life, Person::Life::None);
+    if (const float left = std::exchange(g.people[person].left_with, 0.0f); left > 0.0f) return std::min(left, full_health());
     if (!halberd::settings().coop_deaths_use_lives) return full_health();
     const bool none_left = late && life == Person::Life::None && static_cast<int32_t>(word(rdram, kLives)) <= 1;
     return life == Person::Life::Owed || none_left ? std::ceil(full_health() / 2.0f) : full_health();
 }
 
-// Person `person` (not in the game) joins in a free place with the starting
-// health; a Kirby with more drops to it, one with less keeps what it has.
-// The same when coming back after going down.
+// Person `person` (not in the game) joins in a free place, or comes back
+// after going down or leaving.
 void join(uint8_t* rdram, recomp_context* ctx, int person, bool late) {
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: START (player %d)\n", person + 1);
@@ -4933,14 +4952,9 @@ void join(uint8_t* rdram, recomp_context* ctx, int person, bool late) {
     spawn(rdram, ctx, place, person);
     if (!g.k[place].active) return;
     if (person == 0 && lead_person() != 0) g.lead_back = place;  // player 1 again: the lead, once set up
-    const float most = full_health();
     set_partner_health(place, join_health(rdram, person, late));
     fprintf(stdout, "[halberd] co-op: player %d has %.0f health, lives %d\n", person + 1, health(rdram, place),
             static_cast<int>(word(rdram, kLives)));
-    if (health(rdram, 0) > most && g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, most - health(rdram, 0));
-    for_partners([&](int i) {
-        if (i != place && playing(rdram, i) && health(rdram, i) > most) set_partner_health(i, most);
-    });
     // Test aids: HALBERD_COOP_P2_HP / HALBERD_COOP_LEAD_HP=<health> after a join.
     if (const char* t = std::getenv("HALBERD_COOP_P2_HP"); t != nullptr) set_partner_health(place, std::strtof(t, nullptr));
     // Test aid: HALBERD_COOP_TEST_P2_ABILITY=<power>: a partner joins with that ability.
@@ -4987,7 +5001,7 @@ void respawn(uint8_t* rdram, recomp_context* ctx, int i) {
 void life_lost(uint8_t* rdram, recomp_context* ctx) {
     g.life_lost = false;
     g.final_down = false;
-    for (Person& p : g.people) p.life = Person::Life::None;
+    for (Person& p : g.people) p.life = Person::Life::None, p.left_with = 0.0f;
     g.share = {};  // (the lead's health back to full is no meal to share)
     for (Kirby& k : g.k) k.hp_seen = -1.0f;
     if (lead_person() != 0) {
@@ -5026,6 +5040,10 @@ void trace_frame(uint8_t* rdram) {
 }  // namespace
 
 void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
+    cap_health(rdram);
+    for_partners([&](int i) {
+        if (g_health_capped && playing(rdram, i) && health(rdram, i) > full_health()) set_partner_health(i, full_health());
+    });
     if (g.k[0].person < 0) g.k[0].person = 0;
     game_colours(rdram);
     update_pads();
@@ -5106,7 +5124,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     update_camera_shift(rdram);
-    if (g.life_lost && word(rdram, kLevelEndKindAt) == 1 && health(rdram, 0) >= 2.0f) life_lost(rdram, ctx);
+    if (g.life_lost && word(rdram, kLevelEndKindAt) == 1 && health(rdram, 0) > 0.0f) life_lost(rdram, ctx);
     g.played |= 1u << lead_person();
     for_partners([&](int i) {
         if (g.k[i].active && g.k[i].person >= 0) g.played |= 1u << g.k[i].person;
@@ -5244,6 +5262,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
             scene_partner_left(p.person);
             if (p.person >= 0) g.played &= ~(1u << p.person);
             start_out(p.person, true);
+            if (p.person >= 0) g.people[p.person].left_with = std::max(1.0f, health(rdram, i));
             despawn(rdram, ctx, i, "dropped out");
             return;
         }
@@ -5297,8 +5316,12 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         if (i == 0) {
             if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, 2.0f);
         } else {
-            set_partner_health(i, std::min(6.0f, health(rdram, i) + 2.0f));
+            set_partner_health(i, std::min(full_health(), health(rdram, i) + 2.0f));
         }
+    });
+    // HALBERD_COOP_TEST_HIT (the same form, the lead only): it loses 1 health.
+    test_places("HALBERD_COOP_TEST_HIT", [&](int i) {
+        if (i == 0 && g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, -1.0f);
     });
     // HALBERD_COOP_TEST_PIT (the same form): that Kirby counts as fallen
     // into a pit then (a partner: one health and the star to the lead; the
@@ -7167,7 +7190,7 @@ void halberd::coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, rec
 // one, the room again after a lost life; not a door to the next area,
 // D_800BE4F8 2 after the last), each player on a controller port the game
 // counts (as the title does; port 1, the keyboard's, always) who is not in
-// joins at once, as START would (join: everyone at the starting health), in the
+// joins at once, as START would (join: everyone at full health), in the
 // level's first frames, where a new room brings the partners back. A
 // player who dropped out (holding START) stays out, level after level,
 // until START again. The story cutscenes and the Theater's movies
@@ -7401,10 +7424,13 @@ void select_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, u
 // func_800F6AD4(mode): a level's run (a room, until it changes level or
 // area or Kirby is out); mode 0 the game's, 1 a demo.
 void halberd::coop_around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    const bool play = static_cast<int32_t>(ctx->r4) == 0;
+    const bool play = static_cast<int32_t>(ctx->r4) == 0;  // (else the title's demo, left as it is)
+    g_health_capped = play;
+    cap_health(rdram);
     g_start.pending = play && settings().coop && g_start.last_end != kLevelEndNextArea;
     original(rdram, ctx);
     g_start.pending = false;
+    g_health_capped = false;
     if (!play) return;
     g_start.last_end = word(rdram, kLevelEndKindAt);
     if (g_start.last_end != kLevelEndNextArea) carry_end(rdram);  // (each player's power to the next level)
@@ -8815,6 +8841,9 @@ struct RideDrawn {
     int n_hidden = 0;
     uint32_t moved[40][2] = {};  // Dedede's other parts, drawn far off: DObj, height
     int n_moved = 0;
+    bool snap = false;  // this draw is in a no-interpolation matrix group (ride_snap)
+    bool snap_rest = false;  // a Kirby's model changed this frame: the Kirbys drawn after it snap too
+    bool posed[kPlayers] = {};  // by person: drawn with the Dedede ride's model last time
 } g_ride_drawn;
 recomp_func_t* g_model_set = nullptr;  // func_800A9760(model): omCurrentObj's model
 
@@ -9235,6 +9264,7 @@ void update_ride(uint8_t* rdram) {
     const bool rooms = level && any_active() && !g.pose && !goal_room(rdram);  // (a room, or one to the next)
     g_ride_on = rooms && word(rdram, kLevelEndKindAt) == 1 && !lead_in_scene(rdram);
     std::fill(std::begin(g_ride_free), std::end(g_ride_free), false);
+    g_ride_drawn.snap_rest = false;  // (a new frame's draws, ride_snap)
     for (int p = 0; p < kPlayers; p++) {
         const int person = place_person(p);
         const bool here = p == 0 ? !going_down(0) && !g.k[0].ret.active
@@ -9397,6 +9427,40 @@ void ride_draw_pose(uint8_t* rdram, uint32_t dobj, const float feet[3]) {
 
 bool ride_draw_on_head(uint8_t* rdram, uint32_t gobj);
 
+// A Kirby whose model changed since its last draw (Kirby's own and the
+// Dedede ride's, as it gets on or off a head or starts and ends an
+// ability there) is drawn without RT64's in-between frames this once:
+// matched to the old model's matrices, the in-between frame drew it
+// smeared or not at all (a flash at 60 fps), and so were the Kirbys drawn
+// after it in the frame (its carrier). Wrapped in
+// gEXMatrixGroupNoInterpolate / gEXPopMatrixGroup.
+void ride_list(uint8_t* rdram, std::initializer_list<uint32_t> words) {
+    for (auto w = words.begin(); w != words.end(); w += 2) {
+        const uint32_t head = word(rdram, kDisplayListHead);
+        word(rdram, head) = w[0];
+        word(rdram, head + 4) = w[1];
+        word(rdram, kDisplayListHead) = head + 8;
+    }
+}
+void ride_snap(uint8_t* rdram, uint32_t gobj, bool before) {
+    RideDrawn& s = g_ride_drawn;
+    if (!before) {
+        if (s.snap) ride_list(rdram, {0x6400000Du, 1u, 0xE0525464u, 0x20000000u});  // gEXPopMatrixGroup, gEXDisable
+        s.snap = false;
+        return;
+    }
+    s.snap = false;
+    if (g.swapped || gobj == 0 || halberd::cutscene_playing() || halberd::settings().refresh_rate == halberd::RefreshMode::Original) return;
+    const int place = gobj == word(rdram, kGObjOf) ? 0 : partner_of_gobj(gobj);
+    const int person = place == 0 && gobj != word(rdram, kGObjOf) ? -1 : place_person(place);
+    if (person < 0) return;
+    const bool posed = g_ride[person].pose != 0 && g_ride[person].pose == gobj;
+    if (posed == s.posed[person] && !s.snap_rest) return;
+    s.posed[person] = posed;
+    s.snap = s.snap_rest = true;
+    ride_list(rdram, {0xE0525464u, 0x10000064u, 0x6400000Cu, 0u, 0x00000001u, 0u});  // gEXEnable, gEXMatrixGroupNoInterpolate (push)
+}
+
 // Kirby's draw (coop_around_draw), before and after: a rider is drawn on
 // its carrier's head, where the carrier is drawn (a partner a little to
 // the side), turned its way.
@@ -9412,10 +9476,12 @@ void ride_draw(uint8_t* rdram, uint32_t gobj, bool before) {
             word(rdram, s.dobj + kDObjAngleY) = s.saved[3];
         }
         s.dobj = 0;
+        ride_snap(rdram, gobj, false);
         return;
     }
     s.dobj = 0;
     s.n_hidden = s.n_moved = 0;
+    ride_snap(rdram, gobj, true);
     if (g.swapped || gobj == 0) return;
     if (!ride_draw_on_head(rdram, gobj)) {  // (still with the Dedede ride's model off a head: Kirby's part alone, where it is)
         const uint32_t dobj = word(rdram, gobj + kGObjDObj);
@@ -10098,4 +10164,39 @@ void halberd::coop_around_area_kind(uint8_t* rdram, recomp_context* ctx, recomp_
     original(rdram, ctx);
     const uint32_t kind = static_cast<uint32_t>(ctx->r2) & 0xFFFF;
     if (settings().coop && g.swapped && (kind == kAreaDedede || (kind >= kAreaVehicleFirst && kind <= kAreaVehicleLast))) ctx->r2 = 0;
+}
+
+// change_kirby_hp(delta): the lead's health. While a helper carries the
+// lead (Dedede, Waddle Dee's vehicles), a hit costs every Kirby aboard
+// as much, once. One left with none goes down and the ride goes on; if
+// that is the lead, a rider with health left takes the lead's place first
+// (dedede_swap), so the game's own death comes only when nobody has any.
+void halberd::coop_around_change_hp(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const float delta = ctx->f12.fl;
+    constexpr uint32_t kKsCandyHit = 0x8012E828;  // gKirbyState.unk68: 3, the hit is given back (gKirbyHp += 1 first)
+    bool any = false;
+    for_partners([&](int i) { any = any || g_dedede.aboard[i]; });
+    if (!settings().coop || g.swapped || !(delta < 0.0f) || !any || g_dedede.boarding || !dedede_carries(rdram) || half(rdram, kKsCandyHit) == 3) {
+        original(rdram, ctx);
+        return;
+    }
+    if (health(rdram, 0) + delta <= 0.0f) {  // the lead's last health: the healthiest rider leads on
+        int best = 0;
+        for_partners([&](int i) {
+            if (g_dedede.aboard[i] && health(rdram, i) + delta > 0.0f && (best == 0 || health(rdram, i) > health(rdram, best))) best = i;
+        });
+        if (best != 0) swap_roles(rdram, best);
+    }
+    original(rdram, ctx);
+    if (!(health(rdram, 0) > 0.0f)) return;  // (nobody had health left: the game's own death, everyone's)
+    for_partners([&](int i) {
+        if (!g_dedede.aboard[i] || !playing(rdram, i)) return;
+        const float hp = std::max(0.0f, health(rdram, i) + delta);
+        set_partner_health(i, hp);
+        g.k[i].hp_seen = hp;  // (no meal)
+        fprintf(stdout, "[halberd] co-op: player %d is hit on %s, health %.0f\n", g.k[i].person + 1, helper_name(g_dedede.mode), hp);
+        fflush(stdout);
+        if (hp <= 0.0f && !going_down(i)) begin_down(rdram, ctx, i, word(rdram, kGObjOf + 4 * kSlotOf[i]), false);
+    });
+    g.k[0].hp_seen = health(rdram, 0);
 }

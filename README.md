@@ -61,9 +61,10 @@ All N64 buttons can be remapped in Esc > Controls. Up to four controllers are su
   (interpolated), texture filtering, FPS counter, 2D texture filters (xBRZ, ScaleFX) and
   screen filters (CRT, LCD, ScaleFX, xBRZ) from RetroArch slang presets; add your own in
   the data folder's `filters/texture` and `filters/screen`.
-- **Mods:** co-op, Kirby speed and a crystal tracker are included; add others to the `mods`
+- **Mods:** co-op, Kirby tweaks (speed, max health) and a crystal tracker are included; add others to the `mods`
   folder ([making one](docs/mod-template)).
-- **Cheats:** infinite flight, and GameShark codes for the USA version pasted in Esc > Cheats.
+- **Cheats:** infinite health, lives and flight, any power, all stages and more; or paste
+  GameShark codes for the USA version in Esc > Cheats.
 - **Audio and controls:** volume, button remapping, stick deadzone, rumble.
 - **RecompLauncher support:** setup, settings on the game page, save backups, logs in crash
   reports, fullscreen in Big Picture mode, and
@@ -83,7 +84,7 @@ Enable it in Esc > Mods.
 - 1 to 4 players, each with its own colour and HUD section.
 - Press START on a controller to join. Hold START for 2 seconds to leave.
 - Each player joins with full health. Going down costs a life; with none left, you come back
-  with half health. Both can be changed.
+  with half health. This can be turned off.
 - The level ends only when all players are down.
 - Shared camera. Players who fall behind or into a pit fly back to the group.
 - Jump on another player to ride on their head. Stacks of riders go through doors together.

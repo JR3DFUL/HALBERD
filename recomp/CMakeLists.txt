@@ -444,10 +444,14 @@ add_custom_command(TARGET halberd-recomp POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${HALBERD_FILTERS_DIR}" "$<TARGET_FILE_DIR:halberd-recomp>/filters"
     VERBATIM)
 # The mods HALBERD comes with (mods/): next to the program too, from where
-# src/mods.cpp puts them in the player's mods folder.
+# src/mods.cpp puts them in the player's mods folder. Its cheats (cheats/)
+# are read from there (src/cheats.cpp).
 set(HALBERD_MODS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/mods")
 add_custom_command(TARGET halberd-recomp POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "$<TARGET_FILE_DIR:halberd-recomp>/mods"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${HALBERD_MODS_DIR}" "$<TARGET_FILE_DIR:halberd-recomp>/mods"
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "$<TARGET_FILE_DIR:halberd-recomp>/cheats"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/cheats" "$<TARGET_FILE_DIR:halberd-recomp>/cheats"
     VERBATIM)
 set(HALBERD_LIBRASHADER "" CACHE FILEPATH "librashader library to ship next to halberd-recomp (tools/librashader.sh)")
 if (HALBERD_LIBRASHADER)
@@ -493,6 +497,7 @@ endif()
 # from bin/: share/halberd-recomp/filters and lib/halberd-recomp (Linux).
 install(DIRECTORY "${HALBERD_FILTERS_DIR}/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/filters")
 install(DIRECTORY "${HALBERD_MODS_DIR}/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/mods")
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/cheats/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/cheats")
 if (HALBERD_LIBRASHADER)
     if (WIN32 OR APPLE)
         install(FILES "${HALBERD_LIBRASHADER}" DESTINATION "${CMAKE_INSTALL_BINDIR}" RENAME "${HALBERD_LIBRASHADER_NAME}")

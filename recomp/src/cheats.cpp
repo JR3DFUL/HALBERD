@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // halberd-recomp: cheats, one .toml file each in <data>/cheats (the menu's
-// "Add a Code" writes one).
+// "Add a Code" writes one); HALBERD comes with a few (recomp/cheats).
 //
 //   name = "Infinite health"
 //   author = "someone"            # optional
@@ -21,7 +21,8 @@
 //                                   address advancing ss, the value vvvv
 //   DE, EE, FF, 3C                  the cartridge's own setup: not needed,
 //                                   left out
-// A value written with ?s (00??) is the player's to pick in the menu.
+// A value written with ?s (00??) is the player's to pick in the menu. So is
+// one of the file's [[choices]] (a name and codes each), used after `codes`.
 //
 // A write to game data is done every VI while the cheat is on, as a
 // GameShark does. Two things differ from the console's memory:
@@ -74,6 +75,7 @@ struct Op {
 struct Cheat {
     halberd::CheatInfo info;
     std::vector<Op> ops;
+    std::vector<std::vector<Op>> choices;  // by value
     bool wants_code = false;  // the file's `code = true`
     std::atomic<bool> enabled{false};
     std::atomic<int> value{0};
@@ -102,6 +104,7 @@ constexpr uint32_t kSaved[][2] = {{0x800D6B98, 0x800D6C90}, {0x800EC9F8, 0x800EC
 
 constexpr uint32_t kPifRam = 0x80098AB0;  // __osContPifRam, 0x40 bytes
 constexpr uint32_t kPower = 0x8012E853;   // Kirby's copy ability
+constexpr uint32_t kPowerShown = 0x800D6E93;  // the HUD's
 
 bool is_write(Op::Kind k) {
     return k == Op::Kind::Write8 || k == Op::Kind::Write16;
@@ -254,45 +257,55 @@ void look_up(uint32_t a, int& functions, bool& also_data) {
     also_data = parts > functions;
 }
 
+// All of a cheat's codes, its choices' included.
+template <typename F>
+void each_op(Cheat& c, F&& f) {
+    for (Op& op : c.ops) f(op);
+    for (auto& ops : c.choices) {
+        for (Op& op : ops) f(op);
+    }
+}
+
 // Which of its writes go into the game's code.
 void find_code_writes(Cheat& c) {
     c.info.changes_code = false;
-    for (Op& op : c.ops) {
+    each_op(c, [&](Op& op) {
         op.code = false;
-        if (!is_write(op.kind)) continue;
+        if (!is_write(op.kind)) return;
         int functions = 0;
         bool also_data = false;
         look_up(op.address, functions, also_data);
-        if (functions == 0 || (also_data && !c.wants_code)) continue;
+        if (functions == 0 || (also_data && !c.wants_code)) return;
         op.code = true;
         c.info.changes_code = true;
         if (functions > 1) {
             c.info.problem = "Its address is code in several parts of the game.";
         } else if (op.guarded) {
             c.info.problem = "A condition cannot guard a change to the game's code.";
-        } else if (op.pick != 0) {
-            c.info.problem = "Replace the ?s first: this changes the game's code.";
+        } else if (op.pick != 0 || !c.choices.empty()) {
+            c.info.problem = "Pick one first and write it as a code of its own: this changes the game's code.";
         }
-    }
+    });
 }
 
 void describe(Cheat& c) {
-    c.info.needs_value = false;
-    for (const Op& op : c.ops) {
+    c.info.needs_value = !c.choices.empty();
+    c.info.value_max = std::max(0, static_cast<int>(c.choices.size()) - 1);
+    each_op(c, [&](const Op& op) {
         if (op.pick != 0) {
             c.info.needs_value = true;
             c.info.value_max = std::max<int>(c.info.value_max, op.pick);
-            if (op.address == kPower && op.kind == Op::Kind::Write8) c.info.picks_power = true;
+            if ((op.address == kPower || op.address == kPowerShown) && op.kind == Op::Kind::Write8) c.info.picks_power = true;
         }
         if (!is_write(op.kind)) {
             if (op.address >= kPifRam && op.address < kPifRam + 0x40) c.info.uses_buttons = true;
-            continue;
+            return;
         }
         for (const auto& s : kSaved) {
             const uint32_t last = op.address + op.step * static_cast<uint32_t>(op.count - 1);
             if (last >= s[0] && op.address < s[1]) c.info.changes_save = true;
         }
-    }
+    });
     if (c.info.picks_power) c.info.value_max = static_cast<int>(halberd::power_names().size()) - 1;
 }
 
@@ -309,11 +322,23 @@ std::shared_ptr<Cheat> read_cheat(const fs::path& file) {
         if (auto author = t["author"].value<std::string>()) c->info.author = *author;
         c->wants_code = t["code"].value_or(false);
         auto codes = t["codes"].value<std::string>();
-        if (!codes) {
+        if (const toml::array* list = t["choices"].as_array()) {
+            for (const toml::node& n : *list) {
+                const toml::table* one = n.as_table();
+                const std::string text = one != nullptr ? (*one)["codes"].value_or(std::string()) : "";
+                std::vector<Op> ops;
+                if (!c->info.problem.empty() || !parse_codes(text, ops, c->info.problem)) break;
+                c->choices.push_back(std::move(ops));
+                c->info.choices.push_back((*one)["name"].value_or(std::to_string(c->choices.size())));
+            }
+            if (!c->info.problem.empty()) c->choices.clear();
+        }
+        if (!c->info.problem.empty()) {
+        } else if (!codes && c->choices.empty()) {
             c->info.problem = "The file has no codes.";
-        } else if (!parse_codes(*codes, c->ops, c->info.problem)) {
+        } else if (codes && !parse_codes(*codes, c->ops, c->info.problem)) {
             c->ops.clear();
-        } else if (c->ops.empty()) {
+        } else if (c->ops.empty() && c->choices.empty()) {
             c->info.problem = "Only sets up the cartridge: not needed here.";
         }
     } catch (const toml::parse_error& e) {
@@ -394,13 +419,15 @@ void halberd::cheats_load() {
     std::error_code ec;
     fs::create_directories(folder(), ec);
     std::vector<fs::path> files;
+    // The player's, then HALBERD's own (recomp/cheats, next to the program).
     // (<data>/patches: the folder's name before the menu had a Cheats page)
-    for (const fs::path& dir : {folder(), options().data_dir / "patches"}) {
+    const fs::path exe = executable_dir();
+    for (const fs::path& dir : {folder(), options().data_dir / "patches", exe / "cheats", exe / ".." / "Resources" / "cheats",
+                                exe / ".." / "share" / "halberd-recomp" / "cheats"}) {
         for (const auto& entry : fs::directory_iterator(dir, ec)) {
             if (entry.is_regular_file(ec) && entry.path().extension() == ".toml") files.push_back(entry.path());
         }
     }
-    std::sort(files.begin(), files.end(), [](const fs::path& a, const fs::path& b) { return a.stem() < b.stem(); });
     bool keep = false;
     std::lock_guard lock{g_mutex};
     g_cheats.clear();
@@ -415,6 +442,7 @@ void halberd::cheats_load() {
         log_cheat(*c);
         g_cheats.push_back(std::move(c));
     }
+    std::sort(g_cheats.begin(), g_cheats.end(), [](const auto& a, const auto& b) { return a->info.name < b->info.name; });
     if (keep) keep_save();
 }
 
@@ -453,36 +481,43 @@ void halberd::cheats_code_failed() {
     }
 }
 
+namespace {
+void run_ops(uint8_t* rdram, const std::vector<Op>& ops, uint16_t pick) {
+    bool holds = true;  // the conditions since the last write
+    for (const Op& op : ops) {
+        switch (op.kind) {
+            case Op::Kind::If8Eq: holds = holds && rd8(rdram, op.address) == op.value; continue;
+            case Op::Kind::If16Eq: holds = holds && rd16(rdram, op.address) == op.value; continue;
+            case Op::Kind::If8Ne: holds = holds && rd8(rdram, op.address) != op.value; continue;
+            case Op::Kind::If16Ne: holds = holds && rd16(rdram, op.address) != op.value; continue;
+            default: break;
+        }
+        const bool write = holds && !op.code;
+        holds = true;
+        if (!write) continue;
+        uint32_t a = op.address & 0x007FFFFF;
+        auto v = static_cast<uint16_t>(op.value | (pick & op.pick));
+        for (int k = 0; k < op.count; k++) {
+            if (op.kind == Op::Kind::Write8) {
+                rdram[a ^ 3] = static_cast<uint8_t>(v);
+            } else {
+                std::memcpy(rdram + (a ^ 2), &v, sizeof(v));
+            }
+            a += op.step;
+            v = static_cast<uint16_t>(v + op.add);
+        }
+    }
+}
+} // namespace
+
 void halberd::cheats_apply_ram(uint8_t* rdram) {
     if (rdram == nullptr) return;
     std::lock_guard lock{g_mutex};
     for (const auto& c : g_cheats) {
         if (!c->enabled.load(std::memory_order_relaxed)) continue;
-        const auto pick = static_cast<uint16_t>(c->value.load(std::memory_order_relaxed));
-        bool holds = true;  // the conditions since the last write
-        for (const Op& op : c->ops) {
-            switch (op.kind) {
-                case Op::Kind::If8Eq: holds = holds && rd8(rdram, op.address) == op.value; continue;
-                case Op::Kind::If16Eq: holds = holds && rd16(rdram, op.address) == op.value; continue;
-                case Op::Kind::If8Ne: holds = holds && rd8(rdram, op.address) != op.value; continue;
-                case Op::Kind::If16Ne: holds = holds && rd16(rdram, op.address) != op.value; continue;
-                default: break;
-            }
-            const bool write = holds && !op.code;
-            holds = true;
-            if (!write) continue;
-            uint32_t a = op.address & 0x007FFFFF;
-            auto v = static_cast<uint16_t>(op.value | (pick & op.pick));
-            for (int k = 0; k < op.count; k++) {
-                if (op.kind == Op::Kind::Write8) {
-                    rdram[a ^ 3] = static_cast<uint8_t>(v);
-                } else {
-                    std::memcpy(rdram + (a ^ 2), &v, sizeof(v));
-                }
-                a += op.step;
-                v = static_cast<uint16_t>(v + op.add);
-            }
-        }
+        const int value = c->value.load(std::memory_order_relaxed);
+        run_ops(rdram, c->ops, static_cast<uint16_t>(value));
+        if (value >= 0 && value < static_cast<int>(c->choices.size())) run_ops(rdram, c->choices[static_cast<size_t>(value)], 0);
     }
 }
 

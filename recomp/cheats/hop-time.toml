@@ -1,0 +1,25 @@
+name = "100-Yard Hop: Time 0"
+
+[[choices]]
+name = "Player 1"
+codes = """
+8118E46A 0000
+"""
+
+[[choices]]
+name = "Player 2"
+codes = """
+8118E46E 0000
+"""
+
+[[choices]]
+name = "Player 3"
+codes = """
+8118E472 0000
+"""
+
+[[choices]]
+name = "Player 4"
+codes = """
+8118E476 0000
+"""

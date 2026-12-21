@@ -13,18 +13,6 @@
     "config_schema": {
         "options": [
             {
-                "id": "join_health",
-                "name": "Starting Health",
-                "description": "Health a Kirby joins with, out of 6. Anyone above it drops to it.",
-                "type": "Number",
-                "min": 1,
-                "max": 6,
-                "step": 1,
-                "precision": 0,
-                "percent": false,
-                "default": 6
-            },
-            {
                 "id": "deaths_use_lives",
                 "name": "Deaths Use Lives",
                 "description": "A Kirby going down while others play on costs a life. With none left it comes back with half the health.",

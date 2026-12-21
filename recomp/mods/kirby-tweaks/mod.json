@@ -1,10 +1,10 @@
 {
     "game_id": "kirby64",
-    "id": "halberd_kirbys_movement",
+    "id": "halberd_kirby_tweaks",
     "version": "1.0.0",
-    "display_name": "Kirby's Movement",
-    "short_description": "Speed.",
-    "description": "Kirby's speed along the path.",
+    "display_name": "Kirby Tweaks",
+    "short_description": "Speed and maximum health.",
+    "description": "Kirby's speed along the path and his maximum health.",
     "authors": [
         "HALBERD"
     ],
@@ -23,6 +23,18 @@
                 "precision": 2,
                 "percent": false,
                 "default": 1.5
+            },
+            {
+                "id": "max_health",
+                "name": "Max Health",
+                "description": "The most health Kirby can have.",
+                "type": "Number",
+                "min": 1,
+                "max": 6,
+                "step": 1,
+                "precision": 0,
+                "percent": false,
+                "default": 6
             }
         ]
     }

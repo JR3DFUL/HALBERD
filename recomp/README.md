@@ -782,7 +782,7 @@ N64ModernRuntime's manifest. The menu's Mods page lists them; each is
 switched on or off by itself and shows its options (the manifest's
 `config_schema`) while it is on. `src/mods.cpp`.
 
-HALBERD's own -- co-op, Kirby's movement, the crystal tracker -- are in
+HALBERD's own -- co-op, Kirby tweaks, the crystal tracker -- are in
 `recomp/mods`, one folder each, and are put in the player's mods folder at
 startup. What they do is built into the program (hooks in the live-recompiled
 code, `src/game_code.cpp`), so their switches and options are copied into the
@@ -797,7 +797,8 @@ out, cannot. A mod that fails to load is switched off with its reason on the
 page, and the game starts without it. ROM patches (`patch.bps`) are not
 supported yet.
 
-- Kirby's movement. Speed (1.0-3.0, default 1.5): Kirby's movement tick (`func_800B531C`) stores each frame's speed
+- Kirby Tweaks. Max Health (1-6): Kirby's health is held to it as it changes
+  (`change_kirby_hp`) and as a level starts. Speed (1.0-3.0, default 1.5): Kirby's movement tick (`func_800B531C`) stores each frame's speed
   along the path (his own plus any push) at 0x800B54C8 and moves him by it,
   then puts his own speed back; the hook stores it multiplied. So he covers
   that many times the ground per frame (walking, running, flying), with his
@@ -924,8 +925,7 @@ supported yet.
   how each part of it was taught about up to four, with what was and
   wasn't verified. In a level, START on
   controller 2 drops in a second Kirby, drawn as Keeby (yellow), with full
-  health (Starting Health, 1-6; a Kirby with more drops to it, one with
-  less keeps what it has). A Kirby going down while others play on costs a
+  health. A player who leaves comes back with the health it left with. A Kirby going down while others play on costs a
   life (Deaths Use Lives, on); with none to spare it comes back with half
   the health, as does one joining with START with none left;
   holding START
@@ -1024,10 +1024,16 @@ supported yet.
   softlock). In piggyback riders turn with their carrier, but an ability's
   side pose or aim turns only the Kirby using it, and an
   ability ending with the stick still held stands on the head instead of
-  walking off. Everyone aboard steers
+  walking off. A Kirby whose model changes on a head (sitting down,
+  an ability) is drawn that frame without RT64's in-between frames, as are
+  the Kirbys drawn after it (they were matched to the wrong matrices: a
+  flash at 60 fps). Everyone aboard steers
   (buttons ORed, the d-pad and stick of whoever pushes furthest, the lead
-  first on a tie); a swap of places trades only who plays which; the
-  lead's pit or death is everyone's; a new room (the ride's end) brings
+  first on a tie); a swap of places trades only who plays which; a hit
+  costs everyone aboard one health (`change_kirby_hp`), one left with none
+  goes down and the ride goes on (the lead's place first going to the
+  healthiest rider), and the lead's pit, or a hit nobody has health
+  for, is everyone's death; a new room (the ride's end) brings
   everyone along as any does, and a ride over without one flies each back
   to the lead. When a helper in a level takes Kirby through
   a scripted move (helper.c: onto Dedede's launch platform in 3-3's fourth
@@ -1383,8 +1389,8 @@ another (the minigames' variables): the write is then made to the data;
 `code = true` in the file means the code. If the game's code does not
 compile with a cheat, the cheat is switched off and the game starts. Before
 a cheat that changes the save is first used, the save is kept as
-`saves/<name>.bin.before-cheats`. Infinite Flight is HALBERD's own, a hook
-instead of a code. `src/cheats.cpp`.
+`saves/<name>.bin.before-cheats`. HALBERD comes with a few (`recomp/cheats`,
+addresses from the decomp); Infinite Flight is a hook instead of a code. `src/cheats.cpp`.
 
 Texture filters RT64 lacks (`texture_filter = "nearest"`, a different
 filter for 2D images): RT64 filters each draw as the game's othermode says,

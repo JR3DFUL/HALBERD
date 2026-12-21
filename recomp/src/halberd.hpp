@@ -160,6 +160,7 @@ namespace halberd {
         bool needs_value = false;   // it has ?s: 0 to value_max
         bool picks_power = false;   // the value is a copy ability (power_names)
         int value_max = 0;
+        std::vector<std::string> choices;  // the value picks one of these
         bool enabled = false;       // (cheats_list) now
         int value = 0;
     };
@@ -394,6 +395,7 @@ namespace halberd {
     void coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80123354
     void coop_around_hud_pip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // draw_hp_segment
     void coop_around_hud_power(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BDAA8
+    void around_change_hp(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // change_kirby_hp: Max Health
     void coop_around_hud_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BD6E0
     void coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_8011D40C
     void coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // Kirby's death
@@ -455,6 +457,7 @@ namespace halberd {
     void coop_around_stood_on(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8011E244
     // King Dedede (coop.cpp, "dedede"): func_800F8560, the area's kind.
     void coop_around_area_kind(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+    void coop_around_change_hp(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 
     // Names a code address inside the recompiled code ("func+0x1C"), for
     // crash reports; false if the address is not in it. No allocation.

@@ -103,11 +103,11 @@ struct Settings {
     // them in [enhancements].
     bool kirby_speed_enabled = false;
     double kirby_speed = 1.5;           // multiple of Kirby's own speed, 1 to 3 (game_code.cpp)
+    int kirby_max_health = 6;           // 1 to 6 (coop.cpp, "health")
     bool infinite_flight = false;       // a cheat of HALBERD's own (cheats.cpp): puffed up, Kirby never tires (game_code.cpp)
     bool crystal_tracker = false;       // the level's crystal shards under the HUD's lives box (crystal_tracker.cpp)
     bool coop = false;                  // a second Kirby on controller 2 (coop.cpp)
     int coop_boss_scale = 100;          // co-op: % of a boss's own health added per extra player
-    int coop_starting_health = 6;       // co-op: health a Kirby joins with, 1 to 6
     bool coop_deaths_use_lives = true;  // co-op: a Kirby going down costs a life (none left: back with half the health)
     bool coop_friendly_fire = false;    // co-op: a Kirby's ability attacks hurt the other Kirby
     int coop_flight_exhaustion = 100;   // co-op: % of a floating Kirby's tiring added per Kirby on its head (coop.cpp, "ride")

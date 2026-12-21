@@ -1,0 +1,25 @@
+name = "Checkerboard Chase: One Fall to Lose"
+
+[[choices]]
+name = "Player 1"
+codes = """
+8018E28B 0000
+"""
+
+[[choices]]
+name = "Player 2"
+codes = """
+8018E28F 0000
+"""
+
+[[choices]]
+name = "Player 3"
+codes = """
+8018E293 0000
+"""
+
+[[choices]]
+name = "Player 4"
+codes = """
+8018E297 0000
+"""

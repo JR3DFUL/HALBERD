@@ -136,7 +136,7 @@ remove_black_border = false
 [mods]
 # Mods from the "mods" folder next to this file, by id: on (true) or off
 # (false). The menu's Mods page (Esc) lists them; their options are in
-# mod_config. HALBERD's own (co-op, Kirby's movement, crystal tracker) are
+# mod_config. HALBERD's own (co-op, Kirby tweaks, crystal tracker) are
 # mods too.
 
 [cheats]

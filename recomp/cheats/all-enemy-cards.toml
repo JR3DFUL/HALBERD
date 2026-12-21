@@ -1,0 +1,5 @@
+name = "All Enemy Cards"
+codes = """
+50005101 0000    # D_800D6C10, a byte a card
+800D6C10 0002
+"""
