@@ -77,6 +77,7 @@
 #include <mutex>
 #include <random>
 #include <string>
+#include <utility>
 #include <thread>
 #include <vector>
 
@@ -360,6 +361,7 @@ struct Person {
     bool own = false;    // its controller moves it (this frame)
     int start_held = 0;
     int cooldown = 0;
+    enum class Life { None, Paid, Owed } life = Life::None;  // went down: with a life to spare or not ("lives")
 };
 
 struct Coop {
@@ -2339,10 +2341,13 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
 
 // ---------------------------------------------------------------- lives
 //
-// Joining (and coming back after going down) gives a Kirby the starting
-// health (coop_starting_health, 3 of 6), and brings anyone above it down to
-// it. With coop_deaths_use_lives a Kirby that goes down while another plays
-// on costs a life, if there is one to spare. A Kirby that goes down while another plays on (Down)
+// Joining gives a Kirby the starting health (coop_starting_health, all 6).
+// With coop_deaths_use_lives a Kirby going down while others play on costs a
+// life; one that went down with none to spare, or joins (START) with none
+// left, has half. Everyone in at a level's start is free of that but those
+// down at the last one's end, and all start full again after the game took
+// a life (all down).
+// A Kirby that goes down while another plays on (Down)
 // goes through the game's own death -- its animation and cry, the death
 // music a little quieter, interrupting the level's song (see "music") --
 // without what would end the level (the world
@@ -2673,13 +2678,13 @@ void begin_down(uint8_t* rdram, const recomp_context* ctx, int i, uint32_t gobj,
     }
     music_interrupt();  // the death music (the death's own play_music is left out)
     const int person = g.k[i].person < 0 ? 0 : g.k[i].person;
+    uint32_t& lives = word(rdram, kLives);  // (1: none to spare, the HUD's 00)
+    const bool spare = static_cast<int32_t>(lives) > 1;
     if (halberd::settings().coop_deaths_use_lives) {
-        uint32_t& lives = word(rdram, kLives);  // (1: none to spare, the HUD's 00)
-        if (static_cast<int32_t>(lives) > 1) {
-            word(rdram, kLivesShown) = --lives;
-        }
+        if (spare) word(rdram, kLivesShown) = --lives;
+        g.people[person].life = spare ? Person::Life::Paid : Person::Life::Owed;
     }
-    fprintf(stdout, "[halberd] co-op: player %c is down (lives %d)\n", 'A' + person, static_cast<int>(word(rdram, kLives)));
+    fprintf(stdout, "[halberd] co-op: player %c is down, lives %d\n", 'A' + person, static_cast<int>(lives));
     if (g_trace) fprintf(stdout, "[halberd] co-op trace: down: place %d anim %d gobj %08X song %u\n", i, anim, gobj, g.song);
     fflush(stdout);
 }
@@ -4895,15 +4900,22 @@ void follow_pickup(uint8_t* rdram, int i, uint32_t from) {
     }
 }
 
-// The health a Kirby joins with ("lives").
-float join_health() {
+// The health player `person` joins with ("lives"); `late`: with START, not
+// at a level's start.
+float full_health() {
     return static_cast<float>(std::clamp(halberd::settings().coop_starting_health, 1, 6));
+}
+float join_health(uint8_t* rdram, int person, bool late) {
+    const Person::Life life = std::exchange(g.people[person].life, Person::Life::None);
+    if (!halberd::settings().coop_deaths_use_lives) return full_health();
+    const bool none_left = late && life == Person::Life::None && static_cast<int32_t>(word(rdram, kLives)) <= 1;
+    return life == Person::Life::Owed || none_left ? std::ceil(full_health() / 2.0f) : full_health();
 }
 
 // Person `person` (not in the game) joins in a free place with the starting
 // health; a Kirby with more drops to it, one with less keeps what it has.
 // The same when coming back after going down.
-void join(uint8_t* rdram, recomp_context* ctx, int person) {
+void join(uint8_t* rdram, recomp_context* ctx, int person, bool late) {
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: START (player %d)\n", person + 1);
         fflush(stdout);
@@ -4921,8 +4933,10 @@ void join(uint8_t* rdram, recomp_context* ctx, int person) {
     spawn(rdram, ctx, place, person);
     if (!g.k[place].active) return;
     if (person == 0 && lead_person() != 0) g.lead_back = place;  // player 1 again: the lead, once set up
-    const float most = join_health();
-    set_partner_health(place, most);
+    const float most = full_health();
+    set_partner_health(place, join_health(rdram, person, late));
+    fprintf(stdout, "[halberd] co-op: player %d has %.0f health, lives %d\n", person + 1, health(rdram, place),
+            static_cast<int>(word(rdram, kLives)));
     if (health(rdram, 0) > most && g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, most - health(rdram, 0));
     for_partners([&](int i) {
         if (i != place && playing(rdram, i) && health(rdram, i) > most) set_partner_health(i, most);
@@ -4973,6 +4987,7 @@ void respawn(uint8_t* rdram, recomp_context* ctx, int i) {
 void life_lost(uint8_t* rdram, recomp_context* ctx) {
     g.life_lost = false;
     g.final_down = false;
+    for (Person& p : g.people) p.life = Person::Life::None;
     g.share = {};  // (the lead's health back to full is no meal to share)
     for (Kirby& k : g.k) k.hp_seen = -1.0f;
     if (lead_person() != 0) {
@@ -4984,7 +4999,7 @@ void life_lost(uint8_t* rdram, recomp_context* ctx) {
     for (int person = 1; person < kPlayers; person++) {
         bool in = false;
         for_partners([&](int i) { in = in || (g.k[i].active && g.k[i].person == person); });
-        if (!in && (g.played & (1u << person)) != 0) join(rdram, ctx, person);
+        if (!in && (g.played & (1u << person)) != 0) join(rdram, ctx, person, false);
     }
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: a life lost: player A leads, the others back (played %X)\n", g.played);
@@ -5202,7 +5217,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         const bool test_join = tj != nullptr && word_float(rdram, kPosY) >= std::strtof(tj, nullptr) && word_float(rdram, kPosY) < 9999.0f;
         if (((who.pad.pressed & 0x1000) != 0 || test_join) && who.cooldown == 0) {
             test_joined = test_joined || test_join;
-            join(rdram, ctx, person);
+            join(rdram, ctx, person, true);
             start_out(person, false);
             who.start_held = 0;
         } else if ((who.pad.pressed & 0x1000) != 0) {
@@ -7213,7 +7228,7 @@ void carry_end(uint8_t* rdram) {
         }
     } else if (lead != 0) {
         word(rdram, kKirbyHp + 4) = word(rdram, kHudPower) = 0;
-        word(rdram, kKirbyHp) = float_bits(6.0f);
+        word(rdram, kKirbyHp) = float_bits(join_health(rdram, 0, false));  // (player 1 was down: it comes back)
     }
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: carry: player %d led%s; powers %u %u %u %u, health %.0f %.0f %.0f %.0f\n", lead + 1,
@@ -7274,7 +7289,7 @@ void start_frame(uint8_t* rdram, recomp_context* ctx) {
         bool in = lead_person() == person;
         for_partners([&](int i) { in = in || (g.k[i].active && g.k[i].person == person); });
         if (in) continue;
-        join(rdram, ctx, person);
+        join(rdram, ctx, person, false);
         carry_join(rdram, person);
         g.people[person].start_held = 0;
         joined++;

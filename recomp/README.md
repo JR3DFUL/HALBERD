@@ -923,14 +923,15 @@ supported yet.
   feature set** -- the game was made for one Kirby, and what follows is
   how each part of it was taught about up to four, with what was and
   wasn't verified. In a level, START on
-  controller 2 drops in a second Kirby, drawn as Keeby (yellow), with 3
-  health (Starting Health, 1-6): a Kirby with more drops to 3
-  (player 1's 6 split between the two), one with less keeps it (coming
-  back after going down too);
+  controller 2 drops in a second Kirby, drawn as Keeby (yellow), with full
+  health (Starting Health, 1-6; a Kirby with more drops to it, one with
+  less keeps what it has). A Kirby going down while others play on costs a
+  life (Deaths Use Lives, on); with none to spare it comes back with half
+  the health, as does one joining with START with none left;
   holding START
   for two seconds drops out. Controllers 3 and 4 drop in a third and a
   fourth Kirby the same way, green and blue, each in an object slot of its own (0x6F, 0x6E, 0x6D) with
-  its own copy of the player globals, also with 3 health; everything below holds for each partner (the camera leans
+  its own copy of the player globals; everything below holds for each partner (the camera leans
   toward the partners' middle, a boss's health grows with each player, only
   all down costs a life, the lead going down hands slot 0 to a Kirby
   playing on, any Kirby can inhale any other (a partner holds one in its
@@ -1215,7 +1216,7 @@ supported yet.
   a level starts in co-op: when the game starts playing one
   (`func_800F6AD4(0)`: a stage picked, the next, the room again after a
   lost life; not a door to the next area) everyone on a port the game
-  counts who is not in joins at once, as with START (3 health each); a
+  counts who is not in joins at once, as with START, but free; a
   player who dropped out (holding START) stays out, level after level,
   until START again. Those players are also beside Kirby in the story
   cutscenes and the Theater's movies (`func_80154D60_ovl6`, states 21 and

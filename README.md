@@ -82,8 +82,9 @@ Enable it in Esc > Mods.
 
 - 1 to 4 players, each with its own colour and HUD section.
 - Press START on a controller to join. Hold START for 2 seconds to leave.
-- Each player starts with 3 health. The level ends only when all players are down. Each death
-  uses a life. Both can be changed.
+- Each player joins with full health. Going down costs a life; with none left, you come back
+  with half health. Both can be changed.
+- The level ends only when all players are down.
 - Shared camera. Players who fall behind or into a pit fly back to the group.
 - Jump on another player to ride on their head. Stacks of riders go through doors together.
 - After eating food, touch another player to share health.

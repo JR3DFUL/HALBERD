@@ -151,7 +151,7 @@ void apply_included() {
     halberd::Settings& s = halberd::settings_for_menu();
     const halberd::Settings& d = halberd::default_settings();
     s.coop = on(kCoop);
-    s.coop_starting_health = static_cast<int>(std::clamp(std::lround(number(kCoop, "starting_health", d.coop_starting_health)), 1l, 6l));
+    s.coop_starting_health = static_cast<int>(std::clamp(std::lround(number(kCoop, "join_health", d.coop_starting_health)), 1l, 6l));
     s.coop_deaths_use_lives = flag(kCoop, "deaths_use_lives", d.coop_deaths_use_lives);
     s.coop_boss_scale = static_cast<int>(std::clamp(std::lround(number(kCoop, "boss_health", d.coop_boss_scale)), 0l, 400l));
     s.coop_friendly_fire = flag(kCoop, "friendly_fire", d.coop_friendly_fire);
@@ -166,7 +166,7 @@ void take_old_settings(const std::string& id) {
     const halberd::Settings& s = halberd::settings();
     if (id == kCoop) {
         set_setting(id, s.coop);
-        rm::set_mod_config_value(id, "starting_health", static_cast<double>(s.coop_starting_health));
+        rm::set_mod_config_value(id, "join_health", static_cast<double>(s.coop_starting_health));
         rm::set_mod_config_value(id, "deaths_use_lives", s.coop_deaths_use_lives);
         rm::set_mod_config_value(id, "boss_health", static_cast<double>(s.coop_boss_scale));
         rm::set_mod_config_value(id, "friendly_fire", s.coop_friendly_fire);

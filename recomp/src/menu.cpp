@@ -901,7 +901,7 @@ void open_folder(const std::filesystem::path& folder) {
 // How a number option reads; the mods HALBERD comes with say more.
 std::string number_format(const std::string& mod, const std::string& option, const recomp::config::ConfigOptionNumber& n) {
     static const std::map<std::pair<std::string, std::string>, const char*> kFormats = {
-        {{"halberd_co_op", "starting_health"}, "%.0f/6"},
+        {{"halberd_co_op", "join_health"}, "%.0f/6"},
         {{"halberd_co_op", "boss_health"}, "+%.0f%% per player"},
         {{"halberd_co_op", "flight_exhaustion"}, "+%.0f%% per rider"},
         {{"halberd_kirbys_movement", "speed"}, "%.2fx"},

@@ -107,8 +107,8 @@ struct Settings {
     bool crystal_tracker = false;       // the level's crystal shards under the HUD's lives box (crystal_tracker.cpp)
     bool coop = false;                  // a second Kirby on controller 2 (coop.cpp)
     int coop_boss_scale = 100;          // co-op: % of a boss's own health added per extra player
-    int coop_starting_health = 3;       // co-op: health a Kirby joins with, 1 to 6
-    bool coop_deaths_use_lives = true;  // co-op: a Kirby going down while others play on costs a life
+    int coop_starting_health = 6;       // co-op: health a Kirby joins with, 1 to 6
+    bool coop_deaths_use_lives = true;  // co-op: a Kirby going down costs a life (none left: back with half the health)
     bool coop_friendly_fire = false;    // co-op: a Kirby's ability attacks hurt the other Kirby
     int coop_flight_exhaustion = 100;   // co-op: % of a floating Kirby's tiring added per Kirby on its head (coop.cpp, "ride")
 
