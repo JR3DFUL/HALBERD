@@ -103,6 +103,8 @@ Saves, `settings.toml` and `halberd.log` are stored in the data folder:
 | macOS          | `~/Library/Application Support/halberd-recomp/` |
 | RecompLauncher | `recompdata` in the game's folder              |
 
+For portable mode, create an empty file named `portable.txt` next to the program (the `.exe`, the
+AppImage or `HALBERD.app`). HALBERD then keeps everything in a `halberd-data` folder beside it.
 
 ## Compatibility
 

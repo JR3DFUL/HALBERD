@@ -34,6 +34,8 @@ the data folder:
   Linux    ~/.local/share/halberd-recomp
   macOS    ~/Library/Application Support/halberd-recomp
   RecompLauncher: recompdata in the game's folder.
+To keep everything next to the program instead, create an empty file named
+portable.txt here; the data then goes to halberd-data/.
 
 Needs a graphics card with Vulkan (Windows: Direct3D 12 or Vulkan; macOS:
 Metal).
