@@ -175,23 +175,12 @@ uint32_t halberd::game_state() {
     return *reinterpret_cast<const uint32_t*>(rdram + (kGameStateAddr & 0x00FFFFFF));
 }
 
-// [enhancements] cutscenes_4_3, read when a cutscene starts: a change made
-// while one plays waits for the next (RT64 widening or narrowing the
-// picture mid-movie left the Theater's frame cut and shifted until the end).
-namespace {
-std::atomic<bool> g_cutscene_4_3{true};
-}
-
-void halberd::latch_cutscene_shape() {
-    g_cutscene_4_3.store(settings().cutscenes_4_3, std::memory_order_relaxed);
-}
-
 bool halberd::widescreen_now() {
     const Settings& s = settings();
     if (s.aspect_ratio == AspectMode::Original) {
         return false;
     }
-    return !cutscene_playing() || !g_cutscene_4_3.load(std::memory_order_relaxed);
+    return true;  // (a cutscene keeps its 4:3 picture inside: menu_widescreen.cpp)
 }
 
 double halberd::widescreen_target() {

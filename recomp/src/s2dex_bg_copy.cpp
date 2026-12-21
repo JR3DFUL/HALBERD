@@ -288,7 +288,9 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
                 break;
             case kOpDl: {
                 const uint32_t target = resolve(w1);
-                if (target >= 0x00800000) break;  // not game memory: nothing of the game's to fix there
+                // Not game memory: nothing of the game's to fix there, but for
+                // menu_widescreen.cpp's lists (a cutscene's border goes there).
+                if (target >= 0x00800000 && (target < 0x00A3E000 || target >= 0x00A40000)) break;
                 if (((w0 >> 16) & 0xFF) == 0) {
                     if (sp == 32) return;
                     stack[sp++] = pc;

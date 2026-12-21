@@ -91,11 +91,8 @@ namespace halberd {
     void note_rdram(uint8_t* rdram);
     uint8_t* rdram_now();  // null before the renderer is up
     uint32_t game_state();
-    // Whether the picture is widened right now: a wide aspect ratio, and
-    // in a cutscene only with [enhancements] cutscenes_4_3 off, as it was
-    // when the cutscene started (latch_cutscene_shape).
+    // Whether the picture is widened: a wide aspect ratio.
     bool widescreen_now();
-    void latch_cutscene_shape();  // a cutscene starts (game_code.cpp)
 
     // ------------------------------------------------------------ main.cpp
     // Flips between windowed and fullscreen. Main thread only.
@@ -338,6 +335,7 @@ namespace halberd {
     void coop_gulp_bind(recomp_func_t* dump_star, recomp_func_t* assign_process);  // a Kirby inhaling the other
     void coop_gulp_anim_bind(recomp_func_t* anim_set, recomp_func_t* anim_step);  // the one inhaled tumbling
     void coop_frame(uint8_t* rdram, recomp_context* ctx);  // entry of func_800F61A0
+    void coop_new_game(uint8_t* rdram, recomp_context* ctx);  // entry of func_800A2CE4 (a game from the file select)
     void coop_thread_ended(uint8_t* rdram);  // a game thread ended (halberd_run_hook): its partner window closed
     // [enhancements] coop_friendly_fire: func_8010FC30 (a player entry against
     // an enemy's) and func_801105E8 (a player body hurt).
@@ -407,6 +405,8 @@ namespace halberd {
     void coop_bind_ride(recomp_func_t* model_set);  // func_800A9760, an object's model (the Dedede ride's pose)
     // An enemy catching a Kirby (coop.cpp, "caught"): func_80169430_ovl3; func_8016BD24_ovl3 lets go.
     void coop_bind_caught(recomp_func_t* let_go);
+    // Partners put beside the lead as they start (coop.cpp, "spots"): func_800F98EC, func_800F9020.
+    void coop_bind_path(recomp_func_t* move, recomp_func_t* point);
     void coop_around_caught(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
     void coop_around_stood_on(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8011E244
     // King Dedede (coop.cpp, "dedede"): func_800F8560, the area's kind.

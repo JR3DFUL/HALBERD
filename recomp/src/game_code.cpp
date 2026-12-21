@@ -214,6 +214,7 @@ constexpr EntryHook kEntryHooks[] = {
     {"dma_overlay_load", hook_dma_overlay_load},
     {"game_tick", hook_test_attach},  // HALBERD_TEST_* aids (test_aids.cpp)
     {"func_800F61A0", halberd::coop_frame},  // a level frame, before its objects update (coop.cpp)
+    {"func_800A2CE4", halberd::coop_new_game},  // a game from the file select (coop.cpp: no one carries a power)
     {"func_80003DC0", halberd::input_sync_game_ports},  // the game's players from its ports, each frame (input.cpp)
     {"func_80170D88_ovl3", hook_infinite_flight},       // puffed-up Kirby, each frame (above)
     {"fatal_printf", hook_fatal_printf},  // (above)
@@ -230,10 +231,10 @@ struct Wrap {
     AroundFunc* around;
 };
 void around_sky_layers(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // below
+void around_particles(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // below
 // The game's cutscene player, which returns when the cutscene is over: no
 // in-between frames meanwhile (interp_guard.cpp), and co-op's partner in it.
 void around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    halberd::latch_cutscene_shape();  // (app_state.cpp: 4:3 or widened, for the whole cutscene)
     halberd::set_cutscene_playing(true);
     halberd::coop_around_cutscene(rdram, ctx, original);  // (co-op: player 2 beside Kirby)
     halberd::set_cutscene_playing(false);
@@ -243,6 +244,7 @@ constexpr Wrap kWraps[] = {
     {"func_80159A54_ovl4", halberd_test_warp_world, nullptr},  // HALBERD_WARP
     {"func_8015531C_ovl4", halberd_test_warp_level, nullptr},
     {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
+    {"func_8009E8F4", nullptr, around_particles},   // the 2D effects (widescreen)
     {"draw_kirby_lives", nullptr, halberd::crystal_tracker_around_lives},  // the HUD's lives (crystal_tracker.cpp)
     // co-op (coop.cpp)
     {"omGUpdateObj", nullptr, halberd::coop_around_update},
@@ -454,6 +456,11 @@ void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
 // game's G_TP_NONE would halve the triangles' texture coordinates, so
 // G_TP_PERSP is set for them (w is 1). RT64's state is pushed and popped
 // around the list, and S2DEX2 and its object render mode are loaded back.
+// A vertex's texture coordinate holds +-1024 texels: at 21:9 and wider a
+// half-scale layer's row (1-1's clouds) ran past that and was left as the
+// game drew it, moved by the margin, so the top of the sky broke up; such a
+// row is now drawn as several quads, each moved back by whole periods of
+// its tile's wrap (pieces_of, recentre).
 namespace sky {
 
 constexpr uint32_t kRingBase = 0x00A30000, kRingEnd = 0x00A3E000;  // physical, after coop.cpp's spare AObjs (0x00A26000-0x00A30000)
@@ -517,6 +524,38 @@ bool neutral(uint32_t op) {  // a command both microcodes read alike
     return op == 0x00 || (op >= 0xE0 && op != 0xE5);
 }
 
+// Vertex texture coordinates are s10.5: a rectangle whose s runs past
+// +-1024 texels (a half-scale layer across a 21:9 or wider rect) is drawn as
+// quads of at most kPieceS each, every one moved back by whole periods of
+// its tile's wrap.
+constexpr double kPieceS = 16384.0;
+int pieces_of(uint32_t w0, uint32_t w1, uint32_t h1, uint32_t h2) {
+    const double width = (((w0 >> 12) & 0xFFF) - ((w1 >> 12) & 0xFFF)) / 4.0;
+    const double s0 = int16_t(h1 >> 16), span = width * int16_t(h2 >> 16) / 1024.0 * 32.0;
+    if (std::max(std::fabs(s0), std::fabs(s0 + span)) < 32767.0) return 1;
+    return std::clamp(static_cast<int>(std::ceil(std::fabs(span) / kPieceS)), 1, 8);
+}
+
+// A tile's wrap along s (shift 0) or t (shift 10) in s10.5 units, 0 when it
+// clamps or has no mask: moving a coordinate by it samples the same texel.
+double wrap_period(uint32_t tile, int at) {
+    const uint32_t cm = (tile >> (8 + at)) & 3, mask = (tile >> (4 + at)) & 0xF, shift = (tile >> at) & 0xF;
+    if (mask == 0 || (cm & 2) != 0) return 0.0;
+    double p = double(1u << std::min(mask, 10u)) * ((cm & 1) ? 2.0 : 1.0) * 32.0;
+    if (shift >= 1 && shift <= 10) p *= double(1u << shift);
+    if (shift >= 11) p /= double(1u << (16 - shift));
+    return p;
+}
+
+// [a, b] moved by whole periods to lie around 0.
+void recentre(double& a, double& b, double period) {
+    if (period > 0.0 && std::max(std::fabs(a), std::fabs(b)) >= 32767.0) {
+        const double k = std::round((a + b) * 0.5 / period) * period;
+        a -= k;
+        b -= k;
+    }
+}
+
 // The emitted [from, to): each run of texture rectangles between the
 // S2DEX2-only commands becomes a call of a list drawing it as triangles.
 void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int layers, float shift_x, float shift_y,
@@ -526,14 +565,15 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
         uint32_t start, end;
         int rects;
         uint32_t rendermode;
+        int quads;
     };
     Run runs[16];
     int nruns = 0;
     uint32_t rendermode = 0xFFFFFFFF;  // the last G_OBJ_RENDERMODE (S2DEX2), none yet
-    Run cur{0, 0, 0, 0};
+    Run cur{0, 0, 0, 0, 0};
     auto close = [&]() {
         if (cur.start != 0 && cur.rects > 0 && nruns < 16) runs[nruns++] = cur;
-        cur = {0, 0, 0, 0};
+        cur = {0, 0, 0, 0, 0};
     };
     for (uint32_t a = from; a < to; a += 8) {
         const uint32_t op = rd(a) >> 24;
@@ -543,9 +583,10 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
             close();
             continue;
         }
-        if (cur.start == 0) cur = {a, a, 0, rendermode};
+        if (cur.start == 0) cur = {a, a, 0, rendermode, 0};
         if (rect) {
             cur.rects++;
+            cur.quads += pieces_of(rd(a), rd(a + 4), rd(a + 12), rd(a + 20));
             cur.end = a + 24;
             a += 16;
         }
@@ -553,10 +594,10 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
     close();
     if (nruns == 0) return;
 
-    // Room: each run's commands, a quad per rectangle, the list's own
-    // commands and a matrix.
+    // Room: each run's commands, its quads, the list's own commands and a
+    // matrix.
     uint32_t need = 0;
-    for (int r = 0; r < nruns; r++) need += (runs[r].end - runs[r].start) + runs[r].rects * 88 + 512;
+    for (int r = 0; r < nruns; r++) need += (runs[r].end - runs[r].start) + runs[r].quads * 80 + 512;
     if (need > (kRingEnd - kLists) / 4) return;
     if (g_cursor + need > kRingEnd) g_cursor = kLists;
     put_constants(rdram);
@@ -590,7 +631,7 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
         put_mtx(rdram, mtx, m);
         at += 64;
         const uint32_t list = at;
-        const uint32_t verts = list + (run.end - run.start) + 8 * 40;  // after the list
+        const uint32_t verts = list + (run.end - run.start) + run.quads * 16 + 8 * 40;  // after the list
         uint32_t vtx = verts;
         auto q = [](float v) { return static_cast<uint32_t>(std::lround(v * 4.0f)) & 0xFFF; };
         put(0xE1000000, kF3dex2Data);
@@ -610,37 +651,47 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
         put(0x00000009, 0);
         put(0xDA380002, mtx);         // gSPMatrix modelview, load, push
         bool fits = true;
+        uint32_t tiles[8] = {};  // the run's G_SETTILEs so far
         for (uint32_t a = run.start; a < run.end; a += 8) {
             const uint32_t w0 = rd(a), w1 = rd(a + 4);
             if ((w0 >> 24) != 0xE4) {
+                if ((w0 >> 24) == 0xF5) tiles[(w1 >> 24) & 7] = w1;
                 put(w0, w1);
                 continue;
             }
             const uint32_t h1 = rd(a + 12), h2 = rd(a + 20);
             a += 16;
+            const uint32_t tile = tiles[(w1 >> 24) & 7];
             const double x0 = ((w1 >> 12) & 0xFFF) / 4.0 - shift_x, y0 = (w1 & 0xFFF) / 4.0 - shift_y;
             const double x1 = ((w0 >> 12) & 0xFFF) / 4.0 - shift_x, y1 = (w0 & 0xFFF) / 4.0 - shift_y;
             const double s0 = int16_t(h1 >> 16) / 32.0, t0 = int16_t(h1 & 0xFFFF) / 32.0;
-            const double s1 = s0 + (x1 - x0) * int16_t(h2 >> 16) / 1024.0;
+            const double dsdx = int16_t(h2 >> 16) / 1024.0;
             const double t1 = t0 + (y1 - y0) * int16_t(h2 & 0xFFFF) / 1024.0;
-            const double xs[2] = {std::round(x0 * kUnitX) - lay.tx, std::round(x1 * kUnitX) - lay.tx};
             const double ys[2] = {std::round(y0 * kUnitY) - lay.ty, std::round(y1 * kUnitY) - lay.ty};
-            const double ss[2] = {s0 * 32.0, s1 * 32.0}, ts[2] = {t0 * 32.0, t1 * 32.0};
-            for (double v : {xs[0], xs[1], ys[0], ys[1], ss[0], ss[1], ts[0], ts[1]}) {
-                if (!(std::fabs(v) < 32767.0)) fits = false;
-            }
-            static const int kCorner[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-            const auto i16 = [](double v) { return static_cast<uint32_t>(static_cast<int32_t>(std::lround(v))) & 0xFFFFu; };
-            for (const auto& c : kCorner) {
-                word(rdram, vtx + 0) = (i16(xs[c[0]]) << 16) | i16(ys[c[1]]);
-                word(rdram, vtx + 4) = 0;
-                word(rdram, vtx + 8) = (i16(ss[c[0]]) << 16) | i16(ts[c[1]]);
-                word(rdram, vtx + 12) = 0xFFFFFFFF;
-                vtx += 16;
-            }
+            double ts[2] = {t0 * 32.0, t1 * 32.0};
+            recentre(ts[0], ts[1], wrap_period(tile, 10));
+            const int n = pieces_of(w0, w1, h1, h2);
             put(0xD7000002 | (((w1 >> 24) & 7) << 8), 0xFFFFFFFF);  // gSPTexture on, the rectangle's tile
-            put(0x01004008, vtx - 64);                               // four vertices
-            put(0x06000204, 0x00000406);                             // two triangles
+            for (int p = 0; p < n; p++) {
+                const double xa = x0 + (x1 - x0) * p / n, xb = p + 1 == n ? x1 : x0 + (x1 - x0) * (p + 1) / n;
+                const double xs[2] = {std::round(xa * kUnitX) - lay.tx, std::round(xb * kUnitX) - lay.tx};
+                double ss[2] = {(s0 + (xa - x0) * dsdx) * 32.0, (s0 + (xb - x0) * dsdx) * 32.0};
+                recentre(ss[0], ss[1], wrap_period(tile, 0));
+                for (double v : {xs[0], xs[1], ys[0], ys[1], ss[0], ss[1], ts[0], ts[1]}) {
+                    if (!(std::fabs(v) < 32767.0)) fits = false;
+                }
+                static const int kCorner[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+                const auto i16 = [](double v) { return static_cast<uint32_t>(static_cast<int32_t>(std::lround(v))) & 0xFFFFu; };
+                for (const auto& c : kCorner) {
+                    word(rdram, vtx + 0) = (i16(xs[c[0]]) << 16) | i16(ys[c[1]]);
+                    word(rdram, vtx + 4) = 0;
+                    word(rdram, vtx + 8) = (i16(ss[c[0]]) << 16) | i16(ts[c[1]]);
+                    word(rdram, vtx + 12) = 0xFFFFFFFF;
+                    vtx += 16;
+                }
+                put(0x01004008, vtx - 64);    // four vertices
+                put(0x06000204, 0x00000406);  // two triangles
+            }
         }
         put(0xD8380002, 64);          // gSPPopMatrix modelview
         put(0x6400000D, 1);           // gEXPopMatrixGroup
@@ -794,6 +845,153 @@ void around_sky_layers(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origi
         w32(saved[i].layer + 0x20) = saved[i].x;
         w32(saved[i].layer + 0x28) = saved[i].scale;
     }
+}
+
+// Widescreen 2D effects. func_8009E8F4 (ovl1) draws the particles (stars,
+// sparkles, dust, the inhale's gusts) as raw RDP texture rectangles: each
+// one's position goes through the current camera's projection (its 4:3
+// aspect) and is dropped when it falls outside -1..1, then placed with the
+// camera's viewport, and rectangle coordinates below 0 are cut off. RT64
+// keeps such a rectangle where it belongs beside the widened 3D, but its
+// scissor at the 4:3 bounds, so effects vanished at the old edge. While it
+// runs, a camera drawing the whole 320 width has its projection widened by
+// the widescreen factor (aspect, or an orthographic camera's left/right)
+// and its viewport's x scale by the same, so -1..1 covers the picture
+// shown and every position comes out as before, and its viewport moved
+// right by `shift` pixels so nothing on screen is below 0. Afterwards each
+// rectangle becomes RT64's extended one (signed coordinates), moved back,
+// and the effects' scissor is stretched to the picture (gEXSetScissorAspect)
+// for their draws. The camera is put back; nothing the game keeps changes.
+// (With remove_black_border the rectangles get border_zoom.cpp's zoom here,
+// which does not read extended ones.)
+namespace particles {
+
+constexpr uint32_t kCamera = 0x8004A7C8;  // omCurrentCamera: its GObj, the Camera at +0x3C
+constexpr uint32_t kExHook = 0xE0525464, kExEnable = 0x10000064, kExDisable = 0x20000000;
+constexpr uint32_t kExTexRect = 0x64000002;         // G_EX_TEXRECT_V1
+constexpr uint32_t kExScissorAspect = 0x64000034;   // G_EX_SETSCISSORASPECT_V1
+constexpr uint32_t kOriginNone = 0x800;
+
+uint32_t& word(uint8_t* rdram, uint32_t a) {
+    return *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC));
+}
+int16_t& half(uint8_t* rdram, uint32_t a) {
+    return *reinterpret_cast<int16_t*>(rdram + ((a & 0x00FFFFFE) ^ 2));
+}
+
+// A list of ours: `first` (a command of the game's, replaced by the call),
+// then two more; from the sky's ring.
+uint32_t list3(uint8_t* rdram, const uint32_t (&cmds)[6]) {
+    if (sky::g_cursor + 32 > sky::kRingEnd) sky::g_cursor = sky::kLists;
+    const uint32_t at = sky::g_cursor;
+    sky::g_cursor += 32;
+    for (int i = 0; i < 6; i++) word(rdram, at + 4 * i) = cmds[i];
+    word(rdram, at + 24) = 0xDF000000;
+    word(rdram, at + 28) = 0;
+    return at;
+}
+
+void around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const float widen = halberd::widescreen_factor();
+    const uint32_t head = static_cast<uint32_t>(ctx->r6);  // Gfx**
+    const uint32_t cam_obj = word(rdram, kCamera);
+    const uint32_t cam = cam_obj != 0 ? word(rdram, cam_obj + 0x3C) : 0;
+    if (!(widen > 1.001f) || head == 0 || cam == 0) {
+        original(rdram, ctx);
+        return;
+    }
+    // A camera across the screen (its viewport x centred, 150 or 160 pixels
+    // each way), with a projection: one of the kinds func_8009E8F4's switch reads as
+    // the projection (3/4/other: perspective, 5: orthographic).
+    const uint32_t count = word(rdram, cam + 0x60);
+    int proj = 0;  // 1 perspective, 2 orthographic
+    for (uint32_t i = 0; i < count && i < 2; i++) {
+        const uint32_t m = word(rdram, cam + 0x64 + 4 * i);
+        const uint8_t kind = m != 0 ? rdram[((m + 4) & 0x00FFFFFF) ^ 3] : 0;
+        if (kind == 5) proj = 2;
+        else if (kind < 6 || kind > 17) proj = 1;
+    }
+    const int shift = static_cast<int>(std::ceil(160.0f * (widen - 1.0f))) + 16;  // pixels
+    const int16_t vscale = half(rdram, cam + 8);
+    if (proj == 0 || vscale < 600 || vscale > 640 || half(rdram, cam + 0x10) != 640 ||
+        160 + 160 * widen + shift > 1000.0f) {
+        original(rdram, ctx);
+        return;
+    }
+    const uint32_t saved[3] = {word(rdram, cam + 0x1C), word(rdram, cam + 0x20), word(rdram, cam + 0x24)};
+    auto f32 = [&](uint32_t a) { return float_of(static_cast<int32_t>(word(rdram, a))); };
+    auto set_f32 = [&](uint32_t a, float v) { word(rdram, a) = static_cast<uint32_t>(bits_of(v)); };
+    if (proj == 1) {
+        set_f32(cam + 0x24, f32(cam + 0x24) * widen);  // persp.aspect
+    } else {
+        const float l = f32(cam + 0x1C), r = f32(cam + 0x20), mid = (l + r) * 0.5f;  // ortho.left, right
+        set_f32(cam + 0x1C, mid + (l - mid) * widen);
+        set_f32(cam + 0x20, mid + (r - mid) * widen);
+    }
+    half(rdram, cam + 8) = static_cast<int16_t>(std::lround(vscale * widen));
+    half(rdram, cam + 0x10) = static_cast<int16_t>(640 + 4 * shift);
+    const uint32_t from = word(rdram, head) & 0x00FFFFFF;
+    original(rdram, ctx);
+    const uint32_t to = word(rdram, head) & 0x00FFFFFF;
+    word(rdram, cam + 0x1C) = saved[0];
+    word(rdram, cam + 0x20) = saved[1];
+    word(rdram, cam + 0x24) = saved[2];
+    half(rdram, cam + 8) = vscale;
+    half(rdram, cam + 0x10) = 640;
+    if (!(to > from + 16 && to - from < 0x40000)) return;
+
+    // border_zoom.cpp's zoom, for remove_black_border.
+    const bool zoom = halberd::settings().remove_black_border;
+    constexpr double kZoom = 16.0 / 15.0, kToY = 0.5 * halberd::kBorderCropRows * 4.0;
+    auto i16 = [](double v) { return static_cast<uint32_t>(static_cast<uint16_t>(std::clamp<long>(std::lround(v), -32768L, 32767L))); };
+    for (uint32_t a = from; a + 24 <= to; a += 8) {
+        const uint32_t w0 = word(rdram, a), w1 = word(rdram, a + 4);
+        if ((w0 >> 24) != 0xE4 || (word(rdram, a + 8) >> 24) != 0xE1 || (word(rdram, a + 16) >> 24) != 0xF1) continue;
+        const uint32_t h1 = word(rdram, a + 12), h2 = word(rdram, a + 20);
+        int ulx = (w1 >> 12) & 0xFFF, lrx = (w0 >> 12) & 0xFFF;
+        if (lrx < ulx) lrx += 0x1000;  // past 1024 pixels: the game's 12 bits wrapped
+        double x0 = ulx - 4.0 * shift, x1 = lrx - 4.0 * shift, y0 = w1 & 0xFFF, y1 = w0 & 0xFFF;
+        double s = int16_t(h1 >> 16), t = int16_t(h1 & 0xFFFF), dsdx = int16_t(h2 >> 16), dtdy = int16_t(h2 & 0xFFFF);
+        if (zoom) {
+            x0 = 640.0 + (x0 - 640.0) * kZoom;
+            x1 = 640.0 + (x1 - 640.0) * kZoom;
+            y0 = kToY + (y0 - 480.0) * kZoom;
+            y1 = std::min(kToY + (y1 - 480.0) * kZoom, 230.0 * 4.0);  // the framebuffer's last row
+            dsdx /= kZoom;
+            dtdy /= kZoom;
+            if (y0 < 0.0) {
+                t += (-y0 / 4.0) * dtdy / 32.0;
+                y0 = 0.0;
+            }
+            if (y1 <= y0) {
+                for (int i = 0; i < 6; i++) word(rdram, a + 4 * i) = 0;  // nothing left on screen
+                a += 16;
+                continue;
+            }
+        }
+        word(rdram, a + 0) = kExTexRect;
+        word(rdram, a + 4) = ((w1 >> 24) & 7) | (kOriginNone << 3) | (kOriginNone << 15);
+        word(rdram, a + 8) = (i16(x0) << 16) | i16(y0);
+        word(rdram, a + 12) = (i16(x1) << 16) | i16(y1);
+        word(rdram, a + 16) = (i16(s) << 16) | i16(t);
+        word(rdram, a + 20) = (i16(dsdx) << 16) | i16(dtdy);
+        a += 16;
+    }
+    // The first and last commands (a pipe sync, a render mode) become calls
+    // that also turn the extended commands and the stretched scissor on/off.
+    const uint32_t first[6] = {word(rdram, from), word(rdram, from + 4), kExHook, kExEnable, kExScissorAspect, 1};
+    const uint32_t last[6] = {word(rdram, to - 8), word(rdram, to - 4), kExScissorAspect, 0, kExHook, kExDisable};
+    const uint32_t on = list3(rdram, first), off = list3(rdram, last);
+    word(rdram, from) = 0xDE000000;
+    word(rdram, from + 4) = on;
+    word(rdram, to - 8) = 0xDE000000;
+    word(rdram, to - 4) = off;
+}
+
+} // namespace particles
+
+void around_particles(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    particles::around_draw(rdram, ctx, original);
 }
 
 constexpr uint32_t kHookBase = 0x80F00000;  // nothing of the game is there
@@ -1526,6 +1724,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     halberd::coop_bind_flyback_star(only_func_at(0x800A9864));  // func_800A9864
     halberd::coop_bind_star_mix(only_func_at(0x801BC27C));  // func_801BC27C_ovl7, reqMixStarTrk
     halberd::coop_bind_caught(only_func_at(0x8016BD24));  // func_8016BD24_ovl3: Kirby let go by an enemy
+    halberd::coop_bind_path(only_func_at(0x800F98EC), only_func_at(0x800F9020));  // along a slot's path, a point of it
     halberd::coop_bind_ride(only_func_at(0x800A9760));  // func_800A9760: an object's model (piggyback)
     // func_800296C0 (alCSPNew), func_8002CEC0 (alCSPSetBank), auRomRead, alCSeqNew, alCSPSetSeq, alCSPPlay,
     // func_8002D180 (alCSPStop), alCSPSetVol, n_alCSPSetChlPriority, n_alSynSetVol

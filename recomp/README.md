@@ -613,7 +613,7 @@ one-line summary of the settings in effect.
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
 | `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_filter_preset` (the 2D texture filter: `""` off, `"xbrz-cpu"`: xBRZ on the CPU, `texture_upscale` (2-6) times larger, `"pixel-1"` / `"pixel-2"` / `"pixel-4"`: Pixelated 1:1, 1/2 or 1/4 on the CPU (`"pixel-8"` / `"pixel-16"` of 0.2.1 load as `"pixel-4"`), or a shader preset's path in `filters/texture`, e.g. `"scalefx.slangp"`, run at the preset's own scale; each texture is enlarged the first time it is drawn, through RT64's texture dump and replacements, and kept in `cache/textures/<filter>/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; older files' `texture_upscale` = 2-6 without this key mean `"xbrz-cpu"`; `src/texture_upscale.cpp`, Shader filters below); `screen_filter_preset` (a shader preset from `filters/screen` run on the finished picture every frame, e.g. `"crt-geom.slangp"`, `""` off; a value that is not in its own folder is looked for in the other one; below); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below); `path_tracing` (false: path traced sun and sky light over the game's picture, below) |
 | `[audio]` | `volume` (0-100, default 100) |
-| `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false: Kirby's movement) with `kirby_speed` (1.0-3.0, default 1.5) and `infinite_flight` (false); `cutscenes_4_3` (true: in widescreen, story cutscenes and Theater movies stay 4:3; older files' `menus_4_3` is ignored); `remove_black_border` (false); `crystal_tracker` (false: the level's crystal shards under the HUD's lives box); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
+| `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false: Kirby's movement) with `kirby_speed` (1.0-3.0, default 1.5) and `infinite_flight` (false); `remove_black_border` (false); `crystal_tracker` (false: the level's crystal shards under the HUD's lives box); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
 | `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
 | `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `connected_ports` (`"auto"` or 1-4; see Controllers) |
 | `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
@@ -835,7 +835,20 @@ entry in `page_enhancements` (`src/menu.cpp`).
   offset kept continuous across the game's wraps: RT64 moves the layer
   smoothly between frames. The game draws the layers a margin past the
   sky's rect (in widescreen, out to the widened sides, at their own size)
-  and the RDP scissor keeps the rect (`game_code.cpp`, `sky::draw`).
+  and the RDP scissor keeps the rect (`game_code.cpp`, `sky::draw`). A
+  triangle's texture coordinate only reaches +-1024 texels, which a
+  half-scale layer's row passes at 21:9 and wider (1-1's clouds); such a
+  row was left as the game drew it, a margin too low, and the top of the
+  sky broke up. It is now cut into several quads, each moved back by whole
+  periods of its tile's wrap. The 2D effects (`func_8009E8F4`: stars,
+  sparkles, dust, the inhale's gusts, as raw texture rectangles) were
+  dropped once their centre left the 4:3 projection and cut at the 4:3
+  scissor, since texture rectangles cannot go left of 0 and RT64 keeps a
+  small one's scissor at 4:3. While they are drawn, a camera across the
+  screen has its projection and viewport widened by the widescreen factor
+  (positions unchanged) and its viewport moved right, and afterwards the
+  rectangles become RT64's extended ones (signed), moved back, drawn
+  with the scissor stretched to the picture (`particles::around_draw`).
   Menus are widescreen too: RT64 widens their 3D (planet select, the
   stage select's book and cast, game over), and their 2D backdrops, all
   S2DEX2 `G_BG_1CYC` pictures laid out for 4:3, are drawn at 4:3 with the
@@ -847,12 +860,15 @@ entry in `page_enhancements` (`src/menu.cpp`).
   (`src/menu_widescreen.cpp`). Before, RT64 stretched a backdrop that
   spans the frame (the title's logo, the cork board) and left the others
   at 4:3, with the 3D scene beside the stage select's tiles.
-  `cutscenes_4_3` (default true; menu "4:3 Cutscenes"): story cutscenes
-  and Theater movies stay at 4:3. It is read when a cutscene starts
-  (`game_code.cpp` `around_cutscene`): RT64 changing the picture's shape
-  in the middle of a Theater movie left the movie's frame cut and shifted
-  until it ended. RT64's aspect is switched by the first task drawn at
-  the new shape (`rt64_context.cpp`, `sync_widescreen`).
+  Story cutscenes and Theater movies keep their movie at 4:3 and extend
+  their border the same way (it is a `G_BG_COPY`, which `fix_bg_copy`
+  then turns into texture rectangles): each viewport in a cutscene gets an
+  extended origin, so RT64 does not widen the movie's 3D, and the movie
+  window's fill rectangles (black and depth), which RT64 clears as wide as
+  their framebuffer pair's scissor, come after one pixel under the whole
+  frame's scissor. The commands replaced in the game's lists are put back
+  before the next task (one of the viewports is in a list built once).
+  Older files' `menus_4_3` and `cutscenes_4_3` are ignored.
 - Remove black border (`remove_black_border`): the game never draws the
   outer 10 pixels of its frame (its scissor is 10..310 x 10..230), so the
   picture has a black frame inside the framebuffer, which RT64's own
@@ -997,8 +1013,8 @@ entry in `page_enhancements` (`src/menu.cpp`).
   places (before, a partner could get on alone and a player 2-4 lead hopped
   in as pink Kirby); a lead riding a partner's head when a raft or sled
   claims it is first put at the partner's feet (it hung in the air, a
-  softlock). In piggyback each Kirby in a stack faces its own way (its own
-  stick turns it, an ability's side pose or aim turns only it), and an
+  softlock). In piggyback riders turn with their carrier, but an ability's
+  side pose or aim turns only the Kirby using it, and an
   ability ending with the stick still held stands on the head instead of
   walking off. Everyone aboard steers
   (buttons ORed, the d-pad and stick of whoever pushes furthest, the lead
@@ -1198,8 +1214,25 @@ entry in `page_enhancements` (`src/menu.cpp`).
   cutscenes and the Theater's movies (`func_80154D60_ovl6`, states 21 and
   34) without having played. Leaving a level (not for its next area)
   with player 2-4 leading gives player 1 the lead (the menus' controller)
-  back. START on a port in a level that brings no one in says why in the
+  back, and each player keeps their own power and health: player 1
+  playing as a partner trades the player globals with the leader, and a
+  player down then starts afresh; the powers (and healths, up to a
+  joiner's 3) of those who join at the next level's start are their own
+  from the last level's end (none after a game from the file select,
+  `func_800A2CE4`). A combined power star meeting a plain one (or a
+  Kirby's power) swaps a power with it: one of its pair, at random, makes
+  way for the other, and the power left over is a star on the loose; two
+  combined ones swap one each. Food taken on a helper's ride (King
+  Dedede, Waddle Dee's vehicles) heals everyone aboard at once. START on a port in a level that brings no one in says why in the
   log (the port not connected for the game, just left, no free place).
+  A partner made on the lead's spot (a level's start, a new room, a join)
+  no longer walks out of the lead: it is put at once beside it along the
+  path (`func_800F98EC`, `func_800F9020`; picture left or right, the
+  side a scene draws it on), so it is there from the first frame; after a
+  new room's walk out of its door it eases from where its copy was drawn.
+  In 4-5's lava each takes a stepping stone of its own. The goal game's
+  camera (the prize wheel's process) waits until every Kirby has landed,
+  not only the lead (`D_800E9C60[0]`).
   The partner flies back
   when far apart (450 units) as well as off screen, and the camera never
   leans more than 120 units from the lead. The lean eases once per camera
@@ -1293,7 +1326,8 @@ entry in `page_enhancements` (`src/menu.cpp`).
   enemy to the lead (or to player 2);
   `HALBERD_COOP_TEST_POWER=<lead>,<partner>[,...]` gives
   powers after a join, `HALBERD_COOP_TEST_DROP=<frame>[,<lead's frame>]`
-  knocks one loose, and `HALBERD_COOP_TEST_P2="<frame>:<buttons>[:<held>[:<stick x>]],..."`
+  knocks one loose, `HALBERD_COOP_TEST_LEAD=<frame>[:<health>:<the old lead's>]`
+  makes the first partner the lead then (once), and `HALBERD_COOP_TEST_P2="<frame>:<buttons>[:<held>[:<stick x>]],..."`
   presses controller 2 that many frames into a level (`HALBERD_COOP_TEST_P3`,
   `_P4`: controllers 3 and 4).
   A partner on no piece of the room's path (its node not one of the

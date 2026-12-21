@@ -560,8 +560,8 @@ public:
             fflush(stdout);
         }
         halberd::stats().last_ucode.store(task->t.ucode, std::memory_order_relaxed);
-        halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
         halberd::menu_widescreen(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
+        halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);  // (also in menu_widescreen's lists)
         filter_undo_.clear();
         if (halberd::texture_filter_active()) {
             halberd::texture_filter_apply(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF,
@@ -695,9 +695,9 @@ public:
         log_frame_rates();
     }
 
-    // [enhancements] cutscenes_4_3: a cutscene is shown at 4:3 and the rest
-    // widened; RT64 is told when that changes (by the first task drawn at
-    // the new shape, or the screen update before it).
+    // RT64's aspect follows widescreen_now(); RT64 is told when it changes
+    // (by the first task drawn at the new shape, or the screen update
+    // before it).
     void sync_widescreen() {
         const bool wide = halberd::widescreen_now();
         if (wide != widescreen_applied_) {
