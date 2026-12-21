@@ -867,7 +867,7 @@ void page_enhancements(halberd::Settings& s) {
             }
             char other[32];
             snprintf(other, sizeof(other), "%.2f:1", s.aspect_ratio_target);
-            sub_row("Shape");
+            sub_row("Aspect Ratio");
             if (int chosen = 0; pick("##aspect", chosen, kShapes, 5, current, other)) {
                 s.aspect_ratio = chosen == 0 ? halberd::AspectMode::Expand : halberd::AspectMode::Manual;
                 if (chosen >= 1) s.aspect_ratio_target = kRatios[chosen];
