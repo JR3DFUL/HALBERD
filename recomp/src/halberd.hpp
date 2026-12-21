@@ -29,7 +29,7 @@ struct Application;
 }
 
 namespace halberd {
-    inline constexpr const char* kVersion = "0.2.1";
+    inline constexpr const char* kVersion = "0.2.2";
     inline constexpr const char* kExpectedRomSha1 = "6cea2d46b929a3bb347b060a77fccc83526fb855";
     inline constexpr const char8_t* kGameId = u8"kirby64.n64.us.1.0";
     inline constexpr const char* kDisplayName = "Kirby 64: The Crystal Shards (US)";
