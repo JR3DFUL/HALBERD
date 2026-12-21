@@ -85,7 +85,7 @@ void halberd::texture_filter_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_d
         const uint32_t w0 = rd32(rdram, pc), w1 = rd32(rdram, pc + 4);
         const uint32_t here = pc;
         const uint8_t op = static_cast<uint8_t>(w0 >> 24);
-        pc += 8;
+        pc += 8 + halberd::ex_command_data(w0);
         if (!s2dex && (op == kOpTri1 || op == kOpTri2 || op == kOpQuad)) {
             mark(true);
             continue;

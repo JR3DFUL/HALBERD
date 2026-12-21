@@ -1,0 +1,55 @@
+group = "Bumper Crop Bump"
+
+[[cheats]]
+name = "All Levels"
+codes = """
+800D6BBA 0003
+"""
+
+[[cheats]]
+name = "Player 1: Lots of Fruit"
+codes = """
+8018E1E0 0063
+"""
+
+[[cheats]]
+name = "Player 2: Lots of Fruit"
+codes = """
+8018E1E1 0063
+"""
+
+[[cheats]]
+name = "Player 3: Lots of Fruit"
+codes = """
+8018E1E2 0063
+"""
+
+[[cheats]]
+name = "Player 4: Lots of Fruit"
+codes = """
+8018E1E3 0063
+"""
+
+[[cheats]]
+name = "Player 1: No Fruit"
+codes = """
+8018E1E0 0000
+"""
+
+[[cheats]]
+name = "Player 2: No Fruit"
+codes = """
+8018E1E1 0000
+"""
+
+[[cheats]]
+name = "Player 3: No Fruit"
+codes = """
+8018E1E2 0000
+"""
+
+[[cheats]]
+name = "Player 4: No Fruit"
+codes = """
+8018E1E3 0000
+"""

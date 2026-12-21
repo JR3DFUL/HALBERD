@@ -614,7 +614,7 @@ one-line summary of the settings in effect.
 | `[audio]` | `volume` (0-100, default 100) |
 | `[enhancements]` | `remove_black_border` (false) |
 | `[mods]` | `<id> = true/false` per mod, see Mods; a mod's options are in `mod_config/<id>.json` |
-| `[cheats]` | `<file name> = true/false` per cheat, see Cheats; `[cheat_values]` has the value picked for one |
+| `[cheats]` | `<file name> = true/false` per cheat (`<file name>-<cheat>` in a file of several), see Cheats; `[cheat_values]` has the value picked for one |
 | `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `connected_ports` (`"auto"` or 1-4; see Controllers) |
 | `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
 | `[controller]` | the same controls as SDL game-controller names (`"a"`, `"start"`, `"leftshoulder"`, `"lefttrigger"`, `"righty-"`, ...); `stick` (`left`/`right`/`none`); `deadzone` (0.12, radial, rescaled); `axis_threshold` (0.5, for triggers and stick directions bound to buttons); `rumble` (0-100); `stick_as_dpad` (true: the stick also presses the D-pad directions past half way) |
@@ -1345,7 +1345,7 @@ supported yet.
   inhales it) and 1-4 (Whispy Woods turns to the one it chose). Helpers
   are untested with two players, and of the bosses only Whispy Woods
   (both halves knocked out
-  with the test aid below, the crystal pose for two). `HALBERD_COOP_TRACE=1` logs player 2 once a second and the
+  with the test aid below, the crystal pose for two). `HALBERD_CHECK_LISTS=1` checks the game's particle lists around every hook and names the one that broke them. `HALBERD_COOP_TRACE=1` logs player 2 once a second and the
   lead's actions; `HALBERD_COOP_TEST_BOSS_KO=<frames>` knocks a boss out
   that long after its bar starts (Whispy Woods, or a boss taking damage
   through `D_800EC660`); `HALBERD_COOP_TEST_TARGET=1` (or `2`) sends every
@@ -1386,6 +1386,20 @@ not (several in a row: all of them); `5000nnss vvvv` repeats the next write
 `nn` times, the address advancing `ss` and the value `vvvv`; `DE` and the
 other cartridge setup codes are left out. A value with `?`s is picked in the
 menu. Button conditions (`D0098AB4`, `D0098AB5`) read the controllers.
+
+A file can also hold several cheats, each with its own switch, listed in the
+menu under a heading that opens (`recomp/cheats/crystals.toml`). Each one's
+key in `[cheats]` is `<file name>-<its name>`, as `crystals-pop-star-1`:
+
+```toml
+group = "Crystals"
+
+[[cheats]]
+name = "Pop Star 1"
+codes = """
+800D6BC8 0007
+"""
+```
 
 A write to game data is done every VI while the cheat is on, as a GameShark
 does. A write into the game's code changes the instruction the live

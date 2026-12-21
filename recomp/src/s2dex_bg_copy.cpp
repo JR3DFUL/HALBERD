@@ -281,7 +281,7 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
     for (int n = 0; n < (1 << 20); n++) {
         const uint32_t w0 = rd32(rdram, pc), w1 = rd32(rdram, pc + 4);
         const uint32_t here = pc;
-        pc += 8;
+        pc += 8 + ex_command_data(w0);
         switch (w0 >> 24) {
             case kOpMoveWord:
                 if (((w0 >> 16) & 0xFF) == 0x06) seg[((w0 & 0xFFFF) >> 2) & 0xF] = w1 & 0x00FFFFFF;

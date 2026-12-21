@@ -1,5 +1,0 @@
-name = "All Minigame Levels"
-codes = """
-50000301 0000    # D_800D6BB8 + 1, a byte a minigame
-800D6BB9 0003
-"""

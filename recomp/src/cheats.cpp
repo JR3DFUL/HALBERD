@@ -21,8 +21,10 @@
 //                                   address advancing ss, the value vvvv
 //   DE, EE, FF, 3C                  the cartridge's own setup: not needed,
 //                                   left out
-// A value written with ?s (00??) is the player's to pick in the menu. So is
-// one of the file's [[choices]] (a name and codes each), used after `codes`.
+// A value written with ?s (00??) is the player's to pick in the menu.
+//
+// A file can also hold several cheats, listed together in the menu under
+// `group`: a `name` and `codes` for each of its [[cheats]].
 //
 // A write to game data is done every VI while the cheat is on, as a
 // GameShark does. Two things differ from the console's memory:
@@ -75,7 +77,6 @@ struct Op {
 struct Cheat {
     halberd::CheatInfo info;
     std::vector<Op> ops;
-    std::vector<std::vector<Op>> choices;  // by value
     bool wants_code = false;  // the file's `code = true`
     std::atomic<bool> enabled{false};
     std::atomic<int> value{0};
@@ -257,41 +258,30 @@ void look_up(uint32_t a, int& functions, bool& also_data) {
     also_data = parts > functions;
 }
 
-// All of a cheat's codes, its choices' included.
-template <typename F>
-void each_op(Cheat& c, F&& f) {
-    for (Op& op : c.ops) f(op);
-    for (auto& ops : c.choices) {
-        for (Op& op : ops) f(op);
-    }
-}
-
 // Which of its writes go into the game's code.
 void find_code_writes(Cheat& c) {
     c.info.changes_code = false;
-    each_op(c, [&](Op& op) {
+    for (Op& op : c.ops) {
         op.code = false;
-        if (!is_write(op.kind)) return;
+        if (!is_write(op.kind)) continue;
         int functions = 0;
         bool also_data = false;
         look_up(op.address, functions, also_data);
-        if (functions == 0 || (also_data && !c.wants_code)) return;
+        if (functions == 0 || (also_data && !c.wants_code)) continue;
         op.code = true;
         c.info.changes_code = true;
         if (functions > 1) {
             c.info.problem = "Its address is code in several parts of the game.";
         } else if (op.guarded) {
             c.info.problem = "A condition cannot guard a change to the game's code.";
-        } else if (op.pick != 0 || !c.choices.empty()) {
+        } else if (op.pick != 0) {
             c.info.problem = "Pick one first and write it as a code of its own: this changes the game's code.";
         }
-    });
+    }
 }
 
 void describe(Cheat& c) {
-    c.info.needs_value = !c.choices.empty();
-    c.info.value_max = std::max(0, static_cast<int>(c.choices.size()) - 1);
-    each_op(c, [&](const Op& op) {
+    for (const Op& op : c.ops) {
         if (op.pick != 0) {
             c.info.needs_value = true;
             c.info.value_max = std::max<int>(c.info.value_max, op.pick);
@@ -299,60 +289,86 @@ void describe(Cheat& c) {
         }
         if (!is_write(op.kind)) {
             if (op.address >= kPifRam && op.address < kPifRam + 0x40) c.info.uses_buttons = true;
-            return;
+            continue;
         }
         for (const auto& s : kSaved) {
             const uint32_t last = op.address + op.step * static_cast<uint32_t>(op.count - 1);
             if (last >= s[0] && op.address < s[1]) c.info.changes_save = true;
         }
-    });
+    }
     if (c.info.picks_power) c.info.value_max = static_cast<int>(halberd::power_names().size()) - 1;
 }
 
-std::shared_ptr<Cheat> read_cheat(const fs::path& file) {
-    auto c = std::make_shared<Cheat>();
-    c->info.id = file.stem().string();
-    c->info.name = c->info.id;
+// "Lots of Fruit!" -> "lots-of-fruit"
+std::string slug(const std::string& name) {
+    std::string id;
+    for (char ch : name) {
+        if (std::isalnum(static_cast<unsigned char>(ch))) {
+            id += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        } else if (!id.empty() && id.back() != '-') {
+            id += '-';
+        }
+    }
+    while (!id.empty() && id.back() == '-') id.pop_back();
+    return id.empty() ? "cheat" : id.substr(0, 60);
+}
+
+void read_codes(Cheat& c, const toml::table& t) {
+    if (auto name = t["name"].value<std::string>()) c.info.name = *name;
+    const auto codes = t["codes"].value<std::string>();
+    if (!codes) {
+        c.info.problem = "The file has no codes.";
+    } else if (!parse_codes(*codes, c.ops, c.info.problem)) {
+        c.ops.clear();
+    } else if (c.ops.empty()) {
+        c.info.problem = "Only sets up the cartridge: not needed here.";
+    }
+}
+
+std::vector<std::shared_ptr<Cheat>> read_cheats(const fs::path& file) {
+    std::vector<std::shared_ptr<Cheat>> found;
+    auto add = [&](const std::string& id) -> Cheat& {
+        found.push_back(std::make_shared<Cheat>());
+        found.back()->info.id = found.back()->info.name = id;
+        return *found.back();
+    };
+    const std::string stem = file.stem().string();
     try {
         std::ifstream in(file, std::ios::binary);
         std::stringstream buf;
         buf << in.rdbuf();
         const toml::table t = toml::parse(buf.str(), file.string());
-        if (auto name = t["name"].value<std::string>()) c->info.name = *name;
-        if (auto author = t["author"].value<std::string>()) c->info.author = *author;
-        c->wants_code = t["code"].value_or(false);
-        auto codes = t["codes"].value<std::string>();
-        if (const toml::array* list = t["choices"].as_array()) {
+        const toml::array* list = t["cheats"].as_array();
+        if (list == nullptr) {
+            read_codes(add(stem), t);
+        } else {
             for (const toml::node& n : *list) {
                 const toml::table* one = n.as_table();
-                const std::string text = one != nullptr ? (*one)["codes"].value_or(std::string()) : "";
-                std::vector<Op> ops;
-                if (!c->info.problem.empty() || !parse_codes(text, ops, c->info.problem)) break;
-                c->choices.push_back(std::move(ops));
-                c->info.choices.push_back((*one)["name"].value_or(std::to_string(c->choices.size())));
+                if (one == nullptr) continue;
+                Cheat& c = add(stem + "-" + slug((*one)["name"].value_or(std::to_string(found.size() + 1))));
+                c.info.group = t["group"].value_or(stem);
+                read_codes(c, *one);
             }
-            if (!c->info.problem.empty()) c->choices.clear();
         }
-        if (!c->info.problem.empty()) {
-        } else if (!codes && c->choices.empty()) {
-            c->info.problem = "The file has no codes.";
-        } else if (codes && !parse_codes(*codes, c->ops, c->info.problem)) {
-            c->ops.clear();
-        } else if (c->ops.empty() && c->choices.empty()) {
-            c->info.problem = "Only sets up the cartridge: not needed here.";
+        for (auto& c : found) {
+            c->info.author = t["author"].value_or(std::string());
+            c->wants_code = t["code"].value_or(false);
         }
     } catch (const toml::parse_error& e) {
         std::ostringstream why;
         why << "Line " << e.source().begin.line << ": " << e.description();
-        c->info.problem = why.str();
+        found.clear();
+        add(stem).info.problem = why.str();
     }
-    describe(*c);
-    if (c->info.needs_value) {
-        const int first = c->info.picks_power ? 1 : 0;
-        c->value.store(std::clamp(settings_value(c->info.id, first), 0, c->info.value_max));
+    for (auto& c : found) {
+        describe(*c);
+        if (c->info.needs_value) {
+            const int first = c->info.picks_power ? 1 : 0;
+            c->value.store(std::clamp(settings_value(c->info.id, first), 0, c->info.value_max));
+        }
+        if (!g_functions.empty()) find_code_writes(*c);
     }
-    if (!g_functions.empty()) find_code_writes(*c);
-    return c;
+    return found;
 }
 
 void log_cheat(const Cheat& c) {
@@ -433,16 +449,23 @@ void halberd::cheats_load() {
     g_cheats.clear();
     g_cheats.push_back(flight_cheat());
     for (const fs::path& file : files) {
-        std::shared_ptr<Cheat> c = read_cheat(file);
-        if (std::any_of(g_cheats.begin(), g_cheats.end(), [&](const auto& o) { return o->info.id == c->info.id; })) continue;
-        const bool on = settings_entry(c->info.id);
-        c->enabled.store(on && c->info.problem.empty());
-        c->info.enabled_at_start = c->enabled.load();
-        keep = keep || (c->enabled && c->info.changes_save);
-        log_cheat(*c);
-        g_cheats.push_back(std::move(c));
+        for (std::shared_ptr<Cheat>& c : read_cheats(file)) {
+            if (std::any_of(g_cheats.begin(), g_cheats.end(), [&](const auto& o) { return o->info.id == c->info.id; })) continue;
+            const auto& in = settings_list();
+            const bool on = std::any_of(in.begin(), in.end(), [&](const auto& e) { return e.first == c->info.id && e.second; });
+            c->enabled.store(on && c->info.problem.empty());
+            c->info.enabled_at_start = c->enabled.load();
+            keep = keep || (c->enabled && c->info.changes_save);
+            if (on || !c->info.problem.empty()) log_cheat(*c);
+            g_cheats.push_back(std::move(c));
+        }
     }
-    std::sort(g_cheats.begin(), g_cheats.end(), [](const auto& a, const auto& b) { return a->info.name < b->info.name; });
+    fprintf(stdout, "[halberd] cheats: %zu\n", g_cheats.size());
+    // By name, then the groups, each as its file has it.
+    std::stable_sort(g_cheats.begin(), g_cheats.end(), [](const auto& a, const auto& b) {
+        if (a->info.group != b->info.group) return a->info.group < b->info.group;
+        return a->info.group.empty() && a->info.name < b->info.name;
+    });
     if (keep) keep_save();
 }
 
@@ -515,9 +538,7 @@ void halberd::cheats_apply_ram(uint8_t* rdram) {
     std::lock_guard lock{g_mutex};
     for (const auto& c : g_cheats) {
         if (!c->enabled.load(std::memory_order_relaxed)) continue;
-        const int value = c->value.load(std::memory_order_relaxed);
-        run_ops(rdram, c->ops, static_cast<uint16_t>(value));
-        if (value >= 0 && value < static_cast<int>(c->choices.size())) run_ops(rdram, c->choices[static_cast<size_t>(value)], 0);
+        run_ops(rdram, c->ops, static_cast<uint16_t>(c->value.load(std::memory_order_relaxed)));
     }
 }
 
@@ -587,17 +608,7 @@ bool halberd::cheats_add(const std::string& name, const std::string& text, std::
     fs::create_directories(folder(), ec);
     for (New& n : found) {
         if (n.name.empty()) n.name = name;
-        std::string id;
-        for (char ch : n.name) {
-            if (std::isalnum(static_cast<unsigned char>(ch))) {
-                id += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-            } else if (!id.empty() && id.back() != '-') {
-                id += '-';
-            }
-        }
-        while (!id.empty() && id.back() == '-') id.pop_back();
-        if (id.empty()) id = "cheat";
-        id.resize(std::min<size_t>(id.size(), 60));
+        const std::string id = slug(n.name);
         std::string free = id;
         for (int k = 2; fs::exists(folder() / (free + ".toml"), ec); k++) free = id + "-" + std::to_string(k);
         const fs::path file = folder() / (free + ".toml");
@@ -611,7 +622,7 @@ bool halberd::cheats_add(const std::string& name, const std::string& text, std::
                 return false;
             }
         }
-        std::shared_ptr<Cheat> c = read_cheat(file);
+        std::shared_ptr<Cheat> c = read_cheats(file).front();
         std::lock_guard lock{g_mutex};
         settings_entry(c->info.id) = false;
         log_cheat(*c);

@@ -406,7 +406,7 @@ void halberd::menu_widescreen(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) 
             const uint32_t here = pc;
             const uint32_t w0 = rd32(rdram, pc), w1 = rd32(rdram, pc + 4);
             const uint8_t op = uint8_t(w0 >> 24);
-            pc += 8;
+            pc += 8 + halberd::ex_command_data(w0);
             const bool copy = op == kOpBgCopy && movie;  // uObjBg: no scale (0x1C on is TMEM sizes)
             if (s2dex && (op == kOpBg1Cyc || copy)) {
                 if (!screen) continue;

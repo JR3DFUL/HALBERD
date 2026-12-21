@@ -1441,7 +1441,7 @@ void Capturer::walk(uint32_t dl, uint32_t ucode_data) {
         if (pc + 8 > kLimit) return;
         const uint32_t w0 = rd32(rdram_, pc), w1 = rd32(rdram_, pc + 4);
         const uint8_t op = uint8_t(w0 >> 24);
-        pc += 8;
+        pc += 8 + halberd::ex_command_data(w0);
         if (s2dex) {
             switch (op) {
                 case kObjRectangle:

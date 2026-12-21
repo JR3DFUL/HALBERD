@@ -1,8 +1,9 @@
-# D_800D6BC8, a byte a stage, a bit a shard; D_800D6BC0, a byte a boss. The seventh boss is Dark Star's: left alone, it only opens while that is 0.
-name = "Crystals"
+# D_800D6BC8, a byte a stage (four a world), a bit a shard; D_800D6BC0, a byte a boss.
+# The seventh boss is Dark Star's: left alone, it only opens while that is 0.
+group = "Crystals"
 
-[[choices]]
-name = "All"
+[[cheats]]
+name = "All Crystals"
 codes = """
 50000601 0000
 800D6BC0 0001
@@ -10,169 +11,217 @@ codes = """
 800D6BC8 0007
 """
 
-[[choices]]
+[[cheats]]
+name = "All of Pop Star"
+codes = """
+50000301 0000
+800D6BC8 0007
+800D6BC0 0001
+"""
+
+[[cheats]]
+name = "All of Rock Star"
+codes = """
+50000401 0000
+800D6BCC 0007
+800D6BC1 0001
+"""
+
+[[cheats]]
+name = "All of Aqua Star"
+codes = """
+50000401 0000
+800D6BD0 0007
+800D6BC2 0001
+"""
+
+[[cheats]]
+name = "All of Neo Star"
+codes = """
+50000401 0000
+800D6BD4 0007
+800D6BC3 0001
+"""
+
+[[cheats]]
+name = "All of Shiver Star"
+codes = """
+50000401 0000
+800D6BD8 0007
+800D6BC4 0001
+"""
+
+[[cheats]]
+name = "All of Ripple Star"
+codes = """
+50000301 0000
+800D6BDC 0007
+800D6BC5 0001
+"""
+
+[[cheats]]
 name = "Pop Star 1"
 codes = """
 800D6BC8 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Pop Star 2"
 codes = """
 800D6BC9 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Pop Star 3"
 codes = """
 800D6BCA 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Pop Star Boss"
 codes = """
 800D6BC0 0001
 """
 
-[[choices]]
+[[cheats]]
 name = "Rock Star 1"
 codes = """
 800D6BCC 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Rock Star 2"
 codes = """
 800D6BCD 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Rock Star 3"
 codes = """
 800D6BCE 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Rock Star 4"
 codes = """
 800D6BCF 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Rock Star Boss"
 codes = """
 800D6BC1 0001
 """
 
-[[choices]]
+[[cheats]]
 name = "Aqua Star 1"
 codes = """
 800D6BD0 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Aqua Star 2"
 codes = """
 800D6BD1 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Aqua Star 3"
 codes = """
 800D6BD2 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Aqua Star 4"
 codes = """
 800D6BD3 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Aqua Star Boss"
 codes = """
 800D6BC2 0001
 """
 
-[[choices]]
+[[cheats]]
 name = "Neo Star 1"
 codes = """
 800D6BD4 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Neo Star 2"
 codes = """
 800D6BD5 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Neo Star 3"
 codes = """
 800D6BD6 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Neo Star 4"
 codes = """
 800D6BD7 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Neo Star Boss"
 codes = """
 800D6BC3 0001
 """
 
-[[choices]]
+[[cheats]]
 name = "Shiver Star 1"
 codes = """
 800D6BD8 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Shiver Star 2"
 codes = """
 800D6BD9 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Shiver Star 3"
 codes = """
 800D6BDA 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Shiver Star 4"
 codes = """
 800D6BDB 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Shiver Star Boss"
 codes = """
 800D6BC4 0001
 """
 
-[[choices]]
+[[cheats]]
 name = "Ripple Star 1"
 codes = """
 800D6BDC 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Ripple Star 2"
 codes = """
 800D6BDD 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Ripple Star 3"
 codes = """
 800D6BDE 0007
 """
 
-[[choices]]
+[[cheats]]
 name = "Ripple Star Boss"
 codes = """
 800D6BC5 0001

@@ -877,6 +877,18 @@ bool entry(const char* name, bool& on, const char* tag = nullptr, bool usable = 
     return changed;
 }
 
+// A heading that opens and closes the entries under it; true while open.
+bool group_row(const char* name, int count) {
+    focus_if_first();
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::PushStyleColor(ImGuiCol_Text, kStar);
+    const bool open = ImGui::TreeNodeEx(name, ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_SpanAllColumns,
+                                        "%s (%d)", name, count);
+    ImGui::PopStyleColor();
+    return open;
+}
+
 // A setting of the entry above, indented under it.
 void sub_row(const char* label) {
     focus_if_first();
@@ -1054,7 +1066,15 @@ void add_code_popup() {
 void page_cheats() {
     const std::vector<halberd::CheatInfo> cheats = halberd::cheats_list();
     if (Rows rows{"##cheats"}) {
+        std::string group;
+        bool open = true;
         for (const halberd::CheatInfo& c : cheats) {
+            if (c.group != group) {
+                group = c.group;
+                const auto same = std::count_if(cheats.begin(), cheats.end(), [&](const auto& o) { return o.group == group; });
+                open = group_row(group.c_str(), static_cast<int>(same));
+            }
+            if (!open) continue;
             ImGui::PushID(c.id.c_str());
             bool on = c.enabled;
             std::string tag = c.changes_save ? "Changes Your Save" : c.uses_buttons ? "Uses Buttons" : "";
@@ -1064,9 +1084,9 @@ void page_cheats() {
             }
             problem_line(c.problem);
             if (on && c.needs_value) {
-                sub_row(c.picks_power ? "Power" : c.choices.empty() ? "Value" : "Which");
-                if (c.picks_power || !c.choices.empty()) {
-                    const std::vector<std::string>& names = c.picks_power ? halberd::power_names() : c.choices;
+                sub_row(c.picks_power ? "Power" : "Value");
+                if (c.picks_power) {
+                    const std::vector<std::string>& names = halberd::power_names();
                     if (ImGui::BeginCombo("##value", names[static_cast<size_t>(c.value)].c_str())) {
                         for (int v = 0; v <= c.value_max; v++) {
                             if (ImGui::Selectable(names[static_cast<size_t>(v)].c_str(), v == c.value)) {

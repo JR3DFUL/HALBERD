@@ -1,20 +1,20 @@
 # gSaveBuffer1.files[n].percentComplete: opens Boss Battles and Sound Check in Options.
-name = "100% Save File"
+group = "Save Files"
 
-[[choices]]
-name = "File 1"
+[[cheats]]
+name = "File 1 at 100%"
 codes = """
 800ECA18 0064
 """
 
-[[choices]]
-name = "File 2"
+[[cheats]]
+name = "File 2 at 100%"
 codes = """
 800ECA70 0064
 """
 
-[[choices]]
-name = "File 3"
+[[cheats]]
+name = "File 3 at 100%"
 codes = """
 800ECAC8 0064
 """

@@ -234,6 +234,7 @@ struct Wrap {
 };
 void around_sky_layers(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // below
 void around_particles(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // below
+void around_wipe(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // below
 // The game's cutscene player, which returns when the cutscene is over: no
 // in-between frames meanwhile (interp_guard.cpp), and co-op's partner in it.
 void around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
@@ -247,6 +248,7 @@ constexpr Wrap kWraps[] = {
     {"func_8015531C_ovl4", halberd_test_warp_level, nullptr},
     {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
     {"func_8009E8F4", nullptr, around_particles},   // the 2D effects (widescreen)
+    {"func_800BB98C", nullptr, around_wipe},        // the star wipe (widescreen)
     {"draw_kirby_lives", nullptr, halberd::crystal_tracker_around_lives},  // the HUD's lives (crystal_tracker.cpp)
     // co-op (coop.cpp)
     {"omGUpdateObj", nullptr, halberd::coop_around_update},
@@ -425,6 +427,31 @@ void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
         ctx->r7 = bits_of(aspect * widen);
     }
     g_func_HS64_PerspectiveF(rdram, ctx);
+}
+
+// The star a stage opens and closes with, and the bosses' (func_800BB98C):
+// a black model with a hole that grows until it is clear of the picture,
+// 300 wide. Scaled up by as much as the picture is wider, it covers all of
+// it, and is clear of its sides when it is over. Returns &dobj->scale.
+void around_wipe(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    original(rdram, ctx);
+    const float widen = halberd::widescreen_factor();
+    const uint32_t scale = static_cast<uint32_t>(ctx->r2);
+    if (widen <= 1.001f || (scale & 0xFF800003) != 0x80000000) return;
+    for (uint32_t a : {scale, scale + 4}) {
+        uint32_t& w = *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC));
+        w = static_cast<uint32_t>(bits_of(float_of(static_cast<int32_t>(w)) * widen));
+    }
+    // Its camera shows 300 pixels; widened, the HUD's edge can stick out by
+    // a pixel past that. Two more on each side cover it (black border, else).
+    auto word = [&](uint32_t a) -> uint32_t& { return *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC)); };
+    const uint32_t gobj = word(0x800D6B24);  // D_800D6B24: the wipe's camera object
+    const uint32_t cam = gobj != 0 ? word(gobj + 0x3C) : 0;
+    int16_t* const vscale = reinterpret_cast<int16_t*>(rdram + (((cam + 8) & 0x00FFFFFE) ^ 2));
+    if (cam == 0 || *vscale != 600) return;
+    *vscale = 608;
+    word(cam + 0x1C) = static_cast<uint32_t>(bits_of(-152.0f));  // ortho.left, right
+    word(cam + 0x20) = static_cast<uint32_t>(bits_of(152.0f));
 }
 
 // Widescreen sky. A level's sky (func_80100790, ovl2: its layers, SPObjs
@@ -1177,8 +1204,68 @@ void halberd_pause_self(uint8_t* rdram) {
     }
 }
 
+// Test aid, HALBERD_CHECK_LISTS=1: before and after each hook that runs in
+// a scene's update (omGUpdateObj, omGDispatchProc and what they call), the
+// game's lists of particles and their generators are walked; the first bad
+// pointer is printed with the hook it appeared in.
+bool lists_ok(const uint8_t* rdram, std::string& why) {
+    struct List {
+        const char* name;
+        uint32_t head;
+    };
+    static constexpr List kLists[] = {{"generators", 0x800D6A0C}, {"free generators", 0x800D6A08},
+                                      {"free particles", 0x800D69C0}, {"free places", 0x800D6AEC}};
+    auto word = [&](uint32_t a) { return *reinterpret_cast<const uint32_t*>(rdram + (a & 0x00FFFFFC)); };
+    for (const List& l : kLists) {
+        uint32_t from = l.head;
+        for (int n = 0; n < 2000; n++) {
+            const uint32_t p = word(from);
+            if (p == 0) break;
+            if ((p & 3) != 0 || p < 0x80000000 || p >= 0x80400000 || n == 1999) {
+                char text[160];
+                snprintf(text, sizeof(text), "%s: 0x%08X at 0x%08X (entry %d)", l.name, p, from, n);
+                why = text;
+                return false;
+            }
+            from = p;
+        }
+    }
+    return true;
+}
+struct ListCheck {
+    ListCheck(uint8_t* rdram, size_t slot) : rdram_(rdram), slot_(slot) {
+        static const bool on = std::getenv("HALBERD_CHECK_LISTS") != nullptr;
+        if (!on) return;
+        const std::string& f = g_hook_func[slot];
+        top_ = depth == 0 && (f == "omGUpdateObj" || f == "omGDispatchProc");
+        if (depth == 0 && !top_) return;
+        in_ = true;
+        depth++;
+        check("before");
+    }
+    ~ListCheck() {
+        if (!in_) return;
+        check("after");
+        depth--;
+    }
+    void check(const char* when) {
+        static bool told = false;
+        std::string why;
+        if (told || lists_ok(rdram_, why)) return;
+        told = true;
+        fprintf(stdout, "[halberd] lists: bad %s %s (depth %d): %s\n", when, g_hook_func[slot_].c_str(), depth, why.c_str());
+        fflush(stdout);
+    }
+    static thread_local int depth;
+    uint8_t* rdram_;
+    size_t slot_;
+    bool in_ = false, top_ = false;
+};
+thread_local int ListCheck::depth = 0;
+
 void run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
     check_stack_depth();
+    const ListCheck lists{rdram, slot};
     if (g_hook_missing[slot]) {
         fatal("the game called " + g_hook_func[slot] + ", a libultra function the runtime does not provide");
     }

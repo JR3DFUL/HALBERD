@@ -131,6 +131,18 @@ namespace halberd {
     // G_BG_COPY commands RT64 would draw wrong (4/8-bit or scrolled images) with
     // equivalent RDP command lists. See the file for why.
     void fix_bg_copy(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
+    // RT64's extended commands (opcode 0x64) can be 16 or 24 bytes long: the
+    // bytes that follow the first 8 of the one starting with `w0`. They are
+    // data, and a list reader has to step over them.
+    constexpr uint32_t ex_command_data(uint32_t w0) {
+        if ((w0 >> 24) != 0x64) return 0;
+        switch (w0 & 0x00FFFFFF) {
+            case 0x02: case 0x08: return 16;  // G_EX_TEXRECT, G_EX_SETSCISSORALIGN
+            case 0x03: case 0x04: case 0x05: case 0x06: case 0x07: case 0x0C:
+            case 0x13: case 0x14: case 0x30: case 0x31: return 8;
+            default: return 0;
+        }
+    }
     // Whether the microcode whose data segment starts there is S2DEX.
     bool ucode_is_s2dex(const uint8_t* rdram, uint32_t ucode_data_address);
 
@@ -149,9 +161,10 @@ namespace halberd {
 
     // ------------------------------------------------------------ cheats.cpp
     struct CheatInfo {
-        std::string id;       // the file name without .toml; its key in [cheats]
+        std::string id;       // the file name without .toml (and its name, in a group); its key in [cheats]
         std::string name;
         std::string author;
+        std::string group;    // listed with the others of its file under this name, empty for a file's only cheat
         std::string problem;  // why it cannot be used, empty if it can
         bool enabled_at_start = false;
         bool changes_code = false;  // writes game code: takes effect at the next start
@@ -160,7 +173,6 @@ namespace halberd {
         bool needs_value = false;   // it has ?s: 0 to value_max
         bool picks_power = false;   // the value is a copy ability (power_names)
         int value_max = 0;
-        std::vector<std::string> choices;  // the value picks one of these
         bool enabled = false;       // (cheats_list) now
         int value = 0;
     };

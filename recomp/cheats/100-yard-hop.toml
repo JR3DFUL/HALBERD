@@ -1,0 +1,31 @@
+group = "100-Yard Hop"
+
+[[cheats]]
+name = "All Levels"
+codes = """
+800D6BB9 0003
+"""
+
+[[cheats]]
+name = "Player 1: Time 0"
+codes = """
+8118E46A 0000
+"""
+
+[[cheats]]
+name = "Player 2: Time 0"
+codes = """
+8118E46E 0000
+"""
+
+[[cheats]]
+name = "Player 3: Time 0"
+codes = """
+8118E472 0000
+"""
+
+[[cheats]]
+name = "Player 4: Time 0"
+codes = """
+8118E476 0000
+"""

@@ -1,0 +1,13 @@
+# The title screen (game states 3, 5, 7 and 9) counts down to its demo:
+# D_8015C680_ovl4 is kept from running out while it is shown.
+name = "Skip Demo"
+codes = """
+D10BE4F2 0003
+8115C682 0200
+D10BE4F2 0005
+8115C682 0200
+D10BE4F2 0007
+8115C682 0200
+D10BE4F2 0009
+8115C682 0200
+"""

@@ -936,6 +936,13 @@ void spawn(uint8_t* rdram, recomp_context* ctx, int i, int person, bool new_room
 
 void restore_hud(uint8_t* rdram, const recomp_context* ctx);
 
+// The puff enemies go in (their usual death effect, kind 0), where Kirby i is.
+void puff_out(uint8_t* rdram, recomp_context* ctx, int i) {
+    const uint32_t slot = kSlotOf[i];
+    if (g_puff == nullptr || !alive(rdram, i)) return;
+    call(rdram, ctx, g_puff, 0, word(rdram, kPosX + 4 * slot), word(rdram, kPosY + 4 * slot), word(rdram, kPosZ + 4 * slot));
+}
+
 void despawn(uint8_t* rdram, recomp_context* ctx, int i, const char* why) {
     Kirby& p = g.k[i];
     const uint32_t slot = kSlotOf[i];
@@ -2786,11 +2793,7 @@ void update_down(uint8_t* rdram, recomp_context* ctx, int i) {
         d = {};  // the room went, and the Kirby with it
         g.k[i].active = false;
     } else if (d.done && (!d.anim || ++d.shown >= kDownShown)) {
-        // Out in the puff enemies go in (their usual death effect, kind 0).
-        const uint32_t slot = kSlotOf[i];
-        if (d.anim && g_puff != nullptr) {
-            call(rdram, ctx, g_puff, 0, word(rdram, kPosX + 4 * slot), word(rdram, kPosY + 4 * slot), word(rdram, kPosZ + 4 * slot));
-        }
+        if (d.anim) puff_out(rdram, ctx, i);
         const int person = g.k[i].person;
         despawn(rdram, ctx, i, "down; START to come back");
         if (person >= 0) g.people[person].cooldown = 60;
@@ -3299,6 +3302,38 @@ void gulp_show_model(uint8_t* rdram, uint32_t gobj, bool shown) {
     if (gobj != 0) word(rdram, gobj + kGObjFlags) = shown ? word(rdram, gobj + kGObjFlags) & ~1u : word(rdram, gobj + kGObjFlags) | 1u;
 }
 
+// Kirby has three bodies with their own joints (D_80196D48_ovl3: standing,
+// inhaling, its mouth full), and an animation belongs to one of them:
+// played on another, it runs past its commands. The current object gets
+// body `model`, where it is and as big as it is, if it has another.
+constexpr uint32_t kBodyOf = 0x800E02D0;  // D_800E02D0, per slot
+constexpr uint32_t kBodies3[3] = {0x20007, 0x20009, 0x20007};  // D_80196D48_ovl3, by gKirbyState.unk4 (the mouth)
+extern recomp_func_t* g_model_set;  // ("ride")
+bool body_set(uint8_t* rdram, const recomp_context* ctx, uint32_t slot, uint32_t gobj, uint32_t model) {
+    if (word(rdram, kBodyOf + 4 * slot) == model) return true;
+    if (g_model_set == nullptr) return false;
+    constexpr uint32_t kFrom = 0x1C, kTo = 0x4C;  // the root's place, turn and size
+    uint32_t kept[(kTo - kFrom) / 4];
+    uint32_t d = word(rdram, gobj + kGObjDObj);
+    for (uint32_t k = 0; k < std::size(kept); k++) kept[k] = word(rdram, d + kFrom + 4 * k);
+    call(rdram, ctx, g_model_set, model);
+    d = word(rdram, gobj + kGObjDObj);
+    if (d == 0) return false;
+    for (const uint32_t at : {kDObjPosX, kDObjPosY, kDObjPosZ, kDObjAngleX, kDObjAngleY, kDObjScale, kDObjScale + 4, kDObjScale + 8}) {
+        word(rdram, d + at) = kept[(at - kFrom) / 4];
+    }
+    return true;
+}
+
+// Partner v (in its place) has the body its mouth calls for again, after victim_anim.
+void own_body(uint8_t* rdram, const recomp_context* ctx, uint32_t gobj) {
+    if (gobj == 0 || word(rdram, gobj + kGObjDObj) == 0) return;
+    const uint32_t saved = word(rdram, kOmCurrentObj);
+    word(rdram, kOmCurrentObj) = gobj;
+    body_set(rdram, ctx, 0, gobj, kBodies3[std::min<uint32_t>(byte_at(rdram, kKsMouth), 2)]);
+    word(rdram, kOmCurrentObj) = saved;
+}
+
 // Partner v's model plays `anim` (and its face's, anim + 1), as Kirby's
 // own action would (func_801230E8), again each time it ends; moved on a
 // frame (process 2's animUpdateModelTreeAnimation, which does not run while
@@ -3311,6 +3346,11 @@ void victim_anim(uint8_t* rdram, const recomp_context* ctx, int v, uint32_t anim
     const uint32_t saved = word(rdram, kOmCurrentObj);
     word(rdram, kOmCurrentObj) = gobj;
     uint32_t& done = word(rdram, kAnimFlags);  // (slot 0's: its own in its place)
+    if (!body_set(rdram, ctx, 0, gobj, kBodies3[0])) {
+        word(rdram, kOmCurrentObj) = saved;
+        leave(rdram);
+        return;
+    }
     if (u.anim != anim || (done & kAnimEnded) != 0) {
         call(rdram, ctx, g_anim_set, anim + 1, 0);
         call(rdram, ctx, g_anim_set, anim, 0);
@@ -3438,6 +3478,7 @@ void gulp_let_out(uint8_t* rdram, recomp_context* ctx, int v, Out where, bool hu
         // As the game hurts Kirby (func_801105E8): its health, the hurt
         // action (or out of health, the death), knocked back from the enemy.
         enter(rdram, v);
+        if (u.anim != 0) own_body(rdram, ctx, u.victim_gobj);
         recomp_context c = *ctx;
         c.f12.fl = -1.0f;
         g_change_hp(rdram, &c);
@@ -3453,6 +3494,7 @@ void gulp_let_out(uint8_t* rdram, recomp_context* ctx, int v, Out where, bool hu
         // Out of the tumble as Kirby comes out of the air: it falls
         // (set_kirby_action_1(6, 6)), and lands as it does from a jump.
         enter(rdram, v);
+        own_body(rdram, ctx, u.victim_gobj);
         byte_at(rdram, kKsPrevAction) = byte_at(rdram, kKirbyAction);
         word(rdram, kKsActionChange) = kFallAction;
         byte_at(rdram, kKirbyAction) = kFallAction;
@@ -5101,7 +5143,9 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         end_return(rdram, ctx, 0, in_level && p1);  // the lead's flight (a pit): set down (co-op off), or gone with the level
         forget_footing();
         for_partners([&](int i) {
-            if (g.k[i].active) despawn(rdram, ctx, i, settings().coop ? "not in a level" : "co-op turned off");
+            if (!g.k[i].active) return;
+            if (in_level && p1) puff_out(rdram, ctx, i);  // (co-op turned off)
+            despawn(rdram, ctx, i, settings().coop ? "not in a level" : "co-op turned off");
         });
         g.cam_shift[0] = g.cam_shift[1] = g.cam_shift[2] = 0.0f;
         g.cam_target[0] = g.cam_target[1] = g.cam_target[2] = 0.0f;
@@ -5256,6 +5300,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
             if (p.person >= 0) g.played &= ~(1u << p.person);
             start_out(p.person, true);
             if (p.person >= 0) g.people[p.person].left_with = std::max(1.0f, health(rdram, i));
+            puff_out(rdram, ctx, i);
             despawn(rdram, ctx, i, "dropped out");
             return;
         }
