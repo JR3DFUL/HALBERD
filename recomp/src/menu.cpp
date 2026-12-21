@@ -962,19 +962,17 @@ void mod_option_rows(const std::string& id) {
 }
 
 void page_mods() {
-    const bool vanilla = halberd::options().vanilla;
-    if (vanilla) hint("Playing vanilla: mods are off.");
     const std::vector<halberd::ModInfo> mods = halberd::mods_list();
     const std::vector<std::string> order = halberd::mods_load_order();
     if (Rows rows{"##mods"}) {
         for (size_t i = 0; i < mods.size(); i++) {
             const halberd::ModInfo& m = mods[i];
             ImGui::PushID(static_cast<int>(i));
-            bool on = !vanilla && halberd::mod_enabled(m.id);
+            bool on = halberd::mod_enabled(m.id);
             std::string tag = m.version.empty() ? "" : "Version " + m.version;
             if (!m.authors.empty()) tag += (tag.empty() ? "By " : ", by ") + m.authors;
-            if (!m.live && !vanilla && on != m.on_at_start) tag = "Restart";
-            if (entry(m.name.c_str(), on, tag.c_str(), m.usable && !vanilla)) {
+            if (!m.live && on != m.on_at_start) tag = "Restart";
+            if (entry(m.name.c_str(), on, tag.c_str(), m.usable)) {
                 halberd::mod_set_enabled(m.id, on);
             }
             problem_line(on && m.on_at_start ? "" : m.problem);
@@ -1046,8 +1044,6 @@ void add_code_popup() {
 }
 
 void page_cheats() {
-    const bool vanilla = halberd::options().vanilla;
-    if (vanilla) hint("Playing vanilla: cheats are off.");
     const std::vector<halberd::CheatInfo> cheats = halberd::cheats_list();
     if (Rows rows{"##cheats"}) {
         for (const halberd::CheatInfo& c : cheats) {
@@ -1055,7 +1051,7 @@ void page_cheats() {
             bool on = c.enabled;
             std::string tag = c.changes_save ? "Changes Your Save" : c.uses_buttons ? "Uses Buttons" : "";
             if (c.changes_code && on != c.enabled_at_start) tag = "Restart";
-            if (entry(c.name.c_str(), on, tag.c_str(), c.problem.empty() && !vanilla)) {
+            if (entry(c.name.c_str(), on, tag.c_str(), c.problem.empty())) {
                 halberd::cheat_set_enabled(c.id, on);
             }
             problem_line(c.problem);
@@ -1536,7 +1532,6 @@ bool restart_needed(const halberd::Settings& s) {
         return true;
     }
     if (halberd::portable_wanted() != halberd::portable_now()) return true;
-    if (halberd::options().vanilla) return false;
     for (const halberd::CheatInfo& c : halberd::cheats_list()) {
         if (c.changes_code && c.enabled != c.enabled_at_start) return true;
     }
@@ -1869,11 +1864,9 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         const ImGuiStyle& st = ImGui::GetStyle();
         const float restart_w = ImGui::CalcTextSize("Restart").x + st.FramePadding.x * 2.0f;
         const float quit_w = ImGui::CalcTextSize("Quit").x + st.FramePadding.x * 2.0f;
-        const char* const vanilla = halberd::options().vanilla ? "Leave Vanilla" : "Play Vanilla";
-        const float vanilla_w = ImGui::CalcTextSize(vanilla).x + st.FramePadding.x * 2.0f + st.ItemSpacing.x;
         ImGui::SameLine();
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() +
-                             std::max(0.0f, ImGui::GetContentRegionAvail().x - vanilla_w - restart_w - st.ItemSpacing.x - quit_w));
+                             std::max(0.0f, ImGui::GetContentRegionAvail().x - restart_w - st.ItemSpacing.x - quit_w));
         if (const std::string hint_line = rebind_hint(); !hint_line.empty()) {
             const float x0 = resume_max.x + st.ItemSpacing.x * 1.5f;
             const float x1 = ImGui::GetCursorScreenPos().x - st.ItemSpacing.x;
@@ -1881,11 +1874,6 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
             rich_text(dl, ImVec2(x0, resume_min.y + st.FramePadding.y), hint_line, ImGui::GetColorU32(kMuted));
             dl->PopClipRect();
         }
-        if (ImGui::Button(vanilla)) {
-            save_if_changed();
-            halberd::request_restart(!halberd::options().vanilla);
-        }
-        ImGui::SameLine();
         const bool restart_due = restart_needed(s);
         if (restart_due) {
             ImGui::PushStyleColor(ImGuiCol_Button, kStar);
@@ -1894,7 +1882,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         }
         if (ImGui::Button("Restart")) {
             save_if_changed();  // the menu does not get to close normally
-            halberd::request_restart(halberd::options().vanilla);
+            halberd::request_restart();
         }
         if (restart_due) {
             ImGui::PopStyleColor(3);

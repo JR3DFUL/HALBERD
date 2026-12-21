@@ -366,7 +366,7 @@ std::shared_ptr<Cheat> flight_cheat() {
     const bool before = s.kirby_speed_enabled && s.infinite_flight;
     const bool listed = std::any_of(s.cheats.begin(), s.cheats.end(), [](const auto& e) { return e.first == kFlight; });
     if (!listed) settings_entry(kFlight) = before;
-    c->enabled.store(settings_entry(kFlight) && !halberd::options().vanilla);
+    c->enabled.store(settings_entry(kFlight));
     s.infinite_flight = c->enabled.load();
     return c;
 }
@@ -409,7 +409,7 @@ void halberd::cheats_load() {
         std::shared_ptr<Cheat> c = read_cheat(file);
         if (std::any_of(g_cheats.begin(), g_cheats.end(), [&](const auto& o) { return o->info.id == c->info.id; })) continue;
         const bool on = settings_entry(c->info.id);
-        c->enabled.store(on && c->info.problem.empty() && !options().vanilla);
+        c->enabled.store(on && c->info.problem.empty());
         c->info.enabled_at_start = c->enabled.load();
         keep = keep || (c->enabled && c->info.changes_save);
         log_cheat(*c);

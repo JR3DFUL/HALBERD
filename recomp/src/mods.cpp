@@ -33,8 +33,6 @@
 #include <system_error>
 #include <vector>
 
-#include "json/json.hpp"
-
 #include "librecomp/game.hpp"
 #include "librecomp/mods.hpp"
 
@@ -91,16 +89,15 @@ void set_setting(const std::string& id, bool on) {
     }
 }
 
-std::string manifest_version(const fs::path& folder) {
-    std::ifstream f(folder / "mod.json");
-    if (!f) return "";
-    const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
-    if (!j.is_object() || !j.contains("version") || !j["version"].is_string()) return "";
-    return j["version"].get<std::string>();
+std::string manifest(const fs::path& folder) {
+    std::ifstream f(folder / "mod.json", std::ios::binary);
+    std::stringstream text;
+    text << f.rdbuf();
+    return text.str();
 }
 
 // The included mods' folders in the mods folder: put there when missing or
-// of another version than this program's.
+// not as this program has them.
 void place_included() {
     const fs::path exe = halberd::executable_dir();
     fs::path from;
@@ -117,8 +114,8 @@ void place_included() {
         return;
     }
     for (const Included& m : kIncluded) {
-        const std::string ours = manifest_version(from / m.folder);
-        if (ours.empty() || manifest_version(mods_dir() / m.folder) == ours) continue;
+        const std::string ours = manifest(from / m.folder);
+        if (ours.empty() || manifest(mods_dir() / m.folder) == ours) continue;
         fs::copy(from / m.folder, mods_dir() / m.folder,
                  fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
         if (ec) fprintf(stderr, "[halberd] mods: could not write %s: %s\n", m.folder, ec.message().c_str());
@@ -145,7 +142,7 @@ bool flag(const char* mod, const char* option, bool otherwise) {
 
 bool on(const char* mod) {
     const bool* s = setting(mod);
-    if (halberd::options().vanilla || s == nullptr || !*s) return false;
+    if (s == nullptr || !*s) return false;
     return std::any_of(g_mods.begin(), g_mods.end(), [&](const halberd::ModInfo& m) { return m.id == mod; });
 }
 
@@ -267,7 +264,7 @@ void halberd::mods_before_game() {
         std::lock_guard lock{g_mutex};
         for (ModInfo& m : g_mods) {
             if (m.id.empty()) continue;
-            const bool wanted = !options().vanilla && *setting(m.id);
+            const bool wanted = *setting(m.id);
             rm::enable_mod(m.id, wanted);
             m.on_at_start = wanted;
             if (wanted) {
@@ -276,7 +273,7 @@ void halberd::mods_before_game() {
             }
         }
     }
-    fprintf(stdout, "[halberd] mods: %d of %zu on%s\n", count, g_mods.size(), options().vanilla ? " (vanilla)" : "");
+    fprintf(stdout, "[halberd] mods: %d of %zu on\n", count, g_mods.size());
     fflush(stdout);
     apply_included();
 }
@@ -388,7 +385,7 @@ void halberd::mod_set_enabled(const std::string& id, bool on) {
             if (m.id != id) continue;
             if (!m.usable) return;
             set_setting(id, on);
-            if (m.live && !options().vanilla) rm::enable_mod(id, on);
+            if (m.live) rm::enable_mod(id, on);
         }
     }
     apply_included();

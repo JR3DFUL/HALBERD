@@ -11,13 +11,12 @@ Reported, not fixed yet
 - A Kirby walking out of another's way after spawning or flying back never stops
   while the other walks along.
 - King Dedede's ride: not everyone aboard takes damage.
-- Gooball cannon: two players inside fire together and overlap; flying back to a
-  player inside it never lands.
 - The star wipe at a level's start covers only the 4:3 middle in widescreen.
 
 To test by playing (fixed, checked in scripted runs only)
 - Real food and Maxim Tomatoes on a ride; combo stars with 3 or 4 players;
-  4-5 with 2 or 3 players; Waddle Dee's sled in 5-1.
+  4-5 with 2 or 3 players; Waddle Dee's sled in 5-1; the gooball cannon (5-1, 5-2)
+  with two or more players inside.
 
 Later
 - Remove `archive/dev-history.bundle` and `patches/decomp-port.patch` from main's

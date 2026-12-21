@@ -1289,23 +1289,6 @@ double kirby_speed_now() {
     return g_settings.kirby_speed_enabled ? g_settings.kirby_speed : 1.0;
 }
 
-void use_vanilla_settings() {
-    Settings& s = g_settings;
-    s.resolution = ResolutionMode::Original;
-    s.supersampling = 1;
-    s.msaa = Msaa::None;
-    s.aspect_ratio = AspectMode::Original;
-    s.upscale_2d = Upscale2D::Original;
-    s.texture_filter = TextureFilter::N64;
-    s.texture_filter_2d = TextureFilter2D::Game;
-    s.sharp_distant_textures = false;
-    s.texture_filter_preset.clear();
-    s.screen_filter_preset.clear();
-    s.refresh_rate = RefreshMode::Original;
-    s.path_tracing = false;
-    s.remove_black_border = false;
-}
-
 bool infinite_flight_now() {
     return g_settings.infinite_flight;
 }

@@ -46,7 +46,6 @@ namespace halberd {
         uint64_t quit_after_frames = 0;                 // --quit-after-frames / HALBERD_QUIT_AFTER_FRAMES
         std::optional<bool> fullscreen;                 // --fullscreen / --windowed (else settings.toml)
         std::filesystem::path settings_path;            // --settings (else <data dir>/settings.toml)
-        bool vanilla = false;                           // --vanilla: no mods or cheats, the original picture
     };
 
     Options& options();
@@ -80,7 +79,7 @@ namespace halberd {
     // The command line to start HALBERD again with (main, at startup), then
     // quit and start it again (menu), done as the process ends.
     void restart_prepare(int argc, char** argv);
-    void request_restart(bool vanilla);  // with or without --vanilla
+    void request_restart();
     void restart_if_requested();  // just before the process exits
 
     void set_window(SDL_Window* window);

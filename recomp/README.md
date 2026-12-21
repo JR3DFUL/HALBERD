@@ -797,10 +797,6 @@ out, cannot. A mod that fails to load is switched off with its reason on the
 page, and the game starts without it. ROM patches (`patch.bps`) are not
 supported yet.
 
-`--vanilla` (the menu's Play Vanilla) runs without mods and cheats and with
-the console's picture settings; nothing is saved from it but what is changed
-in the menu.
-
 - Kirby's movement. Speed (1.0-3.0, default 1.5): Kirby's movement tick (`func_800B531C`) stores each frame's speed
   along the path (his own plus any push) at 0x800B54C8 and moves him by it,
   then puts his own speed back; the hook stores it multiplied. So he covers
@@ -1321,6 +1317,12 @@ in the menu.
   seconds (`HALBERD_COOP_TEST_HIDE=<frame>` hides player 2 to try it). A
   Kirby an enemy throws or spits out hurts the other Kirbys it flies into,
   one health as an enemy's touch would (`func_801105E8`), and flies on.
+  Kirbys an enemy holds together (5-1's and 5-2's blue drops in the pits,
+  bank 0 entity 0x23, `func_801EABC0_ovl9`, which swallow Kirby and throw
+  him up: catch 6, `func_80169C10_ovl3`) come out one after another, 8
+  frames apart, not as one; and a Kirby flying back to a caught one lands
+  where that one last stood instead (`HALBERD_COOP_TEST_CATCH_ALL=1`,
+  `HALBERD_COOP_TEST_RETURN_CAUGHT=1` to try them).
   The level's moving collision pieces (a room's bank 5 entities,
   `ovl2_10.c`: 3-3's logs that sink while stood on and float back up,
   falling and tipping platforms) ask `func_8011E244` which piece Kirby
@@ -1408,8 +1410,8 @@ table, below), **General** (volume, version, Portable Mode, data folder,
 licences, reset). Portable Mode makes or removes `portable.txt` as HALBERD
 closes and copies the data folder's files along (`src/portable.cpp`). At the bottom: Resume on the
 left; Restart (lit when a change waits for it; HALBERD quits as usual and
-starts itself again with the same command line, `src/restart.cpp`), Play
-Vanilla and Quit together on the right. Resolution, widescreen shape, frame rate and window size are lists of
+starts itself again with the same command line, `src/restart.cpp`) and
+Quit together on the right. Resolution, widescreen shape, frame rate and window size are lists of
 common values ("Match the window" / "Match the display" among them); a
 value set in settings.toml that is not on a list shows as itself. Every
 other change takes effect while the game runs: RT64 options are applied on

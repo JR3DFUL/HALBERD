@@ -360,7 +360,6 @@ struct Person {
     bool own = false;    // its controller moves it (this frame)
     int start_held = 0;
     int cooldown = 0;
-    bool poor = false;   // went down with no life to spare: comes back with half (join_health)
 };
 
 struct Coop {
@@ -2022,7 +2021,20 @@ void start_flight(uint8_t* rdram, const recomp_context* ctx, int i, int to, bool
     }
 }
 
+bool caught_kirby(uint8_t* rdram, int i);  // ("spat out")
+bool spat_holds(int i);
+void pit_flight(uint8_t* rdram, const recomp_context* ctx, int i, int to);  // ("footing")
+bool retarget_flight(uint8_t* rdram, int i);
+
 void start_return(uint8_t* rdram, const recomp_context* ctx, int i) {
+    if (caught_kirby(rdram, 0)) {  // inside an enemy (or thrown by it): by where the lead last stood
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: player %d flies back, the lead caught\n", std::max(0, g.k[i].person) + 1);
+            fflush(stdout);
+        }
+        pit_flight(rdram, ctx, i, 0);
+        return;
+    }
     start_flight(rdram, ctx, i, 0);
 }
 
@@ -2078,6 +2090,7 @@ void end_return(uint8_t* rdram, const recomp_context* ctx, int i, bool arrived) 
 
 void update_return(uint8_t* rdram, const recomp_context* ctx, int i) {
     Return& r = g.k[i].ret;
+    if (r.to >= 0 && !r.seat && caught_kirby(rdram, r.to)) retarget_flight(rdram, i);  // (its Kirby caught on the way)
     r.frame++;
     const float t = std::min(1.0f, static_cast<float>(r.frame) / static_cast<float>(r.frames));
     const float e = t * t * (3.0f - 2.0f * t);
@@ -2329,9 +2342,7 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
 // Joining (and coming back after going down) gives a Kirby the starting
 // health (coop_starting_health, 3 of 6), and brings anyone above it down to
 // it. With coop_deaths_use_lives a Kirby that goes down while another plays
-// on costs a life; with none to spare it costs nothing, but that Kirby comes
-// back with half the starting health (Return to Dream Land's rule for joining
-// with no lives left). A Kirby that goes down while another plays on (Down)
+// on costs a life, if there is one to spare. A Kirby that goes down while another plays on (Down)
 // goes through the game's own death -- its animation and cry, the death
 // music a little quieter, interrupting the level's song (see "music") --
 // without what would end the level (the world
@@ -2662,13 +2673,10 @@ void begin_down(uint8_t* rdram, const recomp_context* ctx, int i, uint32_t gobj,
     }
     music_interrupt();  // the death music (the death's own play_music is left out)
     const int person = g.k[i].person < 0 ? 0 : g.k[i].person;
-    g.people[person].poor = false;
     if (halberd::settings().coop_deaths_use_lives) {
         uint32_t& lives = word(rdram, kLives);  // (1: none to spare, the HUD's 00)
         if (static_cast<int32_t>(lives) > 1) {
             word(rdram, kLivesShown) = --lives;
-        } else {
-            g.people[person].poor = true;
         }
     }
     fprintf(stdout, "[halberd] co-op: player %c is down (lives %d)\n", 'A' + person, static_cast<int>(word(rdram, kLives)));
@@ -3110,6 +3118,7 @@ void keep_footing(uint8_t* rdram) {
         Kirby& k = g.k[i];
         if (i == 0 ? word(rdram, kJobKind) != kKirbyJob : !k.active || k.fresh_windows > 0 || k.globals.empty() || held(i)) continue;
         if (k.ret.active || going_down(i) || in_air(rdram, i) || ks_get(rdram, i, kKirbyAction, 1) == kClimbingAction) continue;
+        if (caught_kirby(rdram, i)) continue;  // (held up by an enemy, thrown: not footing)
         if (k.footing[0].area == word(rdram, kAreaNow) && ++k.footing_frames < kFootingFrames) continue;
         k.footing_frames = 0;
         k.footing[1] = k.footing[0];
@@ -3128,7 +3137,7 @@ void forget_footing() {
 // Kirby i out of a pit: to Kirby `to` (as it is when it lands) if that one
 // stands, else to that one's footing or its own.
 void pit_flight(uint8_t* rdram, const recomp_context* ctx, int i, int to) {
-    if (!in_air(rdram, to) && !g.k[to].ret.active && !going_down(to)) {
+    if (!in_air(rdram, to) && !g.k[to].ret.active && !going_down(to) && !caught_kirby(rdram, to)) {
         start_flight(rdram, ctx, i, to);
         return;
     }
@@ -4393,7 +4402,7 @@ void update_caught(uint8_t* rdram, recomp_context* ctx) {
         const bool reason = i == 0 ? !caught
                                    : g.k[i].ret.active || held(i) || scene_hides(rdram, i) || smooching(rdram, i) || dedede_aboard(i) ||
                                          g.k[i].fresh_windows > 0 || (action >= kScriptedFirst && action <= kScriptedLast);
-        if (gobj == 0 || (word(rdram, gobj + kGObjFlags) & 1u) == 0 || reason) {
+        if (gobj == 0 || (word(rdram, gobj + kGObjFlags) & 1u) == 0 || reason || spat_holds(i)) {
             c.hidden = 0;
             continue;
         }
@@ -4483,6 +4492,142 @@ void thrown_hits(uint8_t* rdram, recomp_context* ctx) {
             if (d != t) flying_kirby_hits(rdram, ctx, ts, d);
         }
     }
+}
+
+// ---------------------------------------------------------------- spat out
+//
+// An enemy that swallows Kirby and spits him out: 5-1's and 5-2's blue
+// drops in the pits (bank 0 entity 0x23, func_801EABC0_ovl9) jump at a
+// Kirby over them, swallow him (catch 6, func_80169C10_ovl3: hidden) and
+// throw him up out of the pit once the drop's D_800E9FE0 is set. Every
+// Kirby it holds waits for that, so two inside come out in the same frame,
+// from the same spot with the same speed, and fly as one, drawn over each
+// other. So a Kirby out of an enemy that let another out less than
+// kSpatGap frames before (or in the same frame: the lead first, then by
+// place) is held hidden and not run until its turn, kSpatGap after that
+// one; it then flies as it would have. Out: shown again while still caught
+// by that enemy (each catch hides Kirby until it lets him out: ovl3_4.c,
+// ovl8_4.c).
+//
+// A Kirby caught (inside, or thrown) is no place to fly back to: one flying
+// back to it (see "return") goes by where it last stood instead
+// ("footing", which skips frames spent caught).
+
+constexpr int kSpatGap = 8;  // frames between two Kirbys out of one enemy
+
+struct Spat {
+    bool in = false;        // hidden inside an enemy
+    uint32_t by = kNoSlot;  // that enemy
+    int out = -1;           // the frame (g.frames) it came out
+    int wait = 0;           // the frames it was held for then
+    int hold = 0;           // the frames it is still held
+};
+Spat g_spat[kPlayers];  // by place
+
+bool caught_kirby(uint8_t* rdram, int i) {
+    if (i == 0 ? word(rdram, kJobKind) != kKirbyJob : !alive(rdram, i)) return false;
+    return word(rdram, kCaught + 4 * kSlotOf[i]) != 0;
+}
+
+bool spat_holds(int i) {
+    return g_spat[i].hold > 0;
+}
+
+// Kirby i came out of enemy `by` this frame: it and the others out of it
+// this frame take their turns, after those out before.
+void spat_out(uint8_t* rdram, int i, uint32_t by) {
+    int first = g.frames;  // the first frame one may come out
+    for (int j = 0; j < kPlayers; j++) {
+        const Spat& o = g_spat[j];
+        if (j != i && o.by == by && o.out >= 0 && o.out < g.frames) first = std::max(first, o.out + o.wait + kSpatGap);
+    }
+    g_spat[i].out = g.frames;
+    int turn = first - g.frames;
+    for (int j = 0; j < kPlayers; j++) {  // (the lead first, then by place)
+        Spat& o = g_spat[j];
+        if (o.by != by || o.out != g.frames) continue;
+        const bool was_held = o.hold > 0;
+        o.wait = o.hold = turn;
+        turn += kSpatGap;
+        if (o.hold > 0 || was_held) show_partner(rdram, j, o.hold == 0);
+        if (g_trace && o.hold > 0) {
+            fprintf(stdout, "[halberd] co-op trace: spat out: %s out of enemy %02X held %d frames\n", kirby_name(kSlotOf[j]), by, o.hold);
+            fflush(stdout);
+        }
+    }
+}
+
+// After Kirby i's update or a process of it ran (run_object): whether an
+// enemy let it out.
+void spat_seen(uint8_t* rdram, int i) {
+    Spat& p = g_spat[i];
+    if (p.hold > 0 || !any_active()) return;
+    const uint32_t s = kSlotOf[i], gobj = word(rdram, kGObjOf + 4 * s);
+    const bool caught = gobj != 0 && caught_kirby(rdram, i);
+    const uint32_t by = caught ? word(rdram, kParentOf + 4 * s) : kNoSlot;
+    if (caught && (word(rdram, gobj + kGObjFlags) & 1u) != 0) {
+        p.in = true;
+        p.by = by;
+        return;
+    }
+    if (!p.in) return;
+    p.in = false;
+    if (caught && by == p.by && by < kSlots && enemy_job(word(rdram, kJobKind + 4 * by))) spat_out(rdram, i, by);
+}
+
+// Once a level frame (coop_frame): the held ones' turns. Test aid:
+// HALBERD_COOP_TEST_RETURN_CAUGHT=1: the partners fly back to the lead as
+// it is caught.
+void update_spat(uint8_t* rdram, const recomp_context* ctx) {
+    static const bool return_caught = std::getenv("HALBERD_COOP_TEST_RETURN_CAUGHT") != nullptr;
+    static bool lead_was_caught = false;
+    const bool lead_caught = caught_kirby(rdram, 0);
+    if (return_caught && lead_caught && !lead_was_caught) {
+        for_partners([&](int i) {
+            if (playing(rdram, i) && !g.k[i].ret.active && !held(i) && !caught_kirby(rdram, i)) start_return(rdram, ctx, i);
+        });
+    }
+    lead_was_caught = lead_caught;
+    for (int i = 0; i < kPlayers; i++) {
+        Spat& p = g_spat[i];
+        if (p.hold == 0) continue;
+        if (!caught_kirby(rdram, i) || word(rdram, kParentOf + 4 * kSlotOf[i]) != p.by) {  // (gone, or let go)
+            p = {};
+            continue;
+        }
+        if (static_cast<int32_t>(word(rdram, kPauseObj)) > 0) continue;  // (paused)
+        if (--p.hold == 0) show_partner(rdram, i, true);
+    }
+}
+
+// Kirby i, flying to a Kirby now caught: to where that one (or i) last
+// stood instead, on from where it is. Whether there was such a spot.
+bool retarget_flight(uint8_t* rdram, int i) {
+    Return& r = g.k[i].ret;
+    for (const int k : {r.to, i}) {
+        for (const int n : {1, 0}) {
+            const Footing& f = g.k[k].footing[n];
+            if (f.area != word(rdram, kAreaNow)) continue;
+            for (size_t a = 0; a < std::size(kRailArrays); a++) r.rail[a] = f.rail[a];
+            for (uint32_t b = 0; b < kPositionStateSize; b++) r.state[b] = f.state[b];
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: player %d flies to where player %d stood (player %d caught)\n",
+                        std::max(0, g.k[i].person) + 1, std::max(0, g.k[k].person) + 1, std::max(0, g.k[r.to].person) + 1);
+                fflush(stdout);
+            }
+            r.to = -1;
+            float target[3], d2 = 0.0f;
+            flight_target(rdram, i, target);
+            for (int c = 0; c < 3; c++) {
+                r.from[c] = word_float(rdram, kPosOf[c] + 4 * kSlotOf[i]);
+                d2 += (r.from[c] - target[c]) * (r.from[c] - target[c]);
+            }
+            r.frame = 0;
+            r.frames = std::clamp(static_cast<int>(std::sqrt(d2) / 15.0f), 12, 40);
+            return true;
+        }
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------- boss join
@@ -4624,6 +4769,25 @@ void halberd::coop_around_caught(uint8_t* rdram, recomp_context* ctx, recomp_fun
                 kirby_name(kSlotOf[caught]), how, caught != live ? ", with its own globals" : "");
         fflush(stdout);
     }
+    // Test aid ("spat out"): HALBERD_COOP_TEST_CATCH_ALL=1: an enemy that
+    // catches a Kirby catches the others too, as if they all touched it.
+    static const bool catch_all = std::getenv("HALBERD_COOP_TEST_CATCH_ALL") != nullptr;
+    static bool catching_all = false;
+    if (!catch_all || catching_all || by >= kSlots) return;
+    catching_all = true;
+    const recomp_context after = *ctx;
+    for (int k = 0; k < kPlayers; k++) {
+        const uint32_t now = k == live ? 0 : k == 0 ? kSlotOf[live] : kSlotOf[k];  // (its slot as things are traded now)
+        const bool in = k == 0 ? !going_down(0) && !g.k[0].ret.active : playing(rdram, k) && !g.k[k].ret.active && !held(k);
+        if (k == caught || !in || word(rdram, kCaught + 4 * now) != 0) continue;
+        *ctx = after;
+        ctx->r4 = static_cast<gpr>(now);
+        ctx->r5 = static_cast<gpr>(0);
+        ctx->r7 = static_cast<gpr>(how);
+        halberd::coop_around_caught(rdram, ctx, original);
+    }
+    *ctx = after;
+    catching_all = false;
 }
 
 void halberd::coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,
@@ -4732,10 +4896,8 @@ void follow_pickup(uint8_t* rdram, int i, uint32_t from) {
 }
 
 // The health a Kirby joins with ("lives").
-float join_health(int person) {
-    const int full = std::clamp(halberd::settings().coop_starting_health, 1, 6);
-    const bool half = person >= 0 && person < kPlayers && g.people[person].poor && halberd::settings().coop_deaths_use_lives;
-    return static_cast<float>(half ? (full + 1) / 2 : full);
+float join_health() {
+    return static_cast<float>(std::clamp(halberd::settings().coop_starting_health, 1, 6));
 }
 
 // Person `person` (not in the game) joins in a free place with the starting
@@ -4759,9 +4921,8 @@ void join(uint8_t* rdram, recomp_context* ctx, int person) {
     spawn(rdram, ctx, place, person);
     if (!g.k[place].active) return;
     if (person == 0 && lead_person() != 0) g.lead_back = place;  // player 1 again: the lead, once set up
-    set_partner_health(place, join_health(person));
-    g.people[person].poor = false;
-    const float most = join_health(-1);
+    const float most = join_health();
+    set_partner_health(place, most);
     if (health(rdram, 0) > most && g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, most - health(rdram, 0));
     for_partners([&](int i) {
         if (i != place && playing(rdram, i) && health(rdram, i) > most) set_partner_health(i, most);
@@ -4988,6 +5149,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     update_gulp(rdram, ctx);
     update_caught(rdram, ctx);
+    update_spat(rdram, ctx);
     thrown_hits(rdram, ctx);
     update_boss_join(rdram);
     undo_level_end(rdram);
@@ -5188,7 +5350,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
             skip();
             return;
         }
-        if (g.k[i].ret.active || held(i) || scene_holds(rdram, i)) {  // flying back as a star, in another Kirby's mouth (or its star), a scene: held
+        if (g.k[i].ret.active || held(i) || scene_holds(rdram, i) || spat_holds(i)) {  // flying back as a star, in another Kirby's mouth (or its star), a scene, its turn out of an enemy ("spat out"): held
             skip();
             return;
         }
@@ -5217,6 +5379,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
             spot_fresh(rdram, ctx, i);  // (and from there to its spot beside it: "spots")
         }
         if (g.k[i].active && g.k[i].person > 0) keeby_slot(rdram, kSlotOf[i], true, g.k[i].person);
+        spat_seen(rdram, i);
         return;
     }
     if (const int i = owned_by(rdram, gobj); i != 0) {
@@ -5238,7 +5401,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
         if (person > 0 && slot < kSlots && word(rdram, kParentOf + 4 * slot) == own) keeby_slot(rdram, slot, false, person);
         return;
     }
-    if (!g.swapped && gobj != 0 && g.k[0].ret.active && gobj == word(rdram, kGObjOf)) {  // the lead flying as a star (a pit): held
+    if (!g.swapped && gobj != 0 && (g.k[0].ret.active || spat_holds(0)) && gobj == word(rdram, kGObjOf)) {  // the lead flying as a star (a pit), its turn out of an enemy: held
         skip();
         return;
     }
@@ -5251,6 +5414,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
     }
     const uint16_t inhaling = half(rdram, kNumberInhaling);
     run_enemy(rdram, ctx, original, gobj);  // (an enemy may go for a partner: "targets")
+    if (gobj == word(rdram, kGObjOf)) spat_seen(rdram, 0);
     const uint32_t slot = word(rdram, gobj + kGObjObjId);
     if (slot >= kSlots) return;
     if (lead != 0) {  // player 2-4 leads: its colours are slot 0's and what it makes

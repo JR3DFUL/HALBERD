@@ -64,7 +64,6 @@ All N64 buttons can be remapped in Esc > Controls. Up to four controllers are su
 - **Mods:** co-op, Kirby speed and a crystal tracker are included; add others to the `mods`
   folder ([making one](docs/mod-template)).
 - **Cheats:** infinite flight, and GameShark codes for the USA version pasted in Esc > Cheats.
-- **Play Vanilla:** restarts the game with every mod, cheat and picture option off.
 - **Audio and controls:** volume, button remapping, stick deadzone, rumble.
 - **RecompLauncher support:** setup, settings on the game page, save backups, logs in crash
   reports, fullscreen in Big Picture mode, and

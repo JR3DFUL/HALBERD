@@ -175,10 +175,6 @@ int load_settings(const std::filesystem::path& file);
 double kirby_speed_now();
 bool infinite_flight_now();
 
-// --vanilla: the picture settings as the console's, for this run (window,
-// sound and controls stay the player's; mods and cheats: their own files).
-void use_vanilla_settings();
-
 // One line describing the settings in effect, for the startup log.
 std::string settings_summary();
 

@@ -27,7 +27,7 @@
             {
                 "id": "deaths_use_lives",
                 "name": "Deaths Use Lives",
-                "description": "A Kirby going down while others play on costs a life. With none to spare it comes back with half its starting health.",
+                "description": "A Kirby going down while others play on costs a life.",
                 "type": "Bool",
                 "default": true
             },

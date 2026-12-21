@@ -99,8 +99,6 @@ void print_usage(FILE* out) {
 "  --settings FILE            read settings from FILE instead of\n"
 "                             DATA_DIR/settings.toml (written with the\n"
 "                             commented defaults if missing)\n"
-"  --vanilla                  the game as it was: no mods or cheats, the original\n"
-"                             picture (settings stay as they are)\n"
 "  --fullscreen, --windowed   override [window] fullscreen for this run\n"
 "\n"
 "environment:\n"
@@ -182,8 +180,6 @@ bool parse_args(int argc, char** argv, int& exit_now) {
                 return false;
             }
             opt.rom_path = std::filesystem::u8path(v);
-        } else if (a == "--vanilla") {
-            opt.vanilla = true;
         } else if (a == "--fullscreen") {
             opt.fullscreen = true;
         } else if (a == "--windowed") {
@@ -1329,7 +1325,6 @@ int main(int argc, char** argv) {
     recomp::register_config_path(opt.data_dir);
 
     halberd::load_settings(opt.settings_path);
-    if (opt.vanilla) halberd::use_vanilla_settings();
     halberd::cheats_load();
     halberd::mods_prepare();
     halberd::filters::load();          // (shader_filters.cpp)
