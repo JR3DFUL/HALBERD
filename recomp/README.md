@@ -1161,8 +1161,9 @@ supported yet.
   own death: Kirby's start there makes the boss, so only the lead's does
   (`func_801E0A74_ovl17`; there was a boss for every player); partners
   fly out from behind the lead at the start and when they come back; the
-  camera is behind the middle of everyone and backs off until all are in
-  the picture (`func_801DC98C_ovl17`); one going down leaves the others
+  camera is behind the middle of everyone, and backs off and widens its
+  picture until all are in it (`func_801DC98C_ovl17`; past 1500 units the
+  rings around the place would come between); one going down leaves the others
   playing (`func_801DC460_ovl17` runs as any death); and each player's
   Ribbon has her bow and dress in that player's colour (`colour_ribbon`),
   player 1's in red.

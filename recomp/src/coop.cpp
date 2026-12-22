@@ -340,7 +340,7 @@ struct Kirby {
     Return ret;
     int offscreen_frames = 0;
     int far_frames = 0;
-    int beside = 0;         // in the last boss's fight: frames left of its way out from behind the lead
+    int beside = -1;        // in the last boss's fight: frames left of its way out from behind the lead (-1: not there yet)
     int fresh_windows = 0;  // windows left in which it starts at the lead's spot
     bool stacked = false;   // put on the lead's spot (a start, catch_up): steps out of it (step_out)
     int step_frames = 0;
@@ -918,6 +918,7 @@ void spawn(uint8_t* rdram, recomp_context* ctx, int i, int person, bool new_room
     std::fill(std::begin(g.palette_src), std::end(g.palette_src), 0u);  // model caches may have moved
     for (auto& m : g.models) m = {};
     g.body_palettes.fill(0);
+    p.beside = -1;
     p.fresh_windows = 30;  // its first frames: update and processes, plyInit among them
     p.stacked = true;
     spot_new(i);  // (put beside the lead once it is set up)
@@ -2933,6 +2934,7 @@ void swap_roles(uint8_t* rdram, int i) {
     std::swap(g.k[0].down, g.k[i].down);
     std::swap(g.k[0].ret, g.k[i].ret);  // (its flight goes on in its new place)
     std::swap(g.k[0].footing, g.k[i].footing);
+    std::swap(g.k[0].beside, g.k[i].beside);
     for (Kirby& k : g.k) {
         if (k.ret.active && k.ret.to >= 0) k.ret.to = k.ret.to == 0 ? i : k.ret.to == i ? 0 : k.ret.to;
     }
@@ -6072,14 +6074,7 @@ void halberd::coop_around_last_boss_made(uint8_t* rdram, recomp_context* ctx, re
 // the side from there.
 void halberd::coop_around_last_boss_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (settings().coop && g.swapped && g.in > 0) {
-        const uint32_t self = word(rdram, kOmCurrentObj);
-        static uint32_t beside[kPlayers] = {};
-        static int seen[kPlayers] = {};
-        if (beside[g.in] != self || g.frames < seen[g.in] || g.frames > seen[g.in] + 60) {
-            if (last_boss(rdram, kSlotOf[g.in])) fly_behind(rdram, 0, kSlotOf[g.in], g.in);
-        }
-        beside[g.in] = self;
-        seen[g.in] = g.frames;
+        if (g.k[g.in].beside < 0 && last_boss(rdram, kSlotOf[g.in])) fly_behind(rdram, 0, kSlotOf[g.in], g.in);
         fly_out(rdram, 0, g.in);
         // Nothing there sets a Kirby's light (kLight): the room's, the lead's.
         const long light = globals_at(kLight, kLightSize);
@@ -6091,33 +6086,45 @@ void halberd::coop_around_last_boss_tick(uint8_t* rdram, recomp_context* ctx, re
 // func_801DC98C_ovl17: the camera there, behind the lead (slot 0's angles
 // and place) and ahead of it where the first controller steers. With
 // partners playing it is behind the middle of everyone, looks ahead only
-// where they all steer, and backs off until all are in the picture. A
-// player coming in or going is taken in, or let go, over kCamJoin frames.
+// where they all steer, and backs off, then widens its picture, until all
+// are in it: no further than the game's own goes (as the fight is won), or
+// the rings around the place would come between. A player coming in or
+// going is taken in, or let go, over kCamJoin frames, and it turns no
+// faster than kCamTurn. A player's start in the fight sets the camera as at
+// the fight's (func_801DB1E0_ovl17): kept as it was.
 void halberd::coop_around_last_boss_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    constexpr uint32_t kFight = 0x800D7098;    // D_800D7098.unk0: 0 the fight, 1 won, 2 its opening
-    constexpr uint32_t kDistance = 0x800D7168; // the camera's from the boss (1200; a Kirby's is 800)
-    constexpr float kRound = 800.0f, kFarthest = 2600.0f, kCamJoin = 40.0f, kCamBack = 0.08f;
-    constexpr float kHalfHeight = 0.268f, kHalfWidth = 0.357f;  // of the 30 degree picture, at 4:3, per unit of depth
-    constexpr float kRoomX = 55.0f, kRoomY = 80.0f;             // a Kirby and its Ribbon, and what is kept free around them
+    using Way = std::array<float, 3>;
+    constexpr uint32_t kFight = 0x800D7098;     // D_800D7098.unk0: 0 the fight, 1 won, 2 its opening
+    constexpr uint32_t kDistance = 0x800D7168;  // the camera's from the boss (1200; a Kirby's is 800)
+    constexpr uint32_t kPicture = 0x800D7158;   // its height's angle, in degrees (30)
+    constexpr uint32_t kLean = 0x801E56D0, kLeanWords = 8;  // D_801E56D0..EC: how it looks ahead now
+    constexpr uint32_t kView = 0x800D7B20, kViewWords = 6;  // D_800D7B20: where it was
+    constexpr float kRound = 800.0f, kFarthest = 1500.0f, kCamJoin = 45.0f, kCamEase = 0.08f, kCamTurn = 0.035f;
+    constexpr float kWide = 4.0f / 3.0f, kRad = 3.14159265f / 180.0f;
+    constexpr float kRoomX = 55.0f, kRoomY = 80.0f;  // a Kirby and its Ribbon, and what is kept free around them
     constexpr uint32_t kSteer = 0x0F00;
     static struct {
-        int frame = -1;
-        float weight[kPlayers] = {}, back = 0.0f;
+        bool on = false;
+        float weight[kPlayers] = {}, back = 0.0f, wider = 0.0f;
         Turn turn[kPlayers] = {};
+        Way ahead{}, up{};
+        uint32_t lean[kLeanWords] = {}, view[kViewWords] = {};
     } cam;
-    if (!settings().coop || g.swapped || word(rdram, kFight) == 2 || word(rdram, kLevelEnd) == 1) {
-        cam.frame = -1;
+    if (!settings().coop || word(rdram, kFight) == 2 || word(rdram, kLevelEnd) == 1) {
+        cam.on = false;
         original(rdram, ctx);
         return;
     }
-    const bool fresh = cam.frame < 0 || g.frames < cam.frame;
-    cam.frame = g.frames;
+    if (g.swapped) {  // (a partner's object waits in its window: its slot 0 is not the lead)
+        if (!cam.on) original(rdram, ctx);
+        return;
+    }
     bool in[kPlayers] = {};
     uint32_t steer = kSteer;
     int count = 0;
     const auto take = [&](int i) {
         const int person = std::max(0, i == 0 ? lead_person() : g.k[i].person);
-        if (!last_boss(rdram, kSlotOf[i]) || going_down(i) || g.k[i].ret.active) return;
+        if (!last_boss(rdram, kSlotOf[i]) || going_down(i) || g.k[i].ret.active || (i != 0 && g.k[i].beside < 0)) return;
         in[person] = true;
         cam.turn[person] = fly_turn(rdram, kSlotOf[i]);
         steer &= i == 0 ? half(rdram, kPlayerController0) : g.people[person].pad.held;
@@ -6127,63 +6134,117 @@ void halberd::coop_around_last_boss_camera(uint8_t* rdram, recomp_context* ctx, 
     for_partners([&](int i) {
         if (playing(rdram, i)) take(i);
     });
-    float sum = 0.0f;
-    for (int p = 0; p < kPlayers; p++) {
-        cam.weight[p] = fresh ? (in[p] ? 1.0f : 0.0f) : std::clamp(cam.weight[p] + (in[p] ? 1.0f : -1.0f) / kCamJoin, 0.0f, 1.0f);
-        sum += cam.weight[p];
+    const bool fresh = !cam.on;
+    if (count == 0) {
+        if (fresh) {
+            original(rdram, ctx);
+            return;
+        }
+        steer = 0;  // (everyone going down: it stays)
     }
-    std::array<float, 3> ahead{}, up{};
+    float weight[kPlayers] = {};
+    Way ahead{}, up{};
     for (int p = 0; p < kPlayers; p++) {
+        if (count != 0) {
+            cam.weight[p] = fresh ? (in[p] ? 1.0f : 0.0f) : std::clamp(cam.weight[p] + (in[p] ? 1.0f : -1.0f) / kCamJoin, 0.0f, 1.0f);
+        }
+        weight[p] = cam.weight[p] * cam.weight[p] * (3.0f - 2.0f * cam.weight[p]);
         for (int c = 0; c < 3; c++) {
-            ahead[c] += cam.weight[p] * cam.turn[p][2][c];
-            up[c] += cam.weight[p] * cam.turn[p][1][c];
+            ahead[c] += weight[p] * cam.turn[p][2][c];
+            up[c] += weight[p] * cam.turn[p][1][c];
         }
     }
-    const auto dot = [](const std::array<float, 3>& a, const std::array<float, 3>& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
-    const float along = std::sqrt(dot(ahead, ahead));
-    for (float& v : ahead) v /= along;
-    const float tilt = dot(up, ahead);
-    for (int c = 0; c < 3; c++) up[c] -= tilt * ahead[c];
-    const float tall = std::sqrt(dot(up, up));
-    for (float& v : up) v /= tall;
-    // Nobody but the lead, or no middle to speak of (across the boss from each other): the lead's.
-    if (count == 0 || (count == 1 && sum <= 1.0f && in[std::max(0, lead_person())]) || !(along > 0.05f * sum) || !(tall > 0.05f * sum)) {
-        cam.back *= 1.0f - kCamBack;
-        const uint32_t distance = word(rdram, kDistance);
-        word(rdram, kDistance) = float_bits(word_float(rdram, kDistance) + cam.back);
-        original(rdram, ctx);
-        word(rdram, kDistance) = distance;
-        return;
+    const auto dot = [](const Way& a, const Way& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    const auto unit = [&](Way& a) {  // (false: nothing to point along)
+        const float n = std::sqrt(dot(a, a));
+        if (!(n > 0.02f)) return false;
+        for (float& v : a) v /= n;
+        return true;
+    };
+    const auto square = [&](Way& u, const Way& z) {
+        const float t = dot(u, z);
+        for (int c = 0; c < 3; c++) u[c] -= t * z[c];
+        return unit(u);
+    };
+    // Toward the middle, and as it stands with none (across the boss from each other).
+    const auto toward = [&](Way& now, Way want, float most) {
+        const float angle = std::acos(std::clamp(dot(now, want), -1.0f, 1.0f));
+        if (angle <= most) {
+            now = want;
+            return;
+        }
+        if (!square(want, now)) return;
+        for (int c = 0; c < 3; c++) now[c] = now[c] * std::cos(most) + want[c] * std::sin(most);
+        unit(now);
+    };
+    const bool middle = unit(ahead) && square(up, ahead);
+    if (fresh) {
+        if (!middle) {
+            original(rdram, ctx);
+            return;
+        }
+        cam.ahead = ahead;
+        cam.up = up;
+        cam.back = cam.wider = 0.0f;
+    } else {
+        if (middle) {
+            toward(cam.ahead, ahead, kCamTurn);
+            toward(cam.up, up, kCamTurn);
+        }
+        if (!square(cam.up, cam.ahead)) cam.up = {cam.ahead[1], cam.ahead[2], cam.ahead[0]}, square(cam.up, cam.ahead);
+        for (uint32_t w = 0; w < kLeanWords; w++) word(rdram, kLean + 4 * w) = cam.lean[w];
+        for (uint32_t w = 0; w < kViewWords; w++) word(rdram, kView + 4 * w) = cam.view[w];
     }
-    const std::array<float, 3> side = {up[1] * ahead[2] - up[2] * ahead[1], up[2] * ahead[0] - up[0] * ahead[2],
-                                       up[0] * ahead[1] - up[1] * ahead[0]};
-    const float distance = word_float(rdram, kDistance);
-    float needed = distance;
+    const Way& z = cam.ahead;
+    const Way& y = cam.up;
+    const Way x = {y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]};
+    const float distance = word_float(rdram, kDistance), picture = word_float(rdram, kPicture);
+    const float own = std::tan(picture * 0.5f * kRad);  // half its height, per unit of depth
+    const auto reach = [&](int p) {  // half the height a player needs, in units
+        const Way& at = cam.turn[p][2];
+        return std::max((kRound * std::fabs(dot(at, x)) + kRoomX) / kWide, kRound * std::fabs(dot(at, y)) + kRoomY);
+    };
+    float needed = distance, height = own;
     for (int p = 0; p < kPlayers; p++) {
-        const std::array<float, 3>& z = cam.turn[p][2];
-        const float x = kRound * std::fabs(dot(z, side)), y = kRound * std::fabs(dot(z, up)), deep = kRound * dot(z, ahead);
-        const float away = deep + std::max((x + kRoomX) / kHalfWidth, (y + kRoomY) / kHalfHeight);
-        needed = std::max(needed, distance + cam.weight[p] * (std::min(away, kFarthest) - distance));
+        needed = std::max(needed, distance + weight[p] * (kRound * dot(cam.turn[p][2], z) + reach(p) / own - distance));
     }
-    cam.back = fresh ? 0.0f : cam.back + (needed - distance - cam.back) * kCamBack;
+    needed = std::min(needed, std::max(distance, kFarthest));
+    for (int p = 0; p < kPlayers; p++) {
+        const float deep = std::max(300.0f, needed - kRound * dot(cam.turn[p][2], z));
+        height = std::max(height, own + weight[p] * (reach(p) / deep - own));
+    }
+    cam.back += (needed - distance - cam.back) * (fresh ? 1.0f : kCamEase);
+    cam.wider += (std::min(height, 0.7f) - own - cam.wider) * (fresh ? 1.0f : kCamEase);
     // the lead's angles, place and controller as the camera is to see them
     uint32_t angle[3], place[3];
     for (int k = 0; k < 3; k++) {
         angle[k] = word(rdram, kFlyAngle[k]);
         place[k] = word(rdram, kPosOf[k]);
-        word(rdram, kPosOf[k]) = float_bits(-kRound * ahead[k]);
+        word(rdram, kPosOf[k]) = float_bits(-kRound * z[k]);
     }
-    fly_angles(rdram, 0, Turn{side, up, ahead});
+    fly_angles(rdram, 0, Turn{x, y, z});
     uint16_t& pad = half(rdram, kPlayerController0);
     const uint16_t held = pad;
     pad = static_cast<uint16_t>((held & ~kSteer) | steer);
     word(rdram, kDistance) = float_bits(distance + cam.back);
+    word(rdram, kPicture) = float_bits(2.0f * std::atan(own + cam.wider) / kRad);
     original(rdram, ctx);
     word(rdram, kDistance) = float_bits(word_float(rdram, kDistance) - cam.back);  // (the game moves it when the fight is won)
+    word(rdram, kPicture) = float_bits(picture);
     pad = held;
     for (int k = 0; k < 3; k++) {
         word(rdram, kFlyAngle[k]) = angle[k];
         word(rdram, kPosOf[k]) = place[k];
+    }
+    for (uint32_t w = 0; w < kLeanWords; w++) cam.lean[w] = word(rdram, kLean + 4 * w);
+    for (uint32_t w = 0; w < kViewWords; w++) cam.view[w] = word(rdram, kView + 4 * w);
+    cam.on = true;
+    if (g_trace && std::getenv("HALBERD_COOP_TRACE_CAMERA") != nullptr) {
+        const uint32_t v = kViewProjection;
+        fprintf(stdout, "[halberd] co-op trace: camera frame %d ahead %.3f %.3f %.3f back %.0f wider %.3f lean %.0f %.0f view %.0f %.0f %.0f (%08X)\n",
+                g.frames, z[0], z[1], z[2], cam.back, cam.wider, word_float(rdram, kLean), word_float(rdram, kLean + 4),
+                word_float(rdram, kView + 12), word_float(rdram, kView + 16), word_float(rdram, kView + 20), word(rdram, v));
+        fflush(stdout);
     }
 }
 
