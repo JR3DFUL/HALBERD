@@ -1270,7 +1270,9 @@ supported yet.
   up, the boss standing) the camera is at the plain midpoint and a partner
   flies back only after two seconds out of the picture with the lead in it
   (Acro's arena moves on and leaves a Kirby behind; Whispy Woods' shows it
-  all), not for being far apart, and does not step out again. Palettes of up to 32 colours are recoloured (only colours with as
+  all), not for being far apart, and does not step out again. In a boss's
+  room a spat Kirby whose star leaves the picture flies back from there
+  (`boss_room`): past 5-5's arena there is no floor. Palettes of up to 32 colours are recoloured (only colours with as
   much blue as green, Kirby's pink, are made the player's), which takes in
   the needle form's spikes (a 32-colour palette, its first 16 Kirby's
   pink), so they are in the player's colour: the stone

@@ -2039,6 +2039,14 @@ void start_flight(uint8_t* rdram, const recomp_context* ctx, int i, int to, bool
     }
 }
 
+// The room is a boss's (its kind, func_800F8560: 1 a character, 2 a world's
+// boss, 10 a mini-boss), the fight on or not.
+bool boss_room(uint8_t* rdram) {
+    const uint32_t area = word(rdram, 0x801290D8);  // D_801290D8, its settings
+    const uint32_t kind = in_kseg0(area) ? half(rdram, area + 0x16) : 0;
+    return kind == 1 || kind == 2 || kind == 10;
+}
+
 bool caught_kirby(uint8_t* rdram, int i);  // ("spat out")
 bool lead_in_scene(uint8_t* rdram);  // ("scenes")
 bool spat_holds(int i);
@@ -2710,7 +2718,10 @@ void begin_down(uint8_t* rdram, const recomp_context* ctx, int i, uint32_t gobj,
     uint32_t& lives = word(rdram, kLives);  // (1: none to spare, the HUD's 00)
     const bool spare = static_cast<int32_t>(lives) > 1;
     if (halberd::settings().coop_deaths_use_lives) {
-        if (spare) word(rdram, kLivesShown) = --lives;
+        if (spare) {
+            word(rdram, kLivesShown) = --lives;
+            if (g.swapped) set_word(g.in, kLivesShown, lives);  // (a partner's own run: the HUD's is in its copy now)
+        }
         g.people[person].life = spare ? Person::Life::Paid : Person::Life::Owed;
     }
     fprintf(stdout, "[halberd] co-op: player %c is down, lives %d\n", 'A' + person, static_cast<int>(lives));
@@ -3777,6 +3788,8 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                 u.up = false;
                 u.phase = Gulp::kFlying;
                 u.frames = 0;
+                for (int k = 0; k < 4; k++) u.rail[k] = word(rdram, kRailNodes[k] + 4 * kSlotOf[h]);  // (until the star is on the path)
+                for (int k = 0; k < 3; k++) u.at[k] = word_float(rdram, kPosOf[k] + 4 * kSlotOf[h]);
                 u.hit = false;
                 // It flies itself, tumbling, in the star's place (the star
                 // is not drawn); shown once it is there (kFlying), not
@@ -3803,8 +3816,20 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                     moved += (at[k] - u.at[k]) * (at[k] - u.at[k]);
                 }
                 stopped = u.frames > 1 && !(moved > 0.25f);
-                for (int i = 0; i < 4; i++) u.rail[i] = word(rdram, kRailNodes[i] + 4 * u.star);
-                for (int k = 0; k < 3; k++) u.at[k] = at[k];
+                // The star may fly off the end of the path (out of a boss's
+                // arena): no place for a Kirby. It ends where it was last on it.
+                const float along = word_float(rdram, kRailProgress + 4 * u.star);
+                if (node_ok(rdram, word(rdram, kRailNode + 4 * u.star)) && along >= 0.0f && along <= 1.0f && std::isfinite(moved)) {
+                    for (int i = 0; i < 4; i++) u.rail[i] = word(rdram, kRailNodes[i] + 4 * u.star);
+                    for (int k = 0; k < 3; k++) u.at[k] = at[k];
+                } else {
+                    stopped = true;
+                    if (g_trace) {
+                        fprintf(stdout, "[halberd] co-op trace: gulp: the star left the path (node %d, %.3f along) at x %.1f\n",
+                                static_cast<int32_t>(word(rdram, kRailNode + 4 * u.star)), along, at[0]);
+                        fflush(stdout);
+                    }
+                }
                 u.facing = word_float(rdram, kFacing + 4 * u.star) < 0.0f ? -1.0f : 1.0f;
                 const uint32_t hit = word(rdram, kHitWord + 4 * u.star);
                 if (u.frames > 0 && hit != 0 && !u.hit && !u.stopped) {
@@ -3833,9 +3858,16 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                     }
                 }
             }
-            if (stopped || ++u.frames > kFlyMost || going_down(h) || holder_fell(h)) {
-                if (alive && !stopped) gulp_show_model(rdram, u.star_gobj, true);  // (it flies on, empty)
+            // A boss's room ends at the picture's sides: past them there may be
+            // no floor (5-5), and nothing there expects a Kirby. Out of the
+            // picture it does not come down but flies back.
+            const bool out = !stopped && u.frames > 1 && boss_room(rdram) && !on_screen(rdram, kSlotOf[v]);
+            if (stopped || out || ++u.frames > kFlyMost || going_down(h) || holder_fell(h)) {
+                if (alive && !stopped && !out) gulp_show_model(rdram, u.star_gobj, true);  // (it flies on, empty)
                 gulp_let_out(rdram, ctx, v, u.frames > 0 ? Out::kAtStar : Out::kByHolder, u.hit);
+                if ((out || (boss_room(rdram) && !on_screen(rdram, kSlotOf[v]))) && playing(rdram, v) && !g.k[v].ret.active) {
+                    pit_flight(rdram, ctx, v, 0);
+                }
             }
             return;
         }
@@ -8521,6 +8553,16 @@ void star_test_aids(uint8_t* rdram, const recomp_context* ctx, bool in_level) {
                 for (uint32_t a : {kAbility, kCarriedPower, kHudPower}) ks_set(rdram, i, a, 4, power);
                 p = *end == ',' ? end + 1 : end;
             }
+        }
+    }
+    // Test aid: HALBERD_COOP_TEST_SPOT=<frame>:<units>: player 2 is put that far
+    // to the left of the lead in the picture then (negative: to the right).
+    if (const char* t = std::getenv("HALBERD_COOP_TEST_SPOT"); t != nullptr && g.frames == std::atoi(t) && std::strchr(t, ':') != nullptr) {
+        PathAt at;
+        float base[3];
+        if (playing(rdram, 1) && spot_at(rdram, ctx, 1, std::strtof(std::strchr(t, ':') + 1, nullptr), at) &&
+            path_point(rdram, ctx, word(rdram, kRailNode), word_float(rdram, kRailProgress), base)) {
+            spot_put(rdram, 1, at, base[1]);
         }
     }
     // HALBERD_COOP_TEST_LEAD=<frame>[:<health>:<the old lead's>]: the first partner playing leads
