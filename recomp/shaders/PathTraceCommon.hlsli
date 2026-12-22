@@ -17,12 +17,12 @@
 #define PT_TRI_NOSHADOW  0x40000000u
 #define PT_TRI_TWOSIDED  0x20000000u
 #define PT_TRI_MOVING    0x10000000u  // a vertex moved since the frame before (characters)
-#define PT_TRI_LAYER     0x08000000u  // a dark see-through layer (a round shadow): only primary rays note it
 #define PT_TRI_SHADOWONLY 0x04000000u // a sprite turned to the sun: only shadow rays meet it
 #define PT_TRI_MATERIAL  0x03FFFFFFu
 
 #define PT_MAT_LIT 4u                 // Material::flags kLit
 #define PT_MAT_GLOW 32u               // kGlow
+#define PT_MAT_FOG 128u               // kFog
 
 #define PT_INF 1e30f
 
@@ -122,7 +122,7 @@ struct Surface {
     uint material;
     float depth;      // clip w of the primary hit (linear depth)
     float3 normal;    // shading normal, toward the camera
-    float4 albedo;
+    float4 albedo;    // and how much of the game's fog is over it
 };
 
 uint4 packSurface(Surface s) {
@@ -185,7 +185,7 @@ StructuredBuffer<float4> gNodes : register(t2);     // 4 per node: left min + re
 StructuredBuffer<float4> gTris : register(t3);      // 3 per triangle: v0 + material word, edge 1 + capture order, edge 2 + a sprite's size
 StructuredBuffer<uint4> gTriInfo : register(t4);    // vertex indices, material word
 StructuredBuffer<float4> gVerts : register(t5);     // 3 per vertex: normal + colour, uv, how far it goes in one of the game's frames
-StructuredBuffer<uint4> gMaterials : register(t6);  // 2 per material: texture, flags, alpha_ref, colour; shade
+StructuredBuffer<uint4> gMaterials : register(t6);  // 2 per material: texture, flags, alpha_ref, colour; shade, fog colour, the light it gives off (a float, times its colour)
 StructuredBuffer<uint4> gTexInfo : register(t7);    // texel offset, width | height << 16, wrap s | wrap t << 8
 StructuredBuffer<uint> gTexels : register(t8);
 StructuredBuffer<float4> gGlows : register(t15);     // 2 per glow: place + the size of the thing itself, colour + reach
@@ -320,11 +320,6 @@ struct Hit {
     float u;
     float v;
     uint order;  // the triangle's place in the captured frame (drawing order)
-    // Primary rays: the nearest dark see-through layer met (layerTri ~0: none).
-    float layerT;
-    uint layerTri;
-    float layerU;
-    float layerV;
 };
 
 float2 slab(float3 bmin, float3 bmax, float3 origin, float3 invDir, float tmax) {
@@ -342,9 +337,6 @@ float2 slab(float3 bmin, float3 bmax, float3 origin, float3 invDir, float tmax) 
 // Hits this close (relative) are one surface drawn twice (a path over the
 // grass): the one drawn later wins, as on the game's screen.
 #define PT_TIE 1e-4f
-// A dark layer this far (relative) behind the surface still lies on it (the
-// game draws it as a decal over uneven ground).
-#define PT_LAYER_DEPTH 0.02f
 
 // Software BVH traversal. Returns tri = 0xFFFFFFFF on a miss.
 Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
@@ -358,16 +350,11 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
     best.u = 0.0f;
     best.v = 0.0f;
     best.order = 0u;
-    best.layerT = PT_INF;
-    best.layerTri = 0xFFFFFFFFu;
-    best.layerU = 0.0f;
-    best.layerV = 0.0f;
     if (gParams.counts.y == 0u) {
         return best;
     }
-    // How far past the nearest hit boxes are still opened (primary rays look
-    // for dark layers a little behind it).
-    const float slack = 1.0f + ((kind == PT_RAY_PRIMARY) ? PT_LAYER_DEPTH : PT_TIE);
+    // Boxes a little past the nearest hit are still opened (PT_TIE).
+    const float slack = 1.0f + PT_TIE;
     uint stack[32];
     uint sp = 0;
     uint node = 0;
@@ -391,9 +378,6 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
                 const float4 v0 = gTris[tri * 3 + 0];
                 const uint word = asuint(v0.w);
                 if ((kind >= PT_RAY_SHADOW) && ((word & PT_TRI_NOSHADOW) != 0u)) {
-                    continue;
-                }
-                if (((word & PT_TRI_LAYER) != 0u) && (kind != PT_RAY_PRIMARY)) {
                     continue;
                 }
                 if (((word & PT_TRI_SHADOWONLY) != 0u) && (kind < PT_RAY_SHADOW)) {
@@ -422,15 +406,6 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
                     continue;
                 }
                 const float t = dot(e2, q) * inv;
-                if ((word & PT_TRI_LAYER) != 0u) {
-                    if ((t > 0.0f) && (t < best.layerT) && (t < best.t * (1.0f + PT_LAYER_DEPTH))) {
-                        best.layerT = t;
-                        best.layerTri = tri;
-                        best.layerU = u;
-                        best.layerV = v;
-                    }
-                    continue;
-                }
                 if ((t <= 0.0f) || (t >= best.t * (1.0f + PT_TIE))) {
                     continue;
                 }

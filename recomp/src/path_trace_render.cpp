@@ -158,7 +158,6 @@ constexpr uint32_t kTriCutout = 0x80000000u;
 constexpr uint32_t kTriNoShadow = 0x40000000u;
 constexpr uint32_t kTriTwoSided = 0x20000000u;
 constexpr uint32_t kTriMoving = 0x10000000u;
-constexpr uint32_t kTriLayer = 0x08000000u;
 constexpr uint32_t kTriShadowOnly = 0x04000000u;  // a sprite turned to the sun: what casts its shadow
 constexpr uint32_t kTriMaterial = 0x03FFFFFFu;
 
@@ -180,6 +179,8 @@ struct Scene {
     float sun[3] = {0.0f, 1.0f, 0.0f};  // toward the sun
     float sun_reach = 1e30f;            // how far off something still shades (more or less)
     float fill = 0.0f;                  // light every surface gets, besides the ambient
+    float snow = 0.0f;                  // how much of the place is white: its light is cold
+    float facing = 0.0f;                // how far what the sun shines on faces it (n.l), 0: nothing does
     float sun_color[3] = {}, sky_color[3] = {};  // Frame's, changing slowly
     double build_ms = 0.0;
 };
@@ -431,7 +432,7 @@ float cast(const Scene& s, const float* o, const float* d, bool sun, float front
             for (uint32_t i = first; i < first + count; i++) {
                 const float* t = &s.tris[size_t(i) * 12];
                 const uint32_t word = bits(t[3]);
-                if ((word & kTriLayer) != 0 || (word & (sun ? kTriNoShadow : kTriShadowOnly)) != 0) continue;
+                if ((word & (sun ? kTriNoShadow : kTriShadowOnly)) != 0) continue;
                 const float* e1 = t + 4;
                 const float* e2 = t + 8;
                 const float p[3] = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
@@ -471,7 +472,7 @@ struct SunAim {
     int turned_away = 0;                  // frames
     int here = 0;                         // frames in this place
     float reach = 0.0f, reach_goal = 0.0f;  // log2
-    float fill = 0.0f;
+    float fill = 0.0f, facing = 0.0f, snow = 0.0f;
     float sun_color[3] = {}, sky_color[3] = {};
 };
 
@@ -511,6 +512,31 @@ void aim_sun(Scene& s, SunAim& aim) {
         float at[3], normal[3], off;
         bool two_sided;
     };
+    // Whether a triangle is about white: its texture's mean and its vertices' colour.
+    std::vector<int8_t> white_textures(s.tex_info.size() / 4, -1);
+    auto white = [&](uint32_t tri) {
+        const uint32_t* m = &s.materials[size_t(s.tri_info[size_t(tri) * 4 + 3] & kTriMaterial) * 8];
+        float c[3] = {float(m[3] & 0xFF) / 255.0f, float((m[3] >> 8) & 0xFF) / 255.0f, float((m[3] >> 16) & 0xFF) / 255.0f};
+        if ((m[1] & pt::kLit) == 0) {
+            uint32_t v;
+            std::memcpy(&v, &s.verts[size_t(s.tri_info[size_t(tri) * 4]) * 12 + 3], 4);
+            for (int k = 0; k < 3; k++) c[k] *= float((v >> (8 * k)) & 0xFF) / 255.0f;
+        }
+        if (std::min({c[0], c[1], c[2]}) < 0.72f) return false;
+        if (m[0] == ~0u) return true;
+        int8_t& known = white_textures[m[0]];
+        if (known < 0) {
+            const uint32_t* t = &s.tex_info[size_t(m[0]) * 4];
+            const size_t n = size_t(t[1] & 0xFFFF) * (t[1] >> 16), step = std::max<size_t>(n / 61, 1);
+            float sum[3] = {}, count = 0.0f;
+            for (size_t i = 0; i < n; i += step, count += 1.0f) {
+                for (int k = 0; k < 3; k++) sum[k] += float((s.texels[t[0] + i] >> (8 * k)) & 0xFF) / 255.0f;
+            }
+            known = std::min({sum[0], sum[1], sum[2]}) > 0.76f * std::max(count, 1.0f) ? 1 : 0;
+        }
+        return known == 1;
+    };
+    int whites = 0;
     std::vector<Point> points;
     float from_clip[16];
     invert(f.clip_from_world, from_clip);
@@ -541,6 +567,7 @@ void aim_sun(Scene& s, SunAim& aim) {
         p.off = std::max(s.extent * 2e-5f, at * 2e-4f);
         p.two_sided = (s.tri_info[size_t(tri) * 4 + 3] & kTriTwoSided) != 0;
         points.push_back(p);
+        whites += white(tri) ? 1 : 0;
     }
     for (int k = 0; k < 3; k++) {
         aim.sun_color[k] += (f.sun_color[k] - aim.sun_color[k]) * (fresh ? 1.0f : kEase);
@@ -551,6 +578,8 @@ void aim_sun(Scene& s, SunAim& aim) {
     turned(aim.turn, s.sun);
     s.sun_reach = std::exp2(aim.set ? aim.reach : kFarthest);
     s.fill = aim.fill;
+    s.facing = aim.facing;
+    s.snow = aim.snow;
     if (points.size() < 20) return;  // (a black screen, the sky)
 
     auto cosine = [](const Point& p, const float* sun) {
@@ -608,6 +637,18 @@ void aim_sun(Scene& s, SunAim& aim) {
     const float fill = std::clamp(kLeastLight - sunny(s.sun_reach) / float(points.size()), 0.0f, kMostFill);
     aim.fill = fresh ? fill : aim.fill + (fill - aim.fill) * kEase;
     s.fill = aim.fill;
+    float lit = 0.0f, lit_square = 0.0f;
+    for (const auto& [at, c] : blocked) {
+        if (at >= s.sun_reach) lit += c, lit_square += c * c;
+    }
+    if (lit > 0.0f) {
+        const float faces = lit_square / lit;
+        aim.facing = fresh || aim.facing <= 0.0f ? faces : aim.facing + (faces - aim.facing) * kEase;
+    }
+    s.facing = aim.facing;
+    const float snow = std::clamp((float(whites) / float(points.size()) - 0.2f) / 0.25f, 0.0f, 1.0f);
+    aim.snow = fresh ? snow : aim.snow + (snow - aim.snow) * kEase;
+    s.snow = aim.snow;
     aim.set = true;
 }
 
@@ -627,7 +668,7 @@ void round_normals(const pt::Frame& f, std::vector<float>& normals) {
     corners.reserve(f.triangles.size() * 3);
     for (const pt::Triangle& t : f.triangles) {
         if (t.v[0] >= f.vertices.size() || t.v[1] >= f.vertices.size() || t.v[2] >= f.vertices.size()) continue;
-        if (t.material < f.materials.size() && (f.materials[t.material].flags & (pt::kLit | pt::kLayer | pt::kRound)) != 0) continue;
+        if (t.material < f.materials.size() && (f.materials[t.material].flags & (pt::kLit | pt::kRound)) != 0) continue;
         const float *a = f.vertices[t.v[0]].pos, *b = f.vertices[t.v[1]].pos, *c = f.vertices[t.v[2]].pos;
         const float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
         const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
@@ -686,7 +727,7 @@ void find_sprites(const pt::Frame& f, const SunAim& aim, std::vector<float>& nor
     // A cut-out triangle turned to the camera, all of it or about the vertical.
     auto faces = [&](const pt::Triangle& t) {
         if (t.material >= f.materials.size() || f.materials[t.material].texture < 0) return false;
-        if ((f.materials[t.material].flags & (pt::kCutout | pt::kLayer)) != pt::kCutout) return false;
+        if ((f.materials[t.material].flags & pt::kCutout) == 0) return false;
         for (const uint32_t v : t.v) {
             if (v >= f.vertices.size()) return false;
         }
@@ -837,12 +878,13 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame, SunAim& a
     for (uint32_t i = 0; i < nm; i++) {
         const pt::Material& m = f.materials[i];
         const bool textured = m.texture >= 0 && uint32_t(m.texture) < nt && tex_ok[m.texture];
-        uint32_t alpha_ref;
+        uint32_t alpha_ref, emission;
         std::memcpy(&alpha_ref, &m.alpha_ref, 4);
+        std::memcpy(&emission, &m.emission, 4);
         scene->materials.insert(scene->materials.end(), {textured ? uint32_t(m.texture) : 0xFFFFFFFFu, m.flags, alpha_ref,
-                                                         m.color, m.shade, 0u, 0u, 0u});
+                                                         m.color, m.shade, m.fog, emission, 0u});
         mat_word[i] = i | ((m.flags & pt::kCutout) ? kTriCutout : 0u) | ((m.flags & pt::kNoShadow) ? kTriNoShadow : 0u) |
-                      ((m.flags & pt::kTwoSided) ? kTriTwoSided : 0u) | ((m.flags & pt::kLayer) ? kTriLayer : 0u);
+                      ((m.flags & pt::kTwoSided) ? kTriTwoSided : 0u);
     }
     if (nm == 0) {
         scene->materials.insert(scene->materials.end(), {0xFFFFFFFFu, 0u, 0u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u, 0u});
@@ -1266,7 +1308,7 @@ struct Gpu {
     float sun = 0.86f, sun_radius = 5.0f, ambient = 0.08f, eye = 0.08f, sky = 0.34f, bounce = 1.0f,
           bounce_ambient = 0.35f, tint = 0.8f, sky_tint = 1.3f, exposure = 1.0f, curve = 1.2f, highlights = 0.5f,
           factor_floor = 0.0f,
-          max_factor = 2.0f, sky_length = 0.35f, bounce_hue = 1.3f, glow = 1.0f, glow_own = 1.2f;
+          max_factor = 2.0f, sky_length = 0.35f, bounce_hue = 1.3f, sunlit = 1.0f, most_sun = 1.8f, glow = 1.0f, glow_own = 1.2f;
     double stat_ms[kQueryCount] = {};
     double stat_build = 0.0, stat_wall = 0.0, stat_wait = 0.0, stat_off = 0.0, stat_worst = 0.0, stat_longest = 0.0, stat_light = 0.0;
     int stat_traced = 0, stat_shown = 0, stat_missed = 0, stat_waited = 0, stat_between = 0;
@@ -1423,6 +1465,7 @@ bool init(RT64::Application* app) {
     knob("HALBERD_PT_MAX", g->max_factor);
     knob("HALBERD_PT_SKY_LENGTH", g->sky_length);
     knob("HALBERD_PT_BOUNCE_HUE", g->bounce_hue);
+    knob("HALBERD_PT_SUNLIT", g->sunlit);
     knob("HALBERD_PT_GLOW", g->glow);
     knob("HALBERD_PT_GLOW_OWN", g->glow_own);
     g->wait = env_number("HALBERD_PT_WAIT", 0) != 0;
@@ -1704,14 +1747,22 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
     float sun_hue[3], sky_hue[3];
     hue(scene->sun_color, sun_hue);
     hue(scene->sky_color, sky_hue);
-    const float warm[3] = {1.062f, 0.995f, 0.862f};
+    const float warm[3] = {1.03f - 0.13f * scene->snow, 1.0f - 0.03f * scene->snow, 0.93f + 0.17f * scene->snow};
+    const float cold[3] = {1.0f - 0.3f * scene->snow, 1.0f - 0.05f * scene->snow, 1.0f + 0.3f * scene->snow};
     const float sky_luma = luma(scene->sky_color);
     for (int i = 0; i < 3; i++) {
         const float tinted = 1.0f + (std::min(sky_hue[i], 2.0f) - 1.0f) * g.tint;
         p.sun_color[i] = g.sun * sun_hue[i] * warm[i];
-        p.sky_color[i] = g.sky * (sky_luma + (scene->sky_color[i] - sky_luma) * g.sky_tint);
-        p.ambient[i] = (g.ambient + scene->fill) * tinted;
+        p.sky_color[i] = g.sky * (sky_luma + (scene->sky_color[i] - sky_luma) * g.sky_tint) * cold[i];
+        p.ambient[i] = (g.ambient + scene->fill) * tinted * cold[i];
         p.bounce_light[i] = g.bounce_ambient * tinted;
+    }
+    // The sun is as strong as it takes: what it shines on in full is as
+    // bright as the game has it, whatever way it faces here.
+    if (scene->facing > 0.05f) {
+        const float rest = luma(p.ambient) + g.eye * 0.6f + luma(p.sky_color) * 0.7f;
+        const float gain = std::clamp((g.sunlit - rest) / (luma(p.sun_color) * scene->facing), 1.0f, g.most_sun);
+        for (int i = 0; i < 3; i++) p.sun_color[i] *= gain;
     }
     p.ambient[3] = g.eye;
     p.bounce_light[3] = g.bounce;
@@ -1994,14 +2045,18 @@ void log_stats(Gpu& g) {
 
 }  // namespace
 
+void halberd::pt::rest() {
+    if (g_gpu != nullptr && g_gpu->now >= 0.0) {
+        std::lock_guard lock(g_gpu->mutex);
+        g_gpu->now = -1.0;
+        g_gpu->forget = true;
+        for (Result& r : g_gpu->results) r.ready = false;
+    }
+}
+
 void halberd::pt::light(const halberd::tap::Picture& p) {
     if (!enabled()) {
-        if (g_gpu != nullptr && g_gpu->now >= 0.0) {
-            std::lock_guard lock(g_gpu->mutex);
-            g_gpu->now = -1.0;
-            g_gpu->forget = true;
-            for (Result& r : g_gpu->results) r.ready = false;
-        }
+        rest();
         return;
     }
     if (g_failed) {
@@ -2033,7 +2088,7 @@ void halberd::pt::light(const halberd::tap::Picture& p) {
     target.width = p.width, target.height = p.height;
     target.scale_x = p.scale_x, target.scale_y = p.scale_y;
     target.game_width = float(p.game_width);
-    target.shown_height = float(p.app->sharedQueueResources->swapChainHeight);
+    target.shown_height = float(p.window_height);
     const double time = double(frame->number) - 1.0 + double(p.weight);
     const bool between = p.rate > p.original_rate && p.original_rate > 0;
     const double step_ms = between ? 1000.0 / p.rate : p.original_rate > 0 ? 1000.0 / p.original_rate : 33.3;

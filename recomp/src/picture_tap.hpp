@@ -6,16 +6,19 @@
 // (unmodified) records each picture into the command list of its workload
 // worker through plume's interface; attach() puts one of our own in its
 // place that passes everything on and, at that point, hands the picture to
-// path tracing (and what else works on the scene alone). Its depth and its
-// camera are the very ones RT64 drew it with.
+// path tracing (and what else works on the solid scene alone), and once
+// more just before the HUD to the effects (picture_effects.hpp). Its depth
+// and its camera are the very ones RT64 drew it with.
 
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 namespace RT64 {
 struct Application;
 struct RenderTarget;
+struct WorkloadQueue;
 }
 namespace plume {
 struct RenderCommandList;
@@ -24,10 +27,12 @@ struct RenderFramebuffer;
 
 namespace halberd::tap {
 
-// The picture as it stands: RT64 has drawn the solid scene. On its workload
+// The picture as it stands. On RT64's workload
 // thread, while it records. Matrices are column-major (M * (x, y, z, 1)).
 struct Picture {
     RT64::Application* app = nullptr;
+    RT64::WorkloadQueue* queue = nullptr;      // (the application's, which forgets it before this ends)
+    uint32_t window_height = 0;
     plume::RenderCommandList* list = nullptr;  // RT64's own; what is set in it is put back afterwards
     const plume::RenderFramebuffer* framebuffer = nullptr;  // set, with the depth to read (not to write)
     RT64::RenderTarget* color = nullptr;
@@ -39,8 +44,14 @@ struct Picture {
     float scale_x = 1, scale_y = 1;            // its pixels to one of the game's
     uint32_t game_width = 320;                 // of the game's framebuffer
     uint32_t color_image = 0;                  // its address
+    float rect[4] = {};                        // the 3D area in it: left, top, right, bottom
+    const std::vector<uint32_t>* solid = nullptr;  // the scene's draws (RT64's instanceDrawCallVector)
+    bool moving = false;                       // RT64 matched it with the last frame: prev_clip_from_world and its
+                                               // vertices' ways (worldVelBuffer) are those since the last picture
+    float screen_w = 0, screen_h = 0;          // the game's screen, where RT64's vertices are
     float world_from_target[16] = {};          // (pixel x, pixel y, depth) to the world
     float clip_from_world[16] = {};            // the main camera, in between the frames, widened as RT64 does
+    float prev_clip_from_world[16] = {};
 };
 
 // Right after RT64's setup, before the game draws anything.

@@ -39,9 +39,8 @@ enum MaterialFlags : uint32_t {
     kTwoSided = 1u << 1,  // drawn without back-face culling
     kLit = 1u << 2,       // the game lights it (normals are real); else vertex colours are baked shading
     kNoShadow = 1u << 3,  // casts no shadow (translucent, decal)
-    kLayer = 1u << 4,     // a dark see-through layer over the scene (a round shadow): rays see through it,
-                          // the picture is lightened back where it lies (texel alpha x vertex alpha)
     kGlow = 1u << 5,      // gives off light: never dark itself
+    kFog = 1u << 7,       // the game's fog is over it: `fog` by each vertex's alpha
     kRound = 1u << 6,     // a flat picture of a ball turned to the camera, with a ball's normals
 };
 
@@ -53,13 +52,15 @@ struct Material {
     uint32_t shade = 0xFFFFFFFF;  // kLit: the game's lights without their direction (ambient + 0.6 x each
                                   // light), the surface's own colour under them; white when the combiner
                                   // ignores the shade. 0xAABBGGRR
+    uint32_t fog = 0;             // kFog: its colour, 0xAABBGGRR
+    float emission = 0.0f;        // light it gives off to what is around it, times its colour (lava, a lamp)
 };
 
 struct Vertex {
     float pos[3];     // world space
     float normal[3];  // world space, unit; the face normal where the game gives none
     float uv[2];      // texture coordinates in repeats of the texture (texel / size)
-    uint32_t color;   // vertex colour (or the game's shade for lit ones), 0xAABBGGRR
+    uint32_t color;   // vertex colour (or the game's shade for lit ones), 0xAABBGGRR; how much fog in the alpha, with kFog
     float prev[3];    // world space the frame before (the same vertex of the same draw); pos when new
     uint32_t load = ~0u;  // Frame::loads, ~0: not one of the game's vertices
 };
@@ -115,6 +116,7 @@ struct Frame {
 void capture(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data, uint64_t workload);
 // RT64's workload thread (picture_tap.cpp), in the middle of a picture.
 void light(const tap::Picture& picture);
+void rest();  // the same, while it is off
 // As RT64 ends (the draw hook's deinit), its threads done: frees what light() made.
 void shutdown();
 

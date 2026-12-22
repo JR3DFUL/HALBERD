@@ -108,7 +108,14 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
 
     float3 factor = float3(1.0f, 1.0f, 1.0f);
     if (s.hit) {
-        factor = pictureFactor(totalLight(s, result, id), gAux[pixelCount() + idx].yzw);
+        const float3 colour = gAux[pixelCount() + idx].yzw;
+        factor = pictureFactor(totalLight(s, result, id), colour);
+        if (s.albedo.a > 0.0f) {
+            // The game's fog over the surface stays as it is.
+            const float3 fog = unpackColor(gMaterials[s.material * 2 + 1].y).rgb * s.albedo.a;
+            const float3 own = s.albedo.rgb / max(colour, 0.05f) * (1.0f - s.albedo.a);
+            factor = (own * factor + fog) / max(own + fog, 1.0f / 255.0f);
+        }
     }
     const float there = !s.hit ? -1.0f : s.moving ? 1.0f : 0.0f;
     const uint mode = gParams.debug.x;

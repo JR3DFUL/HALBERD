@@ -41,6 +41,7 @@
 #else
 #include <ucontext.h>
 #endif
+#include <dlfcn.h>
 #include <unistd.h>
 extern char** environ;
 #endif
@@ -793,7 +794,15 @@ void on_fault_signal(int sig, siginfo_t* info, void* context) {
     (void)context;
     char where[200] = "the program";
     if (pc != 0 && !halberd::game_code_describe(reinterpret_cast<const void*>(pc), where, sizeof(where))) {
-        snprintf(where, sizeof(where), "code at %p", reinterpret_cast<void*>(pc));
+        // (The file it is in and how far, which stays the same from run to run.)
+        Dl_info in{};
+        if (dladdr(reinterpret_cast<const void*>(pc), &in) != 0 && in.dli_fname != nullptr) {
+            const char* name = std::strrchr(in.dli_fname, '/');
+            snprintf(where, sizeof(where), "%s+0x%zx", name != nullptr ? name + 1 : in.dli_fname,
+                     static_cast<size_t>(pc - reinterpret_cast<uintptr_t>(in.dli_fbase)));
+        } else {
+            snprintf(where, sizeof(where), "code at %p", reinterpret_cast<void*>(pc));
+        }
     }
     char what[400];
     snprintf(what, sizeof(what), "Signal %d (%s) at address %p, in %s.", sig,

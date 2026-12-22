@@ -20,8 +20,7 @@
 //     texel and the shade are used at all (evaluated with them at 0 and 1);
 //   - the scene: z-buffered, opaque or alpha-tested triangles drawn into the
 //     320-wide frame by the perspective view (projection x, y, w rows and
-//     viewport) that draws the most of them, and dark see-through layers on
-//     it (round shadows, kLayer). What another view, a texture or fill
+//     viewport) that draws the most of them. What another view, a texture or fill
 //     rectangle or an S2DEX object draws after the scene started goes into
 //     the overlay mask (texture rectangles by their texels' alpha);
 //   - each vertex's world position the frame before: a G_VTX load is matched
@@ -31,8 +30,7 @@
 //     tracer's stand-in for the shading it divides out); the light's colour
 //     and the backdrop's (what is drawn behind the scene before it starts,
 //     rectangles or another view's triangles) go with the frame.
-// HALBERD_PT_STATS=1 logs counts and time every 60 frames; HALBERD_PT_LAYERS=0
-// leaves the dark layers out (the game's round shadows stay);
+// HALBERD_PT_STATS=1 logs counts and time every 60 frames;
 // HALBERD_PT_DUMP=<n>[,<n>...] ray-casts captured frame n on the CPU, mapped
 // to the window as RT64 maps the 4:3 picture, into HALBERD_PT_DUMP_DIR
 // (pt_<n>.ppm, its overlay pt_<n>_overlay.pgm): the alignment check.
@@ -93,9 +91,11 @@ constexpr uint8_t kObjRectangle = 0x01, kObjSprite = 0x02, kObjLdtxSprite = 0x06
 constexpr uint8_t kObjLdtxRectR = 0x08, kBg1Cyc = 0x09, kBgCopy = 0x0A, kObjRectangleR = 0xDA, kObjMoveMem = 0xDC;
 
 constexpr uint32_t kMvViewport = 8, kMvLight = 10, kMvMatrix = 14;          // G_MOVEMEM
+constexpr uint32_t kMwFog = 0x08;  // G_MOVEWORD
 constexpr uint32_t kMwMatrix = 0, kMwForceMtx = 0x0C, kMwNumLight = 2, kMwSegment = 6, kMwLightCol = 0x0A;  // G_MOVEWORD
 
 // Geometry mode (F3DEX2).
+constexpr uint32_t kGFog = 0x10000;
 constexpr uint32_t kGZBuffer = 0x1, kGCullBack = 0x400, kGLighting = 0x20000, kGTexGen = 0x40000;
 // Othermode L.
 constexpr uint32_t kAcMask = 3, kAcThreshold = 1, kZCmp = 0x10, kCvgXAlpha = 0x1000;
@@ -463,11 +463,24 @@ struct Backdrop {  // what is drawn behind the scene before it starts (a level's
     float area = 0;
 };
 
+// What of a level gives off light, by its texture (a hash of what is in
+// TMEM, before the game colours it: lava's changes as it flows).
+struct Emitter {
+    uint64_t texture;
+    float emission;  // to what is around it (Material::emission)
+    float glow;      // 0, or as a thing of its own (Frame::glows): small ones, that few rays would find
+};
+constexpr Emitter kEmitters[] = {
+    {0, 0.0f, 0.0f},
+};
+
 struct CachedTexture {
     Texture tex;
     float mean[4] = {};  // average texel (colour weighted by alpha), once asked for
     bool mean_valid = false;
     int8_t solid = -1;  // mostly_solid(), -1: not known
+    const Emitter* emitter = nullptr;  // emitter_of(), once asked for
+    bool emitter_known = false;
     uint64_t key = 0;
     uint64_t used = 0;
     uint32_t frame_stamp = 0;
@@ -483,7 +496,6 @@ struct Stats {
 class Capturer {
 public:
     void run(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, uint64_t workload);
-
 private:
     void reset_frame();
     void walk(uint32_t dl, uint32_t ucode_data);
@@ -543,7 +555,6 @@ private:
     void backdrop_rect(float area, int tile, bool textured);
     void backdrop_triangle(const float xy[6], VtxSlot* const v[3]);
     uint32_t lit_material();
-    bool dark_layer(bool two);
     void raster_overlay(int main_view, const std::vector<uint32_t>& kept_before);
     std::shared_ptr<Frame> take_frame();
 
@@ -565,6 +576,7 @@ private:
     uint32_t geom_ = 0;
     uint8_t lightmem_[24 * 12] = {};
     int num_lights_ = 1;
+    float fog_mul_ = 0.0f, fog_offset_ = 0.0f;
     bool lights_dirty_ = true;
     float light_dir_[8][3] = {};
     float light_col_[8][3] = {};
@@ -595,8 +607,9 @@ private:
     uint32_t material_ = 0;
     uint32_t material_key_ = 0;  // changes whenever the material does (shared lit vertices)
     bool scene_ok_ = false;      // the draw state makes scene triangles
-    bool layer_ = false;         // ... of a dark see-through layer (kLayer)
     bool mostly_solid(int slot);
+    const Emitter* emitter_of(int slot);
+    const Emitter* emitter_ = nullptr;  // the drawn texture is this one
     uint8_t tri_kind_ = 0;
     bool uses_shade_ = true;
     int mat_tile_ = 0;
@@ -841,6 +854,11 @@ void Capturer::load_vertices(uint32_t addr, int n, int v0) {
             v.normal[0] = v.normal[1] = v.normal[2] = 0.0f;
             v.color = uint32_t(c0) | (uint32_t(c1) << 8) | (uint32_t(c2) << 16) | (uint32_t(c3) << 24);
         }
+        if ((geom_ & kGFog) != 0) {  // (in the alpha's place)
+            const float w = std::fabs(v.clip[3]) > 1e-6f ? v.clip[3] : 1e-6f;
+            const float fog = std::max(v.clip[2], 0.0f) / w * fog_mul_ + fog_offset_;
+            v.color = (v.color & 0x00FFFFFFu) | (uint32_t(std::lround(std::clamp(fog, 0.0f, 255.0f))) << 24);
+        }
         v.out_key = 0;
     }
 }
@@ -982,18 +1000,6 @@ void Capturer::update_material() {
     const bool zbuf = (geom_ & kGZBuffer) != 0 && (om_l_ & kZCmp) != 0;
     scene_ok_ = frame_target_ && zbuf && !translucent && !decal && cycle < 2;
     tri_kind_ = scene_ok_ ? 0 : (translucent || decal) ? 2 : 1;
-    // A dark see-through layer on the scene (a character's round shadow)
-    // goes in too, marked: the tracer takes it back off the picture, its own
-    // shadows standing in for it.
-    layer_ = false;
-    static const bool layers_on = [] {
-        const char* v = std::getenv("HALBERD_PT_LAYERS");
-        return v == nullptr || std::strcmp(v, "0") != 0;
-    }();
-    if (layers_on && !scene_ok_ && frame_target_ && zbuf && blend_alpha && cycle < 2) {
-        layer_ = dark_layer(two);
-        scene_ok_ = layer_;
-    }
     if (!scene_ok_) {
         if (log_) {
             std::fprintf(stdout, "[halberd] pt: state kind %u: combine %08X %08X othermode %06X %08X geom %06X cimg %06X\n",
@@ -1035,6 +1041,11 @@ void Capturer::update_material() {
             mat.alpha_ref = 0.5f;
         }
     }
+    emitter_ = mat.texture >= 0 ? emitter_of(texture_slot(mat_tile_, false)) : nullptr;
+    if (emitter_ != nullptr) {
+        mat.flags |= kGlow;
+        mat.emission = emitter_->emission;
+    }
     // The round body of most enemies is a picture of a ball.
     if (object_.body && (mat.flags & (kCutout | kLit)) == kCutout && (geom_ & kGLighting) == 0 && mat.texture >= 0 &&
         mostly_solid(texture_slot(mat_tile_, true))) {
@@ -1042,11 +1053,16 @@ void Capturer::update_material() {
     }
     if ((geom_ & kGCullBack) == 0) mat.flags |= kTwoSided;
     if ((geom_ & kGLighting) != 0) mat.flags |= kLit;
-    if (layer_) mat.flags = (mat.flags & ~kCutout) | kLayer | kNoShadow;
+    // Fog: the first of the blender's two cycles puts its colour over the
+    // surface, by the shade's alpha.
+    if (two && ((om_l_ >> 30) & 3) == 3 && ((om_l_ >> 26) & 3) == 2 && ((om_l_ >> 22) & 3) == 0 && ((om_l_ >> 18) & 3) == 0) {
+        mat.flags |= kFog;
+        mat.fog = abgr(fog_);
+    }
 
     uint32_t ref_bits;
     std::memcpy(&ref_bits, &mat.alpha_ref, 4);
-    const uint64_t key = mix(mix(uint64_t(uint32_t(mat.texture)) << 32 | mat.flags, ref_bits), mat.color);
+    const uint64_t key = mix(mix(mix(uint64_t(uint32_t(mat.texture)) << 32 | mat.flags, ref_bits), mat.color), mat.fog + uint64_t(mat.emission * 1000.0f));
     material_hash_ = key;
     auto it = materials_.find(key);
     if (it != materials_.end()) {
@@ -1071,28 +1087,6 @@ void Capturer::update_material() {
 // The frame material of a lit triangle: the one drawn, with the game's
 // lights as they stand without their direction for its shade (what the
 // surface looks like before the tracer's light is put on it).
-// Whether the drawn see-through state only darkens what is under it: its
-// colour (the combiner with the shade white, through its texture's average)
-// is near black.
-bool Capturer::dark_layer(bool two) {
-    CombIn in;
-    in.prim = unpack(prim_);
-    in.env = unpack(env_);
-    in.prim_lod = prim_lod_;
-    in.shade = {1, 1, 1, 1};
-    in.tex0 = in.tex1 = {1, 1, 1, 1};
-    const C4 white = eval_combiner(comb_, two, in);
-    in.tex0 = in.tex1 = {0, 0, 0, 1};
-    const C4 black = eval_combiner(comb_, two, in);
-    float rgb[3] = {white.r, white.g, white.b};
-    const bool textured = tex_on_ && (std::fabs(white.r - black.r) + std::fabs(white.g - black.g) + std::fabs(white.b - black.b) > 1e-3f);
-    if (textured) {
-        const float* m = texture_mean(texture_slot(tex_tile_, true));
-        rgb[0] = m[0], rgb[1] = m[1], rgb[2] = m[2];
-    }
-    return 0.299f * rgb[0] + 0.587f * rgb[1] + 0.114f * rgb[2] < 0.12f;
-}
-
 uint32_t Capturer::lit_material() {
     if (lights_dirty_) update_lights();
     uint32_t shade = 0xFFFFFFFFu;
@@ -1170,13 +1164,14 @@ void Capturer::triangle(int ia, int ib, int ic) {
     if (!scene_started_ && tri_kind_ == 1 && r.valid) backdrop_triangle(r.xy, v);
 
     if (cv.perspective && v[0]->object && ((om_h_ >> 20) & 3) < 2) {
-        if (r.kind == 2 && !layer_ && object_.shapes > 0.0f && (om_l_ & kZModeMask) != kZModeDec) {
+        if (r.kind == 2 && object_.shapes > 0.0f && (om_l_ & kZModeMask) != kZModeDec) {
             const float alpha = triangle_color(v).a;
             if (alpha > 0.05f) triangle_glow(view, v, object_.shapes * std::min(alpha * 1.5f, 1.0f));
         } else if (r.kind == 0 && object_.solid > 0.0f) {
             triangle_glow(view, v, object_.solid);
         }
     }
+    if (scene_ok_ && emitter_ != nullptr && emitter_->glow > 0.0f && cv.perspective) triangle_glow(view, v, emitter_->glow);
     if (!scene_ok_ || !cv.perspective) return;
     View& vw = views_[view];
     if (vw.scene_tris == 0) {
@@ -1205,7 +1200,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
     fn[2] = e1[0] * e2[1] - e1[1] * e2[0];
     normalize3(fn);
     uint32_t mat_index = (geom_ & kGLighting) != 0 ? lit_material() : material_;
-    if (v[0]->object && !layer_ && (object_.solid > 0.0f || (object_.sprites && (f.materials[mat_index].flags & kCutout) != 0))) {
+    if (v[0]->object && (object_.solid > 0.0f || (object_.sprites && (f.materials[mat_index].flags & kCutout) != 0))) {
         const auto [it, fresh] = glow_materials_.try_emplace(mat_index, uint32_t(f.materials.size()));
         if (fresh) {
             Material m = f.materials[mat_index];
@@ -1240,7 +1235,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
             o.uv[0] = (tex_shift(s.st[0], t.shifts) / 32.0f - float(t.uls) / 4.0f) * inv_w;
             o.uv[1] = (tex_shift(s.st[1], t.shiftt) / 32.0f - float(t.ult) / 4.0f) * inv_h;
         }
-        o.color = uses_shade_ ? s.color : 0xFFFFFFFFu;
+        o.color = uses_shade_ ? s.color : (mat.flags & kFog) != 0 ? s.color | 0x00FFFFFFu : 0xFFFFFFFFu;
         tri.v[k] = uint32_t(f.vertices.size());
         f.vertices.push_back(o);
         if (s.lit) {
@@ -1441,6 +1436,20 @@ bool Capturer::mostly_solid(int slot) {
     return c.solid == 1;
 }
 
+const Emitter* Capturer::emitter_of(int slot) {
+    CachedTexture& c = cache_[slot];
+    if (!c.emitter_known) {
+        c.emitter_known = true;
+        uint64_t h = 0;
+        for (uint32_t t : c.tex.rgba) h = mix(h, t);
+        h = mix(h, c.tex.width);
+        for (const Emitter& e : kEmitters) {
+            if (e.texture == h) c.emitter = &e;
+        }
+    }
+    return c.emitter;
+}
+
 // A texture rectangle drawn before the scene: part of the backdrop, whose
 // colour stands for the sky's light.
 void Capturer::backdrop_rect(float area, int tile, bool textured) {
@@ -1513,7 +1522,7 @@ void Capturer::object_drawn(uint32_t model) {
         } else if (id == kCrystal || id == kPopStar) {
             object_.solid = 1.0f;
         } else if (id == kPix) {
-            object_.solid = 1.1f;
+            object_.solid = 2.6f;
         } else if (id == kFlame) {
             object_.solid = 2.6f;
         }
@@ -1605,7 +1614,7 @@ void Capturer::finish_glows(int main_view) {
         if (f.glows.size() >= kMostGlows || g.weight < 25.0f) break;
         const float size = std::sqrt(g.area), strength = g.weight / g.area;
         Glow out;
-        for (int k = 0; k < 3; k++) out.pos[k] = g.pos[k] / g.weight, out.color[k] = g.color[k] / g.weight * std::min(strength, 2.4f);
+        for (int k = 0; k < 3; k++) out.pos[k] = g.pos[k] / g.weight, out.color[k] = g.color[k] / g.weight * std::min(strength, 3.2f);
         out.body = size * 0.45f;
         out.reach = std::clamp(size * 10.0f, 160.0f, 2000.0f);
         f.glows.push_back(out);
@@ -1853,6 +1862,9 @@ void Capturer::walk(uint32_t dl, uint32_t ucode_data) {
                 } else if (index == kMwSegment) {
                     seg_[(offset >> 2) & 0xF] = w1 & 0x00FFFFFF;
                     if (((offset >> 2) & 0xF) == 4) object_drawn(w1 & 0x00FFFFFF);
+                } else if (index == kMwFog) {
+                    fog_mul_ = float(int16_t(w1 >> 16));
+                    fog_offset_ = float(int16_t(w1 & 0xFFFF));
                 } else if (index == kMwNumLight) {
                     num_lights_ = int(w1 / 24);
                     lights_dirty_ = true;
@@ -2474,22 +2486,19 @@ void Capturer::run(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, uint64_t wo
     stats_.ms_sum += ms;
     stats_.ms_max = std::max(stats_.ms_max, ms);
     if (++stats_.frames == 60) {
-        size_t moved = 0, layers = 0;
+        size_t moved = 0;
         for (const Vertex& v : done->vertices) {
             moved += (v.prev[0] != v.pos[0] || v.prev[1] != v.pos[1] || v.prev[2] != v.pos[2]) ? 1 : 0;
-        }
-        for (const Triangle& t : done->triangles) {
-            layers += (done->materials[t.material].flags & kLayer) != 0 ? 1 : 0;
         }
         for (const Glow& g : done->glows) {
             std::fprintf(stdout, "[halberd] pt: glow at %.0f %.0f %.0f: %.2f %.2f %.2f, reach %.0f, body %.0f\n", g.pos[0], g.pos[1], g.pos[2], g.color[0], g.color[1],
                          g.color[2], g.reach, g.body);
         }
         std::fprintf(stdout,
-                     "[halberd] pt: frame %llu: %zu triangles (%zu in dark layers), %zu vertices (%zu moved), %zu materials, %zu textures "
+                     "[halberd] pt: frame %llu: %zu triangles, %zu vertices (%zu moved), %zu materials, %zu textures "
                      "(%llu decoded, %zu cached), %zu views, %zu frames pooled; light %.2f %.2f %.2f, sky %.2f %.2f "
                      "%.2f (%s); capture %.2f ms avg, %.2f ms max\n",
-                     static_cast<unsigned long long>(done->number), done->triangles.size(), layers, done->vertices.size(), moved,
+                     static_cast<unsigned long long>(done->number), done->triangles.size(), done->vertices.size(), moved,
                      done->materials.size(), done->textures.size(), static_cast<unsigned long long>(stats_.decoded),
                      cache_.size(), views_.size(), pool_.size(), done->sun_color[0], done->sun_color[1],
                      done->sun_color[2], done->sky_color[0], done->sky_color[1], done->sky_color[2],

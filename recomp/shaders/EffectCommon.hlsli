@@ -1,0 +1,75 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// halberd-recomp: the picture's effects (src/picture_effects.cpp), what
+// their passes share. Each is a triangle over its target.
+
+struct EffectCB {
+    float4 worldFromTarget[4];  // columns: (pixel x, pixel y, depth, 1) -> the world, in the picture's pixels
+    float4 clipFromWorld[4];    // columns
+    float4 prevClipFromWorld[4];
+    float4 rect;                // the 3D area: left, top, right, bottom
+    float4 target;              // the picture's width, height; how much of the game's frame one picture's motion is made up to; -
+    float4 screen;              // the game's screen: width, height; -, -
+    float4 occlusion;           // reach in the world, strength; -, -
+    float4 focus;               // depth of field: how far off is sharp (0: what is in the middle), blur in pixels; tilt shift: blur in pixels, the sharp line's height
+    float4 bloom;               // from how bright, strength; motion blur: strength, most pixels
+};
+struct PassCB {
+    float4 size;    // of what is read: width, height; of what is drawn: width, height
+    float4 screen;  // velocity: scale x, y, offset x, y
+};
+[[vk::push_constant]] ConstantBuffer<PassCB> gPass : register(b0);
+ConstantBuffer<EffectCB> gEffect : register(b1);
+#ifdef PT_SAMPLES
+Texture2DMS<float4> gColor : register(t2);
+Texture2DMS<float> gDepth : register(t3);
+#else
+Texture2D<float4> gColor : register(t2);
+Texture2D<float> gDepth : register(t3);
+#endif
+Texture2D<float4> gFirst : register(t4);
+Texture2D<float4> gSecond : register(t5);
+SamplerState gLinear : register(s6);
+
+float depthAt(int2 c, uint s = 0) {
+    c = clamp(c, int2(gEffect.rect.xy), int2(gEffect.rect.zw) - 1);
+#ifdef PT_SAMPLES
+    return gDepth.Load(c, s);
+#else
+    return gDepth.Load(int3(c, 0));
+#endif
+}
+
+float3 colorAt(int2 c) {
+    c = clamp(c, int2(gEffect.rect.xy), int2(gEffect.rect.zw) - 1);
+#ifdef PT_SAMPLES
+    uint w, h, n;
+    gColor.GetDimensions(w, h, n);
+    float3 sum = 0.0f;
+    for (uint i = 0; i < n; i++) {
+        sum += gColor.Load(c, i).rgb;
+    }
+    return sum / float(n);
+#else
+    return gColor.Load(int3(c, 0)).rgb;
+#endif
+}
+
+float4 worldH(float2 at, float depth) {
+    return gEffect.worldFromTarget[0] * at.x + gEffect.worldFromTarget[1] * at.y + gEffect.worldFromTarget[2] * depth + gEffect.worldFromTarget[3];
+}
+
+// How far from the camera (clip w).
+float farOff(float2 at, float depth) {
+    return 1.0f / max(worldH(at, depth).w, 1e-9f);
+}
+
+float luminance(float3 c) {
+    return dot(c, float3(0.299f, 0.587f, 0.114f));
+}
+
+// A grain that differs from pixel to pixel, spread evenly over a few.
+float grain(float2 p) {
+    return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f))));
+}

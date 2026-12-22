@@ -126,6 +126,13 @@ show_fps = false
 # Path tracing: ray traced sun and sky shadows and bounce light on top of
 # the game's picture (any GPU; HALBERD's own, RT64 has none yet).
 path_tracing = false
+# Effects on the 3D picture, in percent (0: off). Motion blur needs a refresh
+# rate above the game's own.
+ambient_occlusion = 0
+bloom = 0
+depth_of_field = 0
+motion_blur = 0
+tilt_shift = 0
 
 [audio]
 # Volume in percent: 0 (mute) to 100 (full).
@@ -664,6 +671,11 @@ private:
         get_enum(g, "display_buffering", s_.display_buffering, kBufferingNames);
         get_bool(g, "show_fps", s_.show_fps);
         get_bool(g, "path_tracing", s_.path_tracing);
+        get_int(g, "ambient_occlusion", s_.ambient_occlusion, 0, 100);
+        get_int(g, "bloom", s_.bloom, 0, 100);
+        get_int(g, "depth_of_field", s_.depth_of_field, 0, 100);
+        get_int(g, "motion_blur", s_.motion_blur, 0, 100);
+        get_int(g, "tilt_shift", s_.tilt_shift, 0, 100);
 
         if (s_.supersampling > 1 && s_.resolution == ResolutionMode::Window) {
             problem(find(g, "supersampling"),
@@ -1124,6 +1136,11 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
         quoted(enum_name(kBufferingNames, b.display_buffering)));
     add(a.show_fps != b.show_fps, "graphics", "show_fps", boolean(b.show_fps));
     add(a.path_tracing != b.path_tracing, "graphics", "path_tracing", boolean(b.path_tracing));
+    add(a.ambient_occlusion != b.ambient_occlusion, "graphics", "ambient_occlusion", std::to_string(b.ambient_occlusion));
+    add(a.bloom != b.bloom, "graphics", "bloom", std::to_string(b.bloom));
+    add(a.depth_of_field != b.depth_of_field, "graphics", "depth_of_field", std::to_string(b.depth_of_field));
+    add(a.motion_blur != b.motion_blur, "graphics", "motion_blur", std::to_string(b.motion_blur));
+    add(a.tilt_shift != b.tilt_shift, "graphics", "tilt_shift", std::to_string(b.tilt_shift));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
     add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
         boolean(b.remove_black_border));

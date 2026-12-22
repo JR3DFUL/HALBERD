@@ -110,16 +110,8 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             s.material = at.material;
             s.depth = mulCols(gParams.clipFromWorld, float4(pos, 1.0f)).w;
             s.normal = ns;
-            s.albedo = surfaceAlbedo(at);
+            s.albedo = float4(surfaceAlbedo(at).rgb, ((gMaterials[at.material * 2].y & PT_MAT_FOG) != 0u) ? at.color.a : 0.0f);
             factor = colourFactor(at);
-            // A dark see-through layer on it (the game's round shadow of a
-            // character, whose traced shadow stands in): lightened back.
-            // Only what it lies on: not the feet just in front of it.
-            if ((h.layerTri != 0xFFFFFFFFu) && (h.layerT <= h.t * (1.0f + PT_LAYER_DEPTH)) &&
-                (abs(dot(geometricNormal(h.layerTri), ng)) > 0.8f)) {
-                const float4 layer = surfaceAlbedo(triangleAttributes(h.layerTri, h.layerU, h.layerV));
-                factor /= max(1.0f - saturate(layer.a) * (1.0f - luminance(layer.rgb)), 0.25f);
-            }
             way = motion(h.tri, h.u, h.v);
             prevPos = pos - way * gParams.picture.x;
             const float offset = max(gParams.skyColor.w, h.t * 2e-4f);
@@ -153,6 +145,12 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             bg = (dot(bg, dir) > 0.0f) ? -bg : bg;
             float3 bn = normalize(bt.normal);
             bn = (dot(bn, bg) < 0.0f) ? -bn : bn;
+            const float gives = asfloat(gMaterials[bt.material * 2 + 1].z);
+            if (gives > 0.0f) {  // lava, a lamp
+                indirect = bounced(surfaceAlbedo(bt).rgb) * gives;
+                bounceLight = 0.0f;
+            }
+            else {
             bounceAlbedo = bounced(surfaceAlbedo(bt).rgb);
             bounceLight = max(dot(bn, sunDir), 0.0f);
             indirect = bounceAlbedo * (gParams.sunColor.rgb * bounceLight + gParams.bounceLight.rgb);
@@ -163,6 +161,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
                 kind = PT_RAY_SHADOW;
                 stage = STAGE_BOUNCE_SUN;
                 continue;
+            }
             }
           }
         }

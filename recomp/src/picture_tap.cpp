@@ -16,6 +16,7 @@
 #include "picture_tap.hpp"
 
 #include "path_trace.hpp"
+#include "picture_effects.hpp"
 
 #include <array>
 #include <cmath>
@@ -58,7 +59,8 @@ Kind kind_of(const RT64::Projection& proj, const RT64::GameCall& call) {
 
 class Tap final : public plume::RenderCommandList {
 public:
-    Tap(RT64::Application* app, std::unique_ptr<plume::RenderCommandList> own) : app_(app), own_(std::move(own)) {
+    Tap(RT64::Application* app, std::unique_ptr<plume::RenderCommandList> own)
+        : app_(app), queue_(app->workloadQueue.get()), shared_(app->sharedQueueResources.get()), own_(std::move(own)) {
         const char* v = std::getenv("HALBERD_TAP_LOG");
         log_ = v != nullptr && std::atoi(v) != 0;
     }
@@ -77,7 +79,9 @@ public:
             // Nothing is drawn over the scene in this picture: the target goes
             // to whoever shows it.
             for (uint32_t i = 0; i < texture_count && waiting_; i++) {
-                if (textures[i].texture == storage_->colorTarget->texture.get() && textures[i].layout != plume::RenderTextureLayout::COLOR_WRITE) hand_over();
+                if (textures[i].texture == storage_->colorTarget->texture.get() && textures[i].layout != plume::RenderTextureLayout::COLOR_WRITE) {
+                    while (waiting_) hand_over();
+                }
             }
         }
         own_->barriers(stages, buffers, buffer_count, textures, texture_count);
@@ -111,7 +115,7 @@ public:
         own_->setGraphicsPipelineLayout(layout);
     }
     void setGraphicsPushConstants(uint32_t range, const void* data, uint32_t offset, uint32_t size) override {
-        if (range == 0 && data != nullptr && layout_ == app_->workloadQueue->framebufferRenderer->rendererPipelineLayout) {
+        if (range == 0 && data != nullptr && layout_ == queue_->framebufferRenderer->rendererPipelineLayout) {
             about_to_draw(static_cast<const interop::RasterParams*>(data)->renderIndex);
         }
         own_->setGraphicsPushConstants(range, data, offset, size);
@@ -201,7 +205,7 @@ private:
     void plan() {
         planned_ = true;
         draws_.clear();
-        const RT64::WorkloadQueue& queue = *app_->workloadQueue;
+        const RT64::WorkloadQueue& queue = *queue_;
         const RT64::GameFrame& frame = queue.gameFrames[queue.curFrameIndex];
         if (frame.workloads.empty()) return;
         const RT64::Workload& workload = queue.workloads[frame.workloads[0]];
@@ -220,7 +224,9 @@ private:
         // The main view: the perspective projection with the most of the
         // solid scene. What is over it starts after the last of its solid
         // things and decals.
-        main_ = over_ = ~0u;
+        main_ = over_ = hud_ = ~0u;
+        solid_.clear();
+        scene_done_ = false;
         std::unordered_map<uint32_t, uint32_t> solid;
         uint32_t most = 0;
         for (uint32_t i = 0; i < draws_.size(); i++) {
@@ -233,13 +239,18 @@ private:
         if (main_ != ~0u) {
             for (uint32_t i = 0; i < draws_.size(); i++) {
                 const Draw& d = draws_[i];
+                if (d.pair == draws_[main_].pair && d.kind == kSolid && same_view(workload, d)) solid_.push_back(i);
                 if (d.pair == draws_[main_].pair && (d.kind == kSolid || d.kind == kSolidOver || d.kind == kDecal) && same_view(workload, d)) over_ = i + 1;
+            }
+            hud_ = uint32_t(draws_.size());
+            for (uint32_t i = over_; i < draws_.size() && hud_ == draws_.size(); i++) {
+                if (!draws_[i].perspective || draws_[i].pair != draws_[main_].pair) hud_ = i;
             }
             workload_ = &workload;
         }
         if (log_) describe();
         // (Numbered some other way: nothing is known about these.)
-        if (draws_.size() != app_->workloadQueue->framebufferRenderer->instanceDrawCallVector.size()) main_ = ~0u;
+        if (draws_.size() != queue_->framebufferRenderer->instanceDrawCallVector.size()) main_ = ~0u;
     }
 
     // Whether a draw is seen with the main view's camera.
@@ -294,17 +305,17 @@ private:
     void about_to_draw(uint32_t index) {
         if (!planned_) plan();
         if (main_ == ~0u) return;
-        if (index == main_ || (index < draws_.size() && !waiting_ && index < over_ && draws_[index].pair == draws_[main_].pair)) {
+        if (!waiting_ && !scene_done_ && index < over_ && draws_[index].pair == draws_[main_].pair) {
             if (storage_ == nullptr) find_storage();
             waiting_ = storage_ != nullptr;
-        } else if (waiting_ && index >= over_) {
-            hand_over();
         }
+        if (waiting_ && !scene_done_ && index >= over_) hand_over();
+        if (waiting_ && scene_done_ && index >= hud_) hand_over();
     }
 
     // The targets of the framebuffer being drawn.
     void find_storage() {
-        for (const auto& [key, storage] : app_->workloadQueue->renderFramebufferManager->storageMap) {
+        for (const auto& [key, storage] : queue_->renderFramebufferManager->storageMap) {
             if (storage.colorTarget == nullptr || storage.depthTarget == nullptr) continue;
             if (storage.colorDepthWrite.get() == framebuffer_ || storage.colorWriteDepthRead.get() == framebuffer_) {
                 storage_ = &storage;
@@ -315,14 +326,23 @@ private:
         }
     }
 
-    // Lets the others at the picture, then puts back what RT64 had set.
+    // Lets the others at the picture, after the solid scene and before the
+    // HUD, then puts back what RT64 had set.
     void hand_over() {
-        waiting_ = false;
+        const bool scene = !scene_done_;
+        scene_done_ = true;
+        waiting_ = scene && halberd::effects::wanted();
+        if (scene && !halberd::pt::enabled() && !halberd::effects::wanted()) {
+            halberd::pt::rest();
+            return;
+        }
         const uint32_t pair_index = draws_[main_].pair;
         const RT64::FramebufferPair& pair = workload_->fbPairs[pair_index];
-        const RT64::WorkloadQueue& queue = *app_->workloadQueue;
+        const RT64::WorkloadQueue& queue = *queue_;
         Picture p;
         p.app = app_;
+        p.queue = queue_;
+        p.window_height = shared_->swapChainHeight;
         p.list = own_.get();
         p.framebuffer = storage_->colorWriteDepthRead.get();
         p.color = storage_->colorTarget;
@@ -331,13 +351,14 @@ private:
         p.weight = queue.rspProcessor->processCB.curFrameWeight;
         p.original_rate = workload_->viOriginalRate;
         {
-            std::lock_guard lock(app_->sharedQueueResources->configurationMutex);
-            p.rate = app_->sharedQueueResources->targetRate;
+            std::lock_guard lock(shared_->configurationMutex);
+            p.rate = shared_->targetRate;
         }
         p.width = viewport_.width, p.height = viewport_.height;
         p.scale_x = float(p.color->resolutionScale.x), p.scale_y = float(p.color->resolutionScale.y);
         p.game_width = pair.colorImage.width;
         p.color_image = pair.colorImage.address;
+        p.solid = &solid_;
         if (!view(p, pair)) return;
         plume::RenderTexture* depth = p.depth->texture.get();
         const plume::RenderTextureLayout before = depth_layout_;
@@ -346,7 +367,12 @@ private:
         }
         own_->setFramebuffer(p.framebuffer);
 
-        halberd::pt::light(p);
+        if (scene) {
+            halberd::pt::light(p);
+            halberd::effects::scene_drawn(p);
+        } else {
+            halberd::effects::all_drawn(p);
+        }
 
         if (before != plume::RenderTextureLayout::DEPTH_READ) {
             own_->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(depth, before));
@@ -368,10 +394,12 @@ private:
     bool view(Picture& p, const RT64::FramebufferPair& pair) {
         const RT64::Projection& proj = pair.projections[draws_[main_].projection];
         const RT64::DrawData& data = workload_->drawData;
-        const bool in_between = data.modViewProjTransforms.size() == data.viewProjTransforms.size();
+        // (RT64 makes these only for a picture in between or a wider one.)
+        const bool in_between = data.modViewProjTransforms.size() == data.viewProjTransforms.size() &&
+                                (queue_frame().matched || std::fabs(p.scale_x - p.scale_y) > 1e-6f);
         const interop::float4x4& m = (in_between ? data.modViewProjTransforms : data.viewProjTransforms)[proj.transformsIndex];
         const interop::RSPViewport& vp = data.rspViewports[proj.transformsIndex];
-        const auto& calls = app_->workloadQueue->framebufferRenderer->instanceDrawCallVector;
+        const auto& calls = queue_->framebufferRenderer->instanceDrawCallVector;
         if (main_ >= calls.size() || calls[main_].type != RT64::InstanceDrawCall::Type::IndexedTriangles) return false;
         const auto& call = calls[main_].triangles;
         if (p.width <= 0.0f || p.height <= 0.0f) return false;
@@ -383,6 +411,14 @@ private:
         uint32_t target_w, target_h, misalign;
         RT64::RenderTarget::computeScaledSize(pair.colorImage.width, pair.drawColorRect.bottom(true), p.color->resolutionScale, target_w, target_h, misalign);
         const double res_x = target_w / p.scale_x, res_y = target_h / p.scale_y;
+        p.screen_w = float(res_x), p.screen_h = float(res_y);
+        p.moving = in_between && data.prevViewProjTransforms.size() == data.viewProjTransforms.size() && queue_frame().matched;
+        if (p.moving) {
+            const interop::float4x4& before = data.prevViewProjTransforms[proj.transformsIndex];
+            for (int r = 0; r < 4; r++) {
+                for (int c = 0; c < 4; c++) p.prev_clip_from_world[r * 4 + c] = before[r][c];
+            }
+        }
         // Pixel -> the game's screen: s = at + by * pixel.
         const double sx_by = 2.0 / p.width / call.screenScale.x * res_x * 0.5;
         const double sx_at = ((-1.0 - call.screenOffset.x) / call.screenScale.x + 1.0) * res_x * 0.5;
@@ -392,6 +428,11 @@ private:
         // The screen -> normalized coordinates (y up), each a * v + b.
         const double ax = sx_by / vp.scale.x, bx = (sx_at - vp.translate.x) / vp.scale.x;
         const double ay = -sy_by / vp.scale.y, by = -(sy_at - vp.translate.y) / vp.scale.y;
+        // (The viewport is -1 to 1 there.)
+        p.rect[0] = float(std::max(std::floor((-1.0 - bx) / ax), 0.0));
+        p.rect[1] = float(std::max(std::floor((1.0 - by) / ay), 0.0));
+        p.rect[2] = float(std::min(std::ceil((1.0 - bx) / ax), double(p.width)));
+        p.rect[3] = float(std::min(std::ceil((-1.0 - by) / ay), double(p.height)));
         const double az = 1.0 / vp.scale.z, bz = -double(vp.translate.z) / vp.scale.z;
         for (int r = 0; r < 4; r++) {
             const double x = inverse[r], y = inverse[4 + r], z = inverse[8 + r], w = inverse[12 + r];
@@ -401,6 +442,11 @@ private:
             p.world_from_target[12 + r] = float(x * bx + y * by + z * bz + w);
         }
         return true;
+    }
+
+    const RT64::GameFrame& queue_frame() const {
+        const RT64::WorkloadQueue& queue = *queue_;
+        return queue.gameFrames[queue.prevFrameIndex];
     }
 
     static bool invert(const float* m, double* out) {
@@ -430,12 +476,18 @@ private:
     }
 
     RT64::Application* app_;
+    // (RT64 clears its own pointers as it ends, while its last picture is still being drawn.)
+    RT64::WorkloadQueue* queue_;
+    RT64::SharedQueueResources* shared_;
     std::unique_ptr<plume::RenderCommandList> own_;
     bool planned_ = false, log_ = false;
     std::vector<Draw> draws_;
     const RT64::Workload* workload_ = nullptr;
     uint32_t main_ = ~0u, over_ = ~0u;  // the main view's draws: one of them, and the first over them all
-    bool waiting_ = false;              // for the first draw over the scene
+    uint32_t hud_ = ~0u;                // the first of the HUD
+    std::vector<uint32_t> solid_;       // the main view's solid draws
+    bool waiting_ = false;              // for the first draw over the scene, then for the HUD
+    bool scene_done_ = false;
     const RT64::RenderFramebufferStorage* storage_ = nullptr;
     plume::RenderTextureLayout depth_layout_ = plume::RenderTextureLayout::DEPTH_WRITE;
 

@@ -789,6 +789,19 @@ void texture_rows(halberd::Settings& s) {
     }
 }
 
+void effect_rows(halberd::Settings& s) {
+    const std::pair<const char*, int*> effects[] = {
+        {"Ambient Occlusion", &s.ambient_occlusion}, {"Bloom", &s.bloom},           {"Depth of Field", &s.depth_of_field},
+        {"Motion Blur", &s.motion_blur},             {"Tilt Shift", &s.tilt_shift},
+    };
+    for (const auto& [name, value] : effects) {
+        row(name);
+        ImGui::PushID(name);
+        ImGui::SliderInt("##value", value, 0, 100, *value == 0 ? "Off" : "%d%%");
+        ImGui::PopID();
+    }
+}
+
 void page_display(halberd::Settings& s) {
     section("Screen");
     if (Rows rows{"##screen"}) {
@@ -825,6 +838,10 @@ void page_display(halberd::Settings& s) {
     ImGui::BeginDisabled(bytes == 0);
     if (ImGui::Button(clear_label)) halberd::texture_cache_clear();
     ImGui::EndDisabled();
+    section("Effects");
+    if (Rows rows{"##effects"}) {
+        effect_rows(s);
+    }
     section("Advanced");
     std::string info;
     {

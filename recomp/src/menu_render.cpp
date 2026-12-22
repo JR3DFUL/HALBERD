@@ -35,6 +35,7 @@
 #include "halberd.hpp"
 #include "menu.hpp"
 #include "path_trace.hpp"
+#include "picture_effects.hpp"
 #include "settings.hpp"
 #include "shader_filters.hpp"
 
@@ -263,6 +264,7 @@ void draw_hook(plume::RenderCommandList* list, plume::RenderFramebuffer* framebu
 
 void deinit_hook() {
     halberd::pt::shutdown();
+    halberd::effects::shutdown();
     halberd::filters::screen_shutdown();
     shutdown_backend();
 }
