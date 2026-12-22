@@ -1310,7 +1310,7 @@ struct Gpu {
     float sun = 0.86f, sun_radius = 5.0f, ambient = 0.08f, eye = 0.08f, sky = 0.34f, bounce = 1.0f,
           bounce_ambient = 0.35f, tint = 0.8f, sky_tint = 1.3f, exposure = 1.0f, curve = 1.2f, highlights = 0.5f,
           factor_floor = 0.0f,
-          max_factor = 2.0f, sky_length = 0.35f, bounce_hue = 1.3f, glow = 2.2f, glow_own = 1.3f;
+          max_factor = 2.0f, sky_length = 0.35f, bounce_hue = 1.3f, glow = 1.0f, glow_own = 1.2f;
     double stat_ms[kQueryCount] = {};
     double stat_build = 0.0, stat_wall = 0.0, stat_wait = 0.0, stat_off = 0.0, stat_worst = 0.0, stat_longest = 0.0, stat_compose = 0.0;
     int stat_traced = 0, stat_shown = 0, stat_missed = 0, stat_waited = 0;
@@ -1627,10 +1627,8 @@ bool compute_mapping(const VideoView& w, const pt::Frame& f, Mapping& m) {
     m.to_game[3] = ky;
     m.to_game[1] = -vp.y * ky;
     // RT64 draws triangles half a pixel of its picture to the right and down
-    // (halfPixelOffset, rt64_framebuffer_renderer.cpp), and the game's 3D is
-    // seen one of the game's pixels further left (measured with
-    // HALBERD_PT_DEBUG=14 at one and two times its size and widened).
-    m.to_game[0] += 1.0f - m.to_game[2] * 0.5f / w.texels_x;
+    // (halfPixelOffset, rt64_framebuffer_renderer.cpp).
+    m.to_game[0] -= m.to_game[2] * 0.5f / w.texels_x;
     m.to_game[1] -= m.to_game[3] * 0.5f / w.texels_y;
     const float oc = fbw * 0.5f;
     m.to_overlay[2] = kx * ar;

@@ -1140,7 +1140,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
     if (!scene_started_ && tri_kind_ == 1 && r.valid) backdrop_triangle(r.xy, v);
 
     if (cv.perspective && v[0]->object && ((om_h_ >> 20) & 3) < 2) {
-        if (r.kind == 2 && !layer_ && object_.shapes > 0.0f) {
+        if (r.kind == 2 && !layer_ && object_.shapes > 0.0f && (om_l_ & kZModeMask) != kZModeDec) {
             const float alpha = triangle_color(v).a;
             if (alpha > 0.05f) triangle_glow(view, v, object_.shapes * std::min(alpha * 1.5f, 1.0f));
         } else if (r.kind == 0 && object_.solid > 0.0f) {
@@ -1441,26 +1441,27 @@ C4 Capturer::triangle_color(VtxSlot* const v[3]) {
 //
 // What gives off light, by what the game says it is drawing: an object sets
 // its model as segment 4, and the object lists have its kind.
-//   - stars to pick up, power stars, crystals, enemies that give Burning,
+//   - stars to pick up, power stars, crystals, the enemy that is a flame,
 //     Pix's three (each in its colour), and on the planet select Pop Star;
-//   - what is see-through of Kirby's, the enemies' and the items' models: the
-//     flames, ice and sparks of the powers, bombs, an enemy's end;
+//   - what is see-through of Kirby's and his helpers' models and of what they
+//     throw: the flames, ice and sparks of the powers, bombs;
 //   - the game's particles (func_8009E8F4), but a level's own (its petals and
 //     snow, banks 6 and 7).
 // Each lights in its own colour, a grey one (dust, smoke) hardly. Parts near
 // each other and of one colour are one light.
 
 void Capturer::object_drawn(uint32_t model) {
-    constexpr uint32_t kJob = 0x800DD710, kModelAt = 0x800DF4D0, kModelId = 0x800E02D0, kRecord = 0x800E1B50;  // by slot
+    constexpr uint32_t kJob = 0x800DD710, kModelAt = 0x800DF4D0, kModelId = 0x800E02D0;  // by slot
     constexpr uint32_t kSlots = 0x70;
     constexpr uint32_t kStar = 0x100CB, kCrystal = 0x100CC, kPix = 0x10071, kSpace = 0x3000A, kPopStar = 0x3000B;
+    constexpr uint32_t kFlame = 0x10032;  // the enemy that is a flame (kind 28)
     object_ = {};
     if (model == 0) return;
     for (uint32_t s = 0; s < kSlots; s++) {
         if ((rd32(rdram_, kModelAt + 4 * s) & 0x00FFFFFF) != model) continue;
         const uint32_t job = rd32(rdram_, kJob + 4 * s), id = rd32(rdram_, kModelId + 4 * s);
         if (job == 0xFFFFFFFF) continue;
-        if (job >= 0x12 && job <= 0x1F) object_.shapes = 1.0f;  // (Kirby, helpers, enemies, items, effects)
+        if (job >= 0x12 && job <= 0x1F && job != 0x17 && job != 0x19 && job != 0x1C) object_.shapes = 1.0f;  // (Kirby, helpers, what they throw, effects; not enemies, bosses, items)
         object_.sprites = id == kSpace;
         if (id == kStar || job == 0x1F) {
             object_.solid = 0.35f;
@@ -1468,17 +1469,8 @@ void Capturer::object_drawn(uint32_t model) {
             object_.solid = 1.0f;
         } else if (id == kPix) {
             object_.solid = 1.1f;
-        } else if (job == 0x17) {
-            // Its record's power, as an inhale reads it (func_801A9268_ovl7).
-            uint32_t at = rd32(rdram_, kRecord + 4 * s);
-            for (const uint32_t offset : {0x88u, 0x0Cu, 0x00u, 0x1Cu, 0x04u}) {
-                if ((at >> 24) != 0x80 || (at & 0x00FFFFFF) >= 0x00800000 || (at & 3) != 0) {
-                    at = 0;
-                    break;
-                }
-                at = rd32(rdram_, at + offset);
-            }
-            if (at == 1) object_.solid = 1.0f;
+        } else if (id == kFlame) {
+            object_.solid = 1.6f;
         }
         return;
     }
