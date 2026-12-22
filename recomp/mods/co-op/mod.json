@@ -41,7 +41,7 @@
             {
                 "id": "friendly_fire",
                 "name": "Friendly Fire",
-                "description": "A Kirby's ability attacks hurt the other Kirbys.",
+                "description": "A Kirby's ability attacks and air puffs hurt the other Kirbys.",
                 "type": "Bool",
                 "default": false
             },

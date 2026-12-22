@@ -2602,9 +2602,9 @@ float boss_health_factor(int players) {
 
 // ---------------------------------------------------------------- friendly fire
 //
-// Friendly Fire: a Kirby's copy-ability attacks (its
-// shots and effects, and the drill's body) hurt the other Kirbys as an
-// enemy's touch would. Not the inhale, the air puff, the jump's hit or a
+// Friendly Fire: a Kirby's copy-ability attacks (its shots and effects, and
+// the drill's body) and its air puff (0x80190B28, func_8015B060_ovl3) hurt
+// the other Kirbys as an enemy's touch would. Not the inhale, the jump's hit or a
 // spat star (an enemy let out of Kirby's mouth: its entry is the enemy's,
 // from ovl7), nor Kirby's own body (gKirbyState.unk15C, armoured or not).
 // A Kirby spat or thrown by another does ("gulp": flying_kirby_hits).
@@ -2625,7 +2625,6 @@ float boss_health_factor(int players) {
 // in ovl3's data, but for these; a body only the drill's.
 constexpr uint32_t kKirbyDataStart = 0x80190310, kKirbyDataEnd = 0x80196DD0;  // ovl3_DATA_START/END
 constexpr uint32_t kNotAbility[] = {
-    0x80190B28,  // the air puff (func_8015B060_ovl3)
     0x80190F2C,  // the jump's hit (func_8016EE5C_ovl3)
     0x80191044,  // the inhale (func_801636A4_ovl3, made by the inhale's effect)
 };
