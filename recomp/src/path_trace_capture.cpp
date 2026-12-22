@@ -98,7 +98,7 @@ constexpr uint32_t kMwMatrix = 0, kMwForceMtx = 0x0C, kMwNumLight = 2, kMwSegmen
 constexpr uint32_t kGFog = 0x10000, kGCullBoth = 0x600;
 constexpr uint32_t kGZBuffer = 0x1, kGCullBack = 0x400, kGLighting = 0x20000, kGTexGen = 0x40000;
 // Othermode L.
-constexpr uint32_t kAcMask = 3, kAcThreshold = 1, kZCmp = 0x10, kCvgXAlpha = 0x1000;
+constexpr uint32_t kAcMask = 3, kAcThreshold = 1, kZCmp = 0x10, kZUpd = 0x20, kCvgXAlpha = 0x1000;
 constexpr uint32_t kForceBl = 0x4000, kZModeMask = 0xC00, kZModeXlu = 0x800, kZModeDec = 0xC00;
 
 // -------------------------------------------------------------------- matrices
@@ -485,7 +485,7 @@ constexpr Emitter kEmitters[] = {
 // Water, ice and crystals, the same way.
 struct Glassy {
     uint64_t texture;
-    float shine, bends, waves;
+    float shine, bends, waves;  // (see Mirror)
 };
 constexpr Glassy kGlassy[] = {
     {0xae4155471c4849f2ull, 0.9f, 0.0f, 1.0f},  // water (3-3)
@@ -495,11 +495,20 @@ constexpr Glassy kGlassy[] = {
     {0x171fc298ec9eeffcull, 0.7f, 0.0f, 0.6f},
     {0xb8c5c3806eb3d6f3ull, 0.7f, 0.25f, 1.0f},  // the stream in the cave (4-2)
     {0xc838d1c6b41b1ed1ull, 0.7f, 0.25f, 1.0f},
+    {0x7b4ccbdffe6e8ff3ull, 0.8f, 0.0f, 1.0f},  // water (2-3)
     {0x4dade86604a01ff1ull, 0.8f, 0.3f, 0.0f},  // ice (5-1)
-    {0x071b502138700dd6ull, 0.6f, 0.3f, 0.0f},  // ice blocks (5-2)
-    {0xaf249082b8dbfee4ull, 0.6f, 0.3f, 0.0f},
-    {0xf9791a1d4e1de5f7ull, 0.6f, 0.3f, 0.0f},
-    {0xffa6a47dfcbbeacdull, 0.6f, 0.3f, 0.0f},
+    {0x071b502138700dd6ull, 0.55f, 0.6f, -1.0f},  // crystals (5-2), the glitter of their faces: blue ones
+    {0xaf249082b8dbfee4ull, 0.55f, 0.6f, -1.0f},
+    {0xf9791a1d4e1de5f7ull, 0.55f, 0.6f, -1.0f},
+    {0xffa6a47dfcbbeacdull, 0.55f, 0.6f, -1.0f},
+    {0x465d7e1eb83541b6ull, 0.55f, 0.6f, -1.0f},  // pink ones
+    {0x62d4a5aca92ba92eull, 0.55f, 0.6f, -1.0f},
+    {0x6da81ed106f7b774ull, 0.55f, 0.6f, -1.0f},
+    {0xeb868ad130133befull, 0.55f, 0.6f, -1.0f},
+    {0x4580f664f7ee74ecull, 0.55f, 0.6f, -1.0f},  // yellow ones
+    {0x5a13a522c7708835ull, 0.55f, 0.6f, -1.0f},
+    {0x850495dbab67ea4full, 0.55f, 0.6f, -1.0f},
+    {0xe97e45be02620752ull, 0.55f, 0.6f, -1.0f},
 };
 
 struct CachedTexture {
@@ -542,6 +551,7 @@ private:
     void update_matrices();
     void update_lights();
     void triangle(int a, int b, int c);
+    bool vivid(VtxSlot* const v[3]);
     void update_material();
     int current_view();
     int texture_slot(int tile_index, bool bake);
@@ -564,6 +574,7 @@ private:
     struct {
         float solid = 0.0f;    // all of it
         float shapes = 0.0f;   // its see-through parts (flames, sparks, a poof)
+        bool level = false;    // the level itself
         bool sprites = false;  // its sprites, themselves only (the stars in space)
         bool body = false;     // it may have a picture of a ball for a body
     } object_;
@@ -643,6 +654,11 @@ private:
     const Emitter* emitter_of(int slot);
     const Glassy* glassy_of(int slot);
     const Glassy* glassy_ = nullptr;
+    bool see_through_ = false;
+    bool water_ = false;       // drawn as the game draws its pools: where it lies flat it is water
+    bool tex_used_ = false;    // a texture is part of the colour
+    bool gems_ = false;        // this level's bright untextured rocks are gems (4-2)
+    bool clouds_ = false;      // this level is made of clouds (5-2)
     const Emitter* emitter_ = nullptr;  // the drawn texture is this one
     uint8_t tri_kind_ = 0;
     bool uses_shade_ = true;
@@ -704,6 +720,7 @@ void Capturer::reset_frame() {
     f.loads.clear();
     f.shining.clear();
     f.mirrors.clear();
+    f.see_through.clear();
     triangles_ = 0;
     f.matrices.clear();
     f.materials.clear();
@@ -1038,6 +1055,9 @@ void Capturer::update_material() {
     scene_ok_ = frame_target_ && zbuf && !translucent && !decal && cycle < 2;
     tri_kind_ = scene_ok_ ? 0 : (translucent || decal) ? 2 : 1;
     glassy_ = tex_on_ && frame_target_ && cycle < 2 ? glassy_of(texture_slot(tex_tile_, false)) : nullptr;
+    water_ = translucent && !decal && tex_on_ && frame_target_ && cycle < 2 && comb_w_[0] == 0xFC121824 && comb_w_[1] == 0xFF33FFFF &&
+             ((om_l_ & 0xFFEFFFFF) == 0x004049D8);
+    see_through_ = translucent && !decal && zbuf && frame_target_ && cycle < 2 && (om_l_ & kZUpd) == 0;
     // Lava drawn first and without depth, as a backdrop, lights the scene all the same.
     backdrop_light_ = !scene_ok_ && frame_target_ && !zbuf && !translucent && !decal && cycle < 2 && tex_on_ &&
                       emitter_of(texture_slot(tex_tile_, false)) != nullptr;
@@ -1066,6 +1086,7 @@ void Capturer::update_material() {
     const bool t0 = differs(base, ev(0, 1, 1)), t1 = differs(base, ev(1, 0, 1));
     uses_shade_ = differs(base, ev(1, 1, 0));
 
+    tex_used_ = (t0 || t1) && tex_on_;
     Material mat;
     mat.color = pack_abgr(base) | 0xFF000000u;
     if ((t0 || t1) && tex_on_) {
@@ -1094,6 +1115,7 @@ void Capturer::update_material() {
     }
     if ((geom_ & kGCullBack) == 0) mat.flags |= kTwoSided;
     if ((geom_ & kGLighting) != 0) mat.flags |= kLit;
+    else if (clouds_ && emitter_ == nullptr) mat.flags |= kCloud;
     // Fog: the first of the blender's two cycles puts its colour over the
     // surface, by the shade's alpha.
     if (two && ((om_l_ >> 30) & 3) == 3 && ((om_l_ >> 26) & 3) == 2 && ((om_l_ >> 22) & 3) == 0 && ((om_l_ >> 18) & 3) == 0) {
@@ -1162,6 +1184,18 @@ inline float tex_shift(float c, int sh) {
     return c * float(1 << (16 - sh));
 }
 
+// Bright and of one clear colour.
+bool Capturer::vivid(VtxSlot* const v[3]) {
+    const C4 c = triangle_color(v);
+    const float high = std::max({c.r, c.g, c.b}), low = std::min({c.r, c.g, c.b});
+    return high > 0.3f && low < high * 0.45f;
+}
+
+bool flat(VtxSlot* const v[3]) {
+    const float a = v[0]->world[1], b = v[1]->world[1], c = v[2]->world[1];
+    return std::fabs(a - b) < 1.0f && std::fabs(a - c) < 1.0f;
+}
+
 void Capturer::triangle(int ia, int ib, int ic) {
     if ((geom_ & kGCullBoth) == kGCullBoth) return;  // (RT64 does not count these either)
     const uint32_t number = triangles_++;
@@ -1204,12 +1238,32 @@ void Capturer::triangle(int ia, int ib, int ic) {
         }
     }
     tris_.push_back(r);
-    if (glassy_ != nullptr && cv.perspective) {
+    const Glassy* glassy = glassy_;
+    const bool gem = gems_ && tri_kind_ == 0 && object_.level && !tex_used_ && (geom_ & kGLighting) == 0 && vivid(v);
+    if (gem) {
+        static constexpr Glassy kGem = {0, 0.45f, 0.45f, -1.0f};
+        glassy = &kGem;
+    } else if (glassy == nullptr && water_ && object_.level && flat(v)) {
+        static constexpr Glassy kPool = {0, 0.8f, 0.0f, 1.0f};
+        glassy = &kPool;
+    }
+    // (Faces turned away are not drawn; their edges would show.)
+    const bool away = r.valid && (geom_ & kGCullBack) != 0 &&
+                      (r.xy[2] - r.xy[0]) * (r.xy[5] - r.xy[1]) - (r.xy[4] - r.xy[0]) * (r.xy[3] - r.xy[1]) >= 0.0f;
+    if (glassy != nullptr && cv.perspective && !away) {
         std::vector<Mirror>& m = frame_->mirrors;
-        if (!m.empty() && m.back().first + m.back().count == number && m.back().shine == glassy_->shine && m.back().waves == glassy_->waves) {
+        if (!m.empty() && m.back().first + m.back().count == number && m.back().shine == glassy->shine && m.back().waves == glassy->waves) {
             m.back().count++;
         } else {
-            m.push_back({number, 1, glassy_->shine, glassy_->bends, glassy_->waves});
+            m.push_back({number, 1, glassy->shine, glassy->bends, glassy->waves});
+        }
+    }
+    if (see_through_ && cv.perspective) {
+        std::vector<Shining>& m = frame_->see_through;
+        if (!m.empty() && m.back().first + m.back().count == number) {
+            m.back().count++;
+        } else {
+            m.push_back({number, 1, 1.0f});
         }
     }
     if (!scene_started_ && tri_kind_ == 1 && r.valid) backdrop_triangle(r.xy, v);
@@ -1223,6 +1277,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
         }
     }
     if (scene_ok_ && emitter_ != nullptr && emitter_->glow > 0.0f && cv.perspective && object_.solid <= 0.0f) triangle_glow(view, v, emitter_->glow);
+    if (gem && cv.perspective) triangle_glow(view, v, 1.5f);
     if ((!scene_ok_ && !backdrop_light_) || !cv.perspective) return;
     View& vw = views_[view];
     if (!backdrop_light_) {
@@ -1253,7 +1308,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
     fn[2] = e1[0] * e2[1] - e1[1] * e2[0];
     normalize3(fn);
     uint32_t mat_index = (geom_ & kGLighting) != 0 ? lit_material() : material_;
-    if (v[0]->object && (object_.solid > 0.0f || (object_.sprites && (f.materials[mat_index].flags & kCutout) != 0))) {
+    if (gem || (v[0]->object && (object_.solid > 0.0f || (object_.sprites && (f.materials[mat_index].flags & kCutout) != 0)))) {
         const auto [it, fresh] = glow_materials_.try_emplace(mat_index, uint32_t(f.materials.size()));
         if (fresh) {
             Material m = f.materials[mat_index];
@@ -1582,7 +1637,7 @@ C4 Capturer::triangle_color(VtxSlot* const v[3]) {
 void Capturer::object_drawn(uint32_t model) {
     constexpr uint32_t kJob = 0x800DD710, kModelAt = 0x800DF4D0, kModelId = 0x800E02D0;  // by slot
     constexpr uint32_t kSlots = 0x70;
-    constexpr uint32_t kStar = 0x100CB, kCrystal = 0x100CC, kPix = 0x10071, kSpace = 0x3000A, kPopStar = 0x3000B;
+    constexpr uint32_t kStar = 0x100CB, kBlueStar = 0x100D2, kCrystal = 0x100CC, kPix = 0x10071, kSpace = 0x3000A, kPopStar = 0x3000B;
     constexpr uint32_t kFlame = 0x10032;  // the enemy that is a flame (kind 28)
     if (object_.body) material_valid_ = false;
     object_ = {};
@@ -1591,11 +1646,12 @@ void Capturer::object_drawn(uint32_t model) {
         if ((rd32(rdram_, kModelAt + 4 * s) & 0x00FFFFFF) != model) continue;
         const uint32_t job = rd32(rdram_, kJob + 4 * s), id = rd32(rdram_, kModelId + 4 * s);
         if (job == 0xFFFFFFFF) continue;
+        object_.level = job == 0x24;
         if (job >= 0x12 && job <= 0x1F && job != 0x17 && job != 0x19 && job != 0x1C) object_.shapes = 1.0f;  // (Kirby, helpers, what they throw, effects; not enemies, bosses, items)
         object_.body = job == 0x17 || job == 0x18 || job == 0x19 || job == 0x1C;  // (enemies, bosses, items)
         if (object_.body) material_valid_ = false;
         object_.sprites = id == kSpace;
-        if (id == kStar || job == 0x1F) {
+        if (id == kStar || id == kBlueStar || job == 0x1F) {
             object_.solid = 0.35f;
         } else if (id == kCrystal || id == kPopStar) {
             object_.solid = 1.0f;
@@ -2193,6 +2249,10 @@ void Capturer::raster_overlay(int main_view, const std::vector<uint32_t>& kept_b
 void Capturer::finish() {
     Frame& f = *frame_;
     f.number = ++number_;
+    const uint32_t world = rd32(rdram_, 0x800BE500), level = rd32(rdram_, 0x800BE504);  // (from 0)
+    f.shiver_star = world == 4;
+    gems_ = world == 3 && level == 1;
+    clouds_ = world == 4 && level == 1;
     f.textures.resize(tex_count_);
     f.fb_width = 320;
     f.fb_height = uint16_t(halberd::settings().remove_black_border ? halberd::kBorderCropRows : 240);

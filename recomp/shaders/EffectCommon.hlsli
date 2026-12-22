@@ -13,7 +13,7 @@ struct EffectCB {
     float4 screen;              // the game's screen: width, height; seconds; -
     float4 fromClip[2];         // clip / w to the picture: x = [0].x + [0].y x, y = [0].z + [0].w y, depth = [1].x + [1].y z
     float4 occlusion;           // reach in the world, strength; -, -
-    float4 focus;               // depth of field: how far off is sharp (0: what is in the middle), blur in pixels; -, -
+    float4 focus;               // depth of field: how far off is sharp, blur in pixels; -, -
     float4 bloom;               // how much light a flame has to add, strength; motion blur: strength, most pixels
 };
 struct PassCB {
@@ -65,6 +65,11 @@ float4 worldH(float2 at, float depth) {
 // How far from the camera (clip w).
 float farOff(float2 at, float depth) {
     return 1.0f / max(worldH(at, depth).w, 1e-9f);
+}
+
+// Depth of field, part of the most blur: none a little before and behind what is looked at.
+float outOfFocus(float w) {
+    return saturate((abs(w - gEffect.focus.x) / w - 0.12f) / 0.6f);
 }
 
 float luminance(float3 c) {

@@ -41,6 +41,7 @@ enum MaterialFlags : uint32_t {
     kNoShadow = 1u << 3,  // casts no shadow (translucent, decal)
     kGlow = 1u << 5,      // gives off light: never dark itself
     kFog = 1u << 7,       // the game's fog is over it: `fog` by each vertex's alpha
+    kCloud = 1u << 8,     // the sun goes through it and lights both its sides
     kRound = 1u << 6,     // a flat picture of a ball turned to the camera, with a ball's normals
 };
 
@@ -85,12 +86,12 @@ struct Shining {
     float strength;
 };
 
-// Water and ice, counted the same way, see-through or not.
+// Water, ice and crystals, counted the same way, see-through or not.
 struct Mirror {
     uint32_t first, count;
     float shine;  // how much of a mirror it is
     float bends;  // how much of what is behind it is seen through it, out of place (ice, crystals)
-    float waves;  // how much its surface moves
+    float waves;  // how much its surface moves; below 0: a crystal
 };
 
 // Light given off by something in the scene (a star, a flame, an attack).
@@ -114,6 +115,7 @@ struct Frame {
     std::vector<Texture> textures;
     std::vector<Shining> shining;
     std::vector<Mirror> mirrors;
+    std::vector<Shining> see_through;  // triangles that leave no depth of their own
     std::vector<Glow> glows;           // the strongest first, kMostGlows at most
     float clip_from_world[16] = {};    // column-major: clip = M * (x, y, z, 1), the main view
     float prev_clip_from_world[16] = {};  // the frame before's (this one's after a frame without a scene)
@@ -125,6 +127,7 @@ struct Frame {
     float sun_dir[3] = {0.3f, 0.8f, 0.5f};  // world space, toward the sun, unit
     float sun_color[3] = {1.0f, 0.95f, 0.85f};   // the hue of the game's own light (its directional light)
     float sky_color[3] = {0.5f, 0.5f, 0.5f};   // the hue of the backdrop (2D drawn behind the scene), gamma
+    bool shiver_star = false;                    // where it snows
     bool sky_found = false;                      // sky_color is the backdrop's (else the default)
 };
 

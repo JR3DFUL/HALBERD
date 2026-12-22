@@ -590,7 +590,7 @@ void aim_sun(Scene& s, SunAim& aim) {
         p.off = std::max(s.extent * 2e-5f, at * 2e-4f);
         p.two_sided = (s.tri_info[size_t(tri) * 4 + 3] & kTriTwoSided) != 0;
         points.push_back(p);
-        whites += white(tri) ? 1 : 0;
+        whites += f.shiver_star && white(tri) ? 1 : 0;  // (elsewhere white is stone)
         shine(tri);
     }
     for (int k = 0; k < 3; k++) {
@@ -914,7 +914,7 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame, SunAim& a
         std::memcpy(&emission, &m.emission, 4);
         scene->materials.insert(scene->materials.end(), {textured ? uint32_t(m.texture) : 0xFFFFFFFFu, m.flags, alpha_ref,
                                                          m.color, m.shade, m.fog, emission, 0u});
-        mat_word[i] = i | ((m.flags & pt::kCutout) ? kTriCutout : 0u) | ((m.flags & pt::kNoShadow) ? kTriNoShadow : 0u) |
+        mat_word[i] = i | ((m.flags & pt::kCutout) ? kTriCutout : 0u) | ((m.flags & (pt::kNoShadow | pt::kCloud)) ? kTriNoShadow : 0u) |
                       ((m.flags & pt::kTwoSided) ? kTriTwoSided : 0u);
     }
     if (nm == 0) {

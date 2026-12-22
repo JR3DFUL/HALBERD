@@ -588,7 +588,7 @@ public:
         app_->state->rsp->reset();
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         uint32_t start = zoomed != 0 ? zoomed : dl;
-        if (halberd::pt::enabled() || halberd::settings().bloom > 0) {  // (bloom: what glows)
+        if (halberd::pt::enabled() || halberd::settings().bloom > 0 || halberd::settings().depth_of_field > 0) {  // (what glows, what is see-through)
             halberd::pt::capture(rdram_, start, task->t.ucode_data & 0x3FFFFFF, app_->state->workloadId + 1);  // (path_trace_capture.cpp)
         }
         const uint32_t guarded = halberd::interp_guard(rdram_, start, dl);  // (interp_guard.cpp)

@@ -5,24 +5,8 @@
 
 #include "EffectCommon.hlsli"
 
-// Part of the most blur: none a little before and behind what is looked at.
-float outOfFocus(float2 at) {
-    float sharp = gEffect.focus.x;
-    if (sharp <= 0.0f) {  // nobody to look at: what is in the middle
-        const float2 middle = (gEffect.rect.xy + gEffect.rect.zw) * 0.5f;
-        sharp = 1e9f;
-        [unroll]
-        for (int i = 0; i < 9; i++) {
-            const float2 q = middle + float2(i % 3 - 1, i / 3 - 1) * (gEffect.rect.w - gEffect.rect.y) * 0.08f;
-            sharp = min(sharp, farOff(q, depthAt(int2(q))));
-        }
-    }
-    const float w = farOff(at, depthAt(int2(at)));
-    return saturate((abs(w - sharp) / w - 0.12f) / 0.6f);
-}
-
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const int2 c = int2(pos.xy) * 2 + int2(gEffect.rect.xy);
     const float3 sum = colorAt(c) + colorAt(c + int2(1, 0)) + colorAt(c + int2(0, 1)) + colorAt(c + int2(1, 1));
-    return float4(sum * 0.25f, outOfFocus(float2(c) + 1.0f));
+    return float4(sum * 0.25f, outOfFocus(farOff(float2(c) + 1.0f, depthAt(c + 1))));
 }

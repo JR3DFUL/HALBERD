@@ -22,6 +22,7 @@
 
 #define PT_MAT_LIT 4u                 // Material::flags kLit
 #define PT_MAT_GLOW 32u               // kGlow
+#define PT_MAT_CLOUD 256u             // kCloud
 #define PT_MAT_FOG 128u               // kFog
 
 #define PT_INF 1e30f

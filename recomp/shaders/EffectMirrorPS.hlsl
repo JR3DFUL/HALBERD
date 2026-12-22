@@ -19,7 +19,8 @@ float4 toClip(float3 p) {
 }
 
 float3 pictureAt(float2 at) {
-    return gFirst.SampleLevel(gLinear, clamp(at, gEffect.rect.xy + 1.0f, gEffect.rect.zw - 1.0f) / gPass.size.zw, 0.0f).rgb;
+    const float edge = (gEffect.rect.w - gEffect.rect.y) * 0.05f;  // (the game's black border)
+    return gFirst.SampleLevel(gLinear, clamp(at, gEffect.rect.xy + edge, gEffect.rect.zw - edge) / gPass.size.zw, 0.0f).rgb;
 }
 
 float4 PSMain(in float4 pos : SV_Position, in float4 now : TEXCOORD0, in float4 before : TEXCOORD1) : SV_TARGET {
@@ -32,7 +33,12 @@ float4 PSMain(in float4 pos : SV_Position, in float4 now : TEXCOORD0, in float4 
     const float3 p = h.xyz / h.w;
     const float4 eyeH = worldH(pos.xy, 0.0f);
     const float3 v = normalize(p - eyeH.xyz / eyeH.w);
-    float3 n = normalize(cross(ddx(p), ddy(p)));
+    float3 n = cross(ddx(p), ddy(p));
+    const float turned = dot(n, n);
+    if (!((turned > 1e-9f) && (turned < 1e12f))) {  // (a sliver)
+        discard;
+    }
+    n = normalize(n);
     n = (dot(n, v) > 0.0f) ? -n : n;
     const float time = gEffect.screen.z;
     if (waves > 0.0f) {
@@ -84,11 +90,11 @@ float4 PSMain(in float4 pos : SV_Position, in float4 now : TEXCOORD0, in float4 
     }
     // Else the sky, where the ray goes (or at the top of the picture).
     const float4 away = toClip(p + r * far * 40.0f);
-    float2 sky = float2(pos.x, gEffect.rect.y + (gEffect.rect.w - gEffect.rect.y) * 0.06f);
+    float2 sky = float2(pos.x, gEffect.rect.y + (gEffect.rect.w - gEffect.rect.y) * 0.08f);
     if (away.w > 1.0f) {
         const float2 s = toTarget(away).xy;
         if ((s.y > gEffect.rect.y) && (s.y < gEffect.rect.w) && (depthAt(int2(s)) >= 1.0f)) {
-            sky.y = s.y;
+            sky.y = max(s.y, sky.y);
         }
     }
     float3 mirrored = pictureAt(sky);
@@ -98,7 +104,28 @@ float4 PSMain(in float4 pos : SV_Position, in float4 now : TEXCOORD0, in float4 
         mirrored = lerp(mirrored, pictureAt(at), saturate(min(side.x, side.y) * 14.0f));
     }
     const float grazing = 1.0f - saturate(-dot(v, n));
-    const float share = shine * lerp(0.16f, 1.0f, grazing * grazing * grazing);
+    const float share = shine * lerp((waves > 0.0f) ? 0.3f : 0.16f, 1.0f, grazing * grazing * grazing);
+    if (waves < 0.0f) {
+        // A crystal: each of its faces shows what is past it, from where the
+        // light bent by that face comes, in the crystal's own colour.
+        const float4 side = gEffect.clipFromWorld[0] * n.x + gEffect.clipFromWorld[1] * n.y + gEffect.clipFromWorld[2] * n.z;
+        const float2 way = float2(side.x, -side.y) / max(length(side.xy), 1e-4f);
+        const float tall = gEffect.rect.w - gEffect.rect.y;
+        const float own = farOff(pos.xy, pos.z);
+        const float3 self = gFirst.Load(int3(int2(pos.xy), 0)).rgb;
+        float2 from = pos.xy - way * tall * 0.03f;
+        [loop]
+        for (int j = 0; j < 14; j++) {
+            if (farOff(from, depthAt(int2(from))) > own * 1.02f + 25.0f) {
+                break;
+            }
+            from -= way * tall * 0.02f;
+        }
+        const float3 through = pictureAt(from - way * tall * 0.02f);
+        const float3 tint = self / max(max(self.r, max(self.g, self.b)), 0.05f);
+        const float3 inside = lerp(self, through * tint * 0.8f + self * 0.2f, bends);
+        return float4(max(lerp(inside, mirrored, share), self * 0.6f), 1.0f);  // (never much darker than it was: slivers at its edges)
+    }
     if (bends > 0.0f) {
         // What is behind it: bent toward the way it faces.
         const float4 side = gEffect.clipFromWorld[0] * n.x + gEffect.clipFromWorld[1] * n.y + gEffect.clipFromWorld[2] * n.z;

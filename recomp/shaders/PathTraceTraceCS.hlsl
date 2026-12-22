@@ -77,6 +77,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     float3 factor = 1.0f;
     float3 way = 0.0f;
     float sunVis = 0.0f;
+    float through = 1.0f;      // how much of the sun it takes
     float3 indirect = gParams.skyColor.rgb;
     float3 bounceAlbedo = 0.0f;
     float bounceLight = 0.0f;  // n.l at the bounce
@@ -105,7 +106,8 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             ns = (dot(ns, ng) < 0.0f) ? -ns : ns;
             const uint word = gTriInfo[h.tri].w;
             s.hit = true;
-            s.twoSided = (word & PT_TRI_TWOSIDED) != 0u;
+            s.twoSided = ((word & PT_TRI_TWOSIDED) != 0u) || ((gMaterials[at.material * 2].y & PT_MAT_CLOUD) != 0u);
+            through = ((gMaterials[at.material * 2].y & PT_MAT_CLOUD) != 0u) ? 0.6f : 1.0f;
             s.moving = (word & PT_TRI_MOVING) != 0u;
             s.material = at.material;
             s.depth = mulCols(gParams.clipFromWorld, float4(pos, 1.0f)).w;
@@ -136,7 +138,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             stage = STAGE_SUN;  // falls through to set up the sky ray
         }
         else if (stage == STAGE_SUN) {
-            sunVis = !hit ? 1.0f : (sunLimited ? saturate((h.t / sunReach - 0.6f) / 0.8f) : 0.0f);
+            sunVis = through * (!hit ? 1.0f : (sunLimited ? saturate((h.t / sunReach - 0.6f) / 0.8f) : 0.0f));
         }
         else if (stage == STAGE_SKY) {
           if (hit) {  // (else the sky's light)
@@ -152,7 +154,8 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             }
             else {
             bounceAlbedo = bounced(surfaceAlbedo(bt).rgb);
-            bounceLight = max(dot(bn, sunDir), 0.0f);
+            bounceLight = dot(bn, sunDir);
+            bounceLight = ((gMaterials[bt.material * 2].y & PT_MAT_CLOUD) != 0u) ? abs(bounceLight) * 0.4f : max(bounceLight, 0.0f);
             indirect = bounceAlbedo * (gParams.sunColor.rgb * bounceLight + gParams.bounceLight.rgb);
             if ((bounceLight > 0.0f) && ((gParams.counts.z & 1u) != 0u)) {
                 origin = origin + dir * h.t + bg * max(gParams.skyColor.w, h.t * 2e-4f) + sunDir * gTris[h.tri * 3 + 2].w;
