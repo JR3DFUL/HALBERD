@@ -67,6 +67,7 @@ extern "C" void halberd_boot_low_rdram(uint8_t* rdram, recomp_context* ctx) {
         fprintf(stderr, "[halberd] could not map the KSEG1 view of RDRAM page 0\n");
     }
     // Mods load next.
+    halberd::mods_patch_loaded_rom();
     if (halberd::mods_with_code()) {
         halberd::game_code_offer_to_mods(true);
     }

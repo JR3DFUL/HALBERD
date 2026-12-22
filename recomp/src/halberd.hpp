@@ -361,12 +361,15 @@ namespace halberd {
         std::string problem;      // why it is off
         bool usable = true;
         bool included = false;    // comes with HALBERD (recomp/mods)
+        bool loaded = false;      // included, with game code: loaded on or off (it asks: halberd_mod_on)
         bool live = false;        // switches while the game runs (else at the next start)
         bool on_at_start = false;
         bool patch = false;       // a ROM patch (patch.bps)
+        bool only_patch = false;  // and nothing else
     };
     void mods_prepare();       // before the runtime starts
     void mods_patch_rom(std::vector<uint8_t>& image);  // before the game code is made
+    void mods_patch_loaded_rom();  // before mods load
     void mods_before_game();   // before recomp::start_game
     bool mods_with_code();     // one of the mods that are on has game code
     bool mods_load_failed(const std::string& message);
@@ -375,6 +378,7 @@ namespace halberd {
     // The menu's: a mod's options are librecomp's (get_mod_config).
     std::vector<ModInfo> mods_list();
     bool mod_enabled(const std::string& id);
+    bool included_mod_on(const std::string& id);  // for the game's thread
     void mod_set_enabled(const std::string& id, bool on);
     void mod_options_changed();
     std::vector<std::string> mods_load_order();
@@ -385,11 +389,9 @@ namespace halberd {
     // HUD's lives box, made shorter (wraps draw_kirby_lives).
     void crystal_tracker_around_lives(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 
-    // ------------------------------------------------------------ kirby_colors.cpp
-    // Kirby Colors: each player's, in the minigames (co-op reads them too).
-    void kirby_colors_frame(uint8_t* rdram);  // once per game update (func_80000510)
-    void kirby_colors_around_picture(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8017B9F4_ovl5
-    void kirby_colors_around_pick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8017A070_ovl5
+    // ------------------------------------------------------------ kirby_looks.cpp
+    void register_mod_exports();            // what mods can call of HALBERD's, before they load
+    void kirby_looks_frame(uint8_t* rdram);  // once per game update (func_80000510)
 
     // ------------------------------------------------------------ boss_battles.cpp
     // Boss Battles Extended: three more bosses, a random order.
@@ -411,7 +413,7 @@ namespace halberd {
                    recomp_func_t* sleep);
     void coop_gulp_bind(recomp_func_t* dump_star, recomp_func_t* assign_process);  // a Kirby inhaling the other
     void coop_gulp_anim_bind(recomp_func_t* anim_set, recomp_func_t* anim_step);  // the one inhaled tumbling
-    void coop_colours(uint8_t* rdram);  // once per game update, after kirby_colors_frame
+    void coop_colours(uint8_t* rdram);  // once per game update, after kirby_looks_frame
     void coop_frame(uint8_t* rdram, recomp_context* ctx);  // entry of func_800F61A0
     void coop_new_game(uint8_t* rdram, recomp_context* ctx);  // entry of func_800A2CE4 (a game from the file select)
     void coop_thread_ended(uint8_t* rdram);  // a game thread ended (halberd_run_hook): its partner window closed

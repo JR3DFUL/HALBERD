@@ -215,7 +215,7 @@ struct EntryHook {
 };
 void hook_update(uint8_t* rdram, recomp_context* ctx) {
     halberd::achievements_frame(rdram, ctx);
-    halberd::kirby_colors_frame(rdram);
+    halberd::kirby_looks_frame(rdram);
     halberd::coop_colours(rdram);
     halberd::menu_hold_game();
 }
@@ -307,8 +307,6 @@ constexpr Wrap kWraps[] = {
     {"func_800BB98C", nullptr, around_wipe},        // the star wipe (widescreen)
     {"func_800A34C8", nullptr, halberd::boss_battles_around_run},           // Boss Battles (boss_battles.cpp)
     {"func_801D447C_ovl8", nullptr, halberd::boss_battles_around_crystal},  // the crystal a boss leaves there
-    {"func_8017B9F4_ovl5", nullptr, halberd::kirby_colors_around_picture},  // a minigame's character select (kirby_colors.cpp)
-    {"func_8017A070_ovl5", nullptr, halberd::kirby_colors_around_pick},     // its characters picked
     {"draw_kirby_lives", nullptr, halberd::crystal_tracker_around_lives},  // the HUD's lives (crystal_tracker.cpp)
     // co-op (coop.cpp)
     {"omGUpdateObj", nullptr, halberd::coop_around_update},

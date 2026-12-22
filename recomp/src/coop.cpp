@@ -82,7 +82,8 @@
 #include <vector>
 
 #include "halberd.hpp"
-#include "kirby_colors.hpp"
+#include "kirby_face.h"
+#include "kirby_looks.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -229,7 +230,7 @@ constexpr uint32_t kKeebyModelCopies = 11;        // up to 0x80AF0400, below bor
 constexpr uint32_t kKeebyPalettes = 0x80AF8000;
 constexpr uint32_t kKeebyPaletteSlots = 128;
 static_assert(kKeebyPalettes >= kKeebyModels + kKeebyModelBytes * kKeebyModelCopies);
-// Then his faces with whole eyes (kirby_colors.cpp), up to 64 x 64 4-bit pixels.
+// Then his faces with whole eyes (kirby_looks.cpp), up to 64 x 64 4-bit pixels.
 constexpr uint32_t kFaces = kKeebyPalettes + 32 * kKeebyPaletteSlots, kFaceBytes = 0x800, kFaceSlots = 14;
 static_assert(kFaces + kFaceBytes * kFaceSlots <= 0x80B00000);
 
@@ -1115,7 +1116,7 @@ void set_partner_health(int i, float hp) {
 //
 // The players are drawn in the colours Kirby 64 gives its own four Kirbys in
 // the minigames: player 1 Kirby's own, player 2 yellow (as Keeby), player 3
-// green, player 4 blue; or in those picked for them (kirby_colors.cpp has
+// green, player 4 blue; or in those picked for them (kirby_looks.cpp has
 // both). The levels' Kirby models have the same body palette, arm and foot
 // colours as the minigames' pink one: one whose colours are others is drawn
 // from a copy of its model, with Kirby's own replaced by its player's.
@@ -1138,7 +1139,7 @@ struct Colour {
     bool eyes;               // the eyes': whites, greys and blues other things have too
 };
 struct GameColours {
-    uint32_t generation = 0;        // of kirby_colors.cpp's
+    uint32_t generation = 0;        // of kirby_looks.cpp's
     bool coop = false;              // co-op was on
     bool differs[kPlayers] = {};    // from Kirby's own
     std::vector<Colour> colours;
@@ -1156,11 +1157,11 @@ bool recoloured(int person) {
 
 void forget_copies(uint8_t* rdram);  // below
 
-// The players' colours (kirby_colors.cpp), and again as they change (or co-op
+// The players' colours (kirby_looks.cpp), and again as they change (or co-op
 // is switched): what was drawn from copies in the old ones goes back to its
 // own models. Once a game update.
 void game_colours(uint8_t* rdram) {
-    const uint32_t generation = halberd::kirby_colors_generation();
+    const uint32_t generation = halberd::kirby_looks_generation();
     const bool coop = halberd::settings().coop;
     if (g_colours.generation == generation && g_colours.coop == coop) return;
     g_colours.generation = generation;
@@ -1177,7 +1178,7 @@ void game_colours(uint8_t* rdram) {
         if (changes) g_colours.colours.push_back(c);
     };
     for (size_t i = 0; i < own.body.size(); i++) {
-        const bool eyes = i == 4 || i == 7 || i == 10 || i == 12 || i == 13;  // (kirby_colors.cpp, look_of)
+        const bool eyes = i == 4 || i == 7 || i == 10 || i == 12 || i == 13;  // (kirby_face.h)
         add(own.body[i] & 0xFFFEu, false, eyes, [&](const halberd::KirbyLook& l) { return l.body[i] & 0xFFFEu; });
     }
     add(own.arms, true, false, [](const halberd::KirbyLook& l) { return l.arms; });
@@ -1332,7 +1333,7 @@ uint32_t keeby_face(uint8_t* rdram, uint32_t src, int person) {
     if (at == faces.end()) {
         uint8_t bytes[kFaceBytes];
         for (uint32_t i = 0; i < kFaceBytes; i++) bytes[i] = byte_at(rdram, 0x80000000u | (src + i));
-        if (!halberd::kirby_whole_eyes(bytes, 32) && !halberd::kirby_whole_eyes(bytes, 64)) {  // (levels, cutscenes)
+        if (kirby_whole_eyes(bytes, 32) == 0 && kirby_whole_eyes(bytes, 64) == 0) {  // (levels, cutscenes)
             *oldest(others) = {src, sum, tick};
             return 0;
         }

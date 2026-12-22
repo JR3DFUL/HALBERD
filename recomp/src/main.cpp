@@ -1399,6 +1399,7 @@ int main(int argc, char** argv) {
             return 3;
         }
         halberd::register_game_code();
+        halberd::register_mod_exports();
         recomp::register_game(halberd::make_game_entry(*rom));
         recomp::RomValidationError err = recomp::select_rom(rom->path, halberd::kGameId);
         if (rom->unpacked) {
