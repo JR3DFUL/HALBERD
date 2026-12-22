@@ -254,7 +254,7 @@ struct BgScaled {
 };
 
 bool smoothed_2d() {
-    return halberd::settings().upscale_2d == halberd::Upscale2D::All || !halberd::settings().texture_filter_preset.empty();
+    return halberd::settings().upscale_2d == halberd::Upscale2D::All || halberd::texture_filter_on();
 }
 
 // A picture with see-through texels (the credits' drawings), smoothed: the

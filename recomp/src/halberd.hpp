@@ -189,6 +189,7 @@ namespace halberd {
                            const std::function<void(uint32_t, uint32_t, int)>& poke);
     void cheats_code_failed();  // the build did not work with them: off
     void cheats_apply_ram(uint8_t* rdram);  // each VI
+    bool cheats_used();                     // one has been on since the start
     std::vector<CheatInfo> cheats_list();
     void cheat_set_enabled(const std::string& id, bool on);  // the menu: also its [cheats] entry
     void cheat_set_value(const std::string& id, int value);
@@ -224,6 +225,7 @@ namespace halberd {
     // thread, each task;
     // _present: RT64's present thread (menu draw hook); _stop: before RT64 ends.
     void texture_upscale_init();
+    bool texture_filter_on();  // any thread
     void texture_upscale_gfx(RT64::Application* app);
     void texture_upscale_present(RT64::Application* app);
     void texture_upscale_stop(RT64::Application* app);

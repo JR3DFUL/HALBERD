@@ -91,6 +91,7 @@ struct Done {
 std::mutex g_choice_mutex;
 Choice g_choice;                   // the one in use
 std::atomic<uint32_t> g_choice_gen{0};
+std::atomic<bool> g_on{false};
 std::string g_seen_preset;         // present thread: the settings it was made from
 int g_seen_factor = -1;
 
@@ -179,6 +180,7 @@ void choose() {
     }
     {
         std::lock_guard lock(g_choice_mutex);
+        g_on = c.kind != Choice::Off;
         if (c.pack == g_choice.pack) return;
         g_choice = c;
         g_choice_gen.fetch_add(1);
@@ -523,6 +525,10 @@ void worker() {
 }  // namespace
 
 // Main thread, after filters::load: the filter the settings choose.
+bool halberd::texture_filter_on() {
+    return g_on;
+}
+
 void halberd::texture_upscale_init() {
     choose();
 }

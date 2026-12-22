@@ -194,4 +194,4 @@ HALBERD is GPL-3.0-or-later. Some files are adapted from Zelda64Recomp (GPL-3.0)
 - macOS builds and starts, but nobody has reported playing on it. Shader filters don't work there.
 - Intel Macs are untested.
 - Co-op has had little testing with more than two controllers.
-- Achievements can still be earned with cheats or mods on.
+- Achievements can still be earned with mods on.

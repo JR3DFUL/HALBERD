@@ -17,10 +17,8 @@ To test by playing (fixed, checked in scripted runs only)
   other walks along.
 
 Known, not started
-- Achievements can still be earned with cheats or mods on.
-- The goal minigame waits 10 seconds for a player who has not jumped, then ends.
+- Achievements can still be earned with mods on (not with cheats).
 - Windows and macOS CI only builds and starts HALBERD; macOS has no screen filters.
-- Settings read by the drawing code while the menu changes them have no lock (filters).
 
 Next, in this order
 1. Done: Speed is normal in every move the game makes for Kirby.

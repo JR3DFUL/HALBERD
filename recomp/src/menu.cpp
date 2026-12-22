@@ -1120,6 +1120,7 @@ void add_code_popup() {
 }
 
 void page_cheats() {
+    if (static const bool launcher = std::getenv("RL_SESSION") != nullptr; launcher) hint("No achievements while cheats are on.");
     const std::vector<halberd::CheatInfo> cheats = halberd::cheats_list();
     if (Rows rows{"##cheats"}) {
         std::string group;

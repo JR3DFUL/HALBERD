@@ -139,6 +139,8 @@ constexpr uint32_t kDObjNext = 0x08, kDObjFirstChild = 0x10, kDObjDisplayList = 
 constexpr uint32_t kDisplayListHead = 0x8004A3D0;  // gDisplayListHeads[0]
 constexpr uint32_t kGoalPrizes = 0x801F4D68;  // D_801F4D68_ovl10[7]: the goal game's prizes (ovl10)
 constexpr uint32_t kGoalState = 0x800E9C60;   // D_800E9C60, per object: the goal game's step for a Kirby
+constexpr uint32_t kGoalAimed = 0x800E98E0, kGoalJumped = 0x800E9AA0;  // D_800E98E0, D_800E9AA0: its player stopped it turning (step 1), let it jump (2)
+constexpr int kGoalPatience = 180;            // and after these, one that has not jumped does so by itself
 constexpr int kGoalWait = 300;                // frames the first to land waits for the others
 constexpr uint32_t kGoalPrizeGone = 0x800E9AA0;     // D_800E9AA0, per prize: sent away (its clean-up)
 constexpr uint32_t kGoalPrizeSparkle = 0x800EA520;  // D_800EA520, per prize: its sparkle (a particle)
@@ -6160,7 +6162,7 @@ void around_boss_health(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
 // Each Kirby runs the game (func_801F0050_ovl10: glide in, aim, charge,
 // dive onto a prize, then the prizes go and the level ends). For more
 // than one: the first to land waits for the others to land too (up to
-// kGoalWait frames) before the prizes are given out and sent away, only
+// kGoalWait frames; one still aiming after kGoalPatience jumps then) before the prizes are given out and sent away, only
 // one level-end object is made, and the prize list a partner's start
 // clears is put back.
 // A prize a Kirby lands on is its own: the others do not land on it
@@ -6284,7 +6286,16 @@ void around_anim_wait(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origin
         }
         return false;
     };
-    for (int n = 0; n < kGoalWait && waiting(); n++) call(rdram, ctx, g_sleep, 1);
+    for (int n = 0; n < kGoalWait && waiting(); n++) {
+        // One whose player has not jumped by kGoalPatience jumps by itself.
+        for (int i = 1; i < kPlayers && n >= kGoalPatience; i++) {
+            const uint32_t slot = kSlotOf[i];
+            if (word(rdram, kJobKind + 4 * slot) != kKirbyJob) continue;
+            if (word(rdram, kGoalState + 4 * slot) == 1) word(rdram, kGoalAimed + 4 * slot) = 1;
+            if (word(rdram, kGoalState + 4 * slot) == 2 && n >= kGoalPatience + 25) word(rdram, kGoalJumped + 4 * slot) = 1;
+        }
+        call(rdram, ctx, g_sleep, 1);
+    }
 }
 
 // request_track_general(job, from, to): the goal game's level end (job
