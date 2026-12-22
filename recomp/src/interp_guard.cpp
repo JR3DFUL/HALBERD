@@ -20,6 +20,14 @@
 // match even with no in-between frame, which made the glow around Ripple Star
 // a flashing white sheet as Ribbon leaves the planet in the opening.
 
+//
+// The planet select goes without them for a few frames as a move from one
+// planet to the next starts (skip_between_frames). Its camera and its model of
+// space play one long animation, in which going past planet 7 back to 1 is a
+// turn of its own; the next move starts from the animation's beginning, which
+// looks the same as its end but lies elsewhere, and in-between frames halfway
+// from one to the other were flashes of space torn apart.
+
 #include <atomic>
 #include <cstdint>
 
@@ -41,6 +49,7 @@ constexpr uint32_t kNoDisplayRate = 1000;         // an original rate above any 
 constexpr uint32_t kListAddr = 0x00EF8000;        // physical, free space below frame_margins.cpp's lists
 
 std::atomic<bool> g_cutscene{false};
+std::atomic<int> g_skip{0};  // frames left without in-between frames
 
 } // namespace
 
@@ -52,8 +61,13 @@ bool halberd::cutscene_playing() {
     return g_cutscene.load(std::memory_order_relaxed);
 }
 
+void halberd::skip_between_frames(int frames) {
+    g_skip.store(frames, std::memory_order_relaxed);
+}
+
 uint32_t halberd::interp_guard(uint8_t* rdram, uint32_t dl) {
-    if (settings().refresh_rate == RefreshMode::Original || !g_cutscene.load(std::memory_order_relaxed)) {
+    const bool skip = g_skip.load(std::memory_order_relaxed) > 0 && g_skip.fetch_sub(1, std::memory_order_relaxed) > 0;
+    if (settings().refresh_rate == RefreshMode::Original || !(skip || g_cutscene.load(std::memory_order_relaxed))) {
         return 0;
     }
     const uint32_t words[6] = {

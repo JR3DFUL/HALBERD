@@ -211,6 +211,8 @@ namespace halberd {
     // without RT64's in-between frames (0: send `dl` as it is).
     uint32_t interp_guard(uint8_t* rdram, uint32_t dl_address);
     void set_cutscene_playing(bool playing);
+    // The next `frames` frames without in-between frames (the planet select's moves).
+    void skip_between_frames(int frames);
     bool cutscene_playing();  // (rt64_context.cpp: RT64 at the original refresh rate)
 
     // ------------------------------------------------------------ texture_upscale.cpp
@@ -416,6 +418,7 @@ namespace halberd {
     void coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_8011D40C
     void coop_around_crush(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
     void coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // Kirby's death
+    void coop_around_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // func_800FBA98
     void coop_around_camera_focus(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800FA5C0
     void coop_around_camera_limits(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800FA92C
     void coop_around_door(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80156050_ovl3
@@ -462,6 +465,7 @@ namespace halberd {
     void coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_8015170C_ovl6 and kin
     void coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80154D60_ovl6
     void coop_around_title(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // func_80151CEC_ovl4
+    void coop_around_battle_results(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80182FE8_ovl5
     void coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_800AB2C0
     void coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800AB314
     void coop_around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_800F6AD4

@@ -354,7 +354,13 @@ uint32_t clean_picture(uint8_t* rdram, const BgCopy& b, uint32_t palette) {
     return made.at;
 }
 
-uint32_t build_bg_blocks(Emitter& e, BgCopy b, const BgScaled& s, const Scissor& sc, uint32_t palette) {
+// Such a picture is drawn solid where any of it is (its alpha against a
+// blend colour's of 8): smoothed, each texel at its edge reached as far as
+// the next one, in steps. So it is blended by its alpha instead.
+constexpr uint32_t kSetOtherModeL = 0xE2, kRenderModeBits = 0xE200001C;  // (all of the low word but its alpha compare and Z source)
+constexpr uint32_t kSolid = 0x0F0A4000, kBlended = 0x00504240;           // render modes: the picture as it is, G_RM_XLU_SURF
+
+uint32_t build_bg_blocks(Emitter& e, BgCopy b, const BgScaled& s, const Scissor& sc, uint32_t palette, uint32_t mode) {
     if (s.scaleW != 0x400 || s.scaleH != 0x400 || b.imageSiz > kSiz8b || (b.imageX & 31) != 0 || (b.imageY & 31) != 0 ||
         ((b.frameX | b.frameY) & 3) != 0) {
         return 0;
@@ -393,6 +399,7 @@ uint32_t build_bg_blocks(Emitter& e, BgCopy b, const BgScaled& s, const Scissor&
     if (clean != 0) {
         e.cmd(uint32_t(kOpPipeSync) << 24, 0);
         e.cmd(kSetTextureLut, 0);  // no palette
+        if (mode == kSolid) e.cmd(kRenderModeBits, kBlended);
     }
     // Blocks start every (size - 2 margins) texels; one shows what is past its
     // first margin (the picture's first block all) up to the next one's.
@@ -439,6 +446,7 @@ uint32_t build_bg_blocks(Emitter& e, BgCopy b, const BgScaled& s, const Scissor&
     if (clean != 0) {
         e.cmd(uint32_t(kOpPipeSync) << 24, 0);
         e.cmd(kSetTextureLut, kLutRgba16);
+        if (mode == kSolid) e.cmd(kRenderModeBits, mode);
     }
     e.cmd(uint32_t(kOpPipeSync) << 24, 0);
     e.cmd(uint32_t(kOpEndDl) << 24, 0);
@@ -509,6 +517,7 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
     bool s2dex = is_s2dex(rdram, ucode_data);
     uint32_t half1 = 0;
     uint32_t palette = 0;  // the colours loaded last (physical)
+    uint32_t mode = 0;     // the RDP's other modes, the low word
     g_task++;
     Scissor sc;
     Emitter e{rdram, 0, 0, 0};
@@ -558,6 +567,14 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
                 if (rd32(rdram, at) == kTlut) palette = (rd32(rdram, at + 8) >> 16) == 0x100 ? resolve(rd32(rdram, at + 4)) : 0;
                 break;
             }
+            case kSetOtherModeL: {
+                const uint32_t bits = (w0 & 0xFF) + 1, up = 32 - ((w0 >> 8) & 0xFF) - bits;
+                if (bits <= 32 && up < 32) mode = (mode & ~uint32_t(((uint64_t(1) << bits) - 1) << up)) | w1;
+                break;
+            }
+            case 0xEF:  // G_RDPSETOTHERMODE
+                mode = w1;
+                break;
             case kOpBg1Cyc: {
                 if (!s2dex || !smoothed_2d()) break;
                 const uint32_t at = resolve(w1);
@@ -568,7 +585,7 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
                     slot_taken = true;
                 }
                 e.start = e.cur;
-                const uint32_t list = build_bg_blocks(e, read_bg(rdram, at), bs, sc, palette);
+                const uint32_t list = build_bg_blocks(e, read_bg(rdram, at), bs, sc, palette, mode & ~7u);
                 if (list == 0) {
                     e.cur = e.start;
                     e.overflow = false;

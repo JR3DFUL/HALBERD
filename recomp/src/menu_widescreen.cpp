@@ -79,6 +79,9 @@ constexpr uint32_t kExPushOtherMode = 0x64000019, kExPopOtherMode = 0x6400001A; 
 constexpr uint32_t kSetTexFiltPoint = 0xE3001201;  // G_SETOTHERMODE_H, G_MDSFT_TEXTFILT (12, 2 bits): G_TF_POINT
 constexpr uint32_t kAspectAuto = 0, kAspectStretch = 1, kAspectAdjust = 2;
 constexpr uint32_t kExSetViewportAlign = 0x64000007, kOriginCenter = 0x200;  // G_EX_SETVIEWPORTALIGN_V1
+constexpr uint32_t kExScissorAspect = 0x64000034;                            // G_EX_SETSCISSORASPECT_V1
+constexpr uint32_t kExSetRectAlign = 0x64000006, kOriginNone = 0x800;        // G_EX_SETRECTALIGN_V1
+constexpr uint32_t kCreditsState = 19;                                       // (and the ending's scenes before them)
 
 // Lists: physical RDRAM above the game's 8 MB, between game_code.cpp's sky
 // ring (to 0x00A3E000) and coop.cpp's ROM scratch and model copies (from
@@ -190,6 +193,12 @@ struct Emitter {
     }
     void aspect(uint32_t a) {
         cmd(kExSetRectAspect, a);
+    }
+    // Rectangles from here on are drawn `x` quarter pixels to the right.
+    void move(int x) {
+        cmd(kExSetRectAlign, kOriginNone | (kOriginNone << 12));
+        const uint32_t by = uint32_t(uint16_t(int16_t(x))) << 16;
+        cmd(by, by);
     }
 };
 
@@ -453,6 +462,24 @@ void halberd::menu_widescreen(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) 
                 const Look* look = movie ? &kDefaultLook : pause_bar ? &kDefaultLook : look_of(rdram, b, state);
                 if (look == nullptr) continue;
                 const uint32_t list = e.cur;
+                if (state == kCreditsState && !copy && !(left && right) && b.frameH < sc.lry - sc.uly) {
+                    // A drawing at the side of the credits is no backdrop: it
+                    // goes out to the widened side as it is.
+                    const double out = left ? (sc.ulx - 160.0) * (widen - 1.0) : (sc.lrx - 160.0) * (widen - 1.0);
+                    e.cmd(kExHook, kExEnable);
+                    e.aspect(kAspectAdjust);
+                    e.cmd(kExScissorAspect, kAspectStretch);  // (what it is cut at is the widened side too)
+                    e.move(int(std::lround(out * 4.0)));
+                    e.cmd(w0, w1);
+                    e.move(0);
+                    e.cmd(kExScissorAspect, kAspectAuto);
+                    e.aspect(kAspectAuto);
+                    e.cmd(kExHook, kExDisable);
+                    e.cmd(uint32_t(kOpEndDl) << 24, 0);
+                    if (e.overflow) return;
+                    patch(rdram, here, list);
+                    continue;
+                }
                 e.cmd(kExHook, kExEnable);
                 e.aspect(kAspectStretch);
                 // RT64 samples an unscaled rectangle on the game's own pixels

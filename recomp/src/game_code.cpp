@@ -242,6 +242,12 @@ void around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origina
     halberd::coop_around_cutscene(rdram, ctx, original);  // (co-op: player 2 beside Kirby)
     halberd::set_cutscene_playing(false);
 }
+// func_80158E98_ovl4: the planet select starts a move to the next planet,
+// where its camera and its space may jump together (interp_guard.cpp).
+void around_planet_move(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    halberd::skip_between_frames(3);
+    original(rdram, ctx);
+}
 // The helpers that wait for Kirby on a node of the path (co-op: any player).
 template <uint32_t kNode>
 void around_boarding(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
@@ -281,6 +287,8 @@ constexpr Wrap kWraps[] = {
     {"func_801E0A74_ovl17", nullptr, halberd::coop_around_last_boss_made},
     {"func_801DC98C_ovl17", nullptr, halberd::coop_around_last_boss_camera},
     {"func_801DBA8C_ovl17", nullptr, halberd::coop_around_last_boss_tick},  // Kirby's frame there
+    {"func_80158E98_ovl4", nullptr, around_planet_move},  // the planet select: on to another planet
+    {"func_800FBA98", nullptr, halberd::coop_around_camera},  // a level's camera
     {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},
     {"func_800FA92C", nullptr, halberd::coop_around_camera_limits},  // the camera's eye and look-at point
     {"func_80156050_ovl3", nullptr, halberd::coop_around_door},  // Kirby going into a door
@@ -332,6 +340,7 @@ constexpr Wrap kWraps[] = {
     {"func_80152C10_ovl6", nullptr, halberd::coop_around_scene_draw},
     {"func_80152C84_ovl6", nullptr, halberd::coop_around_scene_draw},
     {"func_80151CEC_ovl4", nullptr, halberd::coop_around_title},       // the logos or the title screen (co-op: the players' Kirbys)
+    {"func_80182FE8_ovl5", nullptr, halberd::coop_around_battle_results},  // the Boss Battles' results (the same)
     {"func_800AB2C0", nullptr, halberd::coop_around_title_draw},       // a model's draw (the title's Kirby among them)
     {"func_800AB314", nullptr, halberd::coop_around_gameover_draw},   // a model's draw (the game over's cast among them)
     {"func_800F6AD4", nullptr, halberd::coop_around_level_run},       // a level's run (co-op: everyone in at its start)

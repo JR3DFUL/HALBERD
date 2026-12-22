@@ -610,7 +610,7 @@ one-line summary of the settings in effect.
 | section | settings |
 |---|---|
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
-| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_filter_preset` (the 2D texture filter: `""` off, `"xbrz-cpu"`: xBRZ on the CPU, `texture_upscale` (2-6) times larger, `"pixel-1"` / `"pixel-2"` / `"pixel-4"`: Pixelated 1:1, 1/2 or 1/4 on the CPU (`"pixel-8"` / `"pixel-16"` of 0.2.1 load as `"pixel-4"`), or a shader preset's path in `filters/texture`, e.g. `"scalefx.slangp"`, run at the preset's own scale; each texture is enlarged the first time it is drawn, through RT64's texture dump and replacements, and kept in `cache/textures/<filter>/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; older files' `texture_upscale` = 2-6 without this key mean `"xbrz-cpu"`; `src/texture_upscale.cpp`, Shader filters below); `screen_filter_preset` (a shader preset from `filters/screen` run on the finished picture every frame, e.g. `"crt-geom.slangp"`, `""` off; a value that is not in its own folder is looked for in the other one; below); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below); `path_tracing` (false: path traced sun and sky light over the game's picture, below) |
+| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_filter_preset` (the 2D texture filter: `""` off, `"xbrz-cpu"`: xBRZ on the CPU, `texture_upscale` (2-6) times larger, `"pixel-1"` / `"pixel-2"` / `"pixel-4"`: Pixelated 1:1, 1/2 or 1/4 on the CPU (`"pixel-8"` / `"pixel-16"` of 0.2.1 load as `"pixel-4"`), or a shader preset's path in `filters/texture`, e.g. `"scalefx.slangp"`, run at the preset's own scale; each texture is enlarged the first time it is drawn, through RT64's texture dump and replacements, and kept in `cache/textures/<filter>/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; older files' `texture_upscale` = 2-6 without this key mean `"xbrz-cpu"`; `src/texture_upscale.cpp`, Shader filters below); `screen_filter_preset` (a shader preset from `filters/screen` run on the finished picture every frame, e.g. `"crt-geom.slangp"`, `""` off; a value that is not in its own folder is looked for in the other one; below); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; the planet select goes without them for three frames as a move starts, where its camera and its space may jump together, planet 7 to 1 and on; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below); `path_tracing` (false: path traced sun and sky light over the game's picture, below) |
 | `[audio]` | `volume` (0-100, default 100) |
 | `[enhancements]` | `remove_black_border` (false) |
 | `[mods]` | `<id> = true/false` per mod, see Mods; a mod's options are in `mod_config/<id>.json` |
@@ -876,7 +876,11 @@ supported yet.
   their framebuffer pair's scissor, come after one pixel under the whole
   frame's scissor. The commands replaced in the game's lists are put back
   before the next task (one of the viewports is in a list built once).
-  Older files' `menus_4_3` and `cutscenes_4_3` are ignored.
+  Older files' `menus_4_3` and `cutscenes_4_3` are ignored. In the
+  credits a drawing that touches one side of the frame and does not reach
+  the other (the "Project K-64" card) is moved out to the widened side.
+  A see-through picture drawn in blocks (`src/s2dex_bg_copy.cpp`) is blended by its
+  alpha: cut out at one threshold, upscaled 2D had a pale, jagged rim.
 - Remove black border (`remove_black_border`): the game never draws the
   outer 10 pixels of its frame (its scissor is 10..310 x 10..230), so the
   picture has a black frame inside the framebuffer, which RT64's own
@@ -1013,7 +1017,9 @@ supported yet.
   drawn again in its pose for each). While the lead gets on (Kirby's own
   moves 0x4B-0x4E, which are no scene for the partners) the partners stay
   where they are, in play and seen, with no flight back meanwhile; once it
-  sits each flies to its seat as a star (as one flies back to the lead)
+  sits each flies from there to its seat as a star (as one flies back to the
+  lead), and those standing where Dedede will stop (2-2) make room for him
+  first (`spot_make_room`)
   and rides from when it lands, as does one joining on the way; the stack
   is in the order they sat, and those above one that gets off ease down
   into its place. The helper's own Kirby (hopping in, riding) is drawn in
@@ -1257,7 +1263,8 @@ supported yet.
   Kirby's power) swaps a power with it: one of its pair, at random, makes
   way for the other, and the power left over is a star on the loose; two
   combined ones swap one each. Food taken on a helper's ride (King
-  Dedede, Waddle Dee's vehicles) heals everyone aboard at once. START on a port in a level that brings no one in says why in the
+  Dedede, Waddle Dee's vehicles) heals everyone aboard at once, by what the
+  food is worth, also when the one who ate had full health. START on a port in a level that brings no one in says why in the
   log (the port not connected for the game, just left, no free place).
   A partner made on the lead's spot (a level's start, a new room, a join)
   no longer walks out of the lead: it is put at once beside it along the
@@ -1273,6 +1280,16 @@ supported yet.
   back stays with the one it flew to (the ground there may move, 5-3's
   lift); a walk out of the lead, where one is still needed, stops after
   1.5 s, its own distance, or when the lead's player moves.
+  The arenas of 1-4 and 2-5 are rings (one closed piece of path, the camera
+  outside it looking in), where a lean toward the others brought the camera
+  in: there it goes around the ring to the players' middle (`ring_frame`) and backs
+  off, then widens its picture, until everyone is in it (`ring_fit`).
+  Boss Battles (state 33) is co-op too: each boss is a level's run of its own
+  (`func_800F6AD4(1)`), and everyone comes along to the next with the health
+  they have. As in the game's own mode there is one life each: a player who
+  goes down stays out until the run ends, the others fight on, and with
+  everyone down it is lost. The results ("It's hopeless...", "Congratulations!") show
+  every player's Kirby (`coop_around_battle_results`).
   The partner flies back
   when far apart (450 units) as well as off screen, and the camera never
   leans more than 120 units from the lead. The lean eases once per camera
