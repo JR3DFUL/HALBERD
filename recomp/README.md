@@ -331,11 +331,9 @@ configuration and symbol files (`src/config.cpp`), all unmodified. The
 standalone N64Recomp clone is only for maintainers (`tools/export_symbols.sh`
 runs its command-line tool).
 
-Why `third_party/` and not git submodules: `third_party/` is already where
-`build.sh` keeps the native port's pinned dependencies, it is gitignored, and
-rt64's recursive submodules are large (≈1 GB with DXC binaries); a plain
-`git clone` of HALBERD stays small and `build.sh` for the native port is
-unaffected.
+Why `third_party/` and not git submodules: rt64's recursive submodules are
+large (≈1 GB with DXC binaries). `third_party/` is gitignored, so a plain
+`git clone` of HALBERD stays small.
 
 ## Layout
 
@@ -652,7 +650,7 @@ plays: RT64 at `original`, above).
 ### Path tracing
 
 RT64's own path tracer is not in its public code, so HALBERD has one
-(`[graphics] path_tracing`, Graphics > Renderer > Path tracing; any GPU, no
+(`[graphics] path_tracing`, Display > Advanced > Path Tracing; any GPU, no
 ray tracing hardware needed). Each frame `src/path_trace_capture.cpp` walks
 the game's display lists as the RSP would (F3DEX2, S2DEX2) and rebuilds the
 3D scene in world space: geometry, textures with the combiner baked in, the
@@ -705,7 +703,7 @@ lit / static, 12 light, 13 albedo x light).
 
 ### Shader filters
 
-Graphics > Textures has RetroArch's "slang" shader presets (`.slangp`, as
+The Display page has RetroArch's "slang" shader presets (`.slangp`, as
 in [libretro/slang-shaders](https://github.com/libretro/slang-shaders)) as
 two filters (`src/shader_filters.cpp`, `src/texture_upscale.cpp`), run by
 [librashader](https://github.com/SnowflakePowered/librashader) 0.12.0,
@@ -1537,7 +1535,7 @@ the menu at start (for tests).
 
 ### Keys and hotkeys
 
-Defaults (same as the native port): Return = START, X / C / Z = A / B / Z,
+Defaults: Return = START, X / C / Z = A / B / Z,
 arrows = D-pad (**this moves Kirby**), WASD = stick, I J K L = C up / left /
 down / right, A / S = L / R. Keys are physical positions named after the US
 layout. Remap on the menu's Controls page or in `[keyboard]`.

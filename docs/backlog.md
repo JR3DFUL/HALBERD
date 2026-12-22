@@ -22,7 +22,5 @@ Known, not started
 - Settings read by the drawing code while the menu changes them have no lock (filters).
 
 Later
-- Remove `archive/dev-history.bundle` and `patches/decomp-port.patch` from main's
-  history (after the branch is tested).
 - Custom levels, texture packs, ROM patches (BPS), mod option pages for more types.
 - Split `coop.cpp` by section; one list of HALBERD's memory areas.

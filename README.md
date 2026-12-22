@@ -71,7 +71,7 @@ All N64 buttons can be remapped in Esc > Controls. Up to four controllers are su
   [Recomp Achievements](https://github.com/elripalda/RecompAchievements) (once a list for Kirby 64
   exists).
 
-Settings apply immediately.
+Some settings need a restart.
 
 ## Co-op (experimental)
 
@@ -93,7 +93,7 @@ Enable it in Esc > Mods.
 - After eating food, touch another player to share health.
 - Players can inhale and spit each other, and combine ability stars.
 - Everyone can ride King Dedede and Waddle Dee's vehicles.
-- Settings: Boss Health (per extra player), Friendly Fire, and Piggyback Flight Exhaustion (riders shorten the carrier's flight).
+- Settings: Boss Health, Deaths Use Lives, Friendly Fire, Leave When Unplugged and Piggyback Flight Exhaustion.
 
 Known issues: little testing with more than two controllers, and some boss and helper scenes were
 only partly tested. Details are in [`recomp/README.md`](recomp/README.md).
