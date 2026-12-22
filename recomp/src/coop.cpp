@@ -1151,8 +1151,9 @@ float channel(uint32_t v, bool wide, int i) {
 }
 
 // Whether a player's Kirby is drawn in colours other than Kirby's own.
+// Without co-op there is player 1's.
 bool recoloured(int person) {
-    return halberd::settings().coop && person >= 0 && person < kPlayers && g_colours.differs[person];
+    return (halberd::settings().coop || person == 0) && person >= 0 && person < kPlayers && g_colours.differs[person];
 }
 
 void forget_copies(uint8_t* rdram);  // below
@@ -1163,6 +1164,14 @@ void forget_copies(uint8_t* rdram);  // below
 void game_colours(uint8_t* rdram) {
     const uint32_t generation = halberd::kirby_looks_generation();
     const bool coop = halberd::settings().coop;
+    // A new room (or Kirby) with player 1 alone: what the copies are of may
+    // be other models now. (With partners, their joining sees to it.)
+    static uint32_t room[2] = {};
+    const uint32_t now[2] = {word(rdram, 0x800BE508), word(rdram, kGObjOf)};
+    if (now[0] != room[0] || now[1] != room[1]) {
+        room[0] = now[0], room[1] = now[1];
+        if (recoloured(0) && !any_active()) forget_copies(rdram);
+    }
     if (g_colours.generation == generation && g_colours.coop == coop) return;
     g_colours.generation = generation;
     g_colours.coop = coop;
@@ -1491,7 +1500,7 @@ uint32_t keeby_copy(uint8_t* rdram, uint32_t src, bool own, int person) {
             word(rdram, dst + o + 4) = recolour_rgba8(w1, person);
         }
     }
-    if (own) colour_ribbon(rdram, dst, person);
+    if (own && halberd::settings().coop) colour_ribbon(rdram, dst, person);  // (whose she carries)
     g.models[slot] = {src, sum, ++g.model_tick, true, person};
     // Slots drawn from what this copy held go back to their own models.
     for (uint32_t i = 0; i < kSlots; i++) {
@@ -5908,8 +5917,18 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
     if (!g.swapped && gobj != 0 && gobj == word(rdram, kGObjOf)) ride_pad(rdram, 0);  // ("ride")
     if (!g.swapped && gobj != 0 && gobj == word(rdram, kGObjOf)) dedede_pad(rdram);   // ("dedede")
     const int lead = lead_person();
-    if (g.swapped || gobj == 0 || (!any_active() && lead == 0 && !(recoloured(0) && level_played(rdram)))) {
+    auto lead_colours = [&](uint32_t slot) {  // slot 0's and what it makes
+        if (!recoloured(lead) || !level_played(rdram)) return;
+        if (slot == 0) {
+            keeby_slot(rdram, 0, true, lead);
+        } else if (word(rdram, kParentOf + 4 * slot) == 0) {
+            keeby_slot(rdram, slot, false, lead);
+        }
+    };
+    if (g.swapped || gobj == 0 || (!any_active() && lead == 0)) {
         original(rdram, ctx);
+        if (g.swapped || gobj == 0 || !recoloured(0)) return;
+        if (const uint32_t slot = word(rdram, gobj + kGObjObjId); slot < kSlots) lead_colours(slot);
         return;
     }
     const uint16_t inhaling = half(rdram, kNumberInhaling);
@@ -5917,13 +5936,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
     if (gobj == word(rdram, kGObjOf)) spat_seen(rdram, 0);
     const uint32_t slot = word(rdram, gobj + kGObjObjId);
     if (slot >= kSlots) return;
-    if (recoloured(lead) && level_played(rdram)) {  // its colours are slot 0's and what it makes
-        if (slot == 0) {
-            keeby_slot(rdram, 0, true, lead);
-        } else if (word(rdram, kParentOf + 4 * slot) == 0) {
-            keeby_slot(rdram, slot, false, lead);
-        }
-    }
+    lead_colours(slot);
     const uint16_t now = half(rdram, kNumberInhaling);
     const int by = partner_of_slot(word(rdram, kParentOf + 4 * slot));
     if (now != inhaling && by != 0) {
@@ -7069,8 +7082,8 @@ void halberd::coop_around_heap_reset(uint8_t* rdram, recomp_context* ctx, recomp
     constexpr uint32_t kContext = 0x8004A450;  // gtlCurrentContextID
     constexpr uint32_t kSpareHeaps = 0x80810000, kSpareHeapBytes = 0x38000;  // (to the pools' at 0x80880000)
     const uint32_t frame = word(rdram, kContext);
-    const bool more = recoloured(0) || (level_played(rdram) && playing_count(rdram) != 0);
-    if (!settings().coop || !more || frame > 1) return;
+    const bool more = recoloured(0) || (settings().coop && level_played(rdram) && playing_count(rdram) != 0);
+    if (!more || frame > 1) return;
     if (word(rdram, kHeap + 8) - word(rdram, kHeap + 4) >= kSpareHeapBytes) return;
     word(rdram, kHeap + 4) = word(rdram, kHeap + 12) = kSpareHeaps + frame * kSpareHeapBytes;
     word(rdram, kHeap + 8) = word(rdram, kHeap + 4) + kSpareHeapBytes;
@@ -7884,11 +7897,12 @@ void halberd::coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_f
 void halberd::coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     const uint32_t slot = gobj != 0 && halberd::game_ram(gobj) ? word(rdram, gobj + kGObjObjId) : kSlots;
-    if (slot >= kSlots || !scenes_on() || !is_kirby_model(g_scene.model[slot])) {
+    if (slot >= kSlots || !is_kirby_model(g_scene.model[slot])) {
         original(rdram, ctx);
         return;
     }
     draw_lead(rdram, ctx, original, gobj, slot);
+    if (!scenes_on()) return;
     int people[kPlayers - 1], n = 0;
     for (int p = 1; p < kPlayers; p++) {
         if (scene_shows(rdram, p)) people[n++] = p;
@@ -8045,11 +8059,11 @@ constexpr TitlePlace kPerfectPlaces[kPlayers - 1][kPlayers] = {
     {{-230.0f, 0.0f}, {230.0f, 0.0f}, {-720.0f, -380.0f}, {720.0f, -380.0f}},
 };
 bool perfect_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj) {
-    if (!g_title.results || !halberd::settings().coop || gobj == 0 || !halberd::game_ram(gobj)) return false;
+    if (!g_title.results || gobj == 0 || !halberd::game_ram(gobj)) return false;
     const uint32_t slot = word(rdram, gobj + kGObjObjId), root = word(rdram, gobj + kGObjDObj);
     if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kPerfectKirby || root == 0 || !halberd::game_ram(root)) return false;
     int people[kPlayers - 1];
-    const int n = results_people(rdram, people);
+    const int n = scenes_on() ? results_people(rdram, people) : 0;
     if (n == 0 && recoloured(0)) draw_lead(rdram, ctx, original, gobj, slot);
     if (n == 0) return recoloured(0);
     const TitlePlace* places = kPerfectPlaces[n - 1];
@@ -8068,12 +8082,25 @@ void halberd::coop_around_battle_results(uint8_t* rdram, recomp_context* ctx, re
     title_forget();
 }
 
+// func_8019E128_ovl7(gobj): an enemy's or a boss's draw. The last boss's fight
+// opens with one that is Kirby, Ribbon and the shard (ovl17b.c): the leader.
+void halberd::coop_around_actor_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    constexpr uint32_t kArrival = 0x100F3;
+    const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
+    const uint32_t slot = !g.swapped && gobj != 0 && halberd::game_ram(gobj) ? word(rdram, gobj + kGObjObjId) : kSlots;
+    const bool kirby = slot < kSlots && word(rdram, kModelIdOf + 4 * slot) == kArrival;
+    if (kirby) keeby_slot(rdram, slot, true, lead_person());
+    const uint32_t from = word(rdram, kDisplayListHead);
+    original(rdram, ctx);
+    if (kirby && recoloured(lead_person())) keeby_emitted(rdram, from, word(rdram, kDisplayListHead), 0, lead_person());
+}
+
 // func_800AB2C0(gobj): a model's draw; on the title screen, Kirby's with
 // the other players' beside him.
 void halberd::coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     halberd::skip_between_drawing(word(rdram, kDisplayListHead));
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
-    const uint32_t slot = settings().coop && gobj != 0 && halberd::game_ram(gobj) ? word(rdram, gobj + kGObjObjId) : kSlots;
+    const uint32_t slot = gobj != 0 && halberd::game_ram(gobj) ? word(rdram, gobj + kGObjObjId) : kSlots;
     const uint32_t id = slot < kSlots ? word(rdram, kModelIdOf + 4 * slot) : 0;
     if (id == kSelectKirby && word(rdram, kGameState) == kStateStageSelect) {  // (the stage select's Kirby: "start")
         select_draw(rdram, ctx, original, gobj, slot);
@@ -8084,6 +8111,7 @@ void halberd::coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp
         return;
     }
     draw_lead(rdram, ctx, original, gobj, slot);
+    if (!settings().coop) return;
     const uint32_t root = word(rdram, gobj + kGObjDObj);
     if (root == 0 || !halberd::game_ram(root)) return;
     uint32_t parts[kPoseDObjs];
@@ -8155,14 +8183,14 @@ void halberd::coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, rec
     halberd::skip_between_drawing(word(rdram, kDisplayListHead));
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     if (perfect_draw(rdram, ctx, original, gobj)) return;  // ("results")
-    const uint32_t slot = settings().coop && gobj != 0 && halberd::game_ram(gobj) ? word(rdram, gobj + kGObjObjId) : kSlots;
+    const uint32_t slot = gobj != 0 && halberd::game_ram(gobj) ? word(rdram, gobj + kGObjObjId) : kSlots;
     if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kGameOverCast || !game_over_screen(rdram)) {
         original(rdram, ctx);
         return;
     }
     int people[kPlayers], n = 0;  // drawn again; player 1 in the place it has, if not in Kirby's own colours
     for (int p = recoloured(0) ? 0 : 1; p < kPlayers; p++) {
-        if (p == 0 || scene_shows(rdram, p)) people[n++] = p;
+        if (p == 0 || (scenes_on() && scene_shows(rdram, p))) people[n++] = p;
     }
     const uint32_t root = word(rdram, gobj + kGObjDObj);
     uint32_t kirby = root != 0 && halberd::game_ram(root) ? word(rdram, root + kDObjFirstChild) : 0;
@@ -11051,7 +11079,7 @@ bool helper_stays(uint8_t* rdram, uint32_t slot) {
 // ride or onto King Dedede, the vehicle's rider) stands for the game's
 // player: drawn in the lead's colours (player 1's own when it leads).
 void helper_colours(uint8_t* rdram, uint32_t gobj) {
-    if (!halberd::settings().coop || g.swapped || gobj == 0) return;
+    if (g.swapped || gobj == 0) return;
     const uint32_t slot = word(rdram, gobj + kGObjObjId);
     if (!helper_stays(rdram, slot) || word(rdram, kGObjOf + 4 * slot) != gobj || word(rdram, kModelIdOf + 4 * slot) != kKirbyModel) return;
     keeby_slot(rdram, slot, true, lead_person());

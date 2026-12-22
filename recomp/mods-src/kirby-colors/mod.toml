@@ -2,8 +2,8 @@
 id = "halberd_kirby_colors"
 version = "1.0.0"
 display_name = "Kirby Colors"
-short_description = "Each player's Kirby color, for the minigames and Co-Op."
-description = "Each player's Kirby color, for the minigames and Co-Op. Minigames change from the next one started."
+short_description = "Each player's Kirby color."
+description = "Each player's Kirby color. Minigames change from the next one started."
 authors = ["HALBERD"]
 game_id = "kirby64"
 minimum_recomp_version = "0.3.1"
@@ -17,7 +17,7 @@ data_reference_syms_files = ["../../symbols/kirby.us.data.syms.toml"]
 [[manifest.config_options]]
 id = "p1"
 name = "P1 Kirby Color"
-description = "Player 1's Kirby in the minigames and in Co-Op."
+description = "Kirby's color: in the levels, the story and the minigames."
 type = "Enum"
 default = "Default"
 options = [

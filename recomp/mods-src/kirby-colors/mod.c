@@ -9,7 +9,8 @@
 // 0x303A7, 0x303A9) and one of four colors for its arms and its feet (texture
 // animation 0x300B0): they are changed as the game loads them.
 // There the n-th Kirby picked has color n; with the mod on, player n's has
-// color n. Co-Op gets the same colors through halberd_set_kirby.
+// color n. In the levels and the story HALBERD draws the players' Kirbys (one,
+// or Co-Op's) in the colors given to halberd_set_kirby.
 
 typedef unsigned char u8;
 typedef unsigned short u16;

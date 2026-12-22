@@ -1,7 +1,7 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: each player's Kirby colours, for co-op (coop.cpp) and mods.
+// halberd-recomp: each player's Kirby colours, for coop.cpp, which draws them, and mods.
 //
 // Kirby 64 has four Kirbys, pink, yellow, green and blue, in the minigames
 // (100-Yard Hop, Bumper Crop Bump, Checkerboard Chase): model 0x300B8 with
@@ -14,7 +14,7 @@
 //   s32  halberd_mod_on(void)                        whether the mod is on (the code of the mods
 //                                                    HALBERD comes with is loaded either way)
 //   s32  halberd_game_kirby(s32 color, KirbyLook*)   the game's own, 0 pink to 3 blue; 0: not read yet
-//   void halberd_set_kirby(s32 player, KirbyLook*)   player 0-3's in co-op; NULL: its own again
+//   void halberd_set_kirby(s32 player, KirbyLook*)   player 0-3's (0 without co-op too); NULL: its own again
 
 #include <algorithm>
 #include <array>
