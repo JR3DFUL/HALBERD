@@ -66,9 +66,19 @@ struct Vertex {
     uint32_t load = ~0u;  // Frame::loads, ~0: not one of the game's vertices
 };
 
+// A level's far side is drawn first and without depth, and what is near goes
+// over it: often one piece of ground in two, with a straight line between them
+// along the path.
+enum class Place : uint8_t {
+    Scene,     // drawn with depth
+    Backdrop,  // without, but part of the scene all the same: it gives off light (lava)
+    Far,       // without: lit as the scene is, but nothing else sees it
+};
+
 struct Triangle {
     uint32_t v[3];
     uint32_t material;
+    Place place = Place::Scene;
 };
 
 // A vertex as the game loads it: where it is in its model, and which model
@@ -116,6 +126,7 @@ struct Frame {
     std::vector<Shining> shining;
     std::vector<Mirror> mirrors;
     std::vector<Shining> backdrop;     // drawn without depth, behind the rest
+    std::vector<Shining> far_side;          // of these, the ones that hide what is behind them; strength 1: lit
     std::vector<Shining> see_through;  // triangles that leave no depth of their own
     std::vector<Glow> glows;           // the strongest first, kMostGlows at most
     float clip_from_world[16] = {};    // column-major: clip = M * (x, y, z, 1), the main view

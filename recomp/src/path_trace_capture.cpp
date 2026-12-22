@@ -41,6 +41,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "halberd.hpp"
@@ -506,6 +507,7 @@ private:
     void walk(uint32_t dl, uint32_t ucode_data);
     void finish();
     float looked_at(const Frame& f, bool planets) const;
+    void join_far(bool in_level, uint32_t level);
 
     uint32_t resolve(uint32_t a) const { return (seg_[(a >> 24) & 0xF] + (a & 0x00FFFFFF)) & 0x00FFFFFF; }
     void load_vertices(uint32_t addr, int n, int v0);
@@ -597,6 +599,7 @@ private:
     uint32_t material_key_ = 0;  // changes whenever the material does (shared lit vertices)
     bool scene_ok_ = false;      // the draw state makes scene triangles
     bool backdrop_light_ = false;
+    bool far_ = false;            // drawn without depth: Place::Far, where the scene goes on in it
     uint32_t triangles_ = 0;  // of the frame so far, as RT64 counts them
     bool mostly_solid(int slot);
     const Emitter* emitter_of(int slot);
@@ -617,6 +620,16 @@ private:
     int view_ = -1;
     std::vector<View> views_;
     std::vector<uint16_t> tri_view_;
+    struct FarTriangle {
+        uint32_t at, number;  // in Frame::triangles, and as RT64 counts it
+        uint64_t key = 0;
+        uint64_t edges[3] = {};
+        bool lit = false;
+    };
+    std::vector<FarTriangle> far_numbers_;
+    std::unordered_set<uint64_t> far_lit_;  // the level's, by where they are: those the scene goes on in
+    uint64_t far_seen_ = 0;                 // what join_far looked at last
+    uint32_t far_level_ = ~0u;
     Backdrop backdrop_;
     uint32_t backdrop_key_ = 0;   // material_key_ of backdrop_texel_
     C4 backdrop_texel_{1, 1, 1, 1};
@@ -667,6 +680,8 @@ void Capturer::reset_frame() {
     f.mirrors.clear();
     f.see_through.clear();
     f.backdrop.clear();
+    f.far_side.clear();
+    far_numbers_.clear();
     triangles_ = 0;
     f.matrices.clear();
     f.materials.clear();
@@ -1004,7 +1019,9 @@ void Capturer::update_material() {
     // Lava drawn first and without depth, as a backdrop, lights the scene all the same.
     backdrop_light_ = !scene_ok_ && frame_target_ && !zbuf && !translucent && !decal && cycle < 2 && tex_on_ &&
                       emitter_of(texture_slot(tex_tile_, false)) != nullptr;
-    if (!scene_ok_ && !backdrop_light_) {
+    // So may the ground itself be, on the far side of the path.
+    far_ = !scene_ok_ && !backdrop_light_ && frame_target_ && !zbuf && !translucent && !decal && cycle < 2;
+    if (!scene_ok_ && !backdrop_light_ && !far_) {
         return;
     }
 
@@ -1173,6 +1190,17 @@ void Capturer::triangle(int ia, int ib, int ic) {
             m.push_back({number, 1, 1.0f});
         }
     }
+    const bool holes = (om_l_ & kAcMask) == kAcThreshold || (om_l_ & kCvgXAlpha) != 0;
+    const bool far_side = far_ && behind && object_.level && !holes;
+    if (behind && cv.perspective && !holes) {
+        std::vector<Shining>& m = frame_->far_side;
+        const float lit = backdrop_light_ ? 1.0f : 0.0f;
+        if (!m.empty() && m.back().first + m.back().count == number && m.back().strength == lit) {
+            m.back().count++;
+        } else {
+            m.push_back({number, 1, lit});
+        }
+    }
     // (A room's walls without depth may come after its first things.)
     if (tri_kind_ == 1 && valid && !away && (!scene_started_ || (behind && cv.perspective && object_.level))) backdrop_triangle(xy, v);
 
@@ -1186,17 +1214,17 @@ void Capturer::triangle(int ia, int ib, int ic) {
     }
     if (scene_ok_ && emitter_ != nullptr && emitter_->glow > 0.0f && cv.perspective && object_.solid <= 0.0f) triangle_glow(view, v, emitter_->glow);
     if (gem && cv.perspective) triangle_glow(view, v, 1.5f);
-    if ((!scene_ok_ && !backdrop_light_) || !cv.perspective) return;
+    if ((!scene_ok_ && !backdrop_light_ && !far_side) || !cv.perspective) return;
     if (faded_ && triangle_color(v).a < 0.5f) return;
     View& vw = views_[view];
-    if (!backdrop_light_) {
+    if (scene_ok_) {
         if (vw.scene_tris == 0) {
             vw.color_image = cimg_addr_;
         }
         vw.scene_tris++;
         scene_started_ = true;
     }
-    if ((geom_ & kGLighting) != 0 && num_lights_ > 0) {
+    if ((geom_ & kGLighting) != 0 && num_lights_ > 0 && !far_side) {
         for (int k = 0; k < 3; k++) {
             vw.sun[k] += light_dir_[0][k];
             vw.sun_col[k] += light_col_[0][k];
@@ -1239,6 +1267,8 @@ void Capturer::triangle(int ia, int ib, int ic) {
     const float inv_w = 1.0f / float(mat_shape_.w), inv_h = 1.0f / float(mat_shape_.h);
     Triangle tri;
     tri.material = mat_index;
+    tri.place = scene_ok_ ? Place::Scene : far_side ? Place::Far : Place::Backdrop;
+    if (far_side) far_numbers_.push_back({uint32_t(f.triangles.size()), number});
     for (int k = 0; k < 3; k++) {
         VtxSlot& s = *v[k];
         if (s.lit && s.out_key == material_key_) {
@@ -2002,6 +2032,91 @@ float Capturer::looked_at(const Frame& f, bool planets) const {
     return from.distance + (to.distance - from.distance) * from.off / (from.off + to.off);
 }
 
+// Which of what is drawn without depth the scene goes on in: what shares an
+// edge with it, and what shares one with that. Those are lit as the scene is,
+// or their edge would show; the others (a sky, hills far off) stay as the game
+// has them, and leave the frame.
+void Capturer::join_far(bool in_level, uint32_t level) {
+    Frame& f = *frame_;
+    if (far_numbers_.empty()) return;
+    if (level != far_level_ || far_lit_.size() > 20000) {
+        far_level_ = level;
+        far_lit_.clear();
+        far_seen_ = 0;
+    }
+    const auto corner = [&](uint32_t v) {
+        uint64_t h = 0;
+        for (const float x : f.vertices[v].pos) h = mix(h, uint64_t(int64_t(std::lround(std::clamp(x, -1e6f, 1e6f) * 4.0f))));
+        return h;
+    };
+    const auto edges = [&](const Triangle& t, uint64_t (&out)[3]) {
+        const uint64_t c[3] = {corner(t.v[0]), corner(t.v[1]), corner(t.v[2])};
+        for (int k = 0; k < 3; k++) out[k] = mix(std::min(c[k], c[(k + 1) % 3]), std::max(c[k], c[(k + 1) % 3]));
+        return out[0] + out[1] + out[2];
+    };
+    // (Mostly they are the ones of the frame before.)
+    uint64_t seen = f.triangles.size() / 16;
+    size_t left = 0;
+    for (FarTriangle& t : far_numbers_) {
+        t.key = edges(f.triangles[t.at], t.edges);
+        t.lit = in_level && far_lit_.count(t.key) != 0;
+        if (!t.lit) seen += t.key, left++;
+    }
+    if (in_level && left != 0 && seen != far_seen_) {
+        far_seen_ = seen;
+        std::unordered_multimap<uint64_t, uint32_t> open;
+        std::vector<uint32_t> next;
+        open.reserve(far_numbers_.size() * 3);
+        for (uint32_t i = 0; i < far_numbers_.size(); i++) {
+            if (far_numbers_[i].lit) next.push_back(i);
+            else for (const uint64_t e : far_numbers_[i].edges) open.emplace(e, i);
+        }
+        const auto meet = [&](uint64_t edge) {
+            const auto [from, to] = open.equal_range(edge);
+            for (auto it = from; it != to; ++it) {
+                FarTriangle& t = far_numbers_[it->second];
+                if (t.lit) continue;
+                t.lit = true;
+                far_lit_.insert(t.key);
+                next.push_back(it->second);
+            }
+        };
+        for (const Triangle& t : f.triangles) {
+            uint64_t e[3];
+            if (t.place == Place::Far) continue;
+            edges(t, e);
+            for (const uint64_t edge : e) meet(edge);
+        }
+        while (!next.empty()) {
+            const uint32_t i = next.back();
+            next.pop_back();
+            for (const uint64_t edge : far_numbers_[i].edges) meet(edge);
+        }
+    }
+    // Frame::far_side anew, in the order they are drawn, and the triangles without the others.
+    std::vector<Shining> runs;
+    size_t t = 0;
+    for (const Shining& r : f.far_side) {
+        for (uint32_t n = r.first; n < r.first + r.count; n++) {
+            while (t < far_numbers_.size() && far_numbers_[t].number < n) t++;
+            const float lit = t < far_numbers_.size() && far_numbers_[t].number == n ? (far_numbers_[t].lit ? 1.0f : 0.0f) : r.strength;
+            if (!runs.empty() && runs.back().first + runs.back().count == n && runs.back().strength == lit) runs.back().count++;
+            else runs.push_back({n, 1, lit});
+        }
+    }
+    f.far_side.swap(runs);
+    size_t out = 0;
+    t = 0;
+    for (size_t i = 0; i < f.triangles.size(); i++) {
+        while (t < far_numbers_.size() && far_numbers_[t].at < i) t++;
+        if (t < far_numbers_.size() && far_numbers_[t].at == i && !far_numbers_[t].lit) continue;
+        tri_view_[out] = tri_view_[i];
+        f.triangles[out++] = f.triangles[i];
+    }
+    f.triangles.resize(out);
+    tri_view_.resize(out);
+}
+
 void Capturer::finish() {
     Frame& f = *frame_;
     f.number = ++number_;
@@ -2010,6 +2125,7 @@ void Capturer::finish() {
     gems_ = world == 3 && level == 1;
     clouds_ = world == 4 && level == 1;
     const uint32_t state = rd32(rdram_, 0x800BE4F0);
+    join_far(state == 15, world << 8 | level);
     if (state != 15) find_dome(f);  // (not in a level: a cutscene)
     f.textures.resize(tex_count_);
     f.fb_width = 320;

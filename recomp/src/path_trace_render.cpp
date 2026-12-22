@@ -59,6 +59,8 @@
 #include "render/rt64_vi_renderer.h"
 #include "plume_render_interface_builders.h"
 
+#include "halberd_shaders/PathTraceFarPS.hlsl.spirv.h"
+#include "halberd_shaders/PathTraceFarVS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceLightMSPS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceLightPS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceLightWholePS.hlsl.spirv.h"
@@ -67,6 +69,8 @@
 #include "halberd_shaders/PathTraceTemporalCS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceTraceCS.hlsl.spirv.h"
 #if defined(_WIN32)
+#include "halberd_shaders/PathTraceFarPS.hlsl.dxil.h"
+#include "halberd_shaders/PathTraceFarVS.hlsl.dxil.h"
 #include "halberd_shaders/PathTraceLightMSPS.hlsl.dxil.h"
 #include "halberd_shaders/PathTraceLightPS.hlsl.dxil.h"
 #include "halberd_shaders/PathTraceLightWholePS.hlsl.dxil.h"
@@ -76,6 +80,8 @@
 #include "halberd_shaders/PathTraceTraceCS.hlsl.dxil.h"
 #endif
 #if defined(__APPLE__)
+#include "halberd_shaders/PathTraceFarPS.hlsl.metal.h"
+#include "halberd_shaders/PathTraceFarVS.hlsl.metal.h"
 #include "halberd_shaders/PathTraceLightMSPS.hlsl.metal.h"
 #include "halberd_shaders/PathTraceLightPS.hlsl.metal.h"
 #include "halberd_shaders/PathTraceLightWholePS.hlsl.metal.h"
@@ -145,7 +151,9 @@ constexpr uint32_t kTriNoShadow = 0x40000000u;
 constexpr uint32_t kTriTwoSided = 0x20000000u;
 constexpr uint32_t kTriMoving = 0x10000000u;
 constexpr uint32_t kTriShadowOnly = 0x04000000u;  // a sprite turned to the sun: what casts its shadow
-constexpr uint32_t kTriMaterial = 0x03FFFFFFu;
+constexpr uint32_t kTriBehind = 0x08000000u;      // drawn without depth: behind all that has some
+constexpr uint32_t kTriFar = 0x02000000u;         // only the picture shows it (Place::Far)
+constexpr uint32_t kTriMaterial = 0x01FFFFFFu;
 
 // A captured frame, ready for the GPU (builder thread).
 struct Scene {
@@ -420,7 +428,7 @@ float cast(const Scene& s, const float* o, const float* d, bool sun, float front
             for (uint32_t i = first; i < first + count; i++) {
                 const float* t = &s.tris[size_t(i) * 12];
                 const uint32_t word = bits(t[3]);
-                if ((word & (sun ? kTriNoShadow : kTriShadowOnly)) != 0) continue;
+                if ((word & (sun ? kTriNoShadow | kTriFar : kTriShadowOnly)) != 0) continue;
                 const float* e1 = t + 4;
                 const float* e2 = t + 8;
                 const float p[3] = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
@@ -998,6 +1006,7 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame, SunAim& a
 
     // Triangles worth tracing: valid indices, finite, with an area.
     std::vector<uint32_t> refs;
+    Box near_box;  // (the far side aside)
     std::vector<Box> boxes(f.triangles.size() + sprites.size());
     std::vector<float> centres(boxes.size() * 3);
     refs.reserve(boxes.size());
@@ -1026,6 +1035,7 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame, SunAim& a
         for (int k = 0; k < 3; k++) {
             centres[i * 3 + k] = (a[k] + b[k] + c[k]) * (1.0f / 3.0f);
         }
+        if (t.place != pt::Place::Far) near_box.grow(boxes[i]);
         refs.push_back(i);
     }
     // The sprites once more, turned to the sun: what casts their shadows.
@@ -1060,7 +1070,7 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame, SunAim& a
         const float* a = sprite != nullptr ? sprite->at[0] : f.vertices[t.v[0]].pos;
         const float* b = sprite != nullptr ? sprite->at[1] : f.vertices[t.v[1]].pos;
         const float* c = sprite != nullptr ? sprite->at[2] : f.vertices[t.v[2]].pos;
-        uint32_t word = (nm != 0 ? mat_word[t.material] : 0u) |
+        uint32_t word = (nm != 0 ? mat_word[t.material] : 0u) | (t.place != pt::Place::Scene ? kTriBehind : 0u) | (t.place == pt::Place::Far ? kTriFar : 0u) |
                         ((moved[t.v[0]] || moved[t.v[1]] || moved[t.v[2]]) ? kTriMoving : 0u);
         if (sprite != nullptr) {
             word |= kTriShadowOnly;
@@ -1117,7 +1127,7 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame, SunAim& a
                 put(d + 8, &nodes[n.right]);
             }
         }
-        const Box& root = nodes[0].box;
+        const Box& root = near_box.lo[0] <= near_box.hi[0] ? near_box : nodes[0].box;
         scene->extent = std::max({root.hi[0] - root.lo[0], root.hi[1] - root.lo[1], root.hi[2] - root.lo[2], 1e-3f});
     }
 
@@ -1251,6 +1261,12 @@ struct LightParams {
     float target[4];
 };
 
+// Must match PathTraceFarVS.hlsl's FarCB.
+struct FarParams {
+    float screen[4];
+    float place[4];
+};
+
 struct Buffer {
     std::unique_ptr<plume::RenderBuffer> buffer;
     uint64_t size = 0;
@@ -1322,6 +1338,16 @@ struct Gpu {
     std::unique_ptr<plume::RenderTexture> picture;  // before it is lit
     std::unique_ptr<plume::RenderTextureView> picture_view;
     uint32_t picture_width = 0, picture_height = 0;
+    // The depth of a level's far side, drawn without any (Frame::far_side).
+    plume::RenderDescriptorSetBuilder far_builder;
+    std::unique_ptr<plume::RenderPipelineLayout> far_layout;
+    std::unique_ptr<plume::RenderDescriptorSet> far_set;
+    std::unique_ptr<plume::RenderPipeline> far_pipeline;
+    std::unique_ptr<plume::RenderTexture> far_depth;
+    std::unique_ptr<plume::RenderTextureView> far_view;
+    std::unique_ptr<plume::RenderFramebuffer> far_target;
+    uint32_t far_width = 0, far_height = 0;
+    bool far_readable = false;
     plume::RenderFormat light_format = plume::RenderFormat::UNKNOWN;
     uint32_t light_samples = 0;
     std::unique_ptr<plume::RenderBuffer> light_params;  // upload heap
@@ -1452,13 +1478,34 @@ bool create_pipelines(Gpu& g) {
     lsb.addStructuredBuffer(3);
     lsb.addTexture(4);
     lsb.addTexture(5);
+    lsb.addTexture(6);
     lsb.end();
     g.light_set = lsb.create(device);
     lb.begin();
     lb.addDescriptorSet(lsb);
     lb.end();
     g.light_layout = lb.create(device);
-    return g.trace && g.temporal && g.filter && g.light_layout;
+
+    g.far_builder.begin();
+    g.far_builder.addStructuredBuffer(1);
+    g.far_builder.end();
+    g.far_set = g.far_builder.create(device);
+    lb.begin();
+    lb.addPushConstant(0, 0, sizeof(FarParams), plume::RenderShaderStageFlag::VERTEX);
+    lb.addDescriptorSet(g.far_builder);
+    lb.end();
+    g.far_layout = lb.create(device);
+    const std::unique_ptr<plume::RenderShader> far_vs = PT_SHADER(device, format, PathTraceFarVS, "VSMain");
+    const std::unique_ptr<plume::RenderShader> far_ps = PT_SHADER(device, format, PathTraceFarPS, "PSMain");
+    if (far_vs == nullptr || far_ps == nullptr) return false;
+    plume::RenderGraphicsPipelineDesc far_side;
+    far_side.pipelineLayout = g.far_layout.get();
+    far_side.vertexShader = far_vs.get();
+    far_side.pixelShader = far_ps.get();
+    far_side.renderTargetFormat[0] = plume::RenderFormat::R32_FLOAT;
+    far_side.renderTargetCount = 1;
+    g.far_pipeline = device->createGraphicsPipeline(far_side);
+    return g.trace && g.temporal && g.filter && g.light_layout && g.far_pipeline;
 }
 
 // The last pass's pipelines, for the kind of target RT64 draws into.
@@ -1480,10 +1527,10 @@ bool light_pipelines(Gpu& g, plume::RenderFormat format, const plume::RenderMult
         desc.renderTargetFormat[0] = format;
         desc.renderTargetCount = 1;
         desc.multisampling = samples;
-        // Where the scene is: nearer than the far plane the triangle is at.
+        // (Everywhere: the far side has the far plane's depth, where the triangle is.)
         desc.depthTargetFormat = RT64::RenderTarget::depthBufferFormat();
         desc.depthEnabled = true;
-        desc.depthFunction = plume::RenderComparisonFunction::GREATER;
+        desc.depthFunction = plume::RenderComparisonFunction::GREATER_EQUAL;
         plume::RenderBlendDesc& blend = desc.renderTargetBlend[0];
         blend.blendEnabled = true;
         blend.srcBlend = plume::RenderBlend::ONE;
@@ -2029,9 +2076,61 @@ void traced_pixels(const Result& r, float (&rows)[3][4], float& width) {
     width = std::fabs(p.game_from_pixel[2] / p.viewport[0]) / std::max(across, 1e-6f);
 }
 
+// The depth the level's far side would have, in the order the game draws it
+// (Frame::far_side); false where nothing of it is lit.
+bool draw_far(Gpu& g, const halberd::tap::Picture& p, const Frame& frame) {
+    const uint32_t width = uint32_t(std::ceil(p.width)), height = uint32_t(std::ceil(p.height));
+    if (g.far_depth == nullptr || g.far_width != width || g.far_height != height) {
+        g.far_target.reset(), g.far_view.reset(), g.far_depth.reset();
+        g.far_depth = g.device->createTexture(plume::RenderTextureDesc::ColorTarget(width, height, plume::RenderFormat::R32_FLOAT));
+        g.far_view = g.far_depth->createTextureView(plume::RenderTextureViewDesc::Texture2D(plume::RenderFormat::R32_FLOAT));
+        const plume::RenderTexture* attachment = g.far_depth.get();
+        g.far_target = g.device->createFramebuffer(plume::RenderFramebufferDesc(&attachment, 1));
+        g.far_width = width, g.far_height = height;
+        g.far_readable = false;
+    }
+    const auto turn_to = [&](plume::RenderTextureLayout layout) {
+        p.list->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(g.far_depth.get(), layout));
+        g.far_readable = layout == plume::RenderTextureLayout::SHADER_READ;
+    };
+    const RT64::FramebufferRenderer& r = *p.queue->framebufferRenderer;
+    const RT64::WorkloadQueue& queue = *p.queue;
+    const RT64::GameFrame& game = queue.gameFrames[queue.curFrameIndex];
+    const bool any = std::any_of(frame.far_side.begin(), frame.far_side.end(), [](const pt::Shining& t) { return t.strength > 0.0f; }) && !p.solid->empty() &&
+                     !game.workloads.empty() && r.instanceDrawCallVector[p.solid->front()].type == RT64::InstanceDrawCall::Type::IndexedTriangles;
+    if (!any) {
+        if (!g.far_readable) turn_to(plume::RenderTextureLayout::SHADER_READ);
+        return false;
+    }
+    const RT64::ComputedBuffer& places = queue.workloads[game.workloads[0]].outputBuffers.screenPosBuffer;
+    const RT64::InstanceDrawCall& call = r.instanceDrawCallVector[p.solid->front()];
+    const plume::RenderBufferStructuredView view(16);
+    g.far_set->setBuffer(0, places.buffer.get(), places.allocatedSize, &view);
+    turn_to(plume::RenderTextureLayout::COLOR_WRITE);
+    p.list->setFramebuffer(g.far_target.get());
+    p.list->setViewports(plume::RenderViewport(0.0f, 0.0f, p.width, p.height));
+    p.list->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
+    p.list->clearColor(0, plume::RenderColor(1.0f, 1.0f, 1.0f, 1.0f));
+    p.list->setGraphicsPipelineLayout(g.far_layout.get());
+    p.list->setGraphicsDescriptorSet(g.far_set.get(), 0);
+    p.list->setVertexBuffers(0, nullptr, 0, nullptr);
+    p.list->setIndexBuffer(&r.indexBufferView);
+    p.list->setPipeline(g.far_pipeline.get());
+    for (const pt::Shining& t : frame.far_side) {
+        if ((t.first + t.count) * 3 * sizeof(uint32_t) > r.indexBufferView.size) break;
+        const FarParams c = {{p.screen_w, p.screen_h, t.strength, 0.0f},
+                             {call.triangles.screenScale.x, call.triangles.screenScale.y, call.triangles.screenOffset.x, call.triangles.screenOffset.y}};
+        p.list->setGraphicsPushConstants(0, &c);
+        p.list->drawIndexedInstanced(t.count * 3, 1, t.first * 3, 0, 0);
+    }
+    turn_to(plume::RenderTextureLayout::SHADER_READ);
+    p.list->setFramebuffer(p.framebuffer);
+    return true;
+}
+
 // Lights the picture with the light of `a` and `b` (the moments around it;
 // the same one twice: that one's).
-void light_picture(Gpu& g, const halberd::tap::Picture& p, const Result& a, const Result& b, double time) {
+void light_picture(Gpu& g, const halberd::tap::Picture& p, const Frame& frame, const Result& a, const Result& b, double time) {
     LightParams l = {};
     std::memcpy(l.world_from_target, p.world_from_target, sizeof(l.world_from_target));
     traced_pixels(a, l.pixel_from_world[0], l.widths[0]);
@@ -2044,9 +2143,6 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Result& a, cons
     l.widths[2] = g.debug_view == 9 ? p.width * 0.5f : 1e9f;
     l.widths[3] = g.debug_view != 0 && g.debug_view != 9 ? 1.0f : 0.0f;
     l.target[0] = p.width, l.target[1] = p.height;
-    std::memcpy(g.light_params->map(), &l, sizeof(l));
-    const plume::RenderRange written(0, sizeof(l));
-    g.light_params->unmap(0, &written);
 
     // (The last picture's list is done: RT64 waits for each.)
     if (g.light_timed) {
@@ -2054,11 +2150,20 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Result& a, cons
         const uint64_t* t = g.light_queries->getResults();
         g.stat_light += double(t[1] - t[0]) / 1e6;
     }
+    plume::RenderCommandList* list = p.list;
+    list->resetQueryPool(g.light_queries.get(), 0, 2);
+    list->writeTimestamp(g.light_queries.get(), 0);
+    g.light_timed = true;
+    l.target[2] = draw_far(g, p, frame) ? 1.0f : 0.0f;
+    std::memcpy(g.light_params->map(), &l, sizeof(l));
+    const plume::RenderRange written(0, sizeof(l));
+    g.light_params->unmap(0, &written);
     const plume::RenderBufferStructuredView view(16);
     g.light_set->setBuffer(0, g.light_params.get(), sizeof(LightParams));
     g.light_set->setBuffer(1, a.output.buffer.get(), a.output.size, &view);
     g.light_set->setBuffer(2, b.output.buffer.get(), b.output.size, &view);
     g.light_set->setTexture(3, p.depth->texture.get(), plume::RenderTextureLayout::DEPTH_READ, p.depth->textureView.get());
+    g.light_set->setTexture(5, g.far_depth.get(), plume::RenderTextureLayout::SHADER_READ, g.far_view.get());
 
     // The picture as it is, to read from.
     if (g.picture == nullptr || g.picture_width != p.color->width || g.picture_height != p.color->height) {
@@ -2067,11 +2172,6 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Result& a, cons
         g.picture_width = p.color->width, g.picture_height = p.color->height;
     }
     g.light_set->setTexture(4, g.picture.get(), plume::RenderTextureLayout::SHADER_READ, g.picture_view.get());
-
-    plume::RenderCommandList* list = p.list;
-    list->resetQueryPool(g.light_queries.get(), 0, 2);
-    list->writeTimestamp(g.light_queries.get(), 0);
-    g.light_timed = true;
     const plume::RenderTextureBarrier before[] = {{p.color->texture.get(), plume::RenderTextureLayout::COPY_SOURCE},
                                                   {g.picture.get(), plume::RenderTextureLayout::COPY_DEST}};
     list->barriers(plume::RenderBarrierStage::COPY, before, 2);
@@ -2236,7 +2336,7 @@ void halberd::pt::light(const halberd::tap::Picture& p) {
         fprintf(stdout, "pt: frame %llu: %.3f lit with %.3f and %.3f, %.1f ms into it\n", (unsigned long long)frame->number, time, a.time, b.time,
                 std::chrono::duration<double, std::milli>(Clock::now() - g.drawn_at).count());
     }
-    light_picture(g, p, a, b, time);
+    light_picture(g, p, *frame, a, b, time);
 }
 
 void halberd::pt::shutdown() {

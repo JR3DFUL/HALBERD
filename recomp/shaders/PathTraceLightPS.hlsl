@@ -19,7 +19,7 @@ struct LightCB {
     uint4 sizes;                // the traced pictures: width, height, of either moment
     float4 times;               // how many of the game's frames the picture is after either moment; how much of the second one's light; how much light there is
     float4 widths;              // how wide a traced pixel is at w = 1, for either moment; x to be lit up to; 1: a debug view, as it is
-    float4 target;              // width, height
+    float4 target;              // width, height; 1: some of the level's far side is lit too (gFar)
 };
 ConstantBuffer<LightCB> gLight : register(b1);
 StructuredBuffer<float4> gFirst : register(t2);   // 3 x pixels: factor + what is there (-1 nothing, 0 still, 1 moving); place + which way it faces; how far it goes in one of the game's frames
@@ -31,6 +31,7 @@ Texture2DMS<float4> gPicture : register(t5);  // the picture before
 Texture2D<float> gDepth : register(t4);
 Texture2D<float4> gPicture : register(t5);
 #endif
+Texture2D<float> gFar : register(t6);  // the depth of what the game draws without any
 
 float3 unpackNormal(uint v) {
     const float2 p = float2(v & 0xFFFF, v >> 16) * (2.0f / 65535.0f) - 1.0f;
@@ -44,10 +45,11 @@ float3 unpackNormal(uint v) {
 float depthAt(int2 c, uint s) {
     c = clamp(c, int2(0, 0), int2(gLight.target.xy) - 1);
 #ifdef PT_SAMPLES
-    return gDepth.Load(c, s);
+    const float d = gDepth.Load(c, s);
 #else
-    return gDepth.Load(int3(c, 0));
+    const float d = gDepth.Load(int3(c, 0));
 #endif
+    return ((d >= 1.0f) && (gLight.target.z > 0.0f)) ? gFar.Load(int3(c, 0)) : d;
 }
 
 float3 worldAt(float2 at, float depth) {
@@ -218,6 +220,10 @@ float4 PSMain(in float4 pos : SV_Position
 #endif
 #endif
     const float depth = depthAt(c, s);
+    if (depth >= 1.0f) {  // (the sky)
+        discard;
+        return 0.0f;
+    }
     const float2 middle = float2(c) + 0.5f;
     const float3 p = worldAt(middle, depth);
     const float3 across = worldAt(middle + float2(1.0f, 0.0f), depth + slope(c, int2(1, 0), depth, s)) - p;

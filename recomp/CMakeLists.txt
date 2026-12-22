@@ -335,6 +335,8 @@ halberd_shader(PathTraceLightVS ${HALBERD_DXC_VS_OPTS})
 halberd_shader(PathTraceLightPS ${HALBERD_DXC_PS_OPTS})
 halberd_shader(PathTraceLightMSPS ${HALBERD_DXC_PS_OPTS})
 halberd_shader(PathTraceLightWholePS ${HALBERD_DXC_PS_OPTS})
+halberd_shader(PathTraceFarVS ${HALBERD_DXC_VS_OPTS})
+halberd_shader(PathTraceFarPS ${HALBERD_DXC_PS_OPTS})
 # The picture's effects (src/picture_effects.cpp).
 halberd_shader(EffectMotionVS ${HALBERD_DXC_VS_OPTS})
 foreach (pass Behind BehindMS BlurLay Blur Bright BrightMS Copy CopyMS Down Focus FocusMS Glow GlowMS Half HalfMS Mirror MirrorMS MotionLay Motion MotionMS OcclusionLay OcclusionLayMS Occlusion OcclusionMS Up)

@@ -18,7 +18,9 @@
 #define PT_TRI_TWOSIDED  0x20000000u
 #define PT_TRI_MOVING    0x10000000u  // a vertex moved since the frame before (characters)
 #define PT_TRI_SHADOWONLY 0x04000000u // a sprite turned to the sun: only shadow rays meet it
-#define PT_TRI_MATERIAL  0x03FFFFFFu
+#define PT_TRI_BEHIND    0x08000000u  // drawn without depth: behind all that has some, the last one drawn before the others
+#define PT_TRI_FAR       0x02000000u  // only the picture shows it: other rays do not meet it
+#define PT_TRI_MATERIAL  0x01FFFFFFu
 
 #define PT_MAT_LIT 4u                 // Material::flags kLit
 #define PT_MAT_GLOW 32u               // kGlow
@@ -356,6 +358,7 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
     }
     // Boxes a little past the nearest hit are still opened (PT_TIE).
     const float slack = 1.0f + PT_TIE;
+    bool behind = false;  // (what is found so far; for the camera's rays)
     uint stack[32];
     uint sp = 0;
     uint node = 0;
@@ -365,7 +368,7 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
         const float4 lmax = gNodes[node * 4 + 1];
         const float4 rmin = gNodes[node * 4 + 2];
         const float4 rmax = gNodes[node * 4 + 3];
-        const float reach = best.t * slack;
+        const float reach = (behind ? tmax : best.t) * slack;
         const float2 tl = slab(lmin.xyz, lmax.xyz, origin, invDir, reach);
         const float2 tr = slab(rmin.xyz, rmax.xyz, origin, invDir, reach);
         bool hitL = tl.x <= tl.y;
@@ -382,6 +385,13 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
                     continue;
                 }
                 if (((word & PT_TRI_SHADOWONLY) != 0u) && (kind < PT_RAY_SHADOW)) {
+                    continue;
+                }
+                if (((word & PT_TRI_FAR) != 0u) && (kind != PT_RAY_PRIMARY)) {
+                    continue;
+                }
+                const bool back = ((word & PT_TRI_BEHIND) != 0u) && (kind == PT_RAY_PRIMARY);
+                if (back && (best.tri != 0xFFFFFFFFu) && !behind) {
                     continue;
                 }
                 const float4 e1w = gTris[tri * 3 + 1];
@@ -407,11 +417,11 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
                     continue;
                 }
                 const float t = dot(e2, q) * inv;
-                if ((t <= 0.0f) || (t >= best.t * (1.0f + PT_TIE))) {
+                if ((t <= 0.0f) || (t >= (behind ? tmax : best.t * (1.0f + PT_TIE)))) {
                     continue;
                 }
                 const uint order = asuint(e1w.w);
-                if ((best.tri != 0xFFFFFFFFu) && (t > best.t * (1.0f - PT_TIE)) && (order < best.order)) {
+                if (behind ? (back && (order < best.order)) : ((best.tri != 0xFFFFFFFFu) && (t > best.t * (1.0f - PT_TIE)) && (order < best.order))) {
                     continue;
                 }
                 if (((word & PT_TRI_CUTOUT) != 0u) && isHole(tri, u, v)) {
@@ -422,13 +432,14 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
                 best.u = u;
                 best.v = v;
                 best.order = order;
+                behind = back;
                 if (kind == PT_RAY_SHADOW) {
                     return best;
                 }
             }
         }
-        hitL = hitL && (asuint(lmax.w) == 0u) && (tl.x <= best.t * slack);
-        hitR = hitR && (asuint(rmax.w) == 0u) && (tr.x <= best.t * slack);
+        hitL = hitL && (asuint(lmax.w) == 0u) && (tl.x <= (behind ? tmax : best.t) * slack);
+        hitR = hitR && (asuint(rmax.w) == 0u) && (tr.x <= (behind ? tmax : best.t) * slack);
         if (hitL && hitR) {
             const bool leftFirst = tl.x <= tr.x;
             if (sp < 32u) {
