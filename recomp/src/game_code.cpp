@@ -473,13 +473,16 @@ inline gpr bits_of(float f) {
 // double-speed GameShark code (810B54C8 ...), any multiple.
 //
 // Not in the title's demos (game states 4, 6 and 8: recorded buttons, which
-// a faster Kirby runs into enemies with) nor in King Dedede's launch in 3-3
-// (action 0x4C, func_80159164_ovl3): he walked past the platform there.
+// a faster Kirby runs into enemies with) nor in the moves the game makes for
+// Kirby (actions 0x46-0x55, plydemo.c: doors, the warp star, getting on a
+// ride, King Dedede's launch): their last step is the exact distance left,
+// and a faster Kirby walks past the spot.
 bool speed_applies(uint8_t* rdram, gpr slot_word) {
     const uint32_t state = static_cast<uint32_t>(MEM_W(0, static_cast<gpr>(static_cast<int32_t>(0x800BE4F0u))));
     if (state == 4 || state == 6 || state == 8) return false;
     const uint32_t offset = static_cast<uint32_t>(slot_word) - 0x800E64D0u;  // his slot * 4
-    return MEM_W(0, static_cast<gpr>(static_cast<int32_t>(0x800DDFD0u + offset))) != 0x4C;
+    const uint32_t action = static_cast<uint32_t>(MEM_W(0, static_cast<gpr>(static_cast<int32_t>(0x800DDC50u + offset))));
+    return action < 0x46 || action > 0x55;
 }
 
 void hook_kirby_speed(uint8_t* rdram, recomp_context* ctx) {

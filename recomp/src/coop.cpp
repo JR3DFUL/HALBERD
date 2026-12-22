@@ -498,6 +498,7 @@ bool goal_room(uint8_t* rdram);  // goal, below
 void scene_frame(uint8_t* rdram);  // scenes, below
 bool scene_holds(uint8_t* rdram, int i);
 bool scene_hides(uint8_t* rdram, int i);
+bool is_scene_action(uint32_t action);  // a move the game makes for Kirby (scenes, below)
 void step_out(uint8_t* rdram);
 void lead_to_partner(uint8_t* rdram, int i);  // lives, below
 uint32_t pickup_word(uint8_t* rdram, int i);  // the crystal pose, below
@@ -4637,7 +4638,6 @@ void update_targets(uint8_t* rdram) {
 constexpr uint32_t kCaught = 0x800E8760;     // D_800E8760, per slot: caught by an enemy (until func_8016BD24_ovl3)
 constexpr uint32_t kCaughtHow = 0x800EA520;  // D_800EA520, per slot: the catch; high byte 0 for a Kirby
 constexpr uint32_t kLetGoFall = 1;           // func_8016BD24_ovl3(1): let go falling
-constexpr uint32_t kScriptedFirst = 0x46, kScriptedLast = 0x55;  // Kirby's scripted moves (plydemo.c, "scenes")
 constexpr int kHiddenMost = 30;   // frames a partner stays hidden for no reason
 constexpr int kHeldMost = 150;    // inside an enemy still in its hold
 constexpr int kLeftHold = 10;     // after the enemy holding it left its hold, or went
@@ -4704,7 +4704,7 @@ void update_caught(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t action = in ? word(rdram, kFuncOf + 4 * s) : 0;
         const bool reason = i == 0 ? !caught
                                    : g.k[i].ret.active || held(i) || scene_hides(rdram, i) || smooching(rdram, i) || dedede_aboard(i) ||
-                                         g.k[i].fresh_windows > 0 || (action >= kScriptedFirst && action <= kScriptedLast);
+                                         g.k[i].fresh_windows > 0 || is_scene_action(action);
         if (gobj == 0 || (word(rdram, gobj + kGObjFlags) & 1u) == 0 || reason || spat_holds(i)) {
             c.hidden = 0;
             continue;
@@ -5839,7 +5839,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
         // lead did.
         constexpr uint32_t kDoorOutAction = 0x47;
         const uint32_t reached = word(rdram, kDoorTarget[4]);
-        const bool no_door = fresh && reached == 2 && word(rdram, 0x800DDC50) != kDoorOutAction;  // (kActionOf, below)
+        const bool no_door = fresh && reached == 2 && word(rdram, 0x800DDC50) != kDoorOutAction;  // (kFuncOf, below)
         if (no_door) word(rdram, kDoorTarget[4]) = 0;
         enter(rdram, i);
         ride_pad(rdram, i);
@@ -7363,7 +7363,6 @@ void halberd::coop_around_request_job(uint8_t* rdram, recomp_context* ctx, recom
 
 namespace {
 
-constexpr uint32_t kActionOf = 0x800DDC50;     // gEntityFuncListIDArray: an object's action (Kirby: D_80196990_ovl3)
 constexpr uint32_t kClimbAction = 0xD;         // on a vine or a ladder (func_801712F8_ovl3, after set_kirby_action_1(0xA, 0xD))
 
 // A partner put on the lead's spot (catch_up) while it climbs a vine or a
@@ -7371,7 +7370,7 @@ constexpr uint32_t kClimbAction = 0xD;         // on a vine or a ladder (func_80
 // climb pulls it back onto its vine (4-1) and it keeps climbing beside a lead
 // on the ground. Put by a climbing lead, it falls to what is below.
 void let_go_climb(uint8_t* rdram, int i) {
-    if (g.swapped || !alive(rdram, i) || word(rdram, kActionOf + 4 * kSlotOf[i]) != kClimbAction) return;
+    if (g.swapped || !alive(rdram, i) || word(rdram, kFuncOf + 4 * kSlotOf[i]) != kClimbAction) return;
     enter(rdram, i, false);
     byte_at(rdram, kKsPrevAction) = byte_at(rdram, kKirbyAction);
     word(rdram, kKsActionChange) = kFallAction;
@@ -7428,7 +7427,7 @@ bool is_scene_action(uint32_t action) {
 // The lead in a scripted move, the partners beside it in the game's own
 // way (the crystal pose for everyone) aside.
 bool lead_in_scene(uint8_t* rdram) {
-    const uint32_t action = word(rdram, kActionOf);
+    const uint32_t action = word(rdram, kFuncOf);
     return is_scene_action(action) && !(action == kPoseScene && g.pose);
 }
 
@@ -7583,11 +7582,11 @@ void scene_frame(uint8_t* rdram) {
         if (in_level && g.k[i].active && g.k[i].person >= 0) g_scene.seen[g.k[i].person] = true;
     });
     if (g_trace) {
-        const uint32_t lead = word(rdram, kActionOf);
+        const uint32_t lead = word(rdram, kFuncOf);
         bool changed = lead != g_scene.lead_action;
         uint32_t actions[kPlayers] = {};
         for_partners([&](int i) {
-            actions[i] = g.k[i].active ? word(rdram, kActionOf + 4 * kSlotOf[i]) : ~0u;
+            actions[i] = g.k[i].active ? word(rdram, kFuncOf + 4 * kSlotOf[i]) : ~0u;
             changed = changed || actions[i] != g_scene.partner_action[i];
         });
         if (changed) {
@@ -7611,15 +7610,15 @@ void scene_frame(uint8_t* rdram) {
     for_partners([&](int i) {
         Kirby& p = g.k[i];
         if (scene && alive(rdram, i) && !going_down(i) && !p.ret.active && !held(i) && riding(i)) {  // on a head: drawn there ("ride")
-            const bool own = p.fresh_windows > 0 || is_scene_action(word(rdram, kActionOf + 4 * kSlotOf[i]));
+            const bool own = p.fresh_windows > 0 || is_scene_action(word(rdram, kFuncOf + 4 * kSlotOf[i]));
             show_partner(rdram, i, !own || ride_seated(rdram, i));  // (a new room's walk out: not until it sits)
-            g_scene.held[i] = p.fresh_windows == 0 && !is_scene_action(word(rdram, kActionOf + 4 * kSlotOf[i]));
+            g_scene.held[i] = p.fresh_windows == 0 && !is_scene_action(word(rdram, kFuncOf + 4 * kSlotOf[i]));
             p.far_frames = p.offscreen_frames = 0;
             return;
         }
         if (scene && alive(rdram, i) && !going_down(i) && !p.ret.active && !held(i)) {
             show_partner(rdram, i, false);  // (every frame: a new room's partner too)
-            g_scene.held[i] = p.fresh_windows == 0 && !is_scene_action(word(rdram, kActionOf + 4 * kSlotOf[i]));
+            g_scene.held[i] = p.fresh_windows == 0 && !is_scene_action(word(rdram, kFuncOf + 4 * kSlotOf[i]));
             g_scene.was_held[i] = g_scene.was_held[i] || g_scene.held[i];
             if (g_scene.held[i]) catch_up(rdram, i);  // with the lead: the camera does not lean to it, nor does it fly back
             p.far_frames = p.offscreen_frames = 0;
@@ -7786,7 +7785,7 @@ void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
     for_partners([&](int i) { any = any || g_scene.hidden[i]; });
     if (!any || !unit(right[0], right[1]) || !unit(away[0], away[1])) return;
     // (kept to the scene's end: the lead's last frame of it is drawn after its action changed)
-    g_ladder_scene = g_ladder_scene || (word(rdram, kActionOf) == kMapIn && byte_at(rdram, kMapInKind) == kMapInLadder);
+    g_ladder_scene = g_ladder_scene || (word(rdram, kFuncOf) == kMapIn && byte_at(rdram, kMapInKind) == kMapInLadder);
     const bool ladder = g_ladder_scene;
     int rank = 0;
     for_partners([&](int i) {
@@ -10232,7 +10231,7 @@ const char* ride_lets_go(uint8_t* rdram, int c) {
     if (word(rdram, kKsCeiling) != 0) return "a ceiling";
     const uint32_t cs = ride_slot(c);
     const uint8_t carrier = ride_byte(rdram, c, kKirbyAction);
-    if (carrier == kRideDoor || is_scene_action(word(rdram, kActionOf + 4 * cs)) || ride_byte(rdram, c, kKsScripted) != 0) {
+    if (carrier == kRideDoor || is_scene_action(word(rdram, kFuncOf + 4 * cs)) || ride_byte(rdram, c, kKsScripted) != 0) {
         return kRideDoorWhy;  // (a door's walk in, func_8012209C, is scripted before its action)
     }
     if (listed(kCarryNot, carrier)) return carrier >= 0x15 && carrier <= 0x17 ? "the carrier was hurt" : "the carrier's move";
@@ -10264,7 +10263,7 @@ bool ride_lands(uint8_t* rdram, int r, int c) {
     const uint32_t cs = ride_slot(c);
     if (word(rdram, kOnGround + 4 * cs) == 0 || !(std::fabs(word_float(rdram, kPathSpeed + 4 * cs)) < kRideStill) ||
         !listed(kCarryStart, ride_byte(rdram, c, kKirbyAction)) || ride_byte(rdram, c, kKsScripted) != 0 ||
-        (word(rdram, kInWater + 4 * cs) & 6) != 0 || is_scene_action(word(rdram, kActionOf + 4 * cs))) {
+        (word(rdram, kInWater + 4 * cs) & 6) != 0 || is_scene_action(word(rdram, kFuncOf + 4 * cs))) {
         return false;
     }
     float rx, rz, cx, cz;
@@ -10326,7 +10325,7 @@ void ride_turn(uint8_t* rdram, const recomp_context* ctx) {
     if (me.carrier >= 0) {
         const int c = ride_place(me.carrier);
         const uint8_t own = byte_at(rdram, kKirbyAction);
-        const bool scripted = byte_at(rdram, kKsScripted) != 0 || is_scene_action(word(rdram, kActionOf));
+        const bool scripted = byte_at(rdram, kKsScripted) != 0 || is_scene_action(word(rdram, kFuncOf));
         if (me.through) {
             // Through a door or a scene: on the head until both play on
             // (its own scene, a new room's, plays out where it is drawn).
@@ -10491,7 +10490,7 @@ void update_ride(uint8_t* rdram) {
             // set_kirby_action_1(0, 1); its thread stays held while it
             // sits, ride_process), so the same ride goes on.
             if (g_ride_on && rp >= 0 && r.pose != 0 && r.pose == ride_gobj(rdram, rp) && (rp == 0 || g.k[rp].fresh_windows == 0) &&
-                (is_scene_action(word(rdram, kActionOf + 4 * kSlotOf[rp])) || ks_get(rdram, rp, kKsScripted, 1) != 0 ||
+                (is_scene_action(word(rdram, kFuncOf + 4 * kSlotOf[rp])) || ks_get(rdram, rp, kKsScripted, 1) != 0 ||
                  (r.through_playing > kThroughSettle && !ride_sits(static_cast<uint8_t>(ks_get(rdram, rp, kKirbyAction, 1)))))) {
                 const uint32_t action = ks_get(rdram, rp, kKirbyAction, 1);
                 ks_set(rdram, rp, kKsActionChange, 4, 0);

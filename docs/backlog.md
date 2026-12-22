@@ -22,14 +22,15 @@ Known, not started
 - Settings read by the drawing code while the menu changes them have no lock (filters).
 
 Next, in this order
-1. Kirby Tweaks: other scripted moves that a higher Speed breaks; simpler code where
-   co-op works around the game.
+1. Done: Speed is normal in every move the game makes for Kirby.
 2. Path tracing.
 3. The included mods as real mod files, made with the tools Kirby 64 modders use.
 4. The Japanese version of the game (needs a dump of it to build and test with).
-5. Asset packs: a page for texture packs (RT64's format) with a switch and order for each,
+5. ROM patches (a mod folder with a patch.bps, e.g. Whispy's Trials): patch the player's ROM
+   in memory before its code is recompiled.
+6. Asset packs: a page for texture packs (RT64's format) with a switch and order for each,
    and dumping textures while playing. Models after that.
 
 Later
-- Custom levels, ROM patches (BPS), mod option pages for more types.
+- Custom levels, mod option pages for more types.
 - Split `coop.cpp` by section; one list of HALBERD's memory areas.
