@@ -269,6 +269,9 @@ uint32_t build_bg_blocks(Emitter& e, const BgCopy& b, const BgScaled& s, const S
     // The microcode draws a whole picture without its last column and row.
     const int fw = std::min<int>(b.frameW, (b.imageW - 1) & ~3) >> 2, fh = std::min<int>(b.frameH, (b.imageH - 1) & ~3) >> 2;
     if (ix + fw > W || iy + fh > H) return 0;  // (it repeats)
+    // Nothing past what the frame shows is smoothed into its edge (the
+    // title's picture ends in four columns that are not backdrop).
+    const int seen_w = ix + fw, seen_h = iy + fh;
     const int fx = b.frameX >> 2, fy = b.frameY >> 2;
     const int x0 = std::max(fx, sc.ulx), y0 = std::max(fy, sc.uly);
     const int x1 = std::min(fx + fw, sc.lrx), y1 = std::min(fy + fh, sc.lry);
@@ -308,7 +311,8 @@ uint32_t build_bg_blocks(Emitter& e, const BgCopy& b, const BgScaled& s, const S
                 e.cmd(uint32_t(kOpPipeSync) << 24, 0);
                 e.cmd((uint32_t(kOpSetTile) << 24) | (uint32_t(b.imageFmt & 7) << 21) | (uint32_t(b.imageSiz & 3) << 19) | (line << 9),
                       (uint32_t(kRenderTile) << 24) | ((b.imagePal & 0xFu) << 20) | (2u << 18) | (2u << 8));  // clamped
-                tilecmd(e, kOpSetTileSize, kRenderTile, 0, 0, uint32_t(cols - 1) << 2, uint32_t(rows - 1) << 2);
+                tilecmd(e, kOpSetTileSize, kRenderTile, 0, 0, uint32_t(std::min(cols, seen_w - tx) - 1) << 2,
+                        uint32_t(std::min(rows, seen_h - ty) - 1) << 2);
                 e.cmd(uint32_t(kOpTileSync) << 24, 0);
                 const int xa = s.flip ? fx + fw - (cb - ix) : fx + (ca - ix), xb = xa + (cb - ca);
                 const int ya = fy + (ra - iy), yb = ya + (rb - ra);
