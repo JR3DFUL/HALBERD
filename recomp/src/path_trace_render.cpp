@@ -106,6 +106,7 @@ namespace pt = halberd::pt;
 using pt::Frame;
 using pt::drawn_into;
 using pt::latest;
+using pt::kept_frame;
 using Clock = std::chrono::steady_clock;
 
 double ms_since(Clock::time_point t) {
@@ -170,7 +171,6 @@ struct Scene {
     std::vector<uint32_t> materials;   // 8 per material
     std::vector<uint32_t> tex_info;    // 4 per texture
     std::vector<uint32_t> texels;
-    std::vector<uint32_t> overlay;     // Frame::overlay
     std::vector<pt::Glow> glows;       // Frame's, followed from frame to frame (follow_glows)
     std::vector<float> glow_ways;      // 3 per glow: how far it went since the frame before
     std::vector<uint32_t> moving;      // the triangles that move (numbers in `tris`)
@@ -626,7 +626,7 @@ void round_normals(const pt::Frame& f, std::vector<float>& normals) {
     corners.reserve(f.triangles.size() * 3);
     for (const pt::Triangle& t : f.triangles) {
         if (t.v[0] >= f.vertices.size() || t.v[1] >= f.vertices.size() || t.v[2] >= f.vertices.size()) continue;
-        if (t.material < f.materials.size() && (f.materials[t.material].flags & (pt::kLit | pt::kLayer)) != 0) continue;
+        if (t.material < f.materials.size() && (f.materials[t.material].flags & (pt::kLit | pt::kLayer | pt::kRound)) != 0) continue;
         const float *a = f.vertices[t.v[0]].pos, *b = f.vertices[t.v[1]].pos, *c = f.vertices[t.v[2]].pos;
         const float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
         const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
@@ -735,7 +735,15 @@ void find_sprites(const pt::Frame& f, const SunAim& aim, std::vector<float>& nor
                 p.at[k][0] = x + dx * c + dz * s;
                 p.at[k][1] = at[1];
                 p.at[k][2] = z + dz * c - dx * s;
-                for (int j = 0; j < 3; j++) normals[size_t(f.triangles[i].v[k]) * 3 + j] = lit[j] / ll;
+                float* normal = &normals[size_t(f.triangles[i].v[k]) * 3];
+                if ((f.materials[f.triangles[i].material].flags & pt::kRound) != 0) {  // a ball's: toward the camera in its middle
+                    const float mid[3] = {x, (box.lo[1] + box.hi[1]) * 0.5f, z};
+                    float n[3], nl = 0.0f;
+                    for (int j = 0; j < 3; j++) n[j] = at[j] - mid[j] - ahead[j] / al * size * 0.4f, nl += n[j] * n[j];
+                    for (int j = 0; j < 3; j++) normal[j] = n[j] / std::max(std::sqrt(nl), 1e-6f);
+                    continue;
+                }
+                for (int j = 0; j < 3; j++) normal[j] = lit[j] / ll;
             }
             sprites.push_back(p);
         }
@@ -1002,9 +1010,6 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame, SunAim& a
         scene->extent = std::max({root.hi[0] - root.lo[0], root.hi[1] - root.lo[1], root.hi[2] - root.lo[2], 1e-3f});
     }
 
-    if (f.fb_width != 0 && f.fb_height != 0 && f.overlay.size() == size_t(f.fb_width) * f.fb_height) {
-        scene->overlay = f.overlay;
-    }
     aim_sun(*scene, aim);
     follow_glows(f, tracks, *scene);
     scene->build_ms = ms_since(start);
@@ -1171,7 +1176,7 @@ struct Pace {
 // A scene on the GPU: the same for every picture of its frame.
 struct SceneGpu {
     std::shared_ptr<Scene> scene;
-    Buffer nodes, tri_info, verts, materials, tex_info, texels, overlay;
+    Buffer nodes, tri_info, verts, materials, tex_info, texels;
 };
 
 // The light traced for one moment. Times count the game's frames: frame 7's
@@ -1186,7 +1191,21 @@ struct Result {
     Mapping map = {};
 };
 constexpr int kResults = 4;
+constexpr uint32_t kMostOverlay = 320 * 240;
+constexpr uint32_t kMostPlaces = 1u << 17;  // vertices of a scene
 static_assert(sizeof(pt::Glow) == 32);  // (two of the shader's float4)
+
+// Where RT64 draws the game's vertices (Frame::loads) in the pictures of the
+// frame shown: between two places. RT64 finds each model matrix's last one
+// itself, and does not blend one that starts, stops or turns suddenly.
+struct Places {
+    uint64_t of = 0;          // the frame
+    std::vector<float> from, to;  // 3 per load
+    // The vertices of the scene the light was traced in, among the shown frame's loads.
+    uint64_t link_from = 0, link_to = 0;
+    std::vector<int32_t> link;
+    std::vector<float> now;   // 4 per vertex of that scene: where the picture has it
+};
 
 // The place in the frame of every picture RT64 draws. When the GPU is behind
 // RT64 leaves pictures out and does not say which; the weight of the one it
@@ -1251,6 +1270,12 @@ struct Gpu {
 
     std::unique_ptr<plume::RenderQueryPool> compose_queries;  // around composite()'s draw
     bool compose_timed = false;
+    Buffer overlay;  // where the picture shown has 2D (Frame::overlay), kMostOverlay texels
+    std::unique_ptr<plume::RenderBuffer> overlay_upload;
+    uint64_t overlay_of = 0;  // the frame it is
+    Places places;
+    Buffer places_now;  // Places::now
+    std::unique_ptr<plume::RenderBuffer> places_upload;
     std::unique_ptr<plume::RenderBuffer> compose_params;  // upload heap (present thread)
 
     // The tracer's own (tracer thread).
@@ -1313,7 +1338,7 @@ struct Gpu {
           max_factor = 2.0f, sky_length = 0.35f, bounce_hue = 1.3f, glow = 1.0f, glow_own = 1.2f;
     double stat_ms[kQueryCount] = {};
     double stat_build = 0.0, stat_wall = 0.0, stat_wait = 0.0, stat_off = 0.0, stat_worst = 0.0, stat_longest = 0.0, stat_compose = 0.0;
-    int stat_traced = 0, stat_shown = 0, stat_missed = 0, stat_waited = 0;
+    int stat_traced = 0, stat_shown = 0, stat_missed = 0, stat_waited = 0, stat_matrices = 0, stat_unknown = 0;
     bool upsample = true;  // HALBERD_PT_UPSAMPLE
     Clock::time_point stat_since = Clock::now();
 };
@@ -1374,7 +1399,7 @@ bool create_pipelines(Gpu& g) {
     plume::RenderDescriptorSetBuilder& cb = g.compose_builder;
     cb.begin();
     cb.addConstantBuffer(1);
-    for (uint32_t i = 2; i <= 9; i++) {
+    for (uint32_t i = 2; i <= 10; i++) {
         cb.addStructuredBuffer(i);
     }
     cb.end();
@@ -1427,6 +1452,12 @@ bool init(RT64::Application* app) {
     // A compute queue: the GPU traces beside RT64's drawing.
     g->worker = std::make_unique<RT64::RenderWorker>(g->device, "HALBERD path tracing", plume::RenderCommandListType::COMPUTE);
     g->queries = g->device->createQueryPool(kQueryCount);
+    g->overlay.size = kMostOverlay * 4;
+    g->overlay.buffer = g->device->createBuffer(plume::RenderBufferDesc::DefaultBuffer(g->overlay.size, plume::RenderBufferFlag::STORAGE));
+    g->overlay_upload = g->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(g->overlay.size));
+    g->places_now.size = uint64_t(kMostPlaces) * 16;
+    g->places_now.buffer = g->device->createBuffer(plume::RenderBufferDesc::DefaultBuffer(g->places_now.size, plume::RenderBufferFlag::STORAGE));
+    g->places_upload = g->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(g->places_now.size));
     g->compose_queries = g->device->createQueryPool(2);
     g->params = g->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(sizeof(Params), plume::RenderBufferFlag::CONSTANT));
     g->compose_params = g->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(sizeof(Params), plume::RenderBufferFlag::CONSTANT));
@@ -1570,13 +1601,14 @@ void bind(Gpu& g, Result& r) {
     plume::RenderDescriptorSet* c = r.compose_set.get();
     c->setBuffer(0, g.compose_params.get(), sizeof(Params));
     structured(c, 1, r.output, 16);
-    structured(c, 2, s.overlay, 4);
+    structured(c, 2, g.overlay, 4);
     structured(c, 3, r.tris, 16);
     structured(c, 4, s.tri_info, 16);
     structured(c, 5, s.verts, 16);
     structured(c, 6, s.materials, 16);
     structured(c, 7, s.tex_info, 16);
     structured(c, 8, s.texels, 4);
+    structured(c, 9, g.places_now, 16);
 }
 
 VideoView video_view(Gpu& g, const RT64::VI& vi, plume::RenderFramebuffer* framebuffer) {
@@ -1763,7 +1795,6 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
         parts.push_back({&s.materials, scene->materials.data(), scene->materials.size() * 4});
         parts.push_back({&s.tex_info, scene->tex_info.data(), scene->tex_info.size() * 4});
         parts.push_back({&s.texels, scene->texels.data(), scene->texels.size() * 4});
-        parts.push_back({&s.overlay, scene->overlay.data(), scene->overlay.size() * 4});
     }
     record_upload(g, parts);
     cl->writeTimestamp(g.queries.get(), kQueryUpload);
@@ -1838,8 +1869,6 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
     p.counts[3] = g.parity;
     std::memcpy(p.window_rect, map.rect, sizeof(p.window_rect));
     std::memcpy(p.overlay_map, map.to_overlay, sizeof(p.overlay_map));
-    p.overlay_size[0] = f.fb_width, p.overlay_size[1] = f.fb_height;
-    p.overlay_size[2] = scene->overlay.empty() ? 0u : 1u;
     p.overlay_size[3] = g.debug_view == 9 ? 0u : g.debug_view;
     p.colour[0] = g.bounce_hue;
     p.colour[1] = float(glows.size());
@@ -2094,6 +2123,126 @@ bool same_place(const Frame& a, const Frame& b) {
     return count > 0 && moved / count < 0.6;
 }
 
+// RT64's own blending of the frame shown (Places): read at its first
+// picture, while the next frame waits for that one to be shown.
+void read_places(Gpu& g, const Frame& f, uint64_t workload) {
+    Places& p = g.places;
+    p.of = f.number;
+    const size_t loads = f.loads.size(), count = f.matrices.size() / 16;
+    p.from.resize(loads * 3);
+    p.to.resize(loads * 3);
+    std::vector<float> first(f.matrices);  // each matrix at the frame's start
+    RT64::WorkloadQueue& queue = *g.app->workloadQueue;
+    const RT64::GameFrame& shown = queue.gameFrames[queue.curFrameIndex & 1];
+    size_t found = 0;
+    if (shown.workloads.size() == 1 && shown.workloads[0] < queue.workloads.size() &&
+        queue.workloads[shown.workloads[0]].workloadId == workload && shown.workloads[0] < shown.frameMap.workloads.size()) {
+        const uint32_t slot = shown.workloads[0];
+        const RT64::GameFrameMap::WorkloadMap& map = shown.frameMap.workloads[slot];
+        const auto& now = queue.workloads[slot].drawData.worldTransforms;
+        if (map.mapped && map.prevWorkloadIndex < queue.workloads.size() && map.transforms.size() == now.size()) {
+            const auto& last = queue.workloads[map.prevWorkloadIndex].drawData.worldTransforms;
+            // Both are in the order the game loads them.
+            size_t at = 0;
+            for (size_t i = 0; i < count; i++) {
+                const float* m = &f.matrices[i * 16];
+                auto same = [&](size_t t) {
+                    for (int r = 0; r < 4; r++) {
+                        for (int c = 0; c < 4; c++) {
+                            const float a = m[r * 4 + c], b = now[t][r][c];
+                            if (std::fabs(a - b) > 1e-3f + 1e-5f * std::fabs(a)) return false;
+                        }
+                    }
+                    return true;
+                };
+                size_t t = at;
+                while (t < now.size() && !same(t)) t++;
+                if (t == now.size()) {
+                    t = 0;
+                    while (t < at && !same(t)) t++;
+                    if (t == at) continue;
+                }
+                at = t;
+                found++;
+                const RT64::GameFrameMap::TransformMap& transform = map.transforms[t];
+                if (!transform.mapped || transform.prevTransformIndex >= last.size()) continue;
+                const interop::float4x4 start = transform.rigidBody.lerp(0.0f, last[transform.prevTransformIndex], now[t], true);
+                for (int r = 0; r < 4; r++) {
+                    for (int c = 0; c < 4; c++) first[i * 16 + size_t(r * 4 + c)] = start[r][c];
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < loads; i++) {
+        const pt::Load& v = f.loads[i];
+        for (int k = 0; k < 3; k++) {
+            const float *a = &first[size_t(v.matrix) * 16], *b = &f.matrices[size_t(v.matrix) * 16];
+            p.from[i * 3 + k] = v.local[0] * a[k] + v.local[1] * a[4 + k] + v.local[2] * a[8 + k] + a[12 + k];
+            p.to[i * 3 + k] = v.local[0] * b[k] + v.local[1] * b[4 + k] + v.local[2] * b[8 + k] + b[12 + k];
+        }
+    }
+    g.stat_matrices += int(count);
+    g.stat_unknown += int(count - found);
+}
+
+// Where the picture at `time` in frame `f` has the vertices of the scene
+// `traced` (the same frame, or one next to it).
+void place_vertices(Gpu& g, const Frame& traced, const Frame& f, double time) {
+    Places& p = g.places;
+    const size_t count = std::min<size_t>(traced.vertices.size(), kMostPlaces);
+    if (p.link_from != traced.number || p.link_to != f.number) {
+        p.link_from = traced.number;
+        p.link_to = f.number;
+        // Each load of the traced frame, followed to the shown one.
+        std::vector<int32_t> to(traced.loads.size());
+        for (size_t i = 0; i < to.size(); i++) to[i] = int32_t(i);
+        for (uint64_t n = traced.number; n != f.number;) {
+            const bool on = n < f.number;
+            const std::shared_ptr<const Frame> step = kept_frame(on ? n + 1 : n);  // the later of the two
+            if (step == nullptr) {
+                std::fill(to.begin(), to.end(), -1);
+                break;
+            }
+            if (on) {
+                std::vector<int32_t> next;
+                for (size_t i = 0; i < step->loads.size(); i++) {
+                    const int32_t b = step->loads[i].before;
+                    if (b < 0) continue;
+                    if (size_t(b) >= next.size()) next.resize(size_t(b) + 1, -1);
+                    next[size_t(b)] = int32_t(i);
+                }
+                for (int32_t& t : to) t = t >= 0 && size_t(t) < next.size() ? next[size_t(t)] : -1;
+                n++;
+            } else {
+                for (int32_t& t : to) t = t >= 0 && size_t(t) < step->loads.size() ? step->loads[size_t(t)].before : -1;
+                n--;
+            }
+        }
+        p.link.resize(count);
+        for (size_t i = 0; i < count; i++) {
+            const uint32_t load = traced.vertices[i].load;
+            p.link[i] = load < to.size() && to[load] >= 0 && size_t(to[load]) * 3 < p.to.size() ? to[load] : -1;
+        }
+    }
+    const float weight = float(std::clamp(time - double(f.number) + 1.0, 0.0, 1.0));
+    const float own = float(std::clamp(time - double(traced.number), -2.0, 2.0));
+    p.now.resize(count * 4);
+    for (size_t i = 0; i < count; i++) {
+        float* out = &p.now[i * 4];
+        out[3] = 1.0f;
+        if (const int32_t l = p.link[i]; l >= 0) {
+            const float *a = &p.from[size_t(l) * 3], *b = &p.to[size_t(l) * 3];
+            for (int k = 0; k < 3; k++) out[k] = a[k] + (b[k] - a[k]) * weight;
+        } else {
+            const pt::Vertex& v = traced.vertices[i];
+            for (int k = 0; k < 3; k++) {
+                const float way = std::isfinite(v.prev[k]) ? v.pos[k] - v.prev[k] : 0.0f;
+                out[k] = v.pos[k] + way * own;
+            }
+        }
+    }
+}
+
 // Lights the picture in RT64's list, over the 3D area: the light of `r`
 // carried to the picture's camera and time, upsampled along the scene's
 // triangles (PathTraceComposePS).
@@ -2108,6 +2257,30 @@ void composite(Gpu& g, plume::RenderCommandList* list, const Result& r, const Fr
     if (!compute_mapping(window, f, map)) map = r.map;
     std::memcpy(p.window_rect, map.rect, sizeof(p.window_rect));
     std::memcpy(p.overlay_map, map.to_overlay, sizeof(p.overlay_map));
+    // Where the game drew 2D over the scene: the shown frame's own (a wipe
+    // opens and closes), which counts its own triangles.
+    p.overlay_size[0] = f.fb_width, p.overlay_size[1] = f.fb_height;
+    const size_t cells = size_t(f.fb_width) * f.fb_height;
+    p.overlay_size[2] = cells != 0 && cells <= kMostOverlay && f.overlay.size() == cells ? 1u : 0u;
+    if (p.overlay_size[2] != 0 && g.overlay_of != f.number) {
+        uint32_t* to = static_cast<uint32_t*>(g.overlay_upload->map());
+        for (size_t i = 0; i < cells; i++) to[i] = f.overlay[i] >= f.triangles.size() && f.overlay[i] != 0 ? ~0u : f.overlay[i];
+        const plume::RenderRange cells_written(0, cells * 4);
+        g.overlay_upload->unmap(0, &cells_written);
+        list->barriers(plume::RenderBarrierStage::COPY, plume::RenderBufferBarrier(g.overlay.buffer.get(), plume::RenderBufferAccess::WRITE));
+        list->copyBufferRegion(plume::RenderBufferReference(g.overlay.buffer.get()), plume::RenderBufferReference(g.overlay_upload.get()), cells * 4);
+        list->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderBufferBarrier(g.overlay.buffer.get(), plume::RenderBufferAccess::READ));
+        g.overlay_of = f.number;
+    }
+    if (!g.places.now.empty()) {
+        const uint64_t bytes = g.places.now.size() * sizeof(float);
+        std::memcpy(g.places_upload->map(), g.places.now.data(), bytes);
+        const plume::RenderRange places_written(0, bytes);
+        g.places_upload->unmap(0, &places_written);
+        list->barriers(plume::RenderBarrierStage::COPY, plume::RenderBufferBarrier(g.places_now.buffer.get(), plume::RenderBufferAccess::WRITE));
+        list->copyBufferRegion(plume::RenderBufferReference(g.places_now.buffer.get()), plume::RenderBufferReference(g.places_upload.get()), bytes);
+        list->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderBufferBarrier(g.places_now.buffer.get(), plume::RenderBufferAccess::READ));
+    }
     if (g.debug_view == 9) p.compose[2] = map.rect[0] + map.rect[2] * 0.5f;
     // How the VI samples RT64's picture (VideoInterfacePS).
     uint32_t filtering;
@@ -2201,15 +2374,15 @@ void log_stats(Gpu& g) {
     fprintf(stdout,
             "[halberd] path tracing: %ux%u (scale %.2f); %.1f traces/s, GPU ms: upload %.2f, trace %.2f, temporal %.2f, "
             "filter %.2f, scenes built in %.2f ms a trace; %.1f pictures/s lit (%.2f ms each), render() %.2f ms (longest %.2f), light "
-            "%.3f frames away (furthest %.2f); %d waited for (%.1f ms), %d left as they are\n",
+            "%.3f frames away (furthest %.2f); %d waited for (%.1f ms), %d left as they are; %d of %d matrices not RT64's\n",
             g.width, g.height, g.fixed_scale > 0.0f ? g.fixed_scale : kLevels[g.level].scale, g.stat_traced / seconds,
             g.stat_ms[kQueryUpload] / n, g.stat_ms[kQueryTrace] / n, g.stat_ms[kQueryTemporal] / n,
             g.stat_ms[kQueryFilter] / n, g.stat_build / n, g.stat_shown / seconds, g.stat_compose / m, g.stat_wall / m, g.stat_longest,
-            g.stat_off / m, g.stat_worst, g.stat_waited, g.stat_wait, g.stat_missed);
+            g.stat_off / m, g.stat_worst, g.stat_waited, g.stat_wait, g.stat_missed, g.stat_unknown, g.stat_matrices);
     fflush(stdout);
     std::fill(std::begin(g.stat_ms), std::end(g.stat_ms), 0.0);
     g.stat_build = g.stat_wall = g.stat_wait = g.stat_off = g.stat_worst = g.stat_longest = g.stat_compose = 0.0;
-    g.stat_traced = g.stat_shown = g.stat_missed = g.stat_waited = 0;
+    g.stat_traced = g.stat_shown = g.stat_missed = g.stat_waited = g.stat_matrices = g.stat_unknown = 0;
     since = Clock::now();
 }
 
@@ -2254,6 +2427,9 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
     if (frame == nullptr) {
         skipped(g, "no captured frame drew the framebuffer shown");
         return;
+    }
+    if (g.places.of != frame->number) {
+        read_places(g, *frame, workload);
     }
     const float weight = picture_weight(g, g.pace);
     const double time = double(frame->number) - 1.0 + double(weight);
@@ -2314,6 +2490,7 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
     g.stat_worst = std::max(g.stat_worst, off);
     g.stat_shown++;
     lock.unlock();
+    place_vertices(g, *r.gpu->scene->frame, *frame, time);
     if (g.log) {
         fprintf(stdout, "pt: picture %d/%u of workload %llu, frame %llu: %.3f lit with %.3f (%d Hz of %d), %.1f ms after the last\n",
                 g.picture_index, g.pace.count, (unsigned long long)workload, (unsigned long long)frame->number, time, r.time,

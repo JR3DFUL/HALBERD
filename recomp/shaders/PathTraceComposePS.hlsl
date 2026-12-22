@@ -26,6 +26,8 @@ StructuredBuffer<float4> gOutput : register(t2);    // internal pixels: factor, 
 StructuredBuffer<uint> gOverlay : register(t3);
 StructuredBuffer<float4> gTris : register(t4);      // as in PathTraceCommon.hlsli
 
+StructuredBuffer<float4> gPlaces : register(t10);   // where the picture has each vertex
+
 #define PT_NO_TRI 0xFFFFFFFFu
 
 int2 clampPixel(int2 c) {
@@ -51,27 +53,20 @@ uint triangleAt(int2 c) {
     return (t < 0.0f) ? PT_NO_TRI : uint(t + 0.5f);
 }
 
-// A ray against a triangle where the picture shows it (a moving one goes on
-// from where it was traced), with some room around it: returns t (PT_INF
-// when it misses the plane or the room) and the barycentrics.
+// A ray against a triangle where the picture has it (gPlaces), with some
+// room around it: returns t (PT_INF when it misses the plane or the room)
+// and the barycentrics.
 struct Test {
     float t;
     float outside;  // how far out of the triangle the plane is hit (world units), 0 inside
     float u, v;
 };
 
-Test testTriangle(uint tri, float3 origin, float3 dir, float later) {
-    const float4 a = gTris[tri * 3 + 0];
-    float3 v0 = a.xyz;
-    float3 e1 = gTris[tri * 3 + 1].xyz;
-    float3 e2 = gTris[tri * 3 + 2].xyz;
-    if (((asuint(a.w) & PT_TRI_MOVING) != 0u) && (later != 0.0f)) {
-        const uint4 info = gTriInfo[tri];
-        const float3 m0 = gVerts[info.x * 3 + 2].xyz * later;
-        v0 += m0;
-        e1 += gVerts[info.y * 3 + 2].xyz * later - m0;
-        e2 += gVerts[info.z * 3 + 2].xyz * later - m0;
-    }
+Test testTriangle(uint tri, float3 origin, float3 dir) {
+    const uint4 info = gTriInfo[tri];
+    const float3 v0 = gPlaces[info.x].xyz;
+    const float3 e1 = gPlaces[info.y].xyz - v0;
+    const float3 e2 = gPlaces[info.z].xyz - v0;
     Test r;
     r.t = PT_INF;
     r.outside = PT_INF;
@@ -139,7 +134,6 @@ float4 upsampled(float2 w, out uint seen, out float3 colour) {
     cameraRay(gParams, gParams.pictureWorldFromClip, ip, origin, dir);
     cameraRay(gParams, gParams.pictureWorldFromClip, ip + float2(1.0f, 0.0f), origin2, dir2);
     const float spread = length(dir2 - dir) * 1.5f;
-    const float later = gParams.picture.x;
 
     // Its surface: the nearest of the triangles the four traced pixels around
     // it saw that it hits inside, else (a thin one, or one the camera has
@@ -178,7 +172,7 @@ float4 upsampled(float2 w, out uint seen, out float3 colour) {
             if (k < 4) ts[k] = ts[2];
             continue;
         }
-        const Test r = testTriangle(tri, origin, dir, later);
+        const Test r = testTriangle(tri, origin, dir);
         const bool inside = r.outside <= 0.0f;
         if (r.outside > spread * r.t) {
             continue;

@@ -46,6 +46,7 @@ enum MaterialFlags : uint32_t {
     kLayer = 1u << 4,     // a dark see-through layer over the scene (a round shadow): rays see through it,
                           // the picture is lightened back where it lies (texel alpha x vertex alpha)
     kGlow = 1u << 5,      // gives off light: never dark itself
+    kRound = 1u << 6,     // a flat picture of a ball turned to the camera, with a ball's normals
 };
 
 struct Material {
@@ -64,11 +65,20 @@ struct Vertex {
     float uv[2];      // texture coordinates in repeats of the texture (texel / size)
     uint32_t color;   // vertex colour (or the game's shade for lit ones), 0xAABBGGRR
     float prev[3];    // world space the frame before (the same vertex of the same draw); pos when new
+    uint32_t load = ~0u;  // Frame::loads, ~0: not one of the game's vertices
 };
 
 struct Triangle {
     uint32_t v[3];
     uint32_t material;
+};
+
+// A vertex as the game loads it: where it is in its model, and which model
+// matrix takes it to the world.
+struct Load {
+    float local[3];
+    uint32_t matrix;  // Frame::matrices
+    int32_t before;   // the same vertex of the same draw in the frame before (its loads), -1: new
 };
 
 // Light given off by something in the scene (a star, a flame, an attack).
@@ -85,6 +95,8 @@ struct Frame {
     uint32_t color_image = 0;          // physical address (& 0x3FFFFFF) of the colour image (G_SETCIMG) the scene is drawn into
     std::vector<Vertex> vertices;
     std::vector<Triangle> triangles;   // the main view's z-buffered 3D scene
+    std::vector<Load> loads;           // in the order the game loads them
+    std::vector<float> matrices;       // 16 each: model to world, as the game's (row vectors)
     std::vector<Material> materials;
     std::vector<Texture> textures;
     std::vector<Glow> glows;           // the strongest first, kMostGlows at most
@@ -131,6 +143,14 @@ inline void publish(std::shared_ptr<const Frame> frame) {
 inline std::shared_ptr<const Frame> latest() {
     std::lock_guard lock(g_frame_mutex);
     return g_frames[0];
+}
+// Kept frame `number`, or null.
+inline std::shared_ptr<const Frame> kept_frame(uint64_t number) {
+    std::lock_guard lock(g_frame_mutex);
+    for (const auto& f : g_frames) {
+        if (f != nullptr && f->number == number) return f;
+    }
+    return nullptr;
 }
 // The kept frames drawn into colour image `address` (& 0x3FFFFFF), newest first.
 inline std::vector<std::shared_ptr<const Frame>> drawn_into(uint32_t address) {

@@ -82,6 +82,7 @@ constexpr uint8_t kOpTri1 = 0x05, kOpTri2 = 0x06, kOpQuad = 0x07;
 constexpr uint8_t kOpTexture = 0xD7, kOpPopMtx = 0xD8, kOpGeometryMode = 0xD9, kOpMtx = 0xDA;
 constexpr uint8_t kOpMoveWord = 0xDB, kOpMoveMem = 0xDC, kOpLoadUcode = 0xDD, kOpDl = 0xDE, kOpEndDl = 0xDF;
 constexpr uint8_t kOpRdpHalf1 = 0xE1, kOpSetOtherModeL = 0xE2, kOpSetOtherModeH = 0xE3;
+constexpr uint8_t kOpSpecial1 = 0xD5;
 constexpr uint8_t kOpTexRect = 0xE4, kOpTexRectFlip = 0xE5, kOpSetScissor = 0xED, kOpRdpSetOtherMode = 0xEF;
 constexpr uint8_t kOpLoadTlut = 0xF0, kOpRdpHalf2 = 0xF1, kOpSetTileSize = 0xF2, kOpLoadBlock = 0xF3;
 constexpr uint8_t kOpLoadTile = 0xF4, kOpSetTile = 0xF5, kOpFillRect = 0xF6, kOpSetFogColor = 0xF8;
@@ -91,8 +92,8 @@ constexpr uint8_t kOpSetTImg = 0xFD, kOpSetZImg = 0xFE, kOpSetCImg = 0xFF;
 constexpr uint8_t kObjRectangle = 0x01, kObjSprite = 0x02, kObjLdtxSprite = 0x06, kObjLdtxRect = 0x07;
 constexpr uint8_t kObjLdtxRectR = 0x08, kBg1Cyc = 0x09, kBgCopy = 0x0A, kObjRectangleR = 0xDA, kObjMoveMem = 0xDC;
 
-constexpr uint32_t kMvViewport = 8, kMvLight = 10;          // G_MOVEMEM
-constexpr uint32_t kMwNumLight = 2, kMwSegment = 6, kMwLightCol = 0x0A;  // G_MOVEWORD
+constexpr uint32_t kMvViewport = 8, kMvLight = 10, kMvMatrix = 14;          // G_MOVEMEM
+constexpr uint32_t kMwMatrix = 0, kMwForceMtx = 0x0C, kMwNumLight = 2, kMwSegment = 6, kMwLightCol = 0x0A;  // G_MOVEWORD
 
 // Geometry mode (F3DEX2).
 constexpr uint32_t kGZBuffer = 0x1, kGCullBack = 0x400, kGLighting = 0x20000, kGTexGen = 0x40000;
@@ -415,6 +416,7 @@ struct VtxSlot {
     bool lit;
     bool texgen;
     bool object;      // of an object's own model (segment 4), not the level's
+    uint32_t load;     // Frame::loads
     uint32_t out;      // emitted vertex (lit ones are shared), valid for out_key
     uint32_t out_key;
 };
@@ -465,6 +467,7 @@ struct CachedTexture {
     Texture tex;
     float mean[4] = {};  // average texel (colour weighted by alpha), once asked for
     bool mean_valid = false;
+    int8_t solid = -1;  // mostly_solid(), -1: not known
     uint64_t key = 0;
     uint64_t used = 0;
     uint32_t frame_stamp = 0;
@@ -520,6 +523,7 @@ private:
         float solid = 0.0f;    // all of it
         float shapes = 0.0f;   // its see-through parts (flames, sparks, a poof)
         bool sprites = false;  // its sprites, themselves only (the stars in space)
+        bool body = false;     // it may have a picture of a ball for a body
     } object_;
     bool from_object_ = false;  // the vertices loaded are its model's
     struct GlowPart {  // parts of one thing: near each other, of one hue
@@ -551,6 +555,8 @@ private:
     // RSP state
     uint32_t seg_[16] = {};
     M4 mv_ = identity(), proj_ = identity(), mvp_ = identity(), normal_m_ = identity();
+    M4 world_ = identity();  // models to the world: the modelview, or what the game put in its place
+    bool inserted_ = false;  // it wrote the combined matrix itself (pictures it turns to the camera)
     M4 mv_stack_[32];
     int mv_sp_ = 0;
     bool mtx_dirty_ = true;
@@ -590,6 +596,7 @@ private:
     uint32_t material_key_ = 0;  // changes whenever the material does (shared lit vertices)
     bool scene_ok_ = false;      // the draw state makes scene triangles
     bool layer_ = false;         // ... of a dark see-through layer (kLayer)
+    bool mostly_solid(int slot);
     uint8_t tri_kind_ = 0;
     bool uses_shade_ = true;
     int mat_tile_ = 0;
@@ -647,6 +654,8 @@ void Capturer::reset_frame() {
     Frame& f = *frame_;
     f.vertices.clear();
     f.triangles.clear();
+    f.loads.clear();
+    f.matrices.clear();
     f.materials.clear();
     f.overlay.clear();
     f.color_image = 0;
@@ -663,6 +672,7 @@ void Capturer::reset_frame() {
     proj_ = identity();
     mv_sp_ = 0;
     mtx_dirty_ = true;
+    inserted_ = false;
     lights_dirty_ = true;
     material_valid_ = false;
     view_valid_ = false;
@@ -707,9 +717,18 @@ void Capturer::reset_frame() {
 }
 
 void Capturer::update_matrices() {
-    mvp_ = mul(mv_, proj_);
+    // As RT64 has it (RSP::setVertexCommon): a combined matrix of the game's
+    // own stands in for a modelview, the one that gives it.
+    M4 back;
+    if (mtx_dirty_) {
+        mvp_ = mul(mv_, proj_);
+        world_ = mv_;
+    } else if (invert(proj_, back)) {
+        world_ = mul(mvp_, back);
+        inserted_ = false;
+    }
     // Normals: the inverse transpose of the modelview's 3x3 (row vectors).
-    const float(*m)[4] = mv_.m;
+    const float(*m)[4] = world_.m;
     const float c00 = m[1][1] * m[2][2] - m[1][2] * m[2][1];
     const float c01 = m[1][2] * m[2][0] - m[1][0] * m[2][2];
     const float c02 = m[1][0] * m[2][1] - m[1][1] * m[2][0];
@@ -729,6 +748,7 @@ void Capturer::update_matrices() {
     normal_m_.m[2][0] = c20 * s; normal_m_.m[2][1] = c21 * s; normal_m_.m[2][2] = c22 * s;
     normal_m_.m[3][0] = normal_m_.m[3][1] = normal_m_.m[3][2] = 0.0f;
     mtx_dirty_ = false;
+    frame_->matrices.insert(frame_->matrices.end(), &world_.m[0][0], &world_.m[0][0] + 16);
 }
 
 void Capturer::update_lights() {
@@ -752,7 +772,7 @@ void Capturer::update_lights() {
 }
 
 void Capturer::load_vertices(uint32_t addr, int n, int v0) {
-    if (mtx_dirty_) update_matrices();
+    if (mtx_dirty_ || inserted_) update_matrices();
     const bool lighting = (geom_ & kGLighting) != 0;
     const bool texgen = (geom_ & kGTexGen) != 0;
     if (lighting && lights_dirty_) update_lights();
@@ -761,14 +781,17 @@ void Capturer::load_vertices(uint32_t addr, int n, int v0) {
     // This load in the frame before, if there was one.
     const uint64_t key = (uint64_t(addr) << 20) ^ uint64_t(load_count_[addr]++);
     const float* prev = nullptr;
-    uint32_t prev_n = 0;
+    uint32_t prev_n = 0, prev_at = 0;
     if (auto it = prev_loads_.find(key); it != prev_loads_.end()) {
         prev = &prev_load_pos_[it->second.first];
         prev_n = it->second.second;
+        prev_at = it->second.first / 3;
     }
     const uint32_t pos_at = uint32_t(load_pos_.size());
     loads_[key] = {pos_at, uint32_t(std::max(n, 0))};
     load_pos_.resize(load_pos_.size() + size_t(std::max(n, 0)) * 3, 0.0f);
+    const uint32_t matrix = uint32_t(frame_->matrices.size() / 16) - 1;
+    frame_->loads.resize(load_pos_.size() / 3, Load{{0.0f, 0.0f, 0.0f}, matrix, -1});
     for (int i = 0; i < n; i++) {
         const int slot = v0 + i;
         if (slot < 0 || slot >= 64) continue;
@@ -777,9 +800,11 @@ void Capturer::load_vertices(uint32_t addr, int n, int v0) {
         VtxSlot& v = vtx_[slot];
         const float x = float(int16_t(rd16(rdram_, a))), y = float(int16_t(rd16(rdram_, a + 2))),
                     z = float(int16_t(rd16(rdram_, a + 4)));
-        xform_point(mv_, x, y, z, v.world);
+        xform_point(world_, x, y, z, v.world);
         xform4(mvp_, x, y, z, v.clip);
         std::memcpy(&load_pos_[pos_at + uint32_t(i) * 3], v.world, sizeof(v.world));
+        v.load = pos_at / 3 + uint32_t(i);
+        frame_->loads[v.load] = {{x, y, z}, matrix, prev != nullptr && uint32_t(i) < prev_n ? int32_t(prev_at + uint32_t(i)) : -1};
         v.object = from_object_;
         std::memcpy(v.prev, (prev != nullptr && uint32_t(i) < prev_n) ? prev + i * 3 : v.world, sizeof(v.prev));
         v.st[0] = float(int16_t(rd16(rdram_, a + 8))) * ss;
@@ -1010,6 +1035,11 @@ void Capturer::update_material() {
             mat.alpha_ref = 0.5f;
         }
     }
+    // The round body of most enemies is a picture of a ball.
+    if (object_.body && (mat.flags & (kCutout | kLit)) == kCutout && (geom_ & kGLighting) == 0 && mat.texture >= 0 &&
+        mostly_solid(texture_slot(mat_tile_, true))) {
+        mat.flags |= kRound;
+    }
     if ((geom_ & kGCullBack) == 0) mat.flags |= kTwoSided;
     if ((geom_ & kGLighting) != 0) mat.flags |= kLit;
     if (layer_) mat.flags = (mat.flags & ~kCutout) | kLayer | kNoShadow;
@@ -1199,6 +1229,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
         Vertex o;
         std::memcpy(o.pos, s.world, sizeof(o.pos));
         std::memcpy(o.prev, s.prev, sizeof(o.prev));
+        o.load = s.load;
         std::memcpy(o.normal, s.lit ? s.normal : fn, sizeof(o.normal));
         if (!textured) {
             o.uv[0] = o.uv[1] = 0.0f;
@@ -1399,6 +1430,17 @@ const float* Capturer::texture_mean(int slot) {
     return c.mean;
 }
 
+// Whether a cut-out texture is mostly the thing itself (a ball fills three quarters of its picture).
+bool Capturer::mostly_solid(int slot) {
+    CachedTexture& c = cache_[slot];
+    if (c.solid < 0) {
+        size_t n = 0;
+        for (uint32_t t : c.tex.rgba) n += (t >> 24) >= 0xE0 ? 1 : 0;
+        c.solid = n * 100 >= c.tex.rgba.size() * 55 ? 1 : 0;
+    }
+    return c.solid == 1;
+}
+
 // A texture rectangle drawn before the scene: part of the backdrop, whose
 // colour stands for the sky's light.
 void Capturer::backdrop_rect(float area, int tile, bool textured) {
@@ -1455,6 +1497,7 @@ void Capturer::object_drawn(uint32_t model) {
     constexpr uint32_t kSlots = 0x70;
     constexpr uint32_t kStar = 0x100CB, kCrystal = 0x100CC, kPix = 0x10071, kSpace = 0x3000A, kPopStar = 0x3000B;
     constexpr uint32_t kFlame = 0x10032;  // the enemy that is a flame (kind 28)
+    if (object_.body) material_valid_ = false;
     object_ = {};
     if (model == 0) return;
     for (uint32_t s = 0; s < kSlots; s++) {
@@ -1462,6 +1505,8 @@ void Capturer::object_drawn(uint32_t model) {
         const uint32_t job = rd32(rdram_, kJob + 4 * s), id = rd32(rdram_, kModelId + 4 * s);
         if (job == 0xFFFFFFFF) continue;
         if (job >= 0x12 && job <= 0x1F && job != 0x17 && job != 0x19 && job != 0x1C) object_.shapes = 1.0f;  // (Kirby, helpers, what they throw, effects; not enemies, bosses, items)
+        object_.body = job == 0x17 || job == 0x18 || job == 0x19 || job == 0x1C;  // (enemies, bosses, items)
+        if (object_.body) material_valid_ = false;
         object_.sprites = id == kSpace;
         if (id == kStar || job == 0x1F) {
             object_.solid = 0.35f;
@@ -1470,7 +1515,7 @@ void Capturer::object_drawn(uint32_t model) {
         } else if (id == kPix) {
             object_.solid = 1.1f;
         } else if (id == kFlame) {
-            object_.solid = 1.6f;
+            object_.solid = 2.6f;
         }
         return;
     }
@@ -1560,7 +1605,7 @@ void Capturer::finish_glows(int main_view) {
         if (f.glows.size() >= kMostGlows || g.weight < 25.0f) break;
         const float size = std::sqrt(g.area), strength = g.weight / g.area;
         Glow out;
-        for (int k = 0; k < 3; k++) out.pos[k] = g.pos[k] / g.weight, out.color[k] = g.color[k] / g.weight * std::min(strength, 1.2f);
+        for (int k = 0; k < 3; k++) out.pos[k] = g.pos[k] / g.weight, out.color[k] = g.color[k] / g.weight * std::min(strength, 2.4f);
         out.body = size * 0.45f;
         out.reach = std::clamp(size * 10.0f, 160.0f, 2000.0f);
         f.glows.push_back(out);
@@ -1738,6 +1783,13 @@ void Capturer::walk(uint32_t dl, uint32_t ucode_data) {
                     tex_on_ = ((w0 >> 1) & 0x7F) != 0;
                     material_valid_ = false;
                     continue;
+                case kOpSpecial1:  // the combined matrix, now (its numbers are written over next)
+                    if ((w0 & 1) != 0) {
+                        mvp_ = mul(mv_, proj_);
+                        mtx_dirty_ = false;
+                        inserted_ = true;
+                    }
+                    continue;
                 case kOpPopMtx:
                     for (uint32_t k = w1 / 64; k > 0 && mv_sp_ > 0; k--) mv_ = mv_stack_[--mv_sp_];
                     mtx_dirty_ = true;
@@ -1766,6 +1818,11 @@ void Capturer::walk(uint32_t dl, uint32_t ucode_data) {
                     if (idx == kMvViewport) {
                         for (int k = 0; k < 8; k++) vp_raw_[k] = int16_t(rd16(rdram_, a + k * 2));
                         view_valid_ = false;
+                    } else if (idx == kMvMatrix) {
+                        if (a + 64 > kLimit) continue;
+                        mvp_ = read_mtx(rdram_, a);
+                        inserted_ = true;
+                        mtx_dirty_ = false;
                     } else if (idx == kMvLight) {
                         const uint32_t ofs = ((w0 >> 8) & 0xFF) * 8, len = ((w0 >> 19) & 0x1F) * 8 + 8;
                         for (uint32_t k = 0; k < len && ofs + k < sizeof(lightmem_); k++) {
@@ -1782,7 +1839,18 @@ void Capturer::walk(uint32_t dl, uint32_t ucode_data) {
         switch (op) {
             case kOpMoveWord: {
                 const uint32_t index = (w0 >> 16) & 0xFF, offset = w0 & 0xFFFF;
-                if (index == kMwSegment) {
+                if (index == kMwForceMtx) {
+                    mtx_dirty_ = w1 == 0;
+                } else if (index == kMwMatrix) {
+                    // Two of the combined matrix's numbers, their whole or fractional halves.
+                    const uint32_t at = offset & 0x3F, first = (at & 0x1F) / 2;
+                    for (uint32_t k = 0; k < 2 && offset < 0x40; k++) {
+                        float& x = mvp_.m[(first + k) / 4][(first + k) % 4];
+                        const uint32_t half = k == 0 ? w1 >> 16 : w1 & 0xFFFF, was = uint32_t(int32_t(x * 65536.0f));
+                        x = float(int32_t(at >= 0x20 ? (was & 0xFFFF0000u) | half : (half << 16) | (was & 0xFFFFu))) / 65536.0f;
+                    }
+                    if (offset < 0x40) inserted_ = true;
+                } else if (index == kMwSegment) {
                     seg_[(offset >> 2) & 0xF] = w1 & 0x00FFFFFF;
                     if (((offset >> 2) & 0xF) == 4) object_drawn(w1 & 0x00FFFFFF);
                 } else if (index == kMwNumLight) {
