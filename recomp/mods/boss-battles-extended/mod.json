@@ -1,0 +1,13 @@
+{
+    "game_id": "kirby64",
+    "id": "halberd_boss_battles_extended",
+    "version": "1.0.0",
+    "display_name": "Boss Battles Extended",
+    "short_description": "Three more bosses in Boss Battles.",
+    "description": "Adds Waddle Doo, Adeleine and the possessed King Dedede to Boss Battles, before Whispy Woods.",
+    "authors": [
+        "HALBERD"
+    ],
+    "minimum_recomp_version": "0.2.2",
+    "enabled_by_default": false
+}

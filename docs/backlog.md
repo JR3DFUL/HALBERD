@@ -4,7 +4,7 @@ To test by playing (fixed, checked in scripted runs only)
 - 5-5's boss: spitting a player off either side of the arena (a reported freeze, never
   seen in a test; the player used to land where there is no floor).
 - Zero-Two: joining during the fight, and winning it with three or four players.
-- Boss Battles with two to four players, all the way through.
+- Boss Battles with two to four players, all the way through, also with Boss Battles Extended.
 - Miracle Matter with two or more players: that it now takes twice the hits (or more).
 - Real food and Maxim Tomatoes on a ride; combo stars with 3 or 4 players;
   4-5 with 2 or 3 players; Waddle Dee's sled in 5-1 with

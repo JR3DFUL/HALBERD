@@ -272,6 +272,8 @@ constexpr Wrap kWraps[] = {
     {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
     {"func_8009E8F4", nullptr, around_particles},   // the 2D effects (widescreen)
     {"func_800BB98C", nullptr, around_wipe},        // the star wipe (widescreen)
+    {"func_800A34C8", nullptr, halberd::boss_battles_around_run},           // Boss Battles (boss_battles.cpp)
+    {"func_801D447C_ovl8", nullptr, halberd::boss_battles_around_crystal},  // the crystal a boss leaves there
     {"draw_kirby_lives", nullptr, halberd::crystal_tracker_around_lives},  // the HUD's lives (crystal_tracker.cpp)
     // co-op (coop.cpp)
     {"omGUpdateObj", nullptr, halberd::coop_around_update},

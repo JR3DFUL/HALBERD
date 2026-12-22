@@ -782,7 +782,8 @@ N64ModernRuntime's manifest. The menu's Mods page lists them; each is
 switched on or off by itself and shows its options (the manifest's
 `config_schema`) while it is on. `src/mods.cpp`.
 
-HALBERD's own -- co-op, Kirby tweaks, the crystal tracker -- are in
+HALBERD's own -- co-op, Kirby tweaks, the crystal tracker, Boss Battles
+Extended -- are in
 `recomp/mods`, one folder each, and are put in the player's mods folder at
 startup. What they do is built into the program (hooks in the live-recompiled
 code, `src/game_code.cpp`), so their switches and options are copied into the
@@ -924,6 +925,11 @@ supported yet.
   Being part of the HUD's picture, the tracker shows and hides with the
   HUD (cutscenes, the goal room, boss intros), in widescreen and beside
   co-op's split HUD alike.
+- Boss Battles Extended (`src/boss_battles.cpp`, default off): Waddle Doo
+  (1-1), Adeleine (1-2) and the possessed King Dedede (1-3), whose fights are
+  rooms of their own in the story, come first in Boss Battles' list
+  (`D_800BE438`), and the crystal shard each leaves ends its fight as the
+  bosses' crystals do there.
 - Co-op (`coop`, default false). **Experimental: a large and still buggy
   feature set** -- the game was made for one Kirby, and what follows is
   how each part of it was taught about up to four, with what was and
@@ -1291,8 +1297,9 @@ supported yet.
   (`func_800F6AD4(1)`), and everyone comes along to the next with the health
   they have. As in the game's own mode there is one life each: a player who
   goes down stays out until the run ends, the others fight on, and with
-  everyone down it is lost. The results ("It's hopeless...", "Congratulations!") show
-  every player's Kirby (`coop_around_battle_results`).
+  everyone down it is lost. The results ("It's hopeless...", "Congratulations!",
+  "Perfect!") show every player's Kirby (`coop_around_battle_results`), and a run is
+  perfect only if everyone ends it with full health (the game looks at the leader's).
   The partner flies back
   when far apart (450 units) as well as off screen, and the camera never
   leans more than 120 units from the lead. The lean eases once per camera

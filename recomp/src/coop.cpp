@@ -546,6 +546,7 @@ bool ring_node(uint8_t* rdram, uint32_t node);  // a ring arena's path ("the cam
 void start_out(int person, bool out);
 void start_down(uint8_t* rdram, int person);  // the player went down
 bool start_lost(uint8_t* rdram, int person);  // and stays out (the Boss Battles)
+bool perfect_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj);  // ("results")
 void start_refused(int person, int cooldown);
 bool start_shows(uint8_t* rdram, int person);
 void select_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj);
@@ -4991,13 +4992,16 @@ struct BossJoin {
     int players = 0;  // its health is for this many
     bool elements = false;  // Miracle Matter: its elements' hits are its health (scale_elements)
     bool trees = false;     // Whispy Woods' first half (scale_whispy)
+    bool count = false;     // Adeleine (1-2): her bar counts her five paintings first, no health
 };
 BossJoin g_boss_join;
 
 void boss_bar_started(uint8_t* rdram, uint32_t gobj, int players) {
     const uint32_t slot = gobj != 0 ? word(rdram, gobj + kGObjObjId) : kSlots;
+    constexpr uint32_t kOwnHp = 0x800EA6E0;  // (her slot's; a painting's bar is started by the painting)
     g_boss_join = {};
     if (slot < kSlots && !g.swapped) g_boss_join = {gobj, slot, players};
+    g_boss_join.count = slot < kSlots && word(rdram, 0x800BE500) == 0 && word(rdram, 0x800BE504) == 1 && word_float(rdram, kOwnHp + 4 * slot) == 5.0f;
     uint32_t trees[3];
     float sum = 0.0f;
     g_boss_join.trees = g_boss_join.gobj != 0 && whispy(rdram) && small_trees(rdram, slot, trees, sum) != 0;
@@ -5005,7 +5009,7 @@ void boss_bar_started(uint8_t* rdram, uint32_t gobj, int players) {
 
 void update_boss_join(uint8_t* rdram) {
     BossJoin& b = g_boss_join;
-    if (b.gobj == 0 || !halberd::settings().coop || halberd::settings().coop_boss_scale <= 0 || !boss_fight(rdram)) return;
+    if (b.gobj == 0 || b.count || !halberd::settings().coop || halberd::settings().coop_boss_scale <= 0 || !boss_fight(rdram)) return;
     if (word(rdram, kGObjOf + 4 * b.slot) != b.gobj) {  // the boss went
         b = {};
         return;
@@ -6637,7 +6641,7 @@ void halberd::coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recom
     const int players = 1 + playing_count(rdram);
     boss_bar_started(rdram, cur, players);  // ("boss join")
     if (hp == 20 && fresh_elements(rdram)) g_boss_join.elements = true;
-    if (settings().coop && settings().coop_boss_scale > 0 && players > 1 && hp > 0 && cur != 0 && !g.swapped) {
+    if (settings().coop && settings().coop_boss_scale > 0 && players > 1 && hp > 0 && cur != 0 && !g.swapped && !g_boss_join.count) {
         constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
         const float factor = boss_health_factor(players);
         const uint32_t slot = word(rdram, cur + kGObjObjId);
@@ -7991,6 +7995,31 @@ void halberd::coop_around_title(uint8_t* rdram, recomp_context* ctx, recomp_func
     if (title) title_forget();
 }
 
+// "Perfect!", for a run won with nobody hurt (3): Kirby alone, dressed as
+// the bosses, turning (func_80182A1C_ovl5, one model, drawn by func_800AB314).
+// With others he makes room: all of them side by side, two in front and the
+// others behind. True: drawn.
+namespace {
+constexpr uint32_t kPerfectKirby = 0x30009;
+constexpr TitlePlace kPerfectPlaces[kPlayers - 1][kPlayers] = {
+    {{-250.0f, 0.0f}, {250.0f, 0.0f}},
+    {{0.0f, 0.0f}, {420.0f, -220.0f}, {-420.0f, -220.0f}},
+    {{-230.0f, 0.0f}, {230.0f, 0.0f}, {-720.0f, -380.0f}, {720.0f, -380.0f}},
+};
+bool perfect_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj) {
+    if (!g_title.results || !halberd::settings().coop || gobj == 0 || !halberd::game_ram(gobj)) return false;
+    const uint32_t slot = word(rdram, gobj + kGObjObjId), root = word(rdram, gobj + kGObjDObj);
+    if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kPerfectKirby || root == 0 || !halberd::game_ram(root)) return false;
+    int people[kPlayers - 1];
+    const int n = results_people(rdram, people);
+    if (n == 0) return false;
+    const TitlePlace* places = kPerfectPlaces[n - 1];
+    draw_copy(rdram, ctx, original, gobj, slot, 0, places[0].dx, places[0].dz);
+    for (int k = 0; k < n; k++) draw_copy(rdram, ctx, original, gobj, slot, people[k], places[k + 1].dx, places[k + 1].dz);
+    return true;
+}
+} // namespace
+
 void halberd::coop_around_battle_results(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     title_forget();
     g_title.results = true;
@@ -8080,6 +8109,7 @@ bool game_over_screen(uint8_t* rdram) {
 void halberd::coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     halberd::skip_between_drawing(word(rdram, kDisplayListHead));
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
+    if (perfect_draw(rdram, ctx, original, gobj)) return;  // ("results")
     original(rdram, ctx);
     if (!settings().coop || gobj == 0 || !halberd::game_ram(gobj)) return;
     const uint32_t slot = word(rdram, gobj + kGObjObjId);
@@ -8178,6 +8208,7 @@ struct Start {
     uint32_t last_end = 0;        // D_800BE4F8 after the last run
     bool out[kPlayers] = {};      // by person: dropped out by hand
     bool lost[kPlayers] = {};     // by person: went down in this run of the Boss Battles (one life each: out until it ends)
+    bool hurt[kPlayers] = {};     // by person: in it, and without full health when last seen
     uint16_t raw[kPlayers] = {};  // by port: its buttons last frame, counted by the game or not
 } g_start;
 
@@ -8260,6 +8291,12 @@ uint32_t ports_in_use(uint8_t* rdram) {
 }
 
 void start_frame(uint8_t* rdram, recomp_context* ctx) {
+    if (word(rdram, kGameState) == kStateBossBattles) {
+        for (int i = 0; i < kPlayers; i++) {
+            const int p = i == 0 ? lead_person() : g.k[i].person;
+            if (p >= 0 && p < kPlayers && (i == 0 || (playing(rdram, i) && g.k[i].fresh_windows == 0))) g_start.hurt[p] = health(rdram, i) < 6.0f;
+        }
+    }
     const uint32_t ports = ports_in_use(rdram);
     // START on a port the game does not count never reaches co-op (its
     // player's pad reads nothing): say so.
@@ -8401,6 +8438,15 @@ void select_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, u
 
 } // namespace
 
+// The mode calls a won run perfect by gKirbyHp, the lead's: with others, only
+// if they all have full health and nobody went down.
+bool halberd::coop_battles_perfect() {
+    for (int p = 0; p < kPlayers; p++) {
+        if (g_start.lost[p] || g_start.hurt[p]) return false;
+    }
+    return true;
+}
+
 // func_800F6AD4(mode): a level's run (a room, until it changes level or
 // area or Kirby is out); mode 0 the game's, 1 a demo.
 void halberd::coop_around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
@@ -8417,6 +8463,7 @@ void halberd::coop_around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_
         while (n < 16 && word(rdram, kBossList + 12 * n) != 0xFFFFFFFF && !at(n)) n++;
         if (n == 0) {
             std::fill(std::begin(g_start.lost), std::end(g_start.lost), false);
+            std::fill(std::begin(g_start.hurt), std::end(g_start.hurt), false);
             g_start.last_end = 0;
             g_carry = {};  // (no powers there)
         }

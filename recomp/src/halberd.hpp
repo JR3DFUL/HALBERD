@@ -383,6 +383,11 @@ namespace halberd {
     // HUD's lives box, made shorter (wraps draw_kirby_lives).
     void crystal_tracker_around_lives(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 
+    // ------------------------------------------------------------ boss_battles.cpp
+    // [enhancements] boss_battles_extended: three more bosses in Boss Battles.
+    void boss_battles_around_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);      // func_800A34C8
+    void boss_battles_around_crystal(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801D447C_ovl8
+
     // ------------------------------------------------------------ achievements.cpp
     // Recomp Achievements (RecompLauncher): once per game update, the entry
     // of func_80000510 (gtlMain's stack check). Does nothing off the launcher.
@@ -469,6 +474,7 @@ namespace halberd {
     void coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80154D60_ovl6
     void coop_around_title(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // func_80151CEC_ovl4
     void coop_around_battle_results(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80182FE8_ovl5
+    bool coop_battles_perfect();  // (every player's health full after the Boss Battles)
     void coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_800AB2C0
     void coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800AB314
     void coop_around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_800F6AD4

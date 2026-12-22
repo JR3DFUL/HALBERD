@@ -55,10 +55,12 @@ constexpr const char* kCoop = "halberd_co_op";
 constexpr const char* kTweaks = "halberd_kirby_tweaks";
 constexpr const char* kTweaksBefore = "halberd_kirbys_movement";  // its id at first, folder kirbys-movement
 constexpr const char* kCrystals = "halberd_crystal_tracker";
+constexpr const char* kBosses = "halberd_boss_battles_extended";
 constexpr Included kIncluded[] = {
     {kCoop, "co-op"},
     {kTweaks, "kirby-tweaks"},
     {kCrystals, "crystal-tracker"},
+    {kBosses, "boss-battles-extended"},
 };
 
 std::mutex g_mutex;  // the lists below (the menu's thread, the game's)
@@ -166,6 +168,7 @@ void apply_included() {
     s.kirby_max_health = on(kTweaks) ? static_cast<int>(std::clamp(std::lround(number(kTweaks, "max_health", d.kirby_max_health)), 1l, 6l))
                                      : d.kirby_max_health;
     s.crystal_tracker = on(kCrystals);
+    s.boss_battles_extended = on(kBosses);
 }
 
 // Settings written before the included mods were mods ([enhancements]).
@@ -181,8 +184,10 @@ void take_old_settings(const std::string& id) {
         const bool* before = setting(kTweaksBefore);
         set_setting(id, before != nullptr ? *before : s.kirby_speed_enabled);
         rm::set_mod_config_value(id, "speed", s.kirby_speed);
-    } else {
+    } else if (id == kCrystals) {
         set_setting(id, s.crystal_tracker);
+    } else {
+        set_setting(id, false);
     }
 }
 
