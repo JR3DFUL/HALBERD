@@ -3889,6 +3889,7 @@ void update_smooch(uint8_t* rdram, recomp_context* ctx) {
 constexpr uint32_t kEnemyJobFirst = 0x17, kEnemyJobLast = 0x1A;  // (D_800D4FD0) enemies, minibosses, bosses, their shots
 constexpr uint32_t kMinibossJob = 0x18, kBossJob = 0x19;
 constexpr int kRepickFrames = 240, kRepickSpread = 180;  // a boss chooses again after 8 to 14 seconds
+constexpr uint32_t kCaught = 0x800E8760; // D_800E8760, per slot: caught by an enemy (until func_8016BD24_ovl3)
 constexpr uint32_t kNoSlot = 0xFFFFFFFF;
 constexpr int kPartnersMost = kPlayers - 1;
 // (for the trace) D_800E7730 (u8) and D_800E77A0 (u16): an entity's bank and
@@ -3992,6 +3993,31 @@ void trace_target(uint8_t* rdram, uint32_t slot, const char* what) {
     fflush(stdout);
 }
 
+// Not enemies but part of the way: the balls that swallow whoever touches
+// them and shoot him on (3-1, 3-2, 5-1: func_8021360C_ovl9) and the drops in 5-1's and
+// 5-2's pits that throw him out ("spat out"). They go for the nearest Kirby.
+bool takes_anyone(uint8_t* rdram, uint32_t slot) {
+    const uint32_t kind = half(rdram, kEntityKind + 2 * slot);
+    return word(rdram, kJobKind + 4 * slot) == kEnemyJobFirst && byte_at(rdram, kEntityBank + slot) == 0 && (kind == 0x49 || kind == 0x23);
+}
+
+uint32_t nearest_kirby(uint8_t* rdram, uint32_t slot) {
+    uint32_t kirbys[kPartnersMost + 1] = {0};
+    const int n = 1 + target_partners(rdram, kirbys + 1);
+    uint32_t best = 0;
+    float least = -1.0f;
+    for (int k = 0; k < n; k++) {
+        if (word(rdram, kCaught + 4 * kirbys[k]) != 0) continue;  // (in another one)
+        float d2 = 0.0f;
+        for (const uint32_t axis : {kPosX, kPosY, kPosZ}) {
+            const float d = word_float(rdram, axis + 4 * kirbys[k]) - word_float(rdram, axis + 4 * slot);
+            d2 += d * d;
+        }
+        if (least < 0.0f || d2 < least) least = d2, best = kirbys[k];
+    }
+    return best;
+}
+
 // The Kirby an enemy goes for (slot 0 or a partner's), chosen on its first run.
 bool holds_kirby(uint8_t* rdram, uint32_t slot);  // ("caught")
 uint32_t enemy_target(uint8_t* rdram, uint32_t slot, uint32_t gobj, int depth) {
@@ -4015,6 +4041,10 @@ uint32_t enemy_target(uint8_t* rdram, uint32_t slot, uint32_t gobj, int depth) {
             if (t.boss) t.repick = g_target_frames + kRepickFrames + static_cast<int>(target_random() % kRepickSpread);
         }
         if (t.chosen) trace_target(rdram, slot, "goes for");
+    }
+    if (takes_anyone(rdram, slot)) {
+        t.kirby = nearest_kirby(rdram, slot);
+        return t.kirby;
     }
     if (t.maker != kNoSlot) {
         if (depth < 4 && word(rdram, kGObjOf + 4 * t.maker) == t.maker_gobj) {
@@ -4083,7 +4113,12 @@ void run_enemy(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uin
         return;
     }
     view_enter(rdram, partner);
+    const bool aimed = takes_anyone(rdram, word(rdram, gobj + kGObjObjId));  // (5-1's ball that turns fires on A or B)
+    uint8_t pad0[10];
+    for (int b = 0; aimed && b < 10; b++) pad0[b] = byte_at(rdram, kPlayerController0 + b);
+    if (aimed) write_pad(rdram, kPlayerController0, g.people[std::max(0, g.k[partner_of_slot(partner)].person)].pad);
     original(rdram, ctx);
+    for (int b = 0; aimed && b < 10; b++) byte_at(rdram, kPlayerController0 + b) = pad0[b];
     if (g_view.on) view_leave(rdram);
 }
 
@@ -4170,7 +4205,6 @@ void update_targets(uint8_t* rdram) {
 // another Kirby, which a lone Kirby inside it cannot do), else after a few
 // seconds.
 
-constexpr uint32_t kCaught = 0x800E8760;     // D_800E8760, per slot: caught by an enemy (until func_8016BD24_ovl3)
 constexpr uint32_t kCaughtHow = 0x800EA520;  // D_800EA520, per slot: the catch; high byte 0 for a Kirby
 constexpr uint32_t kLetGoFall = 1;           // func_8016BD24_ovl3(1): let go falling
 constexpr int kHiddenMost = 30;   // frames a partner stays hidden for no reason
