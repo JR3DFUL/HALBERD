@@ -32,6 +32,6 @@ Next, in this order
 
 Later
 - Custom levels, mod option pages for more types.
-- Split Co-Op's `co_op.cpp` by section; one list of HALBERD's memory areas.
+- One list of HALBERD's memory areas.
 
 Release notes (`docs/releases`): only what changed since the last release, no feature list.
