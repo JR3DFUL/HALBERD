@@ -106,7 +106,7 @@ struct Settings {
     int kirby_max_health = 6;           // 1 to 6 (coop.cpp, "health")
     bool infinite_flight = false;       // a cheat of HALBERD's own (cheats.cpp): puffed up, Kirby never tires (game_code.cpp)
     bool crystal_tracker = false;       // the level's crystal shards under the HUD's lives box (crystal_tracker.cpp)
-    int boss_battles_more = 0;          // Boss Battles too: 1 Waddle Dee, 2 Adeleine, 4 King Dedede (boss_battles.cpp)
+    int boss_battles_more = 0;          // Boss Battles too: 1 Waddle Doo, 2 Adeleine, 4 King Dedede (boss_battles.cpp)
     bool boss_battles_random = false;   // Boss Battles in a new order every run
     bool coop = false;                  // a second Kirby on controller 2 (coop.cpp)
     int coop_boss_scale = 100;          // co-op: % of a boss's own health added per extra player

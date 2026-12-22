@@ -169,7 +169,7 @@ void apply_included() {
                                      : d.kirby_max_health;
     s.crystal_tracker = on(kCrystals);
     s.boss_battles_more = !on(kBosses) ? 0
-                                       : (flag(kBosses, "waddle_dee", true) ? 1 : 0) + (flag(kBosses, "adeleine", true) ? 2 : 0) +
+                                       : (flag(kBosses, "waddle_doo", true) ? 1 : 0) + (flag(kBosses, "adeleine", true) ? 2 : 0) +
                                              (flag(kBosses, "dedede", true) ? 4 : 0);
     s.boss_battles_random = on(kBosses) && flag(kBosses, "random_order", false);
 }

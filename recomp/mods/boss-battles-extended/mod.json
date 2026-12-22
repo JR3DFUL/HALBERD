@@ -13,9 +13,9 @@
     "config_schema": {
         "options": [
             {
-                "id": "waddle_dee",
-                "name": "Include Waddle Dee",
-                "description": "Adds the possessed Waddle Dee's fight from 1-1.",
+                "id": "waddle_doo",
+                "name": "Include Waddle Doo",
+                "description": "Adds Waddle Doo's fight from 1-1.",
                 "type": "Bool",
                 "default": true
             },
@@ -28,7 +28,7 @@
             },
             {
                 "id": "dedede",
-                "name": "Include Dedede",
+                "name": "Include King Dedede",
                 "description": "Adds King Dedede's fight from 1-3.",
                 "type": "Bool",
                 "default": true
