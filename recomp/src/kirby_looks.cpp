@@ -9,16 +9,6 @@
 // body's palette n (images 0x303A3, 0x303A5, 0x303A7, 0x303A9) and the arms'
 // and feet's primitive colour n. They are read from the ROM once: player n's
 // is the n-th, unless a mod gives it another.
-//
-// For mods (imported from "*"; KirbyLook is u16 body[16]; u32 arms, feet, whole_eyes):
-//   s32  halberd_mod_on(void)                        whether the mod is on (the code of the mods
-//                                                    HALBERD comes with is loaded either way)
-//   s32  halberd_option_line(const char* option, char* out, s32 size)
-//                                                    what the picked option's line has after its
-//                                                    name in the options_from file; 0: none
-//   void halberd_option_unread(const char* option)   that made no sense: the menu says so
-//   s32  halberd_game_kirby(s32 color, KirbyLook*)   the game's own, 0 pink to 3 blue; 0: not read yet
-//   void halberd_set_kirby(s32 player, KirbyLook*)   player 0-3's (0 without co-op too); NULL: its own again
 
 #include <algorithm>
 #include <array>
@@ -29,9 +19,6 @@
 #include <vector>
 
 #include "librecomp/game.hpp"
-#include "librecomp/helpers.hpp"
-#include "librecomp/mods.hpp"
-#include "librecomp/overlays.hpp"
 
 #include "halberd.hpp"
 #include "kirby_looks.hpp"
@@ -144,27 +131,15 @@ void look_to(uint8_t* rdram, uint32_t at, const KirbyLook& l) {
     word(rdram, at + 40) = l.whole_eyes ? 1 : 0;
 }
 
-void mod_on(uint8_t*, recomp_context* ctx, size_t mod_index) {
-    ctx->r2 = halberd::included_mod_on(recomp::mods::get_mod_id(mod_index)) ? 1 : 0;
-}
-void option_line(uint8_t* rdram, recomp_context* ctx, size_t mod_index) {
-    const std::string line = halberd::mod_option_line(recomp::mods::get_mod_id(mod_index), _arg_string<0>(rdram, ctx));
-    const gpr out = ctx->r5;
-    const size_t size = static_cast<uint32_t>(ctx->r6);
-    const bool ok = !line.empty() && line.size() < size;
-    for (size_t i = 0; ok && i <= line.size(); i++) MEM_B(i, out) = i < line.size() ? line[i] : 0;
-    ctx->r2 = ok ? 1 : 0;
-}
-void option_unread(uint8_t* rdram, recomp_context* ctx, size_t mod_index) {
-    halberd::mod_option_unread(recomp::mods::get_mod_id(mod_index), _arg_string<0>(rdram, ctx));
-}
-void game_kirby(uint8_t* rdram, recomp_context* ctx) {
+} // namespace
+
+void halberd::mod_game_kirby(uint8_t* rdram, recomp_context* ctx) {
     const int32_t color = static_cast<int32_t>(ctx->r4);
     const bool ok = g.read && color >= 0 && color < kKirbyPlayers;
     if (ok) look_to(rdram, static_cast<uint32_t>(ctx->r5), g.own[color]);
     ctx->r2 = ok ? 1 : 0;
 }
-void set_kirby(uint8_t* rdram, recomp_context* ctx) {
+void halberd::mod_set_kirby(uint8_t* rdram, recomp_context* ctx) {
     const int32_t player = static_cast<int32_t>(ctx->r4);
     const uint32_t from = static_cast<uint32_t>(ctx->r5);
     if (!g.read || player < 0 || player >= kKirbyPlayers) return;
@@ -173,16 +148,6 @@ void set_kirby(uint8_t* rdram, recomp_context* ctx) {
     if (look == g.now[player]) return;
     g.now[player] = look;
     g.generation++;
-}
-
-} // namespace
-
-void halberd::register_mod_exports() {
-    recomp::overlays::register_ext_base_export("halberd_mod_on", mod_on);
-    recomp::overlays::register_ext_base_export("halberd_option_line", option_line);
-    recomp::overlays::register_ext_base_export("halberd_option_unread", option_unread);
-    recomp::overlays::register_base_export("halberd_game_kirby", game_kirby);
-    recomp::overlays::register_base_export("halberd_set_kirby", set_kirby);
 }
 
 // Once per game update, on the game's thread, until the game's own are read

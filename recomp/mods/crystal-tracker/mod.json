@@ -1,13 +1,12 @@
 {
-    "game_id": "kirby64",
-    "id": "halberd_crystal_tracker",
-    "version": "1.0.0",
-    "display_name": "Crystal Tracker",
-    "short_description": "Crystal shards on the HUD.",
-    "description": "Shows the level's three crystal shards under the lives box.",
-    "authors": [
+    "authors" : [
         "HALBERD"
     ],
-    "minimum_recomp_version": "0.2.2",
-    "enabled_by_default": false
+    "description" : "Shows the level's three crystal shards under the lives box.",
+    "display_name" : "Crystal Tracker",
+    "game_id" : "kirby64",
+    "id" : "halberd_crystal_tracker",
+    "minimum_recomp_version" : "0.3.1",
+    "short_description" : "Crystal shards on the HUD.",
+    "version" : "1.0.0"
 }

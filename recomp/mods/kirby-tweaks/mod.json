@@ -1,41 +1,40 @@
 {
-    "game_id": "kirby64",
-    "id": "halberd_kirby_tweaks",
-    "version": "1.0.0",
-    "display_name": "Kirby Tweaks",
-    "short_description": "Speed and maximum health.",
-    "description": "Kirby's speed along the path and his maximum health.",
-    "authors": [
+    "authors" : [
         "HALBERD"
     ],
-    "minimum_recomp_version": "0.2.2",
-    "enabled_by_default": false,
-    "config_schema": {
-        "options": [
+    "config_schema" : {
+        "options" : [
             {
-                "id": "speed",
-                "name": "Speed",
-                "description": "Kirby's speed, as a multiple of the original.",
-                "type": "Number",
-                "min": 1,
-                "max": 3,
-                "step": 0.25,
-                "precision": 2,
-                "percent": false,
-                "default": 1.5
+                "default" : 1.5,
+                "description" : "Kirby's speed, as a multiple of the original.",
+                "id" : "speed",
+                "max" : 3,
+                "min" : 1,
+                "name" : "Speed",
+                "percent" : false,
+                "precision" : 2,
+                "step" : 0.25,
+                "type" : "Number"
             },
             {
-                "id": "max_health",
-                "name": "Max Health",
-                "description": "The most health Kirby can have.",
-                "type": "Number",
-                "min": 1,
-                "max": 6,
-                "step": 1,
-                "precision": 0,
-                "percent": false,
-                "default": 6
+                "default" : 6,
+                "description" : "The most health Kirby can have.",
+                "id" : "max_health",
+                "max" : 6,
+                "min" : 1,
+                "name" : "Max Health",
+                "percent" : false,
+                "precision" : 0,
+                "step" : 1,
+                "type" : "Number"
             }
         ]
-    }
+    },
+    "description" : "Kirby's speed along the path and his maximum health.",
+    "display_name" : "Kirby Tweaks",
+    "game_id" : "kirby64",
+    "id" : "halberd_kirby_tweaks",
+    "minimum_recomp_version" : "0.3.1",
+    "short_description" : "Speed and maximum health.",
+    "version" : "1.0.0"
 }

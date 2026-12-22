@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Kirby Colors, a mod HALBERD comes with: game code that runs with the
-// game's own, built by build.sh.
+// game's own, built by mod-api/build.sh.
 //
 // Each player's Kirby in one of the colors in colors.txt. The minigames' (model
 // 0x300B8) is drawn with one of four palettes (images 0x303A3, 0x303A5,
@@ -12,34 +12,7 @@
 // color n. In the levels and the story HALBERD draws the players' Kirbys (one,
 // or Co-Op's) in the colors given to halberd_set_kirby.
 
-typedef unsigned char u8;
-typedef unsigned short u16;
-typedef unsigned int u32;
-typedef int s32;
-
-#define IN_SECTION(name) __attribute__((section(name), noinline, used))
-#define HOOK(func)        IN_SECTION(".recomp_hook." func)         // runs before a game function
-#define HOOK_RETURN(func) IN_SECTION(".recomp_hook_return." func)  // runs after it
-#define IMPORT(ret, name, args)                                                                          \
-    _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wreturn-type\"")                \
-        _Pragma("clang diagnostic ignored \"-Wunused-parameter\"")                                       \
-            __attribute__((noinline, weak, used, section(".recomp_import.*"))) ret name args {}          \
-    _Pragma("clang diagnostic pop")
-
-typedef struct {
-    u16 body[16];     // the body's palette, RGBA5551
-    u32 arms, feet;   // 0xRRGGBB00
-    u32 whole_eyes;   // HALBERD: the whole eyes of its faces in one color
-} KirbyLook;
-
-// The runtime's and HALBERD's (recomp/src/kirby_looks.cpp).
-IMPORT(u32, recomp_get_config_u32, (const char* option))
-IMPORT(void*, recomphook_get_return_ptr, (void))
-IMPORT(s32, halberd_mod_on, (void))
-IMPORT(s32, halberd_option_line, (const char* option, char* out, s32 size))
-IMPORT(void, halberd_option_unread, (const char* option))
-IMPORT(s32, halberd_game_kirby, (s32 color, KirbyLook* out))
-IMPORT(void, halberd_set_kirby, (s32 player, const KirbyLook* look))
+#include "halberd_mod.h"
 
 // The game's variables (recomp/symbols/kirby.us.data.syms.toml).
 extern u32 gGameState;

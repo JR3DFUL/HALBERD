@@ -387,19 +387,14 @@ namespace halberd {
     std::vector<std::string> mods_load_order();
     void mod_move(const std::string& id, int by);
 
-    // ------------------------------------------------------------ crystal_tracker.cpp
-    // [enhancements] crystal_tracker: the level's crystal shards under the
-    // HUD's lives box, made shorter (wraps draw_kirby_lives).
-    void crystal_tracker_around_lives(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+    // ------------------------------------------------------------ mod_exports.cpp
+    void register_mod_exports();  // what mods can call of HALBERD's (mod-api/halberd_mod.h), before they load
+    int kirby_full_health();      // the most health a Kirby has: 6, or as a mod says
 
     // ------------------------------------------------------------ kirby_looks.cpp
-    void register_mod_exports();            // what mods can call of HALBERD's, before they load
+    void mod_game_kirby(uint8_t* rdram, recomp_context* ctx);  // (exports)
+    void mod_set_kirby(uint8_t* rdram, recomp_context* ctx);
     void kirby_looks_frame(uint8_t* rdram);  // once per game update (func_80000510)
-
-    // ------------------------------------------------------------ boss_battles.cpp
-    // Boss Battles Extended: three more bosses, a random order.
-    void boss_battles_around_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);      // func_800A34C8
-    void boss_battles_around_crystal(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801D447C_ovl8
 
     // ------------------------------------------------------------ achievements.cpp
     // Recomp Achievements (RecompLauncher): once per game update, the entry
@@ -434,7 +429,6 @@ namespace halberd {
     void coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80123354
     void coop_around_hud_pip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // draw_hp_segment
     void coop_around_hud_power(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BDAA8
-    void around_change_hp(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // change_kirby_hp: Max Health
     void coop_around_hud_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BD6E0
     void coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_8011D40C
     void coop_around_crush(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
@@ -488,7 +482,7 @@ namespace halberd {
     void coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80154D60_ovl6
     void coop_around_title(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // func_80151CEC_ovl4
     void coop_around_battle_results(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80182FE8_ovl5
-    bool coop_battles_perfect();  // (every player's health full after the Boss Battles)
+    void coop_around_battles(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800A34C8
     void coop_around_actor_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8019E128_ovl7
     void coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_800AB2C0
     void coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800AB314

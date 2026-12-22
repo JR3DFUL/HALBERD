@@ -2331,17 +2331,9 @@ int candy_left(uint8_t* rdram, int i) {
     return (ks_get(rdram, i, kKsCandyOn, 1) & 1) != 0 ? static_cast<int>(ks_get(rdram, i, kKsCandyLeft, 2)) : 0;
 }
 
-// Kirby Tweaks' Max Health: gKirbyHp (whose turn it is in co-op) no higher,
-// in a level the player plays. True if it was.
-bool g_health_capped = false;
+// The most health a Kirby has.
 float full_health() {
-    return static_cast<float>(halberd::settings().kirby_max_health);
-}
-bool cap_health(uint8_t* rdram) {
-    if (!g_health_capped || !(word_float(rdram, kKirbyHp) > full_health())) return false;
-    word(rdram, kKirbyHp) = word(rdram, kHpOfSlot) = float_bits(full_health());
-    word(rdram, kHudHpTarget) = static_cast<uint32_t>(full_health());
-    return true;
+    return static_cast<float>(halberd::kirby_full_health());
 }
 
 // Kirby t takes `gain` health from the share (each pip ticking up with
@@ -5245,13 +5237,6 @@ void halberd::coop_around_hud_pip(uint8_t* rdram, recomp_context* ctx, recomp_fu
 }
 // func_800BD6E0: the HUD's health, a pip at a time toward its target (the
 // lead's); the partners' pips go along.
-// change_kirby_hp(health): co-op's rides ("dedede"), then Max Health (the
-// game stops it at 6 itself).
-void halberd::around_change_hp(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    coop_around_change_hp(rdram, ctx, original);
-    if (cap_health(rdram)) ctx->r2 = static_cast<int32_t>(word(rdram, kHudHpTarget));
-}
-
 void halberd::coop_around_hud_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     original(rdram, ctx);
     if (settings().coop && !g.swapped) tick_partner_pips(rdram, ctx);
@@ -5433,9 +5418,8 @@ void halberd::coop_colours(uint8_t* rdram) {
 }
 
 void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
-    cap_health(rdram);
     for_partners([&](int i) {
-        if (g_health_capped && playing(rdram, i) && health(rdram, i) > full_health()) set_partner_health(i, full_health());
+        if (level_played(rdram) && playing(rdram, i) && health(rdram, i) > full_health()) set_partner_health(i, full_health());
     });
     if (g.k[0].person < 0) g.k[0].person = 0;
     update_pads();
@@ -8534,13 +8518,16 @@ void select_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, u
 
 } // namespace
 
-// The mode calls a won run perfect by gKirbyHp, the lead's: with others, only
-// if they all have full health and nobody went down.
-bool halberd::coop_battles_perfect() {
+// func_800A34C8: the Boss Battles, from the first boss to the last. They call
+// a won run perfect by gKirbyHp, the lead's: with others, only if they all have
+// full health and nobody went down.
+void halberd::coop_around_battles(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    constexpr uint32_t kResult = 0x800D6B6C, kWon = 2, kPerfect = 3;  // D_800D6B6C
+    original(rdram, ctx);
+    if (!settings().coop || word(rdram, kResult) != kPerfect) return;
     for (int p = 0; p < kPlayers; p++) {
-        if (g_start.lost[p] || g_start.hurt[p]) return false;
+        if (g_start.lost[p] || g_start.hurt[p]) word(rdram, kResult) = kWon;
     }
-    return true;
 }
 
 // func_800F6AD4(mode): a level's run (a room, until it changes level or
@@ -8572,12 +8559,9 @@ void halberd::coop_around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_
             fflush(stdout);
         }
     }
-    g_health_capped = play;
-    cap_health(rdram);
     g_start.pending = play && settings().coop && g_start.last_end != kLevelEndNextArea;
     original(rdram, ctx);
     g_start.pending = false;
-    g_health_capped = false;
     if (!play) return;
     g_start.last_end = word(rdram, kLevelEndKindAt);
     if (battles) g_start.last_end = g_start.last_end == 6 || last_boss_of_all || word(rdram, kBattles) == 1 ? 6 : kLevelEndNextArea;

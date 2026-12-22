@@ -1,0 +1,15 @@
+[manifest]
+id = "halberd_crystal_tracker"
+version = "1.0.0"
+display_name = "Crystal Tracker"
+short_description = "Crystal shards on the HUD."
+description = "Shows the level's three crystal shards under the lives box."
+authors = ["HALBERD"]
+game_id = "kirby64"
+minimum_recomp_version = "0.3.1"
+
+[inputs]
+elf_path = "build/mod.elf"
+mod_filename = "crystal-tracker"
+func_reference_syms_file = "../../../symbols/kirby.us.syms.toml"
+data_reference_syms_files = ["../../../symbols/kirby.us.data.syms.toml"]

@@ -716,17 +716,21 @@ private:
 
     void enhancements() {
         const char* e = "enhancements";
-        get_double(e, "kirby_speed", s_.kirby_speed, 1.0, 3.0);
-        // Older files have only kirby_speed: a speed other than 1 meant on.
-        if (find(e, "kirby_speed_enabled") == nullptr && find(e, "kirby_speed") != nullptr) {
-            s_.kirby_speed_enabled = s_.kirby_speed != 1.0;
+        {  // older files: what became Kirby Tweaks and Crystal Tracker
+            double speed = 1.5;
+            get_double(e, "kirby_speed", speed, 1.0, 3.0);
+            bool on = find(e, "kirby_speed") != nullptr && speed != 1.0;  // (at first there was only the speed)
+            get_bool(e, "kirby_speed_enabled", on);
+            get_bool(e, "infinite_flight", s_.infinite_flight);
+            s_.infinite_flight = s_.infinite_flight && on;  // (it was part of it)
+            bool crystals = false;
+            get_bool(e, "crystal_tracker", crystals);
+            s_.old_mods = {{"halberd_kirby_tweaks", "", on ? 1.0 : 0.0}, {"halberd_kirby_tweaks", "speed", speed},
+                           {"halberd_crystal_tracker", "", crystals ? 1.0 : 0.0}};
         }
-        get_bool(e, "kirby_speed_enabled", s_.kirby_speed_enabled);
-        get_bool(e, "infinite_flight", s_.infinite_flight);
         known_.insert("enhancements.widescreen_objects");  // older files: now always on
         known_.insert("enhancements.menus_4_3");  // older files: menus are always widescreen now
         known_.insert("enhancements.cutscenes_4_3");  // older files: cutscenes always keep their 4:3 picture now
-        get_bool(e, "crystal_tracker", s_.crystal_tracker);
         get_bool(e, "coop", s_.coop);
         {
             bool old = true;  // older files' coop_boss_health = false: no scaling
@@ -1289,10 +1293,6 @@ bool save_settings_changes(const std::filesystem::path& file, const Settings& be
     return true;
 }
 
-double kirby_speed_now() {
-    return g_settings.kirby_speed_enabled ? g_settings.kirby_speed : 1.0;
-}
-
 bool infinite_flight_now() {
     return g_settings.infinite_flight;
 }
@@ -1314,12 +1314,12 @@ std::string settings_summary() {
     std::string ports = s.connected_ports == 0 ? "auto" : std::to_string(s.connected_ports);
     snprintf(buf, sizeof(buf),
              "window %dx%d %s, vsync %s | api %s, resolution %s, msaa %s, aspect %s, filtering %s, "
-             "refresh %s | volume %s%% | kirby speed %sx | keyboard port %d, "
+             "refresh %s | volume %s%% | keyboard port %d, "
              "connected ports %s, stick %s, deadzone %s, rumble %s%%",
              s.window_width, s.window_height, s.fullscreen ? "fullscreen" : "windowed", s.vsync ? "on" : "off",
              enum_name(kApiNames, s.api), res.c_str(), enum_name(kMsaaNames, s.msaa), aspect.c_str(),
              enum_name(kFilteringNames, s.filtering), enum_name(kRefreshNames, s.refresh_rate),
-             fmt_double(s.volume).c_str(), fmt_double(kirby_speed_now()).c_str(),
+             fmt_double(s.volume).c_str(),
              s.keyboard_port, ports.c_str(), enum_name(kStickNames, s.stick),
              fmt_double(s.deadzone).c_str(), fmt_double(s.rumble).c_str());
     return buf;

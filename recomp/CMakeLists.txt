@@ -242,9 +242,8 @@ add_executable(halberd-recomp
     src/s2dex_bg_copy.cpp
     src/texture_filter.cpp
     src/coop.cpp
-    src/crystal_tracker.cpp
     src/kirby_looks.cpp
-    src/boss_battles.cpp
+    src/mod_exports.cpp
     src/achievements.cpp
     src/border_zoom.cpp
     src/interp_guard.cpp

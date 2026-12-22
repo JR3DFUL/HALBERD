@@ -404,7 +404,7 @@ std::shared_ptr<Cheat> flight_cheat() {
     c->info.name = "Infinite Flight";
     auto& s = halberd::settings_for_menu();
     // Before it was a cheat: [enhancements] infinite_flight, with Kirby's movement on.
-    const bool before = s.kirby_speed_enabled && s.infinite_flight;
+    const bool before = s.infinite_flight;
     const bool listed = std::any_of(s.cheats.begin(), s.cheats.end(), [](const auto& e) { return e.first == kFlight; });
     if (!listed) settings_entry(kFlight) = before;
     c->enabled.store(settings_entry(kFlight));

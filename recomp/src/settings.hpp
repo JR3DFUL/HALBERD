@@ -100,17 +100,18 @@ struct Settings {
     // [audio]
     double volume = 100.0;  // percent
 
-    // The mods HALBERD comes with: their switches and options, which are
-    // [mods] and librecomp's (mods.cpp copies them here). Older files have
-    // them in [enhancements].
-    bool kirby_speed_enabled = false;
-    double kirby_speed = 1.5;           // multiple of Kirby's own speed, 1 to 3 (game_code.cpp)
-    int kirby_max_health = 6;           // 1 to 6 (coop.cpp, "health")
+    // An older file's [enhancements], before they were mods: a mod's switch
+    // ("" for the option) or option (mods.cpp, take_old_settings).
+    struct OldModSetting {
+        std::string mod, option;
+        double value = 0.0;
+        bool operator==(const OldModSetting&) const = default;
+    };
+    std::vector<OldModSetting> old_mods;
+
+    // Co-op's switch and options, which are [mods] and librecomp's (mods.cpp
+    // copies them here).
     bool infinite_flight = false;       // a cheat of HALBERD's own (cheats.cpp): puffed up, Kirby never tires (game_code.cpp)
-    bool crystal_tracker = false;       // the level's crystal shards under the HUD's lives box (crystal_tracker.cpp)
-    int boss_battles_more = 0;          // Boss Battles too: 1 Waddle Doo, 2 Adeleine, 4 King Dedede (boss_battles.cpp)
-    bool boss_battles_random = false;   // Boss Battles in a new order every run
-    bool planets_back = false;          // B on the planet select goes back to the file select (game_code.cpp)
     bool coop = false;                  // a second Kirby on controller 2 (coop.cpp)
     int coop_boss_scale = 100;          // co-op: % of a boss's own health added per extra player
     bool coop_deaths_use_lives = true;  // co-op: a Kirby going down costs a life (none left: back with half the health)
@@ -180,7 +181,6 @@ bool save_settings_changes(const std::filesystem::path& file, const Settings& be
 int load_settings(const std::filesystem::path& file);
 
 // Kirby's speed multiple in effect: 1 unless the enhancement is on.
-double kirby_speed_now();
 bool infinite_flight_now();
 
 // One line describing the settings in effect, for the startup log.

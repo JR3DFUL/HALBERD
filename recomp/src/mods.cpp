@@ -82,11 +82,8 @@ std::list<Included> g_included;
 
 // Those whose code is in the program.
 constexpr const char* kCoop = "halberd_co_op";
-constexpr const char* kTweaks = "halberd_kirby_tweaks";
-constexpr const char* kTweaksBefore = "halberd_kirbys_movement";  // its id at first, folder kirbys-movement
-constexpr const char* kCrystals = "halberd_crystal_tracker";
-constexpr const char* kBosses = "halberd_boss_battles_extended";
-constexpr const char* kBack = "halberd_back_to_main_menu";
+constexpr std::pair<const char*, const char*> kRenamed[] = {{"halberd_kirbys_movement", "halberd_kirby_tweaks"}};  // ids, before and now
+constexpr const char* kRenamedFolder = "kirbys-movement";  // the first's
 
 std::mutex g_mutex;  // the lists below (the menu's thread, the game's)
 std::vector<halberd::ModInfo> g_mods;
@@ -248,7 +245,7 @@ void place_included() {
     for (const auto& entry : fs::directory_iterator(from, ec)) {
         const nlohmann::json j = nlohmann::json::parse(manifest(entry.path()), nullptr, false);
         const std::string id = j.is_object() ? j.value("id", "") : "";
-        if (!id.starts_with("halberd_") || id == kTweaksBefore) continue;
+        if (!id.starts_with("halberd_") || id == kRenamed[0].first) continue;
         Included& m = g_included.emplace_back();
         m.id = id;
         m.folder = entry.path().filename();
@@ -256,14 +253,14 @@ void place_included() {
         fs::remove((mods_dir() / m.folder).concat(".nrm"), ec);  // (one it was before)
         if (!place_folder(m, entry.path(), mods_dir() / m.folder)) fprintf(stderr, "[halberd] mods: could not write %s\n", m.folder.string().c_str());
     }
-    if (manifest(mods_dir() / "kirbys-movement").find(kTweaksBefore) != std::string::npos) {
-        fs::remove_all(mods_dir() / "kirbys-movement", ec);  // (kirby-tweaks now)
+    if (manifest(mods_dir() / kRenamedFolder).find(kRenamed[0].first) != std::string::npos) {
+        fs::remove_all(mods_dir() / kRenamedFolder, ec);  // (kirby-tweaks now)
     }
     // A mod the player put beside the program's own: into the mods folder.
     for (const auto& entry : fs::directory_iterator(from, ec)) {
         const fs::path to = mods_dir() / entry.path().filename();
         std::error_code copy_ec;
-        if (entry.path().filename() == "kirbys-movement") continue;  // (left there by an older HALBERD)
+        if (entry.path().filename() == kRenamedFolder) continue;  // (left there by an older HALBERD)
         if (!fs::exists(to, copy_ec)) fs::copy(entry.path(), to, fs::copy_options::recursive, copy_ec);
     }
 }
@@ -426,16 +423,6 @@ void apply_included() {
     s.coop_boss_scale = static_cast<int>(std::clamp(std::lround(number(kCoop, "boss_health", d.coop_boss_scale)), 0l, 400l));
     s.coop_friendly_fire = flag(kCoop, "friendly_fire", d.coop_friendly_fire);
     s.coop_flight_exhaustion = static_cast<int>(std::clamp(std::lround(number(kCoop, "flight_exhaustion", d.coop_flight_exhaustion)), 0l, 400l));
-    s.kirby_speed_enabled = on(kTweaks);
-    s.kirby_speed = std::clamp(number(kTweaks, "speed", d.kirby_speed), 1.0, 3.0);
-    s.kirby_max_health = on(kTweaks) ? static_cast<int>(std::clamp(std::lround(number(kTweaks, "max_health", d.kirby_max_health)), 1l, 6l))
-                                     : d.kirby_max_health;
-    s.crystal_tracker = on(kCrystals);
-    s.boss_battles_more = !on(kBosses) ? 0
-                                       : (flag(kBosses, "waddle_doo", true) ? 1 : 0) + (flag(kBosses, "adeleine", true) ? 2 : 0) +
-                                             (flag(kBosses, "dedede", true) ? 4 : 0);
-    s.planets_back = on(kBack);
-    s.boss_battles_random = on(kBosses) && flag(kBosses, "random_order", false);
 }
 
 // Settings written before the included mods were mods ([enhancements]).
@@ -447,14 +434,19 @@ void take_old_settings(const std::string& id) {
         rm::set_mod_config_value(id, "boss_health", static_cast<double>(s.coop_boss_scale));
         rm::set_mod_config_value(id, "friendly_fire", s.coop_friendly_fire);
         rm::set_mod_config_value(id, "flight_exhaustion", static_cast<double>(s.coop_flight_exhaustion));
-    } else if (id == kTweaks) {
-        const bool* before = setting(kTweaksBefore);
-        set_setting(id, before != nullptr ? *before : s.kirby_speed_enabled);
-        rm::set_mod_config_value(id, "speed", s.kirby_speed);
-    } else if (id == kCrystals) {
-        set_setting(id, s.crystal_tracker);
-    } else {
-        set_setting(id, false);
+        return;
+    }
+    set_setting(id, false);
+    for (const auto& old : s.old_mods) {
+        if (old.mod != id) continue;
+        if (old.option.empty()) {
+            set_setting(id, old.value != 0.0);
+        } else {
+            rm::set_mod_config_value(id, old.option, old.value);
+        }
+    }
+    for (const auto& [before, now] : kRenamed) {
+        if (const bool* was = setting(before); was != nullptr && id == now) set_setting(id, *was);
     }
 }
 

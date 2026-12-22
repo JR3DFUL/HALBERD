@@ -260,32 +260,6 @@ void around_planets(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original
     g_planet_middle = false;  // (it starts at an end)
     original(rdram, ctx);
 }
-// func_80158428_ovl4: the planet select's buttons, once a frame while it waits
-// for one. The mod Back to Main Menu: B leaves it as A does, but for the file
-// select (D_800D6B78, which the game's loop asks for after it), with the stage
-// select's sound for B. Not in a move, nor in its first frames.
-recomp_func_t* g_play_sound = nullptr;
-void around_planet_input(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    auto at = [&](uint32_t a) -> uint32_t& { return *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC)); };
-    constexpr uint32_t kCurrentObject = 0x8004A7C4, kWait = 0x800E9AA0, kMoving = 0x800E9C60;  // (by slot)
-    constexpr uint32_t kChosen = 0x8015C710, kBack = 0x800D6B78, kPad = 0x80048F20;  // gPlayerControllers[0]: held, pressed
-    constexpr uint32_t kB = 0x4000, kSoundBack = 0x276;
-    const uint32_t object = at(kCurrentObject);
-    if (halberd::settings().planets_back && object != 0) {
-        const uint32_t slot = at(object);
-        if ((at(kPad) & kB) != 0 && at(kWait + 4 * slot) == 0 && at(kMoving + 4 * slot) == 0) {
-            at(kChosen) = 1;
-            at(kBack) = 1;
-            if (g_play_sound != nullptr) {
-                recomp_context c = *ctx;
-                c.r4 = kSoundBack;
-                g_play_sound(rdram, &c);
-            }
-            return;
-        }
-    }
-    original(rdram, ctx);
-}
 void around_planet_move(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const bool first = ctx->r4 == 0, on = ctx->r6 == 2;
     if (first && on == g_planet_middle) halberd::skip_between_frame();
@@ -305,9 +279,7 @@ constexpr Wrap kWraps[] = {
     {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
     {"func_8009E8F4", nullptr, around_particles},   // the 2D effects (widescreen)
     {"func_800BB98C", nullptr, around_wipe},        // the star wipe (widescreen)
-    {"func_800A34C8", nullptr, halberd::boss_battles_around_run},           // Boss Battles (boss_battles.cpp)
-    {"func_801D447C_ovl8", nullptr, halberd::boss_battles_around_crystal},  // the crystal a boss leaves there
-    {"draw_kirby_lives", nullptr, halberd::crystal_tracker_around_lives},  // the HUD's lives (crystal_tracker.cpp)
+    {"func_800A34C8", nullptr, halberd::coop_around_battles},  // the Boss Battles
     // co-op (coop.cpp)
     {"omGUpdateObj", nullptr, halberd::coop_around_update},
     {"omGDispatchProc", nullptr, halberd::coop_around_process},
@@ -334,7 +306,6 @@ constexpr Wrap kWraps[] = {
     {"func_801DC98C_ovl17", nullptr, halberd::coop_around_last_boss_camera},
     {"func_801DBA8C_ovl17", nullptr, halberd::coop_around_last_boss_tick},  // Kirby's frame there
     {"func_80159828_ovl4", nullptr, around_planets},  // the planet select starts
-    {"func_80158428_ovl4", nullptr, around_planet_input},  // the planet select's buttons
     {"func_80158E98_ovl4", nullptr, around_planet_move},  // the planet select: on to another planet
     {"func_800FBA98", nullptr, halberd::coop_around_camera},  // a level's camera
     {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},
@@ -406,7 +377,7 @@ constexpr Wrap kWraps[] = {
     {"func_80169430_ovl3", nullptr, halberd::coop_around_caught},  // an enemy catches a Kirby
     {"func_8011E244", nullptr, halberd::coop_around_stood_on},  // the moving piece Kirby stands on (3-3's logs)
     {"func_800F8560", nullptr, halberd::coop_around_area_kind},  // the area's kind: a partner's start in a Dedede area is a plain one
-    {"change_kirby_hp", nullptr, halberd::around_change_hp},  // Max Health; a hit on a helper's ride
+    {"change_kirby_hp", nullptr, halberd::coop_around_change_hp},  // a hit on a helper's ride
 };
 
 // Game functions the hook functions call, resolved when the code is built.
@@ -463,40 +434,6 @@ inline gpr bits_of(float f) {
     uint32_t u;
     std::memcpy(&u, &f, sizeof(u));
     return static_cast<gpr>(static_cast<int32_t>(u));
-}
-
-// Kirby's speed. func_800B531C is Kirby's movement tick; at 0x800B54C8,
-// `swc1 $f8, %lo(D_800E64D0)($at)` stores this frame's speed along the
-// path (his own speed plus any push) into his slot of D_800E64D0, which the
-// track code then moves him by. The function puts his own speed back
-// afterwards, so scaling the stored value changes how far he moves each
-// frame and nothing else (acceleration, top speed and animations keep
-// theirs). The instruction becomes `jal <this>`; its delay slot (`lhu $t2,
-// 0x160($a3)`) runs first and is untouched. Same spot as Kaze Emanuar's
-// double-speed GameShark code (810B54C8 ...), any multiple.
-//
-// Not in the title's demos (game states 4, 6 and 8: recorded buttons, which
-// a faster Kirby runs into enemies with) nor in the moves the game makes for
-// Kirby (actions 0x46-0x55, plydemo.c: doors, the warp star, getting on a
-// ride, King Dedede's launch): their last step is the exact distance left,
-// and a faster Kirby walks past the spot.
-bool speed_applies(uint8_t* rdram, gpr slot_word) {
-    const uint32_t state = static_cast<uint32_t>(MEM_W(0, static_cast<gpr>(static_cast<int32_t>(0x800BE4F0u))));
-    if (state == 4 || state == 6 || state == 8) return false;
-    const uint32_t offset = static_cast<uint32_t>(slot_word) - 0x800E64D0u;  // his slot * 4
-    const uint32_t action = static_cast<uint32_t>(MEM_W(0, static_cast<gpr>(static_cast<int32_t>(0x800DDC50u + offset))));
-    return action < 0x46 || action > 0x55;
-}
-
-void hook_kirby_speed(uint8_t* rdram, recomp_context* ctx) {
-    float speed = ctx->f8.fl;
-    const double k = halberd::kirby_speed_now();
-    if (k > 1.0 && k <= 3.0 && speed_applies(rdram, ctx->r1 + 0x64D0)) {
-        speed = static_cast<float>(speed * k);
-    }
-    uint32_t bits;
-    std::memcpy(&bits, &speed, sizeof(bits));
-    MEM_W(0x64D0, ctx->r1) = static_cast<int32_t>(bits);
 }
 
 // [enhancements] infinite_flight. func_80170D88_ovl3, puffed-up Kirby's
@@ -1135,8 +1072,7 @@ constexpr HookFuncDef kHookFuncs[] = {
     {"halberd_hook_yield_80020BB8", hook_yield_80020BB8},    // 0x80F00018, jal = 0x0C3C0006
     {"halberd_hook_yield_osGetTime", hook_yield_osGetTime},  // 0x80F00020, jal = 0x0C3C0008
     {"halberd_hook_state_800A2C80", hook_state_800A2C80},    // 0x80F00028, jal = 0x0C3C000A
-    {"halberd_hook_kirby_speed", hook_kirby_speed},          // 0x80F00030, jal = 0x0C3C000C
-    {"halberd_hook_logic_perspective", hook_logic_perspective},  // 0x80F00038, jal = 0x0C3C000E
+    {"halberd_hook_logic_perspective", hook_logic_perspective},  // 0x80F00030, jal = 0x0C3C000C
 };
 
 // ------------------------------------------------------------ threads
@@ -1932,7 +1868,6 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_func_80020EB4 = only_func_at(0x80020EB4);
     g_func_80020BB8 = only_func_at(0x80020BB8);
     g_func_800A2C80 = only_func_at(0x800A2C80);
-    g_play_sound = only_func_at(0x800A7678);
     g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
     halberd::coop_bind(only_func_at(0x800AEC08), only_func_at(0x800B1900), only_func_at(0x801103C4),
                        only_func_at(0x800A8BAC), only_func_at(0x800BD0E8), only_func_at(0x800BBFE0),

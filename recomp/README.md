@@ -84,9 +84,9 @@ save.
 To add Kirby colors or change them, edit `mods/kirby-colors/colors.txt` in the data folder and restart.
 Your changes stay when HALBERD is updated.
 
-The included mods are the folders in `recomp/mods`. Everything of Kirby Colors is in its folder: run
-`src/build.sh` there after changing its code, and commit what it makes. The others' code is still part of
-the program.
+The included mods are the folders in `recomp/mods`, each with its code in `src`. After changing one, run
+`recomp/mod-api/build.sh <folder>` and commit what it makes. What a mod can use of HALBERD is in
+`recomp/mod-api/halberd_mod.h`. Co-Op's code is still part of the program.
 
 ## Cheats
 
