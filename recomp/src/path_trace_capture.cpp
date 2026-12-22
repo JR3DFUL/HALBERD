@@ -414,6 +414,7 @@ struct VtxSlot {
     uint32_t color;   // 0xAABBGGRR
     bool lit;
     bool texgen;
+    bool object;      // of an object's own model (segment 4), not the level's
     uint32_t out;      // emitted vertex (lit ones are shared), valid for out_key
     uint32_t out_key;
 };
@@ -507,6 +508,27 @@ private:
               bool textured);
     void s2dex_object(uint8_t op, uint32_t addr);
     const float* texture_mean(int slot);
+
+    C4 triangle_color(VtxSlot* const v[3]);
+    void object_drawn(uint32_t model);
+    void add_glow(int view, const float pos[3], const C4& color, float area, float strength);
+    void triangle_glow(int view, VtxSlot* const v[3], float strength);
+    void particle_glows(int main_view);
+    void finish_glows(int main_view);
+    // What of the object being drawn gives off light, and how strongly.
+    struct {
+        float solid = 0.0f;    // all of it
+        float shapes = 0.0f;   // its see-through parts (flames, sparks, a poof)
+        bool sprites = false;  // its sprites, themselves only (the stars in space)
+    } object_;
+    bool from_object_ = false;  // the vertices loaded are its model's
+    struct GlowPart {  // parts of one thing: near each other, of one hue
+        int view;
+        float pos[3], color[3], weight, area;
+    };
+    std::vector<GlowPart> glow_parts_;
+    std::unordered_map<uint32_t, uint32_t> glow_materials_;
+
     struct Coverage {  // as RectRecord's
         int32_t slot = -1;
         float ak = 0.0f, ac = 1.0f;
@@ -651,6 +673,11 @@ void Capturer::reset_frame() {
     tris_.clear();
     rects_.clear();
     backdrop_ = {};
+    object_ = {};
+    from_object_ = false;
+    glow_parts_.clear();
+    glow_materials_.clear();
+    f.glows.clear();
     scene_started_ = false;
     lit_from_ = UINT32_MAX;
     materials_.clear();
@@ -753,6 +780,7 @@ void Capturer::load_vertices(uint32_t addr, int n, int v0) {
         xform_point(mv_, x, y, z, v.world);
         xform4(mvp_, x, y, z, v.clip);
         std::memcpy(&load_pos_[pos_at + uint32_t(i) * 3], v.world, sizeof(v.world));
+        v.object = from_object_;
         std::memcpy(v.prev, (prev != nullptr && uint32_t(i) < prev_n) ? prev + i * 3 : v.world, sizeof(v.prev));
         v.st[0] = float(int16_t(rd16(rdram_, a + 8))) * ss;
         v.st[1] = float(int16_t(rd16(rdram_, a + 10))) * ts;
@@ -1111,6 +1139,14 @@ void Capturer::triangle(int ia, int ib, int ic) {
     tris_.push_back(r);
     if (!scene_started_ && tri_kind_ == 1 && r.valid) backdrop_triangle(r.xy, v);
 
+    if (cv.perspective && v[0]->object && ((om_h_ >> 20) & 3) < 2) {
+        if (r.kind == 2 && !layer_ && object_.shapes > 0.0f) {
+            const float alpha = triangle_color(v).a;
+            if (alpha > 0.05f) triangle_glow(view, v, object_.shapes * std::min(alpha * 1.5f, 1.0f));
+        } else if (r.kind == 0 && object_.solid > 0.0f) {
+            triangle_glow(view, v, object_.solid);
+        }
+    }
     if (!scene_ok_ || !cv.perspective) return;
     View& vw = views_[view];
     if (vw.scene_tris == 0) {
@@ -1138,7 +1174,16 @@ void Capturer::triangle(int ia, int ib, int ic) {
     fn[1] = e1[2] * e2[0] - e1[0] * e2[2];
     fn[2] = e1[0] * e2[1] - e1[1] * e2[0];
     normalize3(fn);
-    const uint32_t mat_index = (geom_ & kGLighting) != 0 ? lit_material() : material_;
+    uint32_t mat_index = (geom_ & kGLighting) != 0 ? lit_material() : material_;
+    if (v[0]->object && !layer_ && (object_.solid > 0.0f || (object_.sprites && (f.materials[mat_index].flags & kCutout) != 0))) {
+        const auto [it, fresh] = glow_materials_.try_emplace(mat_index, uint32_t(f.materials.size()));
+        if (fresh) {
+            Material m = f.materials[mat_index];
+            m.flags |= kGlow;
+            f.materials.push_back(m);
+        }
+        mat_index = it->second;
+    }
     const Material& mat = f.materials[mat_index];
     const bool textured = mat.texture >= 0;
     const Tile& t = tiles_[mat_tile_];
@@ -1365,6 +1410,171 @@ void Capturer::backdrop_rect(float area, int tile, bool textured) {
     backdrop_.area += w;
 }
 
+// A triangle's colour, its texture's mean in it.
+C4 Capturer::triangle_color(VtxSlot* const v[3]) {
+    const uint32_t cycle = (om_h_ >> 20) & 3;
+    if (backdrop_key_ != material_key_) {
+        backdrop_key_ = material_key_;
+        backdrop_texel_ = {1, 1, 1, 1};
+        if (tex_on_) {
+            const float* m = texture_mean(texture_slot(tex_tile_, false));
+            backdrop_texel_ = {m[0], m[1], m[2], m[3]};
+        }
+    }
+    CombIn in;
+    in.prim = unpack(prim_);
+    in.env = unpack(env_);
+    in.prim_lod = prim_lod_;
+    in.tex0 = in.tex1 = backdrop_texel_;
+    in.shade = {0, 0, 0, 0};
+    for (int k = 0; k < 3; k++) {
+        const uint32_t c = v[k]->color;  // 0xAABBGGRR
+        in.shade.r += float(c & 0xFF) / 765.0f;
+        in.shade.g += float((c >> 8) & 0xFF) / 765.0f;
+        in.shade.b += float((c >> 16) & 0xFF) / 765.0f;
+        in.shade.a += float(c >> 24) / 765.0f;
+    }
+    return eval_combiner(comb_, cycle == 1, in);
+}
+
+// ---------------------------------------------------------------- glow
+//
+// What gives off light, by what the game says it is drawing: an object sets
+// its model as segment 4, and the object lists have its kind.
+//   - stars to pick up, power stars, crystals, enemies that give Burning,
+//     Pix's three (each in its colour), and on the planet select Pop Star;
+//   - what is see-through of Kirby's, the enemies' and the items' models: the
+//     flames, ice and sparks of the powers, bombs, an enemy's end;
+//   - the game's particles (func_8009E8F4), but a level's own (its petals and
+//     snow, banks 6 and 7).
+// Each lights in its own colour, a grey one (dust, smoke) hardly. Parts near
+// each other and of one colour are one light.
+
+void Capturer::object_drawn(uint32_t model) {
+    constexpr uint32_t kJob = 0x800DD710, kModelAt = 0x800DF4D0, kModelId = 0x800E02D0, kRecord = 0x800E1B50;  // by slot
+    constexpr uint32_t kSlots = 0x70;
+    constexpr uint32_t kStar = 0x100CB, kCrystal = 0x100CC, kPix = 0x10071, kSpace = 0x3000A, kPopStar = 0x3000B;
+    object_ = {};
+    if (model == 0) return;
+    for (uint32_t s = 0; s < kSlots; s++) {
+        if ((rd32(rdram_, kModelAt + 4 * s) & 0x00FFFFFF) != model) continue;
+        const uint32_t job = rd32(rdram_, kJob + 4 * s), id = rd32(rdram_, kModelId + 4 * s);
+        if (job == 0xFFFFFFFF) continue;
+        if (job >= 0x12 && job <= 0x1F) object_.shapes = 1.0f;  // (Kirby, helpers, enemies, items, effects)
+        object_.sprites = id == kSpace;
+        if (id == kStar || job == 0x1F) {
+            object_.solid = 0.9f;
+        } else if (id == kCrystal || id == kPopStar) {
+            object_.solid = 1.0f;
+        } else if (id == kPix) {
+            object_.solid = 1.1f;
+        } else if (job == 0x17) {
+            // Its record's power, as an inhale reads it (func_801A9268_ovl7).
+            uint32_t at = rd32(rdram_, kRecord + 4 * s);
+            for (const uint32_t offset : {0x88u, 0x0Cu, 0x00u, 0x1Cu, 0x04u}) {
+                if ((at >> 24) != 0x80 || (at & 0x00FFFFFF) >= 0x00800000 || (at & 3) != 0) {
+                    at = 0;
+                    break;
+                }
+                at = rd32(rdram_, at + offset);
+            }
+            if (at == 1) object_.solid = 1.0f;
+        }
+        return;
+    }
+}
+
+void Capturer::add_glow(int view, const float pos[3], const C4& color, float area, float strength) {
+    constexpr float kNear = 90.0f, kSameHue = 0.93f;
+    const float high = std::max({color.r, color.g, color.b}), low = std::min({color.r, color.g, color.b});
+    if (!(high > 0.05f) || !(area > 0.0f) || !std::isfinite(area + pos[0] + pos[1] + pos[2])) return;
+    const float vivid = (high - low) / high;
+    const float weight = area * strength * std::min(high, 1.0f) * (0.2f + 0.8f * vivid);
+    // Its hue, a little stronger than it looks (its bright middle is near white).
+    float hue[3] = {color.r / high, color.g / high, color.b / high};
+    for (float& h : hue) h = std::pow(h, 1.5f);
+    const float hl = std::sqrt(hue[0] * hue[0] + hue[1] * hue[1] + hue[2] * hue[2]);
+    for (GlowPart& g : glow_parts_) {
+        if (g.view != view) continue;
+        float d2 = 0.0f, dot = 0.0f, gl = 0.0f;
+        for (int k = 0; k < 3; k++) {
+            const float d = g.pos[k] / g.weight - pos[k];
+            d2 += d * d;
+            dot += g.color[k] * hue[k];
+            gl += g.color[k] * g.color[k];
+        }
+        if (d2 > kNear * kNear || dot < kSameHue * hl * std::sqrt(gl)) continue;
+        for (int k = 0; k < 3; k++) g.pos[k] += pos[k] * weight, g.color[k] += hue[k] * weight;
+        g.weight += weight;
+        g.area += area;
+        return;
+    }
+    if (glow_parts_.size() >= 256) return;
+    glow_parts_.push_back({view, {pos[0] * weight, pos[1] * weight, pos[2] * weight}, {hue[0] * weight, hue[1] * weight, hue[2] * weight}, weight, area});
+}
+
+void Capturer::triangle_glow(int view, VtxSlot* const v[3], float strength) {
+    float pos[3], e1[3], e2[3];
+    for (int k = 0; k < 3; k++) {
+        pos[k] = (v[0]->world[k] + v[1]->world[k] + v[2]->world[k]) / 3.0f;
+        e1[k] = v[1]->world[k] - v[0]->world[k];
+        e2[k] = v[2]->world[k] - v[0]->world[k];
+    }
+    const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+    add_glow(view, pos, triangle_color(v), 0.5f * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), strength);
+}
+
+// The live particles (D_800D69C8, 16 lists: a colour, a size and a place each,
+// in its emitter's space if it has one).
+void Capturer::particle_glows(int main_view) {
+    constexpr uint32_t kLists = 0x800D69C8;
+    const auto real = [&](uint32_t a) {
+        float x;
+        const uint32_t w = rd32(rdram_, a);
+        std::memcpy(&x, &w, 4);
+        return x;
+    };
+    const auto ram = [](uint32_t a) { return (a >> 24) == 0x80 && (a & 0x00FFFFFF) < 0x00800000 && (a & 3) == 0; };
+    int seen = 0;
+    for (uint32_t list = 0; list < 16; list++) {
+        for (uint32_t p = rd32(rdram_, kLists + 4 * list); ram(p) && seen < 400; p = rd32(rdram_, p), seen++) {
+            const uint32_t flags = rd16(rdram_, p + 0x06), bank = rd8(rdram_, p + 0x08) & 7;
+            if (bank >= 6 || (flags & 0x0800) != 0) continue;  // (a level's own; paused)
+            const float size = real(p + 0x44);
+            const C4 prim = unpack(rd32(rdram_, p + 0x4C)), env = unpack(rd32(rdram_, p + 0x54));
+            if (!(size > 0.5f) || !(size < 400.0f) || prim.a < 0.1f) continue;
+            const bool both = (flags & 0x0080) != 0;  // (its texture goes from one to the other)
+            const C4 color = both ? C4{(prim.r + env.r) * 0.5f, (prim.g + env.g) * 0.5f, (prim.b + env.b) * 0.5f, prim.a} : prim;
+            if (std::max({color.r, color.g, color.b}) < 0.6f) continue;  // (smoke)
+            float pos[3] = {real(p + 0x24), real(p + 0x28), real(p + 0x2C)};
+            if (const uint32_t emitter = rd32(rdram_, p + 0x60); ram(emitter)) {
+                float at[3];
+                for (int k = 0; k < 3; k++) {
+                    at[k] = real(emitter + 0x2C + 48 + 4 * k);
+                    for (int r = 0; r < 3; r++) at[k] += pos[r] * real(emitter + 0x2C + 16 * r + 4 * k);
+                }
+                std::memcpy(pos, at, sizeof(pos));
+            }
+            add_glow(main_view, pos, color, size * size * prim.a, 1.2f);
+        }
+    }
+}
+
+void Capturer::finish_glows(int main_view) {
+    Frame& f = *frame_;
+    std::sort(glow_parts_.begin(), glow_parts_.end(), [](const GlowPart& a, const GlowPart& b) { return a.weight > b.weight; });
+    for (const GlowPart& g : glow_parts_) {
+        if (g.view != main_view) continue;
+        if (f.glows.size() >= kMostGlows || g.weight < 25.0f) break;
+        const float size = std::sqrt(g.area), strength = g.weight / g.area;
+        Glow out;
+        for (int k = 0; k < 3; k++) out.pos[k] = g.pos[k] / g.weight, out.color[k] = g.color[k] / g.weight * std::min(strength, 1.2f);
+        out.body = size * 0.45f;
+        out.reach = std::clamp(size * 5.0f, 90.0f, 1500.0f);
+        f.glows.push_back(out);
+    }
+}
+
 // A triangle drawn before the scene, not into it (a level's backdrop drawn
 // in 3D): its colour, by its area on screen.
 void Capturer::backdrop_triangle(const float xy[6], VtxSlot* const v[3]) {
@@ -1402,29 +1612,8 @@ void Capturer::backdrop_triangle(const float xy[6], VtxSlot* const v[3]) {
     }
     area = std::fabs(area) * 0.5f;
     if (!(area > 0.0f)) return;
-    const uint32_t cycle = (om_h_ >> 20) & 3;
-    if (cycle >= 2) return;
-    if (backdrop_key_ != material_key_) {
-        backdrop_key_ = material_key_;
-        backdrop_texel_ = {1, 1, 1, 1};
-        if (tex_on_) {
-            const float* m = texture_mean(texture_slot(tex_tile_, false));
-            backdrop_texel_ = {m[0], m[1], m[2], 1.0f};
-        }
-    }
-    CombIn in;
-    in.prim = unpack(prim_);
-    in.env = unpack(env_);
-    in.prim_lod = prim_lod_;
-    in.tex0 = in.tex1 = backdrop_texel_;
-    in.shade = {0, 0, 0, 1};
-    for (int k = 0; k < 3; k++) {
-        const uint32_t c = v[k]->color;  // 0xAABBGGRR
-        in.shade.r += float(c & 0xFF) / 765.0f;
-        in.shade.g += float((c >> 8) & 0xFF) / 765.0f;
-        in.shade.b += float((c >> 16) & 0xFF) / 765.0f;
-    }
-    const C4 c = eval_combiner(comb_, cycle == 1, in);
+    if (((om_h_ >> 20) & 3) >= 2) return;
+    const C4 c = triangle_color(v);
     backdrop_.sum[0] += c.r * area;
     backdrop_.sum[1] += c.g * area;
     backdrop_.sum[2] += c.b * area;
@@ -1517,6 +1706,7 @@ void Capturer::walk(uint32_t dl, uint32_t ucode_data) {
             switch (op) {
                 case kOpVtx: {
                     const int count = int((w0 >> 12) & 0xFF);
+                    from_object_ = (w1 >> 24) == 4;
                     load_vertices(resolve(w1), count, int((w0 >> 1) & 0x7F) - count);
                     continue;
                 }
@@ -1602,6 +1792,7 @@ void Capturer::walk(uint32_t dl, uint32_t ucode_data) {
                 const uint32_t index = (w0 >> 16) & 0xFF, offset = w0 & 0xFFFF;
                 if (index == kMwSegment) {
                     seg_[(offset >> 2) & 0xF] = w1 & 0x00FFFFFF;
+                    if (((offset >> 2) & 0xF) == 4) object_drawn(w1 & 0x00FFFFFF);
                 } else if (index == kMwNumLight) {
                     num_lights_ = int(w1 / 24);
                     lights_dirty_ = true;
@@ -1928,6 +2119,8 @@ void Capturer::finish() {
         f.vertices.swap(kept_);
     }
     raster_overlay(main_view, kept_before);
+    particle_glows(main_view);
+    finish_glows(main_view);
 }
 
 // -------------------------------------------------------------------- self-check
@@ -2226,6 +2419,10 @@ void Capturer::run(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
         }
         for (const Triangle& t : done->triangles) {
             layers += (done->materials[t.material].flags & kLayer) != 0 ? 1 : 0;
+        }
+        for (const Glow& g : done->glows) {
+            std::fprintf(stdout, "[halberd] pt: glow at %.0f %.0f %.0f: %.2f %.2f %.2f, reach %.0f, body %.0f\n", g.pos[0], g.pos[1], g.pos[2], g.color[0], g.color[1],
+                         g.color[2], g.reach, g.body);
         }
         std::fprintf(stdout,
                      "[halberd] pt: frame %llu: %zu triangles (%zu in dark layers), %zu vertices (%zu moved), %zu materials, %zu textures "

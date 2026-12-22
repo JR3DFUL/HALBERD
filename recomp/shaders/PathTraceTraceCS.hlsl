@@ -10,7 +10,9 @@
 // history follows them: the capture gives each vertex's last position).
 // Writes the G-buffer, the noisy sun visibility and indirect light, and the
 // hit's last position and colour factor.
-// The four rays go through one traversal call in a loop (one copy of the
+// Then a ray toward one of the things that glow (stars, flames), picked by how
+// much it lights the surface.
+// The rays go through one traversal call in a loop (one copy of the
 // traversal code in the shader: fewer registers, more threads in flight).
 
 #include "PathTraceCommon.hlsli"
@@ -19,7 +21,31 @@
 #define STAGE_SUN 1u
 #define STAGE_SKY 2u
 #define STAGE_BOUNCE_SUN 3u
-#define STAGE_DONE 4u
+#define STAGE_GLOW 4u
+#define STAGE_DONE 5u
+
+// Bounced light keeps the surface's hue, a little deeper than it is.
+float3 bounced(float3 c) {
+    const float l = luminance(c);
+    return max(l + (c - l) * gParams.colour.x, 0.0f) * gParams.bounceLight.w;
+}
+
+// The light of glow i at a surface, and the way there.
+float3 glowAt(uint i, float3 p, float3 n, bool twoSided, out float3 l, out float away) {
+    const float4 g = gGlows[i * 2];
+    const float4 c = gGlows[i * 2 + 1];
+    const float3 to = g.xyz - p;
+    const float d = max(length(to), 1e-3f);
+    l = to / d;
+    away = max(d - g.w, 0.0f);
+    if (away >= c.w) {
+        return 0.0f;
+    }
+    const float nl = dot(n, l);
+    const float x = away / c.w, y = x / 0.3f;
+    const float fade = 1.0f - x * x;
+    return c.rgb * (gParams.colour.z * (twoSided ? abs(nl) : max(nl, 0.0f)) * fade * fade / (1.0f + y * y));
+}
 
 [numthreads(PT_GROUP, PT_GROUP, 1)]
 void CSMain(uint2 id : SV_DispatchThreadID) {
@@ -46,6 +72,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     s.albedo = float4(0.0f, 0.0f, 0.0f, 0.0f);
     float3 p = 0.0f;           // the primary hit, off the surface
     float3 ng = 0.0f;
+    float3 origin0 = 0.0f;     // on it
     float3 prevPos = 0.0f;
     float3 factor = 1.0f;
     uint primaryTri = 0xFFFFFFFFu;
@@ -53,6 +80,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     float3 indirect = gParams.skyColor.rgb;
     float3 bounceAlbedo = 0.0f;
     float bounceLight = 0.0f;  // n.l at the bounce
+    float3 glow = 0.0f;        // what the glow picked gives, unless something is in the way
 
     // What is further off than this shades less and less, and then not at all.
     const float sunReach = gParams.picture.w;
@@ -91,10 +119,11 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
                 const float4 layer = surfaceAlbedo(triangleAttributes(h.layerTri, h.layerU, h.layerV));
                 factor /= max(1.0f - saturate(layer.a) * (1.0f - luminance(layer.rgb)), 0.25f);
             }
-            prevPos = previousPosition(h.tri, h.u, h.v);
+            prevPos = pos - motion(h.tri, h.u, h.v);
             primaryTri = h.tri;
             const float offset = max(gParams.skyColor.w, h.t * 2e-4f);
             p = pos + ng * offset;
+            origin0 = pos;
             // Next: a point of the sun's disc, if the sun is in front (of
             // either face, for a two-sided surface).
             float3 t, b;
@@ -117,15 +146,13 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             sunVis = !hit ? 1.0f : (sunLimited ? saturate((h.t / sunReach - 0.6f) / 0.8f) : 0.0f);
         }
         else if (stage == STAGE_SKY) {
-            if (!hit) {
-                break;  // the sky's light
-            }
+          if (hit) {  // (else the sky's light)
             const Attributes bt = triangleAttributes(h.tri, h.u, h.v);
             float3 bg = geometricNormal(h.tri);
             bg = (dot(bg, dir) > 0.0f) ? -bg : bg;
             float3 bn = normalize(bt.normal);
             bn = (dot(bn, bg) < 0.0f) ? -bn : bn;
-            bounceAlbedo = surfaceAlbedo(bt).rgb * gParams.bounceLight.w;
+            bounceAlbedo = bounced(surfaceAlbedo(bt).rgb);
             bounceLight = max(dot(bn, sunDir), 0.0f);
             indirect = bounceAlbedo * (gParams.sunColor.rgb * bounceLight + gParams.bounceLight.rgb);
             if ((bounceLight > 0.0f) && ((gParams.counts.z & 1u) != 0u)) {
@@ -136,13 +163,50 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
                 stage = STAGE_BOUNCE_SUN;
                 continue;
             }
-            break;
+          }
         }
-        else {  // STAGE_BOUNCE_SUN
+        else if (stage == STAGE_BOUNCE_SUN) {
             if (hit) {
                 indirect = bounceAlbedo * gParams.bounceLight.rgb;
             }
+        }
+        else {  // STAGE_GLOW
+            indirect += hit ? 0.0f : glow;
             break;
+        }
+
+        if (stage >= STAGE_SKY) {
+            // Last: one of the glows, the likelier the more it lights this.
+            const uint count = uint(gParams.colour.y);
+            float sum = 0.0f, mine = 0.0f, away = 0.0f;
+            float3 to = 0.0f;
+            [loop]
+            for (uint i = 0u; i < count; i++) {
+                float3 l;
+                float d;
+                const float3 c = glowAt(i, p, s.normal, s.twoSided, l, d);
+                const float w = c.r + c.g + c.b;
+                if (w <= 1e-3f) {
+                    continue;
+                }
+                sum += w;
+                if (rng.next() * sum < w) {
+                    glow = c;
+                    mine = w;
+                    to = l;
+                    away = d;
+                }
+            }
+            if (sum <= 0.0f) {
+                break;
+            }
+            glow *= sum / mine;
+            origin = (dot(ng, to) < 0.0f) ? p - ng * (2.0f * dot(p - origin0, ng)) : p;
+            dir = to;
+            tmax = away;
+            kind = PT_RAY_SHADOW;
+            stage = STAGE_GLOW;
+            continue;
         }
 
         // After the sun: the sky, or the surface its light bounces off.

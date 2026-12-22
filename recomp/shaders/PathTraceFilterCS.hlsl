@@ -17,7 +17,8 @@ float3 totalLight(Surface s, float4 v, uint2 id) {
     primaryRay(gParams, float2(id) + 0.5f, origin, dir);
     const float nl = sunCosine(s, gParams.sunDir.xyz);
     const float nv = s.twoSided ? abs(dot(s.normal, dir)) : max(-dot(s.normal, dir), 0.0f);
-    return gParams.sunColor.rgb * (nl * v.x) + v.yzw + gParams.ambient.rgb + gParams.ambient.w * nv;
+    const float3 light = gParams.sunColor.rgb * (nl * v.x) + v.yzw + gParams.ambient.rgb + gParams.ambient.w * nv;
+    return glows(s.material) ? max(light, gParams.colour.w) : light;
 }
 
 // The factor RT64's picture is multiplied by: the light (exposure, curve)
@@ -112,6 +113,8 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     // With the primary hit's triangle, for the composite's upsampling.
     const float tri = gAux[n + idx].x;
     const uint mode = gParams.overlaySize.w;
+    // And the colour the picture has there, for its edges.
+    gOutput[n + idx] = float4(s.hit ? s.albedo.rgb / max(gAux[n + idx].yzw, 0.25f) : 0.6f, 0.0f);
     if (mode != 0u) {
         gOutput[idx] = float4(debugView(mode, s, result, factor, idx, id), tri);
     }

@@ -45,6 +45,7 @@ enum MaterialFlags : uint32_t {
     kNoShadow = 1u << 3,  // casts no shadow (translucent, decal)
     kLayer = 1u << 4,     // a dark see-through layer over the scene (a round shadow): rays see through it,
                           // the picture is lightened back where it lies (texel alpha x vertex alpha)
+    kGlow = 1u << 5,      // gives off light: never dark itself
 };
 
 struct Material {
@@ -70,6 +71,15 @@ struct Triangle {
     uint32_t material;
 };
 
+// Light given off by something in the scene (a star, a flame, an attack).
+constexpr size_t kMostGlows = 32;
+struct Glow {
+    float pos[3];
+    float body;      // what is nearer than this is the thing itself
+    float color[3];  // times how strong it is
+    float reach;     // how far it lights
+};
+
 struct Frame {
     uint64_t number = 0;               // counts captured frames
     uint32_t color_image = 0;          // physical address (& 0x3FFFFFF) of the colour image (G_SETCIMG) the scene is drawn into
@@ -77,6 +87,7 @@ struct Frame {
     std::vector<Triangle> triangles;   // the main view's z-buffered 3D scene
     std::vector<Material> materials;
     std::vector<Texture> textures;
+    std::vector<Glow> glows;           // the strongest first, kMostGlows at most
     float clip_from_world[16] = {};    // column-major: clip = M * (x, y, z, 1), the main view
     float prev_clip_from_world[16] = {};  // the frame before's (this one's after a frame without a scene)
     float camera_pos[3] = {};          // world space

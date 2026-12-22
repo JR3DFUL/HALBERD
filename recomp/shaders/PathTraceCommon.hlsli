@@ -22,6 +22,7 @@
 #define PT_TRI_MATERIAL  0x03FFFFFFu
 
 #define PT_MAT_LIT 4u                 // Material::flags kLit
+#define PT_MAT_GLOW 32u               // kGlow
 
 #define PT_INF 1e30f
 
@@ -37,7 +38,7 @@ struct Params {
     float4 ambient;               // light every surface gets, unshadowed; w: eye light (n.v)
     float4 bounceLight;           // what lights a bounce surface besides the sun; w: bounce strength
     float4 pictureWorldFromClip[4];  // the camera of the picture being lit (in between the last frame and this one)
-    float4 picture;               // x: where the picture stands between the last frame (0) and this one (1); y: upsampling on; z: how much of a factor above 1 is kept; w: how far off something still shades
+    float4 picture;               // x: how many of the game's frames after the last trace this one is (compute), or after the trace the picture is (compose); y: upsampling on; z: how much of a factor above 1 is kept; w: how far off something still shades
     float4 viewport;              // N64 viewport: scale x, y, translate x, y (framebuffer pixels)
     float4 gameFromPixel;         // internal pixel centre -> framebuffer: x = .x + .z * px, y = .y + .w * py
     float4 tuning;                // darkest factor, exposure, sun history alpha, sky history alpha
@@ -48,6 +49,9 @@ struct Params {
     float4 overlayMap;            // window pixel -> framebuffer pixel for the overlay: x = .x + .z * wx, y = .y + .w * wy
     uint4 overlaySize;            // framebuffer width, height, mask present, debug view
     float4 compose;               // light curve (exponent), debug blend, lit left of this window x, largest factor
+    float4 grid;                  // RT64's picture in the window: x, y, its texels in one window pixel
+    float4 colour;                // how much of its hue bounced light keeps (1: all, more: deeper), how many glows, how strong they are, light a glowing surface has of its own
+    uint4 taps;                   // x: how the VI samples it: 0 the nearest, 1 the four around, 2 pixel edges only
 };
 
 float4 mulCols(float4 m[4], float4 v) {
@@ -187,15 +191,16 @@ ConstantBuffer<Params> gParams : register(b1);
 StructuredBuffer<float4> gNodes : register(t2);     // 4 per node: left min + ref, left max + count, right min + ref, right max + count
 StructuredBuffer<float4> gTris : register(t3);      // 3 per triangle: v0 + material word, edge 1 + capture order, edge 2 + a sprite's size
 StructuredBuffer<uint4> gTriInfo : register(t4);    // vertex indices, material word
-StructuredBuffer<float4> gVerts : register(t5);     // 3 per vertex: normal + colour, uv, position the frame before
+StructuredBuffer<float4> gVerts : register(t5);     // 3 per vertex: normal + colour, uv, how far it goes in one of the game's frames
 StructuredBuffer<uint4> gMaterials : register(t6);  // 2 per material: texture, flags, alpha_ref, colour; shade
 StructuredBuffer<uint4> gTexInfo : register(t7);    // texel offset, width | height << 16, wrap s | wrap t << 8
 StructuredBuffer<uint> gTexels : register(t8);
+StructuredBuffer<float4> gGlows : register(t15);     // 2 per glow: place + the size of the thing itself, colour + reach
 RWStructuredBuffer<uint4> gGBuffer : register(u9);   // 2 halves x pixels
 RWStructuredBuffer<float4> gNoisy : register(u10);   // pixels: sun visibility, sky + bounce
 RWStructuredBuffer<float4> gHistory : register(u11); // 2 halves x pixels x (sun visibility + sky, history lengths)
 RWStructuredBuffer<float4> gFilter : register(u12);  // 2 halves x pixels
-RWStructuredBuffer<float4> gOutput : register(u13);  // pixels: factor (or the debug view), the primary hit's triangle (-1: none)
+RWStructuredBuffer<float4> gOutput : register(u13);  // 2 x pixels: factor (or the debug view), the primary hit's triangle (-1: none); the picture's colour there
 RWStructuredBuffer<float4> gAux : register(u14);     // 2 x pixels: the primary hit's place the frame before; its triangle, colour factor
 
 #else  // PT_COMPOSE
@@ -284,11 +289,15 @@ Attributes triangleAttributes(uint tri, float u, float v) {
     return r;
 }
 
-// The primary hit's place the frame before (the vertices' own motion).
-float3 previousPosition(uint tri, float u, float v) {
+// How far the primary hit went since the last trace (the vertices' own motion).
+float3 motion(uint tri, float u, float v) {
     const uint4 info = gTriInfo[tri];
     const float w = 1.0f - u - v;
-    return gVerts[info.x * 3 + 2].xyz * w + gVerts[info.y * 3 + 2].xyz * u + gVerts[info.z * 3 + 2].xyz * v;
+    return (gVerts[info.x * 3 + 2].xyz * w + gVerts[info.y * 3 + 2].xyz * u + gVerts[info.z * 3 + 2].xyz * v) * gParams.picture.x;
+}
+
+bool glows(uint material) {
+    return (gMaterials[material * 2].y & PT_MAT_GLOW) != 0u;
 }
 
 bool isLit(uint material) {

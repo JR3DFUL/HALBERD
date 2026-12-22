@@ -9,7 +9,8 @@
 // is the pixel's surface, its point is found in the traced frame and the
 // factor is interpolated there from the traced pixels on that surface only.
 // So the light keeps the picture's edges (no halo from a lower internal
-// resolution) and follows the camera between traced frames. The blend state
+// resolution) and follows the camera from the moment it was traced for. At an
+// edge, where the picture blends two surfaces, it is the blend's (blended()). The blend state
 // does the multiply: pass 0 (destination x source) darkens with min(f, 1),
 // pass 1 (destination x source + destination) brightens with max(f - 1, 0).
 // Pixels the game drew 2D over (the overlay mask) are left alone; a debug
@@ -22,7 +23,7 @@ struct ComposeCB {
     uint4 mode;  // pass (0 darken, 1 brighten, 2 debug)
 };
 [[vk::push_constant]] ConstantBuffer<ComposeCB> gCompose : register(b0);
-StructuredBuffer<float4> gOutput : register(t2);    // internal pixels: factor, the primary hit's triangle (-1: none)
+StructuredBuffer<float4> gOutput : register(t2);    // internal pixels: factor, the primary hit's triangle (-1: none); then: the picture's colour
 StructuredBuffer<uint> gOverlay : register(t3);
 StructuredBuffer<float4> gTris : register(t4);      // as in PathTraceCommon.hlsli
 
@@ -37,6 +38,12 @@ float4 fetchOutput(int2 c) {
     return gOutput[uint(c.y) * gParams.size.x + uint(c.x)];
 }
 
+// The picture's colour at a traced pixel.
+float3 fetchColour(int2 c) {
+    c = clampPixel(c);
+    return gOutput[gParams.size.x * gParams.size.y + uint(c.y) * gParams.size.x + uint(c.x)].rgb;
+}
+
 uint triangleAt(int2 c) {
     if (any(c < 0) || any(c >= int2(gParams.size.xy))) {
         return PT_NO_TRI;
@@ -45,8 +52,8 @@ uint triangleAt(int2 c) {
     return (t < 0.0f) ? PT_NO_TRI : uint(t + 0.5f);
 }
 
-// A ray against a triangle where the picture shows it (a moving one between
-// its last place and this one), with some room around it: returns t (PT_INF
+// A ray against a triangle where the picture shows it (a moving one goes on
+// from where it was traced), with some room around it: returns t (PT_INF
 // when it misses the plane or the room) and the barycentrics.
 struct Test {
     float t;
@@ -54,20 +61,17 @@ struct Test {
     float u, v;
 };
 
-Test testTriangle(uint tri, float3 origin, float3 dir, float weight) {
+Test testTriangle(uint tri, float3 origin, float3 dir, float later) {
     const float4 a = gTris[tri * 3 + 0];
     float3 v0 = a.xyz;
     float3 e1 = gTris[tri * 3 + 1].xyz;
     float3 e2 = gTris[tri * 3 + 2].xyz;
-    if (((asuint(a.w) & PT_TRI_MOVING) != 0u) && (weight < 1.0f)) {
+    if (((asuint(a.w) & PT_TRI_MOVING) != 0u) && (later != 0.0f)) {
         const uint4 info = gTriInfo[tri];
-        const float3 p0 = gVerts[info.x * 3 + 2].xyz;
-        const float3 p1 = gVerts[info.y * 3 + 2].xyz;
-        const float3 p2 = gVerts[info.z * 3 + 2].xyz;
-        const float3 v1 = v0 + e1, v2 = v0 + e2;
-        v0 = lerp(p0, v0, weight);
-        e1 = lerp(p1, v1, weight) - v0;
-        e2 = lerp(p2, v2, weight) - v0;
+        const float3 m0 = gVerts[info.x * 3 + 2].xyz * later;
+        v0 += m0;
+        e1 += gVerts[info.y * 3 + 2].xyz * later - m0;
+        e2 += gVerts[info.z * 3 + 2].xyz * later - m0;
     }
     Test r;
     r.t = PT_INF;
@@ -108,9 +112,10 @@ float bilinearWeight(float2 f, int k) {
 
 // The factor at window pixel w: see the top of the file. Alpha: 1 where the
 // scene is, 0 where the picture shows what is behind it. `seen`: the
-// triangle there.
-float4 upsampled(float2 w, out uint seen) {
+// triangle there; `colour`: the picture's there.
+float4 upsampled(float2 w, out uint seen, out float3 colour) {
     seen = PT_NO_TRI;
+    colour = 0.6f;
     const float2 ip = (w - gParams.windowRect.xy) / gParams.windowRect.zw * float2(gParams.size.xy);
     const float2 g0 = ip - 0.5f;
     const int2 b0 = int2(floor(g0));
@@ -135,7 +140,7 @@ float4 upsampled(float2 w, out uint seen) {
     cameraRay(gParams, gParams.pictureWorldFromClip, ip, origin, dir);
     cameraRay(gParams, gParams.pictureWorldFromClip, ip + float2(1.0f, 0.0f), origin2, dir2);
     const float spread = length(dir2 - dir) * 1.5f;
-    const float weight = gParams.picture.x;
+    const float later = gParams.picture.x;
 
     // Its surface: the nearest of the 3x3 traced pixels' triangles it hits
     // inside, else the nearest within the room of a traced pixel.
@@ -154,7 +159,7 @@ float4 upsampled(float2 w, out uint seen) {
             misses++;
             continue;
         }
-        const Test r = testTriangle(tri, origin, dir, weight);
+        const Test r = testTriangle(tri, origin, dir, later);
         const bool inside = r.outside <= 0.0f;
         if (r.outside > spread * r.t) {
             continue;
@@ -192,7 +197,7 @@ float4 upsampled(float2 w, out uint seen) {
     const float2 g1 = pixelFromWorld(gParams, gParams.clipFromWorld, traced).xy - 0.5f;
     const int2 b1 = int2(floor(g1));
     const float2 f1 = clamp(g1 - float2(b1), 0.0f, 1.0f);
-    float3 sum = 0.0f;
+    float3 sum = 0.0f, tint = 0.0f;
     float total = 0.0f;
     [unroll]
     for (int k = 0; k < 4; k++) {
@@ -203,28 +208,122 @@ float4 upsampled(float2 w, out uint seen) {
         }
         bool match = tri == bestTri;
         if (!match) {
-            const Test r = testTriangle(tri, origin, dir, weight);
+            const Test r = testTriangle(tri, origin, dir, later);
             match = (r.outside <= spread * r.t) && (abs(r.t - bestT) <= max(bestT * 0.01f, spread * bestT));
         }
         if (match) {
             const float wk = max(bilinearWeight(f1, k), 1e-3f);
             sum += fetchOutput(c).rgb * wk;
+            tint += fetchColour(c) * wk;
             total += wk;
         }
     }
     if (total <= 0.0f) {
+        colour = fetchColour(bestPixel);
         return float4(fetchOutput(bestPixel).rgb, 1.0f);
     }
+    colour = tint / total;
     return float4(sum / total, 1.0f);
 }
 
+// The window pixel in RT64's picture, in texels, as the VI samples it
+// (VideoInterfacePS.hlsl): the texel to its upper left and how much of the
+// others there is.
+float2 textureTaps(float2 w, out int2 base) {
+    float2 at = (w - gParams.grid.xy) * gParams.grid.zw;
+    if (gParams.taps.x == 0u) {
+        base = int2(floor(at));
+        return 0.0f;
+    }
+    if (gParams.taps.x == 2u) {
+        const float2 seam = floor(at + 0.5f);
+        at = clamp((at - seam) / gParams.grid.zw + seam, seam - 0.5f, seam + 0.5f);
+    }
+    base = int2(floor(at - 0.5f));
+    return at - 0.5f - float2(base);
+}
+
+float2 texelToWindow(float2 texel) {
+    return texel / gParams.grid.zw + gParams.grid.xy;
+}
+
+int2 tracedPixel(float2 w) {
+    return int2(floor((w - gParams.windowRect.xy) / gParams.windowRect.zw * float2(gParams.size.xy)));
+}
+
+// The factor at window pixel w of a picture whose pixel there is a blend: at
+// an edge RT64's texels on either side (and the samples in one) show
+// different surfaces, each with its own light. What the blend becomes is
+// each one's colour times its light, so the factor is theirs, by how much of
+// the blend's colour they are. A little more than the texel is looked at:
+// where the edge is a hair off, the brighter surface keeps its light and the
+// error is on the darker one, where it does not show.
+float4 blended(float2 w, out uint seen) {
+    float3 colour;
+    const float4 middle = upsampled(w, seen, colour);
+    if (gParams.picture.y == 0.0f) {
+        return middle;
+    }
+    int2 base;
+    const float2 f = textureTaps(w, base);
+    // All of it the same surface?
+    const int2 c0 = tracedPixel(w);
+    const uint first = triangleAt(c0);
+    bool edge = false;
+    [unroll]
+    for (int k = 0; k < 9; k++) {
+        edge = edge || (triangleAt(c0 + int2(k % 3 - 1, k / 3 - 1)) != first);
+    }
+    [unroll]
+    for (int j = 0; j < 4; j++) {
+        edge = edge || (triangleAt(tracedPixel(texelToWindow(float2(base + int2(j & 1, j >> 1)) + 0.5f))) != first);
+    }
+    if (!edge) {
+        return middle;
+    }
+    const float2 offsets[4] = { float2(-0.2f, -0.55f), float2(0.55f, -0.2f), float2(-0.55f, 0.2f), float2(0.2f, 0.55f) };
+    float3 lit = 0.0f, shown = 0.0f;
+    float cover = 0.0f, total = 0.0f;
+    [loop]
+    for (int i = 0; i < 4; i++) {
+        const float share = bilinearWeight(f, i);
+        if (share < 0.01f) {
+            continue;
+        }
+        [loop]
+        for (int m = 0; m < 4; m++) {
+            const float2 texel = float2(base + int2(i & 1, i >> 1)) + 0.5f + offsets[m];
+            uint tri;
+            float3 c;
+            const float4 v = upsampled(texelToWindow(texel), tri, c);
+            c = max(c, 0.02f) * share;
+            lit += c * lerp(1.0f, v.rgb, v.a);
+            shown += c;
+            cover += v.a * share;
+            total += share;
+        }
+    }
+    return float4(lit / max(shown, 1e-4f), (cover > 0.0f) ? 1.0f : 0.0f);
+}
+
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
-    const float2 w = pos.xy;
+    float2 w = pos.xy;
+    const uint view = gParams.overlaySize.w;
+    if (view == 14u) {  // the right half: what the tracer has for the left one
+        const float middle = gParams.windowRect.x + gParams.windowRect.z * 0.5f;
+        if (w.x < middle) {
+            discard;
+        }
+        w.x -= gParams.windowRect.z * 0.5f;
+        uint tri;
+        float3 colour;
+        return float4(upsampled(w, tri, colour).rgb, 1.0f);
+    }
     if (w.x >= gParams.compose.z) {
         discard;  // the split debug view's unlit half
     }
     uint seen;
-    const float4 v = upsampled(w, seen);
+    const float4 v = blended(w, seen);
     if (gParams.overlaySize.z != 0u) {
         // Left and right of the 4:3 columns ("expand") the edge columns hold:
         // a 2D rectangle across the whole frame is stretched to the sides.
