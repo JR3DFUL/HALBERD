@@ -362,6 +362,8 @@ struct Person {
     bool own = false;    // its controller moves it (this frame)
     int start_held = 0;
     int cooldown = 0;
+    bool plugged = false;  // its controller has been there
+    int unplugged = 0;     // frames since it went
     float left_with = 0.0f;  // the health it had as it left the game (0: it did not)
     enum class Life { None, Paid, Owed } life = Life::None;  // went down: with a life to spare or not ("lives")
 };
@@ -1936,6 +1938,7 @@ bool boss_fight(uint8_t* rdram) {
 }
 
 constexpr float kWinSide = 50.0f;  // a partner beside the lead in the crystal pose (times its side's place)
+constexpr int kUnpluggedLeaves = 30;  // frames a player's controller is gone before they leave
 constexpr float kFarApart = 450.0f;         // a partner flies back past this, seen or not
 constexpr int kBossOffscreen = 60;          // frames out of the picture before it flies back in a boss fight
 constexpr float kStarHeight = 20.0f;  // the sparkles at Kirby's middle, as the candy's
@@ -2033,6 +2036,7 @@ void start_flight(uint8_t* rdram, const recomp_context* ctx, int i, int to, bool
 }
 
 bool caught_kirby(uint8_t* rdram, int i);  // ("spat out")
+bool lead_in_scene(uint8_t* rdram);  // ("scenes")
 bool spat_holds(int i);
 void pit_flight(uint8_t* rdram, const recomp_context* ctx, int i, int to);  // ("footing")
 bool retarget_flight(uint8_t* rdram, int i);
@@ -5279,6 +5283,22 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
             start_refused(person, who.cooldown);
         }
     }
+    // A player whose controller is unplugged (and stays so for a second)
+    // leaves, as one who holds START; the lead once another player leads.
+    for (int n = 0; n < kPlayers; n++) {
+        Person& p = g.people[n];
+        const bool plugged = halberd::input_player_plugged(n);
+        p.plugged = p.plugged || plugged;
+        p.unplugged = p.plugged && !plugged ? std::min(p.unplugged + 1, kUnpluggedLeaves) : 0;
+    }
+    if (g.people[lead_person()].unplugged >= kUnpluggedLeaves && !going_down(0) && !g.k[0].ret.active && !held(0) && !holding(0) &&
+        !lead_in_scene(rdram) && !g.pose && g.door_in == 0) {
+        const int on = first_playing(rdram, true);
+        if (on != 0 && !g.k[on].ret.active && !holding(on) && g.k[on].fresh_windows == 0 &&
+            g.people[std::max(0, g.k[on].person)].unplugged < kUnpluggedLeaves) {
+            swap_roles(rdram, on);
+        }
+    }
     for_partners([&](int i) {
         Kirby& p = g.k[i];
         if (!playing(rdram, i) || p.ret.active) return;
@@ -5295,13 +5315,14 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         }
         Person& who = g.people[p.person < 0 ? 0 : p.person];
         who.start_held = (who.pad.held & 0x1000) ? who.start_held + 1 : 0;
-        if (who.start_held >= 60) {  // two seconds
+        const bool gone = who.unplugged >= kUnpluggedLeaves;
+        if (who.start_held >= 60 || gone) {  // two seconds
             scene_partner_left(p.person);
             if (p.person >= 0) g.played &= ~(1u << p.person);
             start_out(p.person, true);
             if (p.person >= 0) g.people[p.person].left_with = std::max(1.0f, health(rdram, i));
             puff_out(rdram, ctx, i);
-            despawn(rdram, ctx, i, "dropped out");
+            despawn(rdram, ctx, i, gone ? "controller unplugged" : "dropped out");
             return;
         }
         const uint32_t slot = kSlotOf[i];

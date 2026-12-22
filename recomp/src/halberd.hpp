@@ -286,6 +286,8 @@ namespace halberd {
     void input_set_lead(int player);
     // A player's own controller (port `player`), whoever leads.
     bool input_get_player(int player, uint16_t* buttons, float* x, float* y);
+    // Whether that port has a controller plugged in now, or the keyboard.
+    bool input_player_plugged(int player);
     // A port's buttons whether or not the game counts it (co-op's log).
     uint16_t input_port_buttons(int port);
     // VIs counted by input_on_vi (the clock of the scripted inputs).
