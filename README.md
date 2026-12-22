@@ -69,11 +69,13 @@ Esc > Controls has a page for each of the four players: keyboard or controller, 
 - **Mods:** Back to Main Menu, Boss Battles Extended, Co-Op, Crystal Tracker, Kirby Colors and
   Kirby Tweaks are included; add others, or `.bps` ROM hacks, to the `mods` folder
   ([making one](docs/mod-template)).
-- **Texture packs:** switch them on and put them in order in Esc > Assets, where the game's
-  textures can also be saved to [make one](recomp/README.md#texture-packs).
+- **Asset packs:** textures, and lighting for path tracing; switch them on and put them in order in
+  Esc > Assets, where the game's textures can also be saved to
+  [make one](recomp/README.md#asset-packs).
 - **Cheats:** infinite health, lives and flight, any power, all stages and more; or paste
   GameShark codes for the USA version in Esc > Cheats.
-- **Audio and controls:** volume, button remapping, stick deadzone, rumble.
+- **Audio and controls:** volume; keyboard, controller or both for each player, button remapping
+  with the names on Xbox, PlayStation and Switch controllers, stick deadzone, rumble.
 - **General:** portable mode, and an option to pause the game while the menu is open.
 - **RecompLauncher support:** setup, settings on the game page, save backups, logs in crash
   reports, fullscreen in Big Picture mode, and

@@ -9,10 +9,11 @@
 // (see settings.cpp for the defaults). The menu's Controls page changes them
 // while the game runs.
 //
-// Ports. A player on the keyboard has their port to themselves, and more than
-// one can be on it. Each controller takes the lowest free port of a player
-// who uses one when it connects, and keeps it until it disconnects; a controller with no
-// free port waits for one.
+// Ports. A player is on the keyboard, a controller, both or neither; more
+// than one can be on the keyboard. A controller picked for a player on the
+// menu is theirs; each other one takes the lowest free port of a player who
+// uses one when it connects, and keeps it until it disconnects; a controller
+// with no free port waits for one.
 //
 // What the game sees. Kirby 64 calls osContInit once at boot and from then
 // on maps players to the ports that answered (gValidControllerCount and
@@ -51,11 +52,14 @@ struct Pad {
     SDL_JoystickID id = -1;
     int port = -1;  // 0-3, or -1 while all ports are taken
     std::string name;
+    std::string key;    // PlayerInput::gamepad: "name [guid#n]", the n-th of its kind
+    bool used = false;  // something on it was pressed since it connected
     bool rumbling = false;
 };
 
 std::mutex g_pads_mutex;
 std::vector<Pad> g_pads;
+std::array<std::string, kPorts> g_picked;  // PlayerInput::gamepad of each, as last read
 
 struct Snapshot {
     uint16_t buttons = 0;
@@ -103,18 +107,23 @@ std::string port_list(int mask) {
 static_assert(kPorts == halberd::kPlayerCount);
 
 bool on_keyboard(int port) {
-    return halberd::settings().players[port].keyboard;
+    return halberd::settings().players[port].keyboard();
 }
 
-int pick_port_locked() {
+// "[guid#n]" of a key: what tells controllers apart.
+std::string key_id(const std::string& key) {
+    const size_t at = key.rfind('[');
+    return at == std::string::npos ? key : key.substr(at);
+}
+
+int pick_port_locked(const Pad& own) {
+    const auto& players = halberd::settings().players;
     for (int p = 0; p < kPorts; p++) {
-        if (on_keyboard(p)) {
-            continue;
-        }
-        bool taken = std::any_of(g_pads.begin(), g_pads.end(), [p](const Pad& pad) { return pad.port == p; });
-        if (!taken) {
-            return p;
-        }
+        if (players[p].controller() && !g_picked[p].empty() && key_id(g_picked[p]) == key_id(own.key)) return p;
+    }
+    for (int p = 0; p < kPorts; p++) {
+        if (!players[p].controller() || !g_picked[p].empty()) continue;
+        if (std::none_of(g_pads.begin(), g_pads.end(), [p](const Pad& pad) { return pad.port == p; })) return p;
     }
     return -1;
 }
@@ -180,7 +189,11 @@ int connected_mask() {
         g_boot_mask.store(now);
         boot = now;
     }
-    return (fixed > 0 ? (1 << fixed) - 1 : 0) | boot | now;
+    int least = fixed > 0 ? (1 << fixed) - 1 : 0;
+    for (int p = 0; p < kPorts; p++) {
+        if (halberd::settings().players[p].device == halberd::Device::Off) least &= ~(1 << p);
+    }
+    return least | boot | now;
 }
 
 void open_pad(int device_index) {
@@ -207,7 +220,13 @@ void open_pad(int device_index) {
     pad.gc = gc;
     pad.id = id;
     pad.name = SDL_GameControllerName(gc) != nullptr ? SDL_GameControllerName(gc) : "controller";
-    pad.port = pick_port_locked();
+    char guid[33] = "";
+    SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(device_index), guid, sizeof(guid));
+    for (int n = 1;; n++) {
+        pad.key = pad.name + " [" + guid + "#" + std::to_string(n) + "]";
+        if (std::none_of(g_pads.begin(), g_pads.end(), [&](const Pad& p) { return key_id(p.key) == key_id(pad.key); })) break;
+    }
+    pad.port = pick_port_locked(pad);
     g_pads.push_back(pad);
     if (pad.port >= 0) {
         fprintf(stdout, "[halberd] controller connected: %s -> port %d\n", pad.name.c_str(), pad.port + 1);
@@ -228,15 +247,17 @@ void close_pad(SDL_JoystickID id) {
             freed >= 0 ? std::to_string(freed + 1).c_str() : "none");
     SDL_GameControllerClose(it->gc);
     g_pads.erase(it);
-    // A controller that was waiting for a port gets this one.
+    // A controller that was waiting for a port gets this one; so does one
+    // that nobody has touched yet on a later port (one that came back
+    // before its old self was reported gone).
     for (Pad& p : g_pads) {
-        if (p.port < 0) {
-            p.port = pick_port_locked();
-            if (p.port >= 0) {
-                fprintf(stdout, "[halberd] controller %s -> port %d\n", p.name.c_str(), p.port + 1);
-            }
-            break;
-        }
+        if (p.port >= 0 && (p.used || p.port < freed)) continue;
+        const int was = p.port;
+        p.port = -1;
+        p.port = pick_port_locked(p);
+        if (p.port == was) continue;
+        fprintf(stdout, "[halberd] controller %s -> port %d\n", p.name.c_str(), p.port + 1);
+        break;
     }
 }
 
@@ -248,11 +269,12 @@ void halberd::input_sync_game_ports(uint8_t* rdram, recomp_context*) {
 
 void halberd::input_reassign_ports() {
     std::lock_guard lock{g_pads_mutex};
+    for (int p = 0; p < kPorts; p++) g_picked[p] = settings().players[p].gamepad;
     for (Pad& p : g_pads) {
         p.port = -1;
     }
     for (Pad& p : g_pads) {
-        p.port = pick_port_locked();
+        p.port = pick_port_locked(p);
         fprintf(stdout, "[halberd] controller %s -> %s\n", p.name.c_str(),
                 p.port >= 0 ? ("port " + std::to_string(p.port + 1)).c_str() : "no free port");
     }
@@ -372,12 +394,14 @@ void halberd::input_open_connected_pads() {
             fprintf(stdout, "[halberd] %d controller mappings from %s\n", n, db.string().c_str());
         }
     }
+    input_reassign_ports();
     for (int i = 0; i < SDL_NumJoysticks(); i++) {
         open_pad(i);
     }
 }
 
 void halberd::input_handle_event(const SDL_Event& event) {
+    if (event.type == SDL_KEYUP) g_suppressed[event.key.keysym.scancode].store(false);  // (the menu's too)
     if (event.type == SDL_KEYDOWN && !event.key.repeat) {
         // A key that opens or closes the menu never reaches the game.
         if (menu_handle_event(event)) {
@@ -411,9 +435,6 @@ void halberd::input_handle_event(const SDL_Event& event) {
             }
             break;
         }
-        case SDL_KEYUP:
-            g_suppressed[event.key.keysym.scancode].store(false);
-            break;
         default:
             break;
     }
@@ -450,7 +471,7 @@ void halberd::input_poll() {
     {
         std::lock_guard lock{g_pads_mutex};
         const float threshold = static_cast<float>(s.axis_threshold);
-        for (const Pad& pad : g_pads) {
+        for (Pad& pad : g_pads) {
             if (pad.port < 0 || menu) {
                 continue;
             }
@@ -460,6 +481,7 @@ void halberd::input_poll() {
                 for (const PadInput& in : player.pad[c]) {
                     if (pad_input_active(pad.gc, in, threshold)) {
                         apply_control(out, c);
+                        pad.used = true;
                         break;
                     }
                 }
@@ -469,6 +491,7 @@ void halberd::input_poll() {
             analog_stick(pad.gc, player.stick, static_cast<float>(player.deadzone), x, y);
             out.x += x;
             out.y += y;
+            pad.used = pad.used || x != 0.0f || y != 0.0f;
         }
     }
     bindings.unlock();
@@ -516,14 +539,18 @@ void halberd::input_poll() {
 
 namespace {
 // Co-op: when player 2-4 carries on as the game's player, its
-// controller and player 1's trade places.
+// controller and player 1's trade places, in a level (the menus are player 1's).
 std::atomic<int> g_lead_player{0};
+bool in_a_level() {
+    const uint32_t state = halberd::game_state();
+    return state == 14 || state == 15 || state == 33;
+}
 // START held by a new lead (the START that brought player 1 back, say) is
 // no press for the game until it is let go: it would pause.
 std::atomic<bool> g_lead_start_held{false};
 int player_port(int controller_num) {
     const int lead = g_lead_player.load(std::memory_order_relaxed);
-    if (lead == 0 || controller_num < 0) return controller_num;
+    if (lead == 0 || controller_num < 0 || !in_a_level()) return controller_num;
     return controller_num == 0 ? lead : controller_num == lead ? 0 : controller_num;
 }
 } // namespace
@@ -550,12 +577,42 @@ bool halberd::input_player_plugged(int player) {
     return player >= 0 && player < kPorts && (in_use_mask_locked() & (1 << player)) != 0;
 }
 
-std::string halberd::input_pad_name(int player) {
+std::vector<halberd::GamepadInfo> halberd::input_gamepads() {
+    std::lock_guard lock{g_pads_mutex};
+    std::vector<GamepadInfo> out;
+    for (const Pad& pad : g_pads) out.push_back({pad.key, input_gamepad_name(pad.key), pad.port});
+    return out;
+}
+
+// "name", or "name (2)" for the second of a kind.
+std::string halberd::input_gamepad_name(const std::string& key) {
+    const std::string id = key_id(key);
+    std::string name = key.substr(0, key.size() - id.size());
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+    const size_t at = id.find('#');
+    const int n = at == std::string::npos ? 1 : std::atoi(id.c_str() + at + 1);
+    return n > 1 ? name + " (" + std::to_string(n) + ")" : name;
+}
+
+halberd::PadStyle halberd::input_pad_style(int player) {
     std::lock_guard lock{g_pads_mutex};
     for (const Pad& pad : g_pads) {
-        if (pad.port == player) return pad.name;
+        if (pad.port != player) continue;
+        switch (SDL_GameControllerGetType(pad.gc)) {
+            case SDL_CONTROLLER_TYPE_PS3: return PadStyle::PlayStation3;
+            case SDL_CONTROLLER_TYPE_PS4: return PadStyle::PlayStation4;
+            case SDL_CONTROLLER_TYPE_PS5: return PadStyle::PlayStation5;
+            case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO:
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+            case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+            case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+            case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+#endif
+                return PadStyle::Switch;
+            default: return PadStyle::Xbox;
+        }
     }
-    return "";
+    return PadStyle::Xbox;
 }
 
 uint16_t halberd::input_port_buttons(int port) {

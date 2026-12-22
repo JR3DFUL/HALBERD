@@ -111,9 +111,9 @@ ImGuiKey key_for(SDL_Scancode sc) {
     };
     std::lock_guard lock{halberd::bindings_mutex()};
     const auto& players = halberd::settings().players;
-    const bool any = std::any_of(players.begin(), players.end(), [](const auto& p) { return p.keyboard; });
+    const bool any = std::any_of(players.begin(), players.end(), [](const auto& p) { return p.keyboard(); });
     for (size_t p = 0; p < players.size(); p++) {
-        if (any ? !players[p].keyboard : p != 0) continue;  // (nobody on it: player 1's keys)
+        if (any ? !players[p].keyboard() : p != 0) continue;  // (nobody on it: player 1's keys)
         for (const auto& [control, key] : kGameKeys) {
             const std::vector<int>& keys = players[p].keys[static_cast<int>(control)];
             if (std::find(keys.begin(), keys.end(), static_cast<int>(sc)) != keys.end()) {
@@ -1243,9 +1243,38 @@ const char* const kControlLabels[halberd::kControlCount] = {
     "Stick \x01", "Stick \x02", "Stick \x03", "Stick \x04",
 };
 
-// Controller inputs by the names on an Xbox-style pad (SDL's positions).
-std::string pad_label(const halberd::PadInput& in) {
+// Controller inputs by the names on the pad (SDL's are positions on an Xbox
+// one).
+std::string pad_label(const halberd::PadInput& in, halberd::PadStyle style) {
     using Kind = halberd::PadInput::Kind;
+    using Style = halberd::PadStyle;
+    const bool nintendo = style == Style::Switch;
+    if (nintendo || style != Style::Xbox) {
+        const char* name = nullptr;
+        const bool ps3 = style == Style::PlayStation3, ps5 = style == Style::PlayStation5;
+        if (in.kind == Kind::Button) {
+            switch (in.index) {
+                case SDL_CONTROLLER_BUTTON_A: name = nintendo ? "B" : "Cross"; break;
+                case SDL_CONTROLLER_BUTTON_B: name = nintendo ? "A" : "Circle"; break;
+                case SDL_CONTROLLER_BUTTON_X: name = nintendo ? "Y" : "Square"; break;
+                case SDL_CONTROLLER_BUTTON_Y: name = nintendo ? "X" : "Triangle"; break;
+                case SDL_CONTROLLER_BUTTON_BACK: name = nintendo ? "Minus" : ps3 ? "Select" : ps5 ? "Create" : "Share"; break;
+                case SDL_CONTROLLER_BUTTON_GUIDE: name = nintendo ? "Home" : "PS"; break;
+                case SDL_CONTROLLER_BUTTON_START: name = nintendo ? "Plus" : ps3 ? "Start" : "Options"; break;
+                case SDL_CONTROLLER_BUTTON_LEFTSTICK: name = nintendo ? nullptr : "L3"; break;
+                case SDL_CONTROLLER_BUTTON_RIGHTSTICK: name = nintendo ? nullptr : "R3"; break;
+                case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: name = nintendo ? "L" : "L1"; break;
+                case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: name = nintendo ? "R" : "R1"; break;
+                case SDL_CONTROLLER_BUTTON_MISC1: name = nintendo ? "Capture" : "Mute"; break;
+                default: break;
+            }
+        } else if (in.index == SDL_CONTROLLER_AXIS_TRIGGERLEFT) {
+            name = nintendo ? "ZL" : "L2";
+        } else if (in.index == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+            name = nintendo ? "ZR" : "R2";
+        }
+        if (name != nullptr) return name;
+    }
     if (in.kind == Kind::Button) {
         switch (in.index) {
             case SDL_CONTROLLER_BUTTON_A: return "A";
@@ -1331,8 +1360,13 @@ void start_waiting(int control, bool pad) {
     g_wait.store(g_rebind.wait);
 }
 
+std::string pad_text(const halberd::PlayerInput& player, int control) {
+    const halberd::PadStyle style = halberd::input_pad_style(g_rebind.player);
+    return binding_text(player.pad[control], [&](const halberd::PadInput& in) { return pad_label(in, style); });
+}
+
 void log_binding(const halberd::PlayerInput& player, int control, bool pad) {
-    std::string t = pad ? binding_text(player.pad[control], pad_label) : binding_text(player.keys[control], key_label);
+    std::string t = pad ? pad_text(player, control) : binding_text(player.keys[control], key_label);
     for (char& ch : t) {
         if (is_arrow(ch)) ch = "^v<>"[ch - 1];
     }
@@ -1424,8 +1458,7 @@ bool binding_cell(const char* id, const std::string& text, bool waiting) {
 }
 
 // The player's keys or controller buttons, in two columns.
-void buttons_table(halberd::PlayerInput& player) {
-    const bool pad = !player.keyboard;
+void buttons_table(halberd::PlayerInput& player, bool pad) {
     bool cell_hovered = false;
     if (ImGui::BeginTable("##buttons", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX)) {
         for (const char* side : {"left", "right"}) {
@@ -1443,9 +1476,9 @@ void buttons_table(halberd::PlayerInput& player) {
             ImGui::TableSetColumnIndex((i & 1) * 2);
             rich_label(kControlLabels[c], kCream);
             ImGui::TableSetColumnIndex((i & 1) * 2 + 1);
-            const bool waiting = g_rebind.control == c;
+            const bool waiting = g_rebind.control == c && g_rebind.pad == pad;
             const std::string text = waiting ? (pad ? "Press a button..." : "Press a key...")
-                                     : pad   ? binding_text(player.pad[c], pad_label)
+                                     : pad   ? pad_text(player, c)
                                              : binding_text(player.keys[c], key_label);
             if (binding_cell("##bound", text, waiting)) {
                 start_waiting(c, pad);
@@ -1465,7 +1498,7 @@ void buttons_table(halberd::PlayerInput& player) {
         ImGui::EndTable();
     }
     // A click anywhere else ends the wait.
-    if (g_rebind.control >= 0 && !cell_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+    if (g_rebind.control >= 0 && g_rebind.pad == pad && !cell_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         stop_waiting();
     }
 
@@ -1491,22 +1524,29 @@ std::string rebind_hint() {
     if (g_rebind.control < 0) {
         return "";
     }
-    return g_rebind.pad ? "Back cancels \xc2\xb7 Backspace clears" : "Esc cancels \xc2\xb7 Backspace clears";
+    const std::string back = pad_label({halberd::PadInput::Kind::Button, SDL_CONTROLLER_BUTTON_BACK}, halberd::input_pad_style(g_rebind.player));
+    return g_rebind.pad ? back + " cancels \xc2\xb7 Backspace clears" : "Esc cancels \xc2\xb7 Backspace clears";
 }
 
-// Keyboard or Controller, half the page each, the one in use lit.
+// Keyboard, Controller, Both or Off, side by side, the one in use lit.
+// (Player 1 is always in: the game needs one.)
 void device_switch(halberd::PlayerInput& player) {
+    using halberd::Device;
+    static constexpr std::pair<Device, const char*> kDevices[] = {
+        {Device::Keyboard, "Keyboard"}, {Device::Controller, "Controller"}, {Device::Both, "Both"}, {Device::Off, "Off"}};
     const float gap = ImGui::GetStyle().ItemInnerSpacing.x * 0.5f;
-    const float width = (ImGui::GetContentRegionAvail().x - gap) * 0.5f;
-    for (const bool keyboard : {true, false}) {
-        const bool on = player.keyboard == keyboard;
+    const float width = (ImGui::GetContentRegionAvail().x - gap * 3.0f) * 0.25f;
+    for (const auto& [device, name] : kDevices) {
+        const bool on = player.device == device;
         if (!on) {
             ImGui::PushStyleColor(ImGuiCol_Button, kPlumMid);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kPlumHigh);
             ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
         }
-        if (!keyboard) ImGui::SameLine(0.0f, gap);
-        const bool pressed = ImGui::Button(keyboard ? "Keyboard" : "Controller", ImVec2(width, 0.0f));
+        if (device != Device::Keyboard) ImGui::SameLine(0.0f, gap);
+        ImGui::BeginDisabled(device == Device::Off && g_rebind.player == 0);
+        const bool pressed = ImGui::Button(name, ImVec2(width, 0.0f));
+        ImGui::EndDisabled();
         if (!on) ImGui::PopStyleColor(3);
         if (on && g_focus_first) {
             g_focus_first = false;
@@ -1515,7 +1555,7 @@ void device_switch(halberd::PlayerInput& player) {
         }
         if (pressed && !on) {
             stop_rebinding();
-            player.keyboard = keyboard;
+            player.device = device;
             halberd::input_reassign_ports();
         }
     }
@@ -1525,7 +1565,7 @@ void device_switch(halberd::PlayerInput& player) {
 std::string same_keys(const halberd::Settings& s, int player) {
     std::string who;
     for (int p = 0; p < halberd::kPlayerCount; p++) {
-        if (p == player || !s.players[p].keyboard) continue;
+        if (p == player || !s.players[p].keyboard()) continue;
         bool same = false;
         for (const std::vector<int>& mine : s.players[player].keys) {
             for (const int key : mine) {
@@ -1537,6 +1577,41 @@ std::string same_keys(const halberd::Settings& s, int player) {
         if (same) who += (who.empty() ? "Player " : ", Player ") + std::to_string(p + 1);
     }
     return who;
+}
+
+// Which controller is the player's: the next free one, or a certain one
+// (which another player who had picked it lets go).
+void gamepad_combo(halberd::Settings& s, halberd::PlayerInput& player) {
+    const std::vector<halberd::GamepadInfo> pads = halberd::input_gamepads();
+    const auto mine = std::find_if(pads.begin(), pads.end(), [](const auto& p) { return p.port == g_rebind.player; });
+    const bool picked = !player.gamepad.empty();
+    std::string now = picked ? halberd::input_gamepad_name(player.gamepad) : "Auto";
+    if (mine == pads.end()) {
+        now += " (Not Connected)";
+    } else if (!picked) {
+        now += " (" + mine->name + ")";
+    }
+    if (!ImGui::BeginCombo("##gamepad", now.c_str())) return;
+    auto item = [&](const std::string& key, const std::string& name, bool selected) {
+        ImGui::PushID(key.c_str());
+        if (ImGui::Selectable(name.c_str(), selected) && !selected) {
+            for (halberd::PlayerInput& other : s.players) {
+                if (!key.empty() && other.gamepad == key) other.gamepad.clear();
+            }
+            player.gamepad = key;
+            halberd::input_reassign_ports();
+        }
+        if (selected) ImGui::SetItemDefaultFocus();
+        ImGui::PopID();
+    };
+    item("", "Auto", !picked);
+    for (const halberd::GamepadInfo& p : pads) {
+        std::string name = p.name;
+        if (p.port >= 0 && p.port != g_rebind.player) name += " (Player " + std::to_string(p.port + 1) + ")";
+        item(p.key, name, picked && p.port == g_rebind.player);
+    }
+    if (picked && mine == pads.end()) item(player.gamepad, now, true);
+    ImGui::EndCombo();
 }
 
 void page_controls(halberd::Settings& s) {
@@ -1562,13 +1637,19 @@ void page_controls(halberd::Settings& s) {
     halberd::PlayerInput& player = s.players[g_rebind.player];
     ImGui::PushID(g_rebind.player);
     device_switch(player);
-    if (player.keyboard) {
+    const bool both = player.device == halberd::Device::Both;
+    if (player.keyboard()) {
+        ImGui::PushID("keyboard");
+        section(both ? "Keyboard" : "Buttons");
         if (const std::string who = same_keys(s, g_rebind.player); !who.empty()) hint(("Shares keys with " + who + ".").c_str());
+        buttons_table(player, false);
+        ImGui::PopID();
+    }
+    if (both) section("Controller");
+    if (!player.controller()) {
     } else if (Rows rows{"##input"}) {
-        row("Connected");
-        const std::string name = halberd::input_pad_name(g_rebind.player);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(name.empty() ? "None" : name.c_str());
+        row("Gamepad");
+        gamepad_combo(s, player);
         static const char* const kStick[] = {"Left Stick", "Right Stick", "None"};
         row("N64 Stick");
         enum_combo("##stick", player.stick, kStick, 3);
@@ -1585,8 +1666,12 @@ void page_controls(halberd::Settings& s) {
         row("Stick Works the D-Pad");
         ImGui::Checkbox("##stickdpad", &player.stick_as_dpad);
     }
-    section("Buttons");
-    buttons_table(player);
+    if (player.controller()) {
+        ImGui::PushID("controller");
+        if (!both) section("Buttons");
+        buttons_table(player, true);
+        ImGui::PopID();
+    }
     ImGui::PopID();
 }
 

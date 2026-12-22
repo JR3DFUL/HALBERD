@@ -73,10 +73,13 @@ struct Effect {
 
 inline constexpr int kPlayerCount = 4;
 
-// How one player plays: on the keyboard, or with a controller of their own.
-// The buttons of the one not used are kept.
+enum class Device { Keyboard, Controller, Both, Off };
+
+// How one player plays: on the keyboard, with a controller of their own, on
+// both, or not at all. The buttons of the ones not used are kept.
 struct PlayerInput {
-    bool keyboard = false;
+    Device device = Device::Controller;
+    std::string gamepad;  // the controller picked for them (input.cpp, Pad::key; "" the next free one)
     std::array<std::vector<int>, kControlCount> keys;      // per Control, SDL scancodes
     std::array<std::vector<PadInput>, kControlCount> pad;  // per Control
     StickSource stick = StickSource::Left;
@@ -84,6 +87,8 @@ struct PlayerInput {
     double rumble = 100.0;      // percent
     bool stick_as_dpad = true;  // the stick also presses the D-pad (Kirby walks on the D-pad bits)
     bool operator==(const PlayerInput&) const = default;
+    bool keyboard() const { return device == Device::Keyboard || device == Device::Both; }
+    bool controller() const { return device == Device::Controller || device == Device::Both; }
 };
 
 struct Settings {

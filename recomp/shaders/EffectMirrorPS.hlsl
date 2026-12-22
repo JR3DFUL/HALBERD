@@ -23,7 +23,7 @@ float3 pictureAt(float2 at) {
     return gFirst.SampleLevel(gLinear, clamp(at, gEffect.rect.xy + edge, gEffect.rect.zw - edge) / gPass.size.zw, 0.0f).rgb;
 }
 
-float4 PSMain(in float4 pos : SV_Position, in float4 now : TEXCOORD0, in float4 before : TEXCOORD1, in float far : TEXCOORD2) : SV_TARGET {
+float4 PSMain(in float4 pos : SV_Position, in float4 now : TEXCOORD0, in float4 before : TEXCOORD1, in float far : TEXCOORD2, in float there : TEXCOORD3) : SV_TARGET {
     const float shine = gPass.size.x, bends = gPass.size.y;
     const float waves = gPass.more.x;
     if (pos.z > depthAt(int2(pos.xy)) + fwidth(pos.z) * 2.0f + 1e-6f) {
@@ -107,23 +107,24 @@ float4 PSMain(in float4 pos : SV_Position, in float4 now : TEXCOORD0, in float4 
         last = t;
         t = min(t + part, end);
     }
-    // Else the sky, where the ray goes (or at the top of the picture).
+    // Else the sky, where the ray goes, or what it is like on the whole.
+    float3 mirrored = gEffect.sky.rgb;
     const float4 away = toClip(p + r * far * 40.0f);
-    float2 sky = float2(pos.x, gEffect.rect.y + tall * 0.08f);
     if (away.w > 1.0f) {
         const float2 s = toTarget(away).xy;
-        if ((s.y > gEffect.rect.y) && (s.y < gEffect.rect.w) && (depthAt(int2(s)) >= 1.0f)) {
-            sky.y = max(s.y, sky.y);
+        const float2 side = min(s - gEffect.rect.xy, gEffect.rect.zw - s) / tall;
+        const float in_it = saturate(min(side.x, side.y - 0.05f) * 5.0f);
+        if ((in_it > 0.0f) && (depthAt(int2(s)) >= 1.0f)) {
+            mirrored = lerp(mirrored, pictureAt(s), in_it);
         }
     }
-    float3 mirrored = pictureAt(sky);
     if (hit > 0.0f) {
         // (Less and less toward the picture's sides, past which nothing is known.)
         const float2 side = min(at - gEffect.rect.xy, gEffect.rect.zw - at) / tall;
         mirrored = lerp(mirrored, pictureAt(at), saturate(min(side.x, side.y) * 14.0f) * hit);
     }
     const float grazing = 1.0f - saturate(-dot(v, n));
-    const float share = shine * lerp((waves > 0.0f) ? 0.3f : 0.16f, 1.0f, grazing * grazing * grazing);
+    const float share = shine * saturate(there) * lerp((waves > 0.0f) ? 0.38f : 0.16f, 1.0f, grazing * grazing * grazing);
     if (waves < 0.0f) {
         // A crystal: each of its faces shows what is past it, from where the
         // light bent by that face comes, in the crystal's own colour.

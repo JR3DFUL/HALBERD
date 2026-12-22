@@ -6,7 +6,8 @@
 // ---------------------------------------------------------------- targets
 //
 // Each enemy goes for one Kirby, chosen at random among those playing when
-// it first runs; a boss (or a miniboss) chooses again every while. The
+// it first runs, and turns to another who is much nearer; a boss (or a
+// miniboss) chooses again at random every while. The
 // enemy code means "the player" by slot 0 and the player globals
 // (eneGetPlayerHeight, eneCheckNearPlayer, func_8019A7E8_ovl7, the path
 // distance func_800F9828(self, 0), Whispy Woods' func_801DB5C8_ovl11,
@@ -31,6 +32,8 @@
 constexpr uint32_t kEnemyJobFirst = 0x17, kEnemyJobLast = 0x1A;  // (D_800D4FD0) enemies, minibosses, bosses, their shots
 constexpr uint32_t kMinibossJob = 0x18, kBossJob = 0x19;
 constexpr int kRepickFrames = 240, kRepickSpread = 180;  // a boss chooses again after 8 to 14 seconds
+constexpr int kLookFrames = 15;       // how often another enemy looks who is nearest
+constexpr float kMuchNearer = 0.65f;  // of how far off the one it goes for is
 constexpr uint32_t kCaught = 0x800E8760; // D_800E8760, per slot: caught by an enemy (until func_8016BD24_ovl3)
 constexpr uint32_t kNoSlot = 0xFFFFFFFF;
 constexpr int kPartnersMost = kPlayers - 1;
@@ -46,6 +49,7 @@ struct Target {
     bool boss = false;         // a boss, or made by one
     bool chosen = false;       // among two or more (else the lead alone played: it chooses again)
     int repick = -1;           // the frame a boss chooses again
+    int look = 0;              // the frame another enemy looks who is nearest
     uint32_t holds = kNoSlot;  // the Kirby it caught and holds ("caught")
 };
 std::array<Target, kSlots> g_targets;
@@ -143,6 +147,15 @@ bool takes_anyone(uint8_t* rdram, uint32_t slot) {
     return word(rdram, kJobKind + 4 * slot) == kEnemyJobFirst && byte_at(rdram, kEntityBank + slot) == 0 && (kind == 0x49 || kind == 0x23);
 }
 
+float distance2(uint8_t* rdram, uint32_t a, uint32_t b) {
+    float d2 = 0.0f;
+    for (const uint32_t axis : {kPosX, kPosY, kPosZ}) {
+        const float d = word_float(rdram, axis + 4 * a) - word_float(rdram, axis + 4 * b);
+        d2 += d * d;
+    }
+    return d2;
+}
+
 uint32_t nearest_kirby(uint8_t* rdram, uint32_t slot) {
     uint32_t kirbys[kPartnersMost + 1] = {0};
     const int n = 1 + target_partners(rdram, kirbys + 1);
@@ -150,11 +163,7 @@ uint32_t nearest_kirby(uint8_t* rdram, uint32_t slot) {
     float least = -1.0f;
     for (int k = 0; k < n; k++) {
         if (word(rdram, kCaught + 4 * kirbys[k]) != 0) continue;  // (in another one)
-        float d2 = 0.0f;
-        for (const uint32_t axis : {kPosX, kPosY, kPosZ}) {
-            const float d = word_float(rdram, axis + 4 * kirbys[k]) - word_float(rdram, axis + 4 * slot);
-            d2 += d * d;
-        }
+        const float d2 = distance2(rdram, kirbys[k], slot);
         if (least < 0.0f || d2 < least) least = d2, best = kirbys[k];
     }
     return best;
@@ -203,6 +212,13 @@ uint32_t enemy_target(uint8_t* rdram, uint32_t slot, uint32_t gobj, int depth) {
             trace_target(rdram, slot, "goes for");
         } else if (t.kirby != was) {
             trace_target(rdram, slot, "turns to");
+        }
+    } else if (!t.boss && g_target_test == 0 && g_target_frames >= t.look) {
+        t.look = g_target_frames + kLookFrames;
+        const uint32_t nearest = nearest_kirby(rdram, slot);
+        if (nearest != t.kirby && distance2(rdram, nearest, slot) < kMuchNearer * kMuchNearer * distance2(rdram, t.kirby, slot)) {
+            t.kirby = nearest;
+            trace_target(rdram, slot, "turns to the nearer");
         }
     }
     return t.kirby;

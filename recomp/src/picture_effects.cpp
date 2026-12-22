@@ -148,6 +148,7 @@ struct Constants {
     float occlusion[4];
     float focus[4];
     float bloom[4];
+    float sky[4];
 };
 struct PassConstants {
     float size[4] = {};
@@ -193,6 +194,8 @@ constexpr int kMips = 6;
 constexpr uint32_t kMarks = 12;
 constexpr auto kTell = std::chrono::seconds(60);
 struct State {
+    float sky[4] = {};           // what water reflects past the picture
+    uint64_t sky_frame = 0;
     RT64::Application* app = nullptr;
     plume::RenderDevice* device = nullptr;
     plume::RenderDescriptorSetBuilder set_builder;
@@ -304,7 +307,7 @@ bool make_state(RT64::Application* app) {
     b.addConstantBuffer(1);
     for (uint32_t i = 2; i <= 5; i++) b.addTexture(i);
     b.addSampler(6);
-    for (uint32_t i = 7; i <= 9; i++) b.addStructuredBuffer(i);
+    for (uint32_t i = 7; i <= 10; i++) b.addStructuredBuffer(i);
     b.end();
     plume::RenderPipelineLayoutBuilder lb;
     lb.begin();
@@ -394,8 +397,8 @@ public:
             const RT64::OutputBuffers& out = queue.workloads[queue.gameFrames[queue.curFrameIndex].workloads[0]].outputBuffers;
             const plume::RenderBufferStructuredView view(16);
             uint32_t at = 6;
-            for (const RT64::ComputedBuffer* b : {&out.screenPosBuffer, &out.worldPosBuffer, &out.worldVelBuffer}) {
-                // (The last two are not there while RT64 draws only the game's own frames.)
+            for (const RT64::ComputedBuffer* b : {&out.screenPosBuffer, &out.worldPosBuffer, &out.worldVelBuffer, &out.shadedColBuffer}) {
+                // (World places and ways are not there while RT64 draws only the game's own frames.)
                 const RT64::ComputedBuffer& have = b->buffer != nullptr ? *b : out.screenPosBuffer;
                 set->setBuffer(at++, have.buffer.get(), have.allocatedSize, &view);
             }
@@ -454,7 +457,7 @@ public:
             PassConstants c;
             c.size[0] = m.shine, c.size[1] = m.bends;
             c.size[2] = float(picture.width), c.size[3] = float(picture.height);
-            c.more[0] = m.waves;
+            c.more[0] = m.waves, c.more[1] = m.fades;
             triangles(call, c, m.first * 3, m.count * 3);
         }
     }
@@ -615,6 +618,17 @@ bool ready(const Picture& p) {
     c.bloom[1] = a.bloom;
     c.bloom[2] = a.motion;
     c.bloom[3] = tall * 0.05f;
+    // The sky past the picture: the frame's, changing slowly.
+    if (halberd::pt::enabled()) {
+        State& s = *g_state;
+        if (const auto frame = p.workload != s.sky_frame ? halberd::pt::frame_of(p.workload) : nullptr; frame != nullptr) {
+            const bool fresh = s.sky[3] == 0.0f || p.workload - s.sky_frame > 30;
+            for (int k = 0; k < 3; k++) s.sky[k] += (frame->sky_color[k] - s.sky[k]) * (fresh ? 1.0f : 0.05f);
+            s.sky[3] = 1.0f;
+            s.sky_frame = p.workload;
+        }
+        std::memcpy(c.sky, s.sky, sizeof(c.sky));
+    }
     std::memcpy(g_state->constants->map(), &c, sizeof(c));
     const plume::RenderRange written(0, sizeof(c));
     g_state->constants->unmap(0, &written);

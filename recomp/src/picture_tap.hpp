@@ -54,6 +54,8 @@ struct Picture {
     const std::vector<Triangles>* sharp = nullptr;    // see-through things in focus: not drawn yet,
     std::function<void()> draw_sharp;                 // this does, over the depth of field
     const std::vector<uint32_t>* solid = nullptr;  // the scene's draws (RT64's instanceDrawCallVector)
+    bool again = false;                        // more of the scene, drawn over it with the depth cleared: only that
+                                               // is in the depth (Kirby, going down over the fade to black)
     bool moving = false;                       // RT64 matched it with the last frame: prev_clip_from_world and its
                                                // vertices' ways (worldVelBuffer) are those since the last picture
     float screen_w = 0, screen_h = 0;          // the game's screen, where RT64's vertices are

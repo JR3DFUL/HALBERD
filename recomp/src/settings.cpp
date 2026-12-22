@@ -183,12 +183,17 @@ packs = []
 # The value picked for a cheat that has one to pick.
 
 [input]
-# What each player plays with: "keyboard" or "controller". Controllers go
-# to the players that use one, in the order they are connected.
+# What each player plays with: "keyboard", "controller", "both" or "off".
 player_1 = "keyboard"
 player_2 = "controller"
 player_3 = "controller"
 player_4 = "controller"
+# Each player's controller: "auto" (the controllers go to the players that
+# use one, in the order they are connected), or the one picked on the menu.
+gamepad_1 = "auto"
+gamepad_2 = "auto"
+gamepad_3 = "auto"
+gamepad_4 = "auto"
 # How many controller ports the game sees as connected: "auto" (each
 # keyboard player's port plus every controller connected, also one plugged in
 # while the game runs: it joins the game's count as the next player) or
@@ -326,10 +331,12 @@ const EnumName<Buffering> kBufferingNames[] = {
     {"triple", Buffering::Triple}, {"double", Buffering::Double}};
 const EnumName<StickSource> kStickNames[] = {
     {"left", StickSource::Left}, {"right", StickSource::Right}, {"none", StickSource::None}};
-const EnumName<bool> kDeviceNames[] = {{"keyboard", true}, {"controller", false}};  // PlayerInput::keyboard
+const EnumName<Device> kDeviceNames[] = {
+    {"keyboard", Device::Keyboard}, {"controller", Device::Controller}, {"both", Device::Both}, {"off", Device::Off}};
 
 // Where each player's settings are.
 constexpr const char* kPlayerNames[kPlayerCount] = {"player_1", "player_2", "player_3", "player_4"};
+constexpr const char* kGamepadNames[kPlayerCount] = {"gamepad_1", "gamepad_2", "gamepad_3", "gamepad_4"};
 constexpr const char* kKeyboardSections[kPlayerCount] = {"keyboard", "keyboard_2", "keyboard_3", "keyboard_4"};
 constexpr const char* kControllerSections[kPlayerCount] = {"controller", "controller_2", "controller_3", "controller_4"};
 
@@ -886,10 +893,12 @@ private:
         if (find("input", "keyboard_port") != nullptr) {
             int port = 1;
             get_int("input", "keyboard_port", port, 0, 4);
-            for (int p = 0; p < kPlayerCount; p++) s_.players[p].keyboard = p == port - 1;
+            for (int p = 0; p < kPlayerCount; p++) s_.players[p].device = p == port - 1 ? Device::Keyboard : Device::Controller;
         }
         for (int p = 0; p < kPlayerCount; p++) {
-            get_enum("input", kPlayerNames[p], s_.players[p].keyboard, kDeviceNames);
+            get_enum("input", kPlayerNames[p], s_.players[p].device, kDeviceNames);
+            get_string("input", kGamepadNames[p], s_.players[p].gamepad);
+            if (lower(trim(s_.players[p].gamepad)) == "auto") s_.players[p].gamepad.clear();
         }
         known_.insert("input.controllers_share_keyboard_port");  // older files; controllers never share now
         const toml::node* n = find("input", "connected_ports");
@@ -926,11 +935,11 @@ private:
             PlayerInput& player = s_.players[p];
             const char* section = kControllerSections[p];
             if (p > 0) {
-                const bool keyboard = player.keyboard;
-                const auto keys = player.keys;
+                const PlayerInput own = player;
                 player = s_.players[0];
-                player.keyboard = keyboard;
-                player.keys = keys;
+                player.device = own.device;
+                player.gamepad = own.gamepad;
+                player.keys = own.keys;
             }
             for (int c = 0; c < kControlCount; c++) {
                 get_list(section, kControlNames[c], player.pad[c], "controller input",
@@ -1257,13 +1266,14 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.axis_threshold != b.axis_threshold, "controller", "axis_threshold", fmt_double(b.axis_threshold));
     // All the players' devices together (an older file has one keyboard_port).
     const bool devices = !std::equal(a.players.begin(), a.players.end(), b.players.begin(),
-                                     [](const PlayerInput& x, const PlayerInput& y) { return x.keyboard == y.keyboard; });
+                                     [](const PlayerInput& x, const PlayerInput& y) { return x.device == y.device; });
     // What the file leaves out is as player 1's: where theirs changes, the
     // others' are written too, so they stay.
     const PlayerInput &a1 = a.players[0], &b1 = b.players[0];
     for (int p = 0; p < kPlayerCount; p++) {
         const PlayerInput &x = a.players[p], &y = b.players[p];
-        add(devices, "input", kPlayerNames[p], quoted(enum_name(kDeviceNames, y.keyboard)));
+        add(devices, "input", kPlayerNames[p], quoted(enum_name(kDeviceNames, y.device)));
+        add(x.gamepad != y.gamepad, "input", kGamepadNames[p], toml_string(y.gamepad.empty() ? "auto" : y.gamepad));
         const char* pad = kControllerSections[p];
         add(x.stick != y.stick || a1.stick != b1.stick, pad, "stick", quoted(enum_name(kStickNames, y.stick)));
         add(x.deadzone != y.deadzone || a1.deadzone != b1.deadzone, pad, "deadzone", fmt_double(y.deadzone));
@@ -1449,7 +1459,7 @@ std::string settings_summary() {
         aspect += " " + fmt_double(s.aspect_ratio_target);
     }
     std::string players;
-    for (const PlayerInput& p : s.players) players += (players.empty() ? "" : " ") + std::string(enum_name(kDeviceNames, p.keyboard));
+    for (const PlayerInput& p : s.players) players += (players.empty() ? "" : " ") + std::string(enum_name(kDeviceNames, p.device));
     std::string ports = s.connected_ports == 0 ? "auto" : std::to_string(s.connected_ports);
     snprintf(buf, sizeof(buf),
              "window %dx%d %s, vsync %s | api %s, resolution %s, msaa %s, aspect %s, filtering %s, "

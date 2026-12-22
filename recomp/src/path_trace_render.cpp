@@ -1338,7 +1338,7 @@ struct Gpu {
     // The last pass, in RT64's own list (its workload thread).
     plume::RenderDescriptorSetBuilder light_builder;
     std::unique_ptr<plume::RenderPipelineLayout> light_layout;
-    std::unique_ptr<plume::RenderDescriptorSet> light_set;
+    std::unique_ptr<plume::RenderDescriptorSet> light_sets[2];  // the scene's, and Picture::again's
     std::unique_ptr<plume::RenderPipeline> light, light_whole;  // for the targets RT64 has now
     std::unique_ptr<plume::RenderTexture> picture;  // before it is lit
     std::unique_ptr<plume::RenderTextureView> picture_view;
@@ -1355,7 +1355,7 @@ struct Gpu {
     bool far_readable = false;
     plume::RenderFormat light_format = plume::RenderFormat::UNKNOWN;
     uint32_t light_samples = 0;
-    std::unique_ptr<plume::RenderBuffer> light_params;  // upload heap
+    std::unique_ptr<plume::RenderBuffer> light_params[2];  // upload heap
     std::unique_ptr<plume::RenderQueryPool> light_queries;
     bool light_timed = false;
 
@@ -1485,7 +1485,7 @@ bool create_pipelines(Gpu& g) {
     lsb.addTexture(5);
     lsb.addTexture(6);
     lsb.end();
-    g.light_set = lsb.create(device);
+    for (auto& set : g.light_sets) set = lsb.create(device);
     lb.begin();
     lb.addDescriptorSet(lsb);
     lb.end();
@@ -1566,7 +1566,7 @@ bool init(RT64::Application* app) {
     g->queries = g->device->createQueryPool(kQueryCount);
     g->light_queries = g->device->createQueryPool(2);
     g->params = g->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(sizeof(Params), plume::RenderBufferFlag::CONSTANT));
-    g->light_params = g->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(sizeof(LightParams), plume::RenderBufferFlag::CONSTANT));
+    for (auto& buffer : g->light_params) buffer = g->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(sizeof(LightParams), plume::RenderBufferFlag::CONSTANT));
     if (!create_pipelines(*g)) {
         fprintf(stderr, "[halberd] path tracing: could not create the shaders' pipelines; off\n");
         return false;
@@ -2153,25 +2153,29 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Frame& frame, c
     l.look[0] = frame.look.highlights, l.look[1] = frame.look.shade_color;
 
     // (The last picture's list is done: RT64 waits for each.)
-    if (g.light_timed) {
+    plume::RenderBuffer* params = g.light_params[p.again].get();
+    plume::RenderDescriptorSet* set = g.light_sets[p.again].get();
+    if (g.light_timed && !p.again) {
         g.light_queries->queryResults();
         const uint64_t* t = g.light_queries->getResults();
         g.stat_light += double(t[1] - t[0]) / 1e6;
     }
     plume::RenderCommandList* list = p.list;
-    list->resetQueryPool(g.light_queries.get(), 0, 2);
-    list->writeTimestamp(g.light_queries.get(), 0);
-    g.light_timed = true;
-    l.target[2] = draw_far(g, p, frame) ? 1.0f : 0.0f;
-    std::memcpy(g.light_params->map(), &l, sizeof(l));
+    if (!p.again) {
+        list->resetQueryPool(g.light_queries.get(), 0, 2);
+        list->writeTimestamp(g.light_queries.get(), 0);
+        g.light_timed = true;
+    }
+    l.target[2] = !p.again && draw_far(g, p, frame) ? 1.0f : 0.0f;
+    std::memcpy(params->map(), &l, sizeof(l));
     const plume::RenderRange written(0, sizeof(l));
-    g.light_params->unmap(0, &written);
+    params->unmap(0, &written);
     const plume::RenderBufferStructuredView view(16);
-    g.light_set->setBuffer(0, g.light_params.get(), sizeof(LightParams));
-    g.light_set->setBuffer(1, a.output.buffer.get(), a.output.size, &view);
-    g.light_set->setBuffer(2, b.output.buffer.get(), b.output.size, &view);
-    g.light_set->setTexture(3, p.depth->texture.get(), plume::RenderTextureLayout::DEPTH_READ, p.depth->textureView.get());
-    g.light_set->setTexture(5, g.far_depth.get(), plume::RenderTextureLayout::SHADER_READ, g.far_view.get());
+    set->setBuffer(0, params, sizeof(LightParams));
+    set->setBuffer(1, a.output.buffer.get(), a.output.size, &view);
+    set->setBuffer(2, b.output.buffer.get(), b.output.size, &view);
+    set->setTexture(3, p.depth->texture.get(), plume::RenderTextureLayout::DEPTH_READ, p.depth->textureView.get());
+    set->setTexture(5, g.far_depth.get(), plume::RenderTextureLayout::SHADER_READ, g.far_view.get());
 
     // The picture as it is, to read from.
     if (g.picture == nullptr || g.picture_width != p.color->width || g.picture_height != p.color->height) {
@@ -2179,7 +2183,7 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Frame& frame, c
         g.picture_view = g.picture->createTextureView(plume::RenderTextureViewDesc::Texture2D(g.light_format));
         g.picture_width = p.color->width, g.picture_height = p.color->height;
     }
-    g.light_set->setTexture(4, g.picture.get(), plume::RenderTextureLayout::SHADER_READ, g.picture_view.get());
+    set->setTexture(4, g.picture.get(), plume::RenderTextureLayout::SHADER_READ, g.picture_view.get());
     const plume::RenderTextureBarrier before[] = {{p.color->texture.get(), plume::RenderTextureLayout::COPY_SOURCE},
                                                   {g.picture.get(), plume::RenderTextureLayout::COPY_DEST}};
     list->barriers(plume::RenderBarrierStage::COPY, before, 2);
@@ -2189,10 +2193,10 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Frame& frame, c
     list->barriers(plume::RenderBarrierStage::GRAPHICS, after, 2);
     list->setFramebuffer(p.framebuffer);
     list->setViewports(plume::RenderViewport(0.0f, 0.0f, p.width, p.height));
-    // (What the game's own 3D area is: a black border is not the scene's.)
-    list->setScissors(plume::RenderRect(0, 0, int32_t(std::ceil(p.width)), int32_t(std::ceil(p.height))));
+    // The 3D area only: a border or a cutscene's frame is not the scene's.
+    list->setScissors(plume::RenderRect(int32_t(p.rect[0]), int32_t(p.rect[1]), int32_t(p.rect[2]), int32_t(p.rect[3])));
     list->setGraphicsPipelineLayout(g.light_layout.get());
-    list->setGraphicsDescriptorSet(g.light_set.get(), 0);
+    list->setGraphicsDescriptorSet(set, 0);
     list->setVertexBuffers(0, nullptr, 0, nullptr);
     list->setIndexBuffer(nullptr);
     list->setPipeline(g.light.get());
@@ -2201,7 +2205,7 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Frame& frame, c
         list->setPipeline(g.light_whole.get());
         list->drawInstanced(3, 1, 0, 0);
     }
-    list->writeTimestamp(g.light_queries.get(), 1);
+    if (!p.again) list->writeTimestamp(g.light_queries.get(), 1);
 }
 
 void log_stats(Gpu& g) {

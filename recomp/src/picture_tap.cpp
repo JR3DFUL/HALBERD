@@ -23,6 +23,7 @@
 #include "picture_effects.hpp"
 
 #include <array>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -273,6 +274,7 @@ private:
         main_ = over_ = hud_ = ~0u;
         solid_until_ = 0;
         solid_.clear();
+        again_.clear();
         scene_done_ = false;
         std::unordered_map<uint32_t, uint32_t> solid;
         uint32_t most = 0;
@@ -297,6 +299,12 @@ private:
                 if (!draws_[i].perspective || draws_[i].pair != draws_[main_].pair) hud_ = i;
             }
             workload_ = &workload;
+            // More of the scene, in a later framebuffer of the picture.
+            for (uint32_t i = hud_; i < draws_.size(); i++) {
+                const Draw& d = draws_[i];
+                if (d.pair == draws_[main_].pair || d.kind != kSolid || !same_view(workload, d)) continue;
+                if (again_.empty() || draws_[again_[0]].pair == d.pair) again_.push_back(i);
+            }
         }
         // The level select's drawings are see-through things flat on the
         // notebook: they are lit with it.
@@ -371,11 +379,10 @@ private:
     bool same_view(const RT64::Workload& workload, const Draw& d) const {
         const Draw& main = draws_[main_];
         if (!d.perspective) return false;
-        if (d.projection == main.projection) return true;
-        const RT64::FramebufferPair& pair = workload.fbPairs[main.pair];
+        if (d.pair == main.pair && d.projection == main.projection) return true;
         const auto& of = workload.drawData.viewProjTransforms;
-        return std::memcmp(&of[pair.projections[d.projection].transformsIndex], &of[pair.projections[main.projection].transformsIndex],
-                           sizeof(interop::float4x4)) == 0;
+        return std::memcmp(&of[workload.fbPairs[d.pair].projections[d.projection].transformsIndex],
+                           &of[workload.fbPairs[main.pair].projections[main.projection].transformsIndex], sizeof(interop::float4x4)) == 0;
     }
 
     void describe() {
@@ -422,6 +429,7 @@ private:
         holding_ = kNo;
         if (!trusted_ || index >= draws_.size()) return;
         if (main_ == ~0u) return;
+        if (!again_.empty() && index > again_.back()) hand_again();
         if (!waiting_ && !scene_done_ && index < over_ && draws_[index].pair == draws_[main_].pair) {
             if (storage_ == nullptr) find_storage();
             waiting_ = storage_ != nullptr;
@@ -524,8 +532,58 @@ private:
             halberd::pt::rest();
             return;
         }
-        const uint32_t pair_index = draws_[main_].pair;
-        const RT64::FramebufferPair& pair = workload_->fbPairs[pair_index];
+        Picture p = picture(solid_);
+        if (!view(p, main_, solid_)) {
+            if (!sharp_.empty() || !unlit_.empty()) draw_unlit(), draw_sharp(), put_back();
+            return;
+        }
+        const plume::RenderTextureLayout before = read_depth(p);
+
+        if (scene) {
+            halberd::pt::light(p);
+            halberd::effects::scene_drawn(p);
+            picture_ = p;
+            draw_unlit();
+        } else {
+            halberd::effects::all_drawn(p);
+            draw_sharp();  // (whatever is left)
+        }
+        leave_depth(p, before);
+    }
+
+    // Lights what is drawn over the scene with its camera, before what follows.
+    void hand_again() {
+        std::vector<uint32_t> again;
+        again.swap(again_);
+        if (!halberd::pt::enabled() || waiting_) return;
+        find_storage();
+        if (storage_ == nullptr) return;
+        Picture p = picture(again);
+        p.again = true;
+        if (!view(p, again.front(), again)) return;
+        const plume::RenderTextureLayout before = read_depth(p);
+        halberd::pt::light(p);
+        leave_depth(p, before);
+    }
+
+    plume::RenderTextureLayout read_depth(const Picture& p) {
+        const plume::RenderTextureLayout before = depth_layout_;
+        if (before != plume::RenderTextureLayout::DEPTH_READ) {
+            own_->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(p.depth->texture.get(), plume::RenderTextureLayout::DEPTH_READ));
+        }
+        own_->setFramebuffer(p.framebuffer);
+        return before;
+    }
+    void leave_depth(const Picture& p, plume::RenderTextureLayout before) {
+        if (before != plume::RenderTextureLayout::DEPTH_READ) {
+            own_->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(p.depth->texture.get(), before));
+        }
+        put_back();
+    }
+
+    // The picture with `solid` in it.
+    Picture picture(const std::vector<uint32_t>& solid) {
+        const RT64::FramebufferPair& pair = workload_->fbPairs[draws_[solid.front()].pair];
         const RT64::WorkloadQueue& queue = *queue_;
         Picture p;
         p.app = app_;
@@ -546,40 +604,18 @@ private:
         p.scale_x = float(p.color->resolutionScale.x), p.scale_y = float(p.color->resolutionScale.y);
         p.game_width = pair.colorImage.width;
         p.color_image = pair.colorImage.address;
-        p.solid = &solid_;
+        p.solid = &solid;
         p.sharp = &sharp_triangles_;
         p.draw_sharp = [this] { draw_sharp(); };
-        if (!view(p, pair)) {
-            if (!sharp_.empty() || !unlit_.empty()) draw_unlit(), draw_sharp(), put_back();
-            return;
-        }
-        plume::RenderTexture* depth = p.depth->texture.get();
-        const plume::RenderTextureLayout before = depth_layout_;
-        if (before != plume::RenderTextureLayout::DEPTH_READ) {
-            own_->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(depth, plume::RenderTextureLayout::DEPTH_READ));
-        }
-        own_->setFramebuffer(p.framebuffer);
-
-        if (scene) {
-            halberd::pt::light(p);
-            halberd::effects::scene_drawn(p);
-            picture_ = p;
-            draw_unlit();
-        } else {
-            halberd::effects::all_drawn(p);
-            draw_sharp();  // (whatever is left)
-        }
-
-        if (before != plume::RenderTextureLayout::DEPTH_READ) {
-            own_->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(depth, before));
-        }
-        put_back();
+        return p;
     }
 
     // The way from the target's pixels back to the world: what RSPProcessCS
     // and RasterVS do to a vertex, undone.
-    bool view(Picture& p, const RT64::FramebufferPair& pair) {
-        const RT64::Projection& proj = pair.projections[draws_[main_].projection];
+    // `main`: a draw of the view, `solid`: its solid ones.
+    bool view(Picture& p, uint32_t main, const std::vector<uint32_t>& solid) {
+        const RT64::FramebufferPair& pair = workload_->fbPairs[draws_[main].pair];
+        const RT64::Projection& proj = pair.projections[draws_[main].projection];
         const RT64::DrawData& data = workload_->drawData;
         // (RT64 makes these only for a picture in between or a wider one.)
         const bool in_between = data.modViewProjTransforms.size() == data.viewProjTransforms.size() &&
@@ -587,8 +623,8 @@ private:
         const interop::float4x4& m = (in_between ? data.modViewProjTransforms : data.viewProjTransforms)[proj.transformsIndex];
         const interop::RSPViewport& vp = data.rspViewports[proj.transformsIndex];
         const auto& calls = queue_->framebufferRenderer->instanceDrawCallVector;
-        if (main_ >= calls.size() || calls[main_].type != RT64::InstanceDrawCall::Type::IndexedTriangles) return false;
-        const auto& call = calls[main_].triangles;
+        if (main >= calls.size() || calls[main].type != RT64::InstanceDrawCall::Type::IndexedTriangles) return false;
+        const auto& call = calls[main].triangles;
         if (p.width <= 0.0f || p.height <= 0.0f) return false;
         for (int r = 0; r < 4; r++) {
             for (int c = 0; c < 4; c++) p.clip_from_world[r * 4 + c] = m[r][c];  // (row vectors there)
@@ -620,6 +656,19 @@ private:
         p.rect[1] = float(std::max(std::floor((1.0 - by) / ay), 0.0));
         p.rect[2] = float(std::min(std::ceil((1.0 - bx) / ax), double(p.width)));
         p.rect[3] = float(std::min(std::ceil((-1.0 - by) / ay), double(p.height)));
+        // Only where its own draws reach: a cutscene's movie is a window in a
+        // picture (and beside it the depth is not this scene's).
+        plume::RenderRect window(INT_MAX, INT_MAX, 0, 0);
+        for (const uint32_t i : solid) {
+            if (i >= calls.size() || calls[i].type != RT64::InstanceDrawCall::Type::IndexedTriangles) continue;
+            const plume::RenderRect& s = calls[i].triangles.scissor;
+            if (s.isEmpty()) continue;
+            window.left = std::min(window.left, s.left), window.top = std::min(window.top, s.top);
+            window.right = std::max(window.right, s.right), window.bottom = std::max(window.bottom, s.bottom);
+        }
+        if (window.right <= window.left || window.bottom <= window.top) return false;
+        p.rect[0] = std::max(p.rect[0], float(window.left)), p.rect[1] = std::max(p.rect[1], float(window.top));
+        p.rect[2] = std::min(p.rect[2], float(window.right)), p.rect[3] = std::min(p.rect[3], float(window.bottom));
         const double az = 1.0 / vp.scale.z, bz = -double(vp.translate.z) / vp.scale.z;
         p.target_from_clip[0] = float(-bx / ax), p.target_from_clip[1] = float(1.0 / ax);
         p.target_from_clip[2] = float(-by / ay), p.target_from_clip[3] = float(1.0 / ay);
@@ -677,6 +726,7 @@ private:
     uint32_t main_ = ~0u, over_ = ~0u;  // the main view's draws: one of them, and the first over them all
     uint32_t hud_ = ~0u;                // the first of the HUD
     std::vector<uint32_t> solid_;       // the main view's solid draws
+    std::vector<uint32_t> again_;       // solid draws with its camera over it all (Picture::again)
     bool waiting_ = false;              // for the first draw over the scene, then for the HUD
     bool scene_done_ = false;
     const RT64::RenderFramebufferStorage* storage_ = nullptr;

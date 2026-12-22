@@ -299,7 +299,16 @@ namespace halberd {
     // Gives every connected controller its port again, in the order they
     // connected (after the menu changed what a player plays with). Any thread.
     void input_reassign_ports();
-    std::string input_pad_name(int player);  // the controller they play with, "" none
+    // How a controller's buttons are named.
+    enum class PadStyle { Xbox, PlayStation3, PlayStation4, PlayStation5, Switch };
+    struct GamepadInfo {
+        std::string key;   // what PlayerInput::gamepad holds: its name, and which one it is
+        std::string name;
+        int port = -1;     // whose it is now
+    };
+    std::vector<GamepadInfo> input_gamepads();     // those connected
+    std::string input_gamepad_name(const std::string& key);  // of one that may not be connected
+    PadStyle input_pad_style(int player);          // of the one they play with
     // Before the game maps its players to ports (func_80003DC0, each
     // frame): a port connected since its boot-time count joins the map.
     void input_sync_game_ports(uint8_t* rdram, recomp_context* ctx);

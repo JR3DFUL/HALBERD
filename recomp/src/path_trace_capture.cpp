@@ -1149,10 +1149,13 @@ void Capturer::triangle(int ia, int ib, int ic) {
                       (xy[2] - xy[0]) * (xy[5] - xy[1]) - (xy[4] - xy[0]) * (xy[3] - xy[1]) >= 0.0f;
     if (glassy != nullptr && cv.perspective && !away) {
         std::vector<Mirror>& m = frame_->mirrors;
-        if (!m.empty() && m.back().first + m.back().count == number && m.back().shine == glassy->shine && m.back().waves == glassy->waves) {
+        const auto shaded = [&](int k) { return comb_.aa[k] == 4 || comb_.ab[k] == 4 || comb_.ac[k] == 4 || comb_.ad[k] == 4; };
+        const float fades = (geom_ & kGFog) != 0 ? -1.0f : tri_kind_ == 2 && (shaded(0) || shaded(1)) ? 1.0f : 0.0f;
+        if (!m.empty() && m.back().first + m.back().count == number && m.back().shine == glassy->shine && m.back().waves == glassy->waves &&
+            m.back().fades == fades) {
             m.back().count++;
         } else {
-            m.push_back({number, 1, glassy->shine, glassy->bends, glassy->waves});
+            m.push_back({number, 1, glassy->shine, glassy->bends, glassy->waves, fades});
         }
     }
     const bool behind = tri_kind_ == 1 && ((om_h_ >> 20) & 3) < 2 && ((geom_ & kGZBuffer) == 0 || (om_l_ & (kZCmp | kZUpd)) == 0);

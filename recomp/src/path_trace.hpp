@@ -105,6 +105,7 @@ struct Mirror {
     float shine;  // how much of a mirror it is
     float bends;  // how much of what is behind it is seen through it, out of place (ice, crystals)
     float waves;  // how much its surface moves; below 0: a crystal
+    float fades;  // its corners' alpha: 1 how much of it there is, -1 how much fog is over it, 0 neither
 };
 
 // Light given off by something in the scene (a star, a flame, an attack).

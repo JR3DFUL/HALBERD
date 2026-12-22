@@ -15,11 +15,12 @@ struct EffectCB {
     float4 occlusion;           // reach in the world, strength; -, -
     float4 focus;               // depth of field: how far off is sharp, blur in pixels, how far before and behind it is sharp too (part of the way); -
     float4 bloom;               // how much light a flame has to add, strength; motion blur: strength, most pixels
+    float4 sky;                 // past the picture, for reflections
 };
 struct PassCB {
     float4 size;    // of what is read: width, height; of what is drawn: width, height
     float4 screen;  // the scene's triangles: scale x, y, offset x, y
-    float4 more;    // water: how much it moves; -
+    float4 more;    // water: how much it moves, what its corners' alpha is (Mirror::fades); -
 };
 [[vk::push_constant]] ConstantBuffer<PassCB> gPass : register(b0);
 ConstantBuffer<EffectCB> gEffect : register(b1);
