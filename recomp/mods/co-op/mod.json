@@ -1,0 +1,62 @@
+{
+    "game_id": "kirby64",
+    "id": "halberd_co_op",
+    "version": "1.0.0",
+    "display_name": "Co-Op (Experimental)",
+    "short_description": "Up to four Kirbys.",
+    "description": "Up to four Kirbys. START on another controller joins in; holding START drops out.",
+    "authors": [
+        "HALBERD"
+    ],
+    "minimum_recomp_version": "0.2.2",
+    "enabled_by_default": false,
+    "config_schema": {
+        "options": [
+            {
+                "id": "deaths_use_lives",
+                "name": "Deaths Use Lives",
+                "description": "A Kirby going down while others play on costs a life. With none left it comes back with half the health.",
+                "type": "Bool",
+                "default": true
+            },
+            {
+                "id": "leave_on_unplug",
+                "name": "Leave When Unplugged",
+                "description": "A player whose controller is unplugged leaves the game.",
+                "type": "Bool",
+                "default": false
+            },
+            {
+                "id": "boss_health",
+                "name": "Boss Health",
+                "description": "Health added to a boss for each player after the first.",
+                "type": "Number",
+                "min": 0,
+                "max": 200,
+                "step": 25,
+                "precision": 0,
+                "percent": true,
+                "default": 100
+            },
+            {
+                "id": "friendly_fire",
+                "name": "Friendly Fire",
+                "description": "A Kirby's ability attacks hurt the other Kirbys.",
+                "type": "Bool",
+                "default": false
+            },
+            {
+                "id": "flight_exhaustion",
+                "name": "Piggyback Flight Exhaustion",
+                "description": "How much faster a flying Kirby tires for each Kirby on its head.",
+                "type": "Number",
+                "min": 0,
+                "max": 200,
+                "step": 25,
+                "precision": 0,
+                "percent": true,
+                "default": 100
+            }
+        ]
+    }
+}

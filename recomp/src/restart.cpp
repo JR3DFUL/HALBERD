@@ -108,12 +108,10 @@ void halberd::restart_if_requested() {
     }
 #else
     unsetenv("HALBERD_LAUNCHER");
+    if (g_args.empty()) g_args.push_back(g_exe);
     std::vector<char*> argv;
     for (std::string& a : g_args) {
         argv.push_back(a.data());
-    }
-    if (argv.empty()) {
-        argv.push_back(g_exe.data());
     }
     argv.push_back(nullptr);
     pid_t pid = 0;

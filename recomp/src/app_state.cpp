@@ -65,16 +65,8 @@ std::filesystem::path halberd::executable_dir() {
     return std::filesystem::current_path();
 }
 
-std::filesystem::path halberd::default_data_dir() {
-    if (const char* d = std::getenv("HALBERD_DATA_DIR"); d != nullptr && d[0] != '\0') {
-        return d;
-    }
-    // RecompLauncher's per-game data folder ({install}/recompdata).
-    if (const char* d = std::getenv("RECOMPLAUNCHER_DATA"); d != nullptr && d[0] != '\0') {
-        return d;
-    }
-    // Portable mode: a portable.txt next to the program keeps everything in
-    // halberd-data/ beside it.
+// Where the player sees the program: portable.txt and halberd-data go here.
+std::filesystem::path halberd::program_folder() {
     std::filesystem::path beside = executable_dir();
 #if defined(__linux__)
     // (an AppImage runs from a read-only mount; $APPIMAGE is the file itself)
@@ -87,10 +79,27 @@ std::filesystem::path halberd::default_data_dir() {
         beside = beside.parent_path().parent_path().parent_path();
     }
 #endif
-    std::error_code ec;
-    if (std::filesystem::exists(beside / "portable.txt", ec)) {
-        return beside / "halberd-data";
+    return beside;
+}
+
+std::filesystem::path halberd::default_data_dir() {
+    if (const char* d = std::getenv("HALBERD_DATA_DIR"); d != nullptr && d[0] != '\0') {
+        return d;
     }
+    // RecompLauncher's per-game data folder ({install}/recompdata).
+    if (const char* d = std::getenv("RECOMPLAUNCHER_DATA"); d != nullptr && d[0] != '\0') {
+        return d;
+    }
+    // Portable mode: a portable.txt next to the program keeps everything in
+    // halberd-data/ beside it (portable.cpp).
+    std::error_code ec;
+    if (std::filesystem::exists(program_folder() / "portable.txt", ec)) {
+        return program_folder() / "halberd-data";
+    }
+    return standard_data_dir();
+}
+
+std::filesystem::path halberd::standard_data_dir() {
 #if defined(_WIN32)
     if (const char* a = std::getenv("APPDATA"); a != nullptr && a[0] != '\0') {
         return std::filesystem::path(a) / "halberd-recomp";
@@ -175,23 +184,12 @@ uint32_t halberd::game_state() {
     return *reinterpret_cast<const uint32_t*>(rdram + (kGameStateAddr & 0x00FFFFFF));
 }
 
-// [enhancements] cutscenes_4_3, read when a cutscene starts: a change made
-// while one plays waits for the next (RT64 widening or narrowing the
-// picture mid-movie left the Theater's frame cut and shifted until the end).
-namespace {
-std::atomic<bool> g_cutscene_4_3{true};
-}
-
-void halberd::latch_cutscene_shape() {
-    g_cutscene_4_3.store(settings().cutscenes_4_3, std::memory_order_relaxed);
-}
-
 bool halberd::widescreen_now() {
     const Settings& s = settings();
     if (s.aspect_ratio == AspectMode::Original) {
         return false;
     }
-    return !cutscene_playing() || !g_cutscene_4_3.load(std::memory_order_relaxed);
+    return true;  // (a cutscene keeps its 4:3 picture inside: menu_widescreen.cpp)
 }
 
 double halberd::widescreen_target() {

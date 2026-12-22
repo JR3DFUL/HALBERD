@@ -111,6 +111,7 @@ uint16_t u16_scaled(uint16_t v, double by) {
 struct Frame {
     uint32_t start;   // the list in game memory (physical)
     uint32_t copy;    // its copy, 0 while it has none
+    uint32_t bytes;   // how long it is, once copied
     int parent;       // the frame holding the command that led here, -1 for the task's list
     uint32_t link;    // that command's word holding this list's address (in the parent's list)
 };
@@ -123,7 +124,7 @@ public:
     uint32_t root_copy() const { return frames_.empty() ? 0 : frames_[0].copy; }
 
     int add_frame(uint32_t start, int parent, uint32_t link) {
-        frames_.push_back({start, 0, parent, link});
+        frames_.push_back({start, 0, 0, parent, link});
         return static_cast<int>(frames_.size()) - 1;
     }
 
@@ -131,6 +132,10 @@ public:
     // frame first).
     uint32_t at(int f, uint32_t src) {
         if (!ensure(f)) return 0;
+        if (src < frames_[f].start || src - frames_[f].start >= frames_[f].bytes) {  // not in that list: nothing is written there
+            failed_ = true;
+            return 0;
+        }
         return frames_[f].copy + (src - frames_[f].start);
     }
 
@@ -169,6 +174,7 @@ private:
         for (uint32_t a = start, n = 0; a < kLimit && n < (1u << 16); a += 8, n++) {
             const uint32_t w0 = rd32(rdram_, a);
             const uint8_t op = uint8_t(w0 >> 24);
+            a += halberd::ex_command_data(w0);
             if (op == kOpEndDl || (op == kOpDl && ((w0 >> 16) & 0xFF) != 0)) return a + 8;
         }
         return 0;
@@ -187,6 +193,7 @@ private:
         if (copy == 0) return false;
         std::memcpy(rdram_ + copy, rdram_ + start, end - start);
         frames_[f].copy = copy;
+        frames_[f].bytes = end - start;
         const int parent = frames_[f].parent;
         if (parent >= 0) {
             const uint32_t link = at(parent, frames_[f].link);
@@ -404,7 +411,7 @@ uint32_t halberd::border_zoom(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) 
         const uint32_t here = pc;
         const uint32_t w0 = rd32(rdram, pc), w1 = rd32(rdram, pc + 4);
         const uint8_t op = static_cast<uint8_t>(w0 >> 24);
-        pc += 8;
+        pc += 8 + halberd::ex_command_data(w0);
         if (s2dex) {
             bool handled = true;
             switch (op) {

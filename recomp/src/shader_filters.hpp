@@ -88,8 +88,6 @@ bool find(Kind kind, const std::string& id, Preset& out);
 // <data dir>/filters, with its texture/ and screen/ made.
 std::filesystem::path user_folder();
 
-// librashader, loaded the first time a filter needs it: false and why not.
-bool library_ready(std::string* why = nullptr);
 // --check-filters: librashader loads and reads every shipped preset.
 bool check();
 
@@ -116,7 +114,6 @@ public:
     bool open(RT64::Application* app, const Preset& preset, std::string& why);
     bool run(const uint8_t* rgba, int w, int h, int scale, std::vector<uint8_t>& out, std::string& why);
     void close();
-    bool is_open() const;
 
 private:
     struct Impl;

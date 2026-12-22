@@ -152,7 +152,7 @@ step "cmake --install"
 cmake --install "$BUILD" --prefix "$WORK/prefix"
 for f in bin/halberd-recomp share/doc/halberd-recomp/README.md share/doc/halberd-recomp/COPYING \
          share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt \
-         share/halberd-recomp/filters/texture/scalefx.slangp share/halberd-recomp/filters/screen/crt-lottes.slangp \
+         share/halberd-recomp/mods/co-op/mod.json share/halberd-recomp/cheats/crystals.toml share/halberd-recomp/filters/texture/scalefx.slangp share/halberd-recomp/filters/screen/crt-lottes.slangp \
          ${LIBRASHADER:+share/doc/halberd-recomp/licenses/librashader.txt lib/halberd-recomp/librashader.so} \
          share/applications/halberd-recomp.desktop share/icons/hicolor/256x256/apps/halberd-recomp.png; do
   [ -e "$WORK/prefix/$f" ] || fail "not installed: $f"
@@ -171,7 +171,7 @@ python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg" "${app
 pkg=$(ls "$WORK"/pkg/HALBERD-v*-Linux-*.tar.xz)
 mkdir "$WORK/pkgx" && tar -xJf "$pkg" -C "$WORK/pkgx"
 for f in halberd-recomp lib/libSDL2-2.0.so.0 recomplauncher.json README.txt COPYING licenses/rt64.txt \
-         filters/texture/scalefx.slangp filters/screen/crt-lottes.slangp filters/LICENSES.txt ${LIBRASHADER:+lib/librashader.so licenses/librashader.txt}; do
+         mods/co-op/mod.json cheats/crystals.toml filters/texture/scalefx.slangp filters/screen/crt-lottes.slangp filters/LICENSES.txt ${LIBRASHADER:+lib/librashader.so licenses/librashader.txt}; do
   [ -e "$WORK/pkgx/$f" ] || fail "not in the package: $f"
 done
 python3 - "$WORK/pkgx/recomplauncher.json" <<'PYEOF' || fail "recomplauncher.json is wrong"

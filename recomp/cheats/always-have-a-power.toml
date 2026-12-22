@@ -1,0 +1,4 @@
+name = "Always Have a Power"
+codes = """
+8012E853 00??    # D_8012E850
+"""

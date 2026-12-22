@@ -1,0 +1,61 @@
+group = "Checkerboard Chase"
+
+[[cheats]]
+name = "All Levels"
+codes = """
+800D6BBB 0003
+"""
+
+[[cheats]]
+name = "Time 0"
+codes = """
+8118E266 0000
+"""
+
+[[cheats]]
+name = "Player 1: Infinite Falls"
+codes = """
+8018E28B 0005
+"""
+
+[[cheats]]
+name = "Player 2: Infinite Falls"
+codes = """
+8018E28F 0005
+"""
+
+[[cheats]]
+name = "Player 3: Infinite Falls"
+codes = """
+8018E293 0005
+"""
+
+[[cheats]]
+name = "Player 4: Infinite Falls"
+codes = """
+8018E297 0005
+"""
+
+[[cheats]]
+name = "Player 1: One Fall to Lose"
+codes = """
+8018E28B 0000
+"""
+
+[[cheats]]
+name = "Player 2: One Fall to Lose"
+codes = """
+8018E28F 0000
+"""
+
+[[cheats]]
+name = "Player 3: One Fall to Lose"
+codes = """
+8018E293 0000
+"""
+
+[[cheats]]
+name = "Player 4: One Fall to Lose"
+codes = """
+8018E297 0000
+"""

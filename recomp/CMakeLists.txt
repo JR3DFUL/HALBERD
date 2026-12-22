@@ -243,11 +243,14 @@ add_executable(halberd-recomp
     src/texture_filter.cpp
     src/coop.cpp
     src/crystal_tracker.cpp
+    src/boss_battles.cpp
     src/achievements.cpp
     src/border_zoom.cpp
     src/interp_guard.cpp
     src/texture_upscale.cpp
-    src/patches.cpp
+    src/cheats.cpp
+    src/mods.cpp
+    src/portable.cpp
     src/restart.cpp
     src/frame_margins.cpp
     src/menu_widescreen.cpp
@@ -426,6 +429,16 @@ add_custom_command(TARGET halberd-recomp POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E remove_directory "$<TARGET_FILE_DIR:halberd-recomp>/filters"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${HALBERD_FILTERS_DIR}" "$<TARGET_FILE_DIR:halberd-recomp>/filters"
     VERBATIM)
+# The mods HALBERD comes with (mods/): next to the program too, from where
+# src/mods.cpp puts them in the player's mods folder. Its cheats (cheats/)
+# are read from there (src/cheats.cpp).
+set(HALBERD_MODS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/mods")
+add_custom_command(TARGET halberd-recomp POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "$<TARGET_FILE_DIR:halberd-recomp>/mods"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${HALBERD_MODS_DIR}" "$<TARGET_FILE_DIR:halberd-recomp>/mods"
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "$<TARGET_FILE_DIR:halberd-recomp>/cheats"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/cheats" "$<TARGET_FILE_DIR:halberd-recomp>/cheats"
+    VERBATIM)
 set(HALBERD_LIBRASHADER "" CACHE FILEPATH "librashader library to ship next to halberd-recomp (tools/librashader.sh)")
 if (HALBERD_LIBRASHADER)
     if (NOT EXISTS "${HALBERD_LIBRASHADER}")
@@ -469,6 +482,8 @@ endif()
 # The filters folder, and librashader where src/shader_filters.cpp looks
 # from bin/: share/halberd-recomp/filters and lib/halberd-recomp (Linux).
 install(DIRECTORY "${HALBERD_FILTERS_DIR}/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/filters")
+install(DIRECTORY "${HALBERD_MODS_DIR}/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/mods")
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/cheats/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/cheats")
 if (HALBERD_LIBRASHADER)
     if (WIN32 OR APPLE)
         install(FILES "${HALBERD_LIBRASHADER}" DESTINATION "${CMAKE_INSTALL_BINDIR}" RENAME "${HALBERD_LIBRASHADER_NAME}")
@@ -513,6 +528,11 @@ endif()
 if (WIN32)
     # SDL2.dll is shipped next to the executable on Windows (see above).
     list(APPEND HALBERD_THIRD_PARTY_LICENSES "SDL2.txt|${SDL2_DIR}/../COPYING.txt")
+    # dxcompiler.dll and dxil.dll too (DXC 1.7.2212, as RT64 vendors it;
+    # RT64 carries no copy of their licence).
+    list(APPEND HALBERD_THIRD_PARTY_LICENSES
+         "DirectXShaderCompiler.txt|${CMAKE_CURRENT_SOURCE_DIR}/dist/licenses/DirectXShaderCompiler.txt"
+         "DirectXShaderCompiler-ThirdPartyNotices.txt|${CMAKE_CURRENT_SOURCE_DIR}/dist/licenses/DirectXShaderCompiler-ThirdPartyNotices.txt")
 endif()
 foreach(entry ${HALBERD_THIRD_PARTY_LICENSES})
     string(REPLACE "|" ";" parts "${entry}")

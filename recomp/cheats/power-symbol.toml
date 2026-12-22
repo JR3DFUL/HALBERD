@@ -1,0 +1,4 @@
+name = "Show a Power Symbol"
+codes = """
+800D6E93 00??    # D_800D6E90, the HUD's
+"""

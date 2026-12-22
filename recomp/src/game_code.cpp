@@ -53,6 +53,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -69,6 +70,7 @@
 #undef UNUSED
 
 #include "recomp.h"
+#include "librecomp/game.hpp"
 #include "librecomp/overlays.hpp"
 #include "librecomp/sections.h"
 #include "ultramodern/ultramodern.hpp"
@@ -76,6 +78,7 @@
 #include <setjmp.h>
 
 #include "halberd.hpp"
+#include "menu.hpp"
 #include "settings.hpp"
 
 #if defined(__linux__)
@@ -209,14 +212,19 @@ struct EntryHook {
     const char* func;
     HookFunc* hook;
 };
+void hook_update(uint8_t* rdram, recomp_context* ctx) {
+    halberd::achievements_frame(rdram, ctx);
+    halberd::menu_hold_game();
+}
 constexpr EntryHook kEntryHooks[] = {
     {"dma_overlay_load", hook_dma_overlay_load},
     {"game_tick", hook_test_attach},  // HALBERD_TEST_* aids (test_aids.cpp)
     {"func_800F61A0", halberd::coop_frame},  // a level frame, before its objects update (coop.cpp)
+    {"func_800A2CE4", halberd::coop_new_game},  // a game from the file select (coop.cpp: no one carries a power)
     {"func_80003DC0", halberd::input_sync_game_ports},  // the game's players from its ports, each frame (input.cpp)
     {"func_80170D88_ovl3", hook_infinite_flight},       // puffed-up Kirby, each frame (above)
     {"fatal_printf", hook_fatal_printf},  // (above)
-    {"func_80000510", halberd::achievements_frame},  // gtlMain's stack check: once per game update (achievements.cpp)
+    {"func_80000510", hook_update},  // gtlMain's stack check: once per game update (achievements.cpp)
 };
 
 // Run a host function instead of a game function: `hook` (when it returns
@@ -229,19 +237,73 @@ struct Wrap {
     AroundFunc* around;
 };
 void around_sky_layers(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // below
+void around_particles(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // below
+void around_wipe(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // below
 // The game's cutscene player, which returns when the cutscene is over: no
 // in-between frames meanwhile (interp_guard.cpp), and co-op's partner in it.
 void around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    halberd::latch_cutscene_shape();  // (app_state.cpp: 4:3 or widened, for the whole cutscene)
     halberd::set_cutscene_playing(true);
     halberd::coop_around_cutscene(rdram, ctx, original);  // (co-op: player 2 beside Kirby)
     halberd::set_cutscene_playing(false);
 }
+// The planet select's camera and space play one long animation: one planet
+// after another, on past the last to the first, then the same way back
+// (func_80158E98_ovl4(from, to, 2 on or 1 back), D_8015C368..D_8015C3BC). It passes
+// the first planet at its ends and in its middle, which look the same but lie
+// apart: a move that starts at the one it is not at jumps there, and in-between
+// frames would show it on the way (interp_guard.cpp). Only that frame goes without.
+bool g_planet_middle = false;  // at the first planet: at the middle, not an end
+void around_planets(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    g_planet_middle = false;  // (it starts at an end)
+    original(rdram, ctx);
+}
+// func_80158428_ovl4: the planet select's buttons, once a frame while it waits
+// for one. The mod Back to Main Menu: B leaves it as A does, but for the file
+// select (D_800D6B78, which the game's loop asks for after it), with the stage
+// select's sound for B. Not in a move, nor in its first frames.
+recomp_func_t* g_play_sound = nullptr;
+void around_planet_input(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    auto at = [&](uint32_t a) -> uint32_t& { return *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC)); };
+    constexpr uint32_t kCurrentObject = 0x8004A7C4, kWait = 0x800E9AA0, kMoving = 0x800E9C60;  // (by slot)
+    constexpr uint32_t kChosen = 0x8015C710, kBack = 0x800D6B78, kPad = 0x80048F20;  // gPlayerControllers[0]: held, pressed
+    constexpr uint32_t kB = 0x4000, kSoundBack = 0x276;
+    const uint32_t object = at(kCurrentObject);
+    if (halberd::settings().planets_back && object != 0) {
+        const uint32_t slot = at(object);
+        if ((at(kPad) & kB) != 0 && at(kWait + 4 * slot) == 0 && at(kMoving + 4 * slot) == 0) {
+            at(kChosen) = 1;
+            at(kBack) = 1;
+            if (g_play_sound != nullptr) {
+                recomp_context c = *ctx;
+                c.r4 = kSoundBack;
+                g_play_sound(rdram, &c);
+            }
+            return;
+        }
+    }
+    original(rdram, ctx);
+}
+void around_planet_move(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const bool first = ctx->r4 == 0, on = ctx->r6 == 2;
+    if (first && on == g_planet_middle) halberd::skip_between_frame();
+    g_planet_middle = ctx->r5 == 0 && on;
+    original(rdram, ctx);
+}
+// The helpers that wait for Kirby on a node of the path (co-op: any player).
+template <uint32_t kNode>
+void around_boarding(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    halberd::coop_around_boarding(rdram, ctx, original, kNode);
+}
+
 constexpr Wrap kWraps[] = {
     {"func_80154D60_ovl6", nullptr, around_cutscene},  // a cutscene plays
     {"func_80159A54_ovl4", halberd_test_warp_world, nullptr},  // HALBERD_WARP
     {"func_8015531C_ovl4", halberd_test_warp_level, nullptr},
     {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
+    {"func_8009E8F4", nullptr, around_particles},   // the 2D effects (widescreen)
+    {"func_800BB98C", nullptr, around_wipe},        // the star wipe (widescreen)
+    {"func_800A34C8", nullptr, halberd::boss_battles_around_run},           // Boss Battles (boss_battles.cpp)
+    {"func_801D447C_ovl8", nullptr, halberd::boss_battles_around_crystal},  // the crystal a boss leaves there
     {"draw_kirby_lives", nullptr, halberd::crystal_tracker_around_lives},  // the HUD's lives (crystal_tracker.cpp)
     // co-op (coop.cpp)
     {"omGUpdateObj", nullptr, halberd::coop_around_update},
@@ -252,24 +314,48 @@ constexpr Wrap kWraps[] = {
     {"func_80111A04", nullptr, halberd::coop_around_effect},
     {"func_80123354", nullptr, halberd::coop_around_draw},
     {"func_801F2964_ovl10", nullptr, halberd::coop_around_draw},  // (Kirby in the goal room's game)
+    {"func_80228C44_ovl19", nullptr, around_boarding<10>},  // Waddle Dee's log raft
+    {"func_802284EC_ovl19", nullptr, around_boarding<5>},   // his sled
+    {"func_8021F0A4_ovl19", nullptr, around_boarding<10>},  // a helper's scene: 3-3's launch platform
+    {"func_80222038_ovl19", nullptr, around_boarding<6>},
+    {"func_80222CE0_ovl19", nullptr, around_boarding<5>},
     {"draw_hp_segment", nullptr, halberd::coop_around_hud_pip},
     {"func_800BDAA8", nullptr, halberd::coop_around_hud_power},
+    {"func_800BDD08", nullptr, halberd::coop_around_hud},  // the HUD's tick
     {"func_800BD6E0", nullptr, halberd::coop_around_hud_tick},  // the HUD's health tick
     {"func_8011D40C", nullptr, halberd::coop_around_lost},
+    {"func_801212A4", nullptr, halberd::coop_around_crush},  // Kirby squeezed between two walls
     {"func_80176490_ovl3", nullptr, halberd::coop_around_death},   // Kirby's death in a level
+    {"func_801DC460_ovl17", nullptr, halberd::coop_around_death},  // and in the last boss's fight
+    {"func_801E0A74_ovl17", nullptr, halberd::coop_around_last_boss_made},
+    {"func_801DC98C_ovl17", nullptr, halberd::coop_around_last_boss_camera},
+    {"func_801DBA8C_ovl17", nullptr, halberd::coop_around_last_boss_tick},  // Kirby's frame there
+    {"func_80159828_ovl4", nullptr, around_planets},  // the planet select starts
+    {"func_80158428_ovl4", nullptr, around_planet_input},  // the planet select's buttons
+    {"func_80158E98_ovl4", nullptr, around_planet_move},  // the planet select: on to another planet
+    {"func_800FBA98", nullptr, halberd::coop_around_camera},  // a level's camera
     {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},
     {"func_800FA92C", nullptr, halberd::coop_around_camera_limits},  // the camera's eye and look-at point
     {"func_80156050_ovl3", nullptr, halberd::coop_around_door},  // Kirby going into a door
     {"func_8011E438", nullptr, halberd::coop_around_crystal_pose},  // a boss's crystal taken: the pose
     {"func_800F9438", nullptr, halberd::coop_around_door_target},  // where the door on Kirby's path leads
     {"func_800BC1FC", nullptr, halberd::coop_around_boss_health},  // a boss's health bar starts
+    {"func_801DDBA4_ovl11", nullptr, halberd::coop_around_small_tree_hit},  // hits on Whispy Woods' small trees
     {"func_801F0050_ovl10", nullptr, halberd::coop_around_goal_game},  // the goal room's game
     {"func_800AF27C", nullptr, halberd::coop_around_anim_wait},
     {"request_track_general", nullptr, halberd::coop_around_request_track},
     {"func_801F0EC8_ovl10", nullptr, halberd::coop_around_goal_hit},  // the goal game's prize under a Kirby
     {"ohSleep", nullptr, halberd::coop_around_sleep},
-    {"HS64_AObjPop", nullptr, halberd::coop_around_aobj_pop},  // (more AObjs for more Kirbys)
+    {"HS64_AObjPop", nullptr, halberd::coop_around_pool_pop},  // (larger pools for more Kirbys)
+    {"HS64_DObjPop", nullptr, halberd::coop_around_pool_pop},
+    {"HS64_MObjPop", nullptr, halberd::coop_around_pool_pop},
+    {"HS64_OMMtxPop", nullptr, halberd::coop_around_pool_pop},
+    {"HS64_GObjProcessPop", nullptr, halberd::coop_around_pool_pop},
+    {"HS64_GObjThreadPop", nullptr, halberd::coop_around_pool_pop},
+    {"HS64_GetGObjThreadStack", nullptr, halberd::coop_around_pool_pop},
     {"HS64_omInit", nullptr, halberd::coop_around_om_init},
+    {"gtlResetHeap", nullptr, halberd::coop_around_heap_reset},
+    {"gtlCheckBuffers", nullptr, halberd::coop_around_heap_check},
     {"func_8011DA34", nullptr, halberd::coop_around_down_skip},
     {"func_800A7EB4", nullptr, halberd::coop_around_down_skip},
     {"auFunc80020C88", nullptr, halberd::coop_around_down_skip},
@@ -300,6 +386,7 @@ constexpr Wrap kWraps[] = {
     {"func_80152C10_ovl6", nullptr, halberd::coop_around_scene_draw},
     {"func_80152C84_ovl6", nullptr, halberd::coop_around_scene_draw},
     {"func_80151CEC_ovl4", nullptr, halberd::coop_around_title},       // the logos or the title screen (co-op: the players' Kirbys)
+    {"func_80182FE8_ovl5", nullptr, halberd::coop_around_battle_results},  // the Boss Battles' results (the same)
     {"func_800AB2C0", nullptr, halberd::coop_around_title_draw},       // a model's draw (the title's Kirby among them)
     {"func_800AB314", nullptr, halberd::coop_around_gameover_draw},   // a model's draw (the game over's cast among them)
     {"func_800F6AD4", nullptr, halberd::coop_around_level_run},       // a level's run (co-op: everyone in at its start)
@@ -315,6 +402,7 @@ constexpr Wrap kWraps[] = {
     {"func_80169430_ovl3", nullptr, halberd::coop_around_caught},  // an enemy catches a Kirby
     {"func_8011E244", nullptr, halberd::coop_around_stood_on},  // the moving piece Kirby stands on (3-3's logs)
     {"func_800F8560", nullptr, halberd::coop_around_area_kind},  // the area's kind: a partner's start in a Dedede area is a plain one
+    {"change_kirby_hp", nullptr, halberd::around_change_hp},  // Max Health; a hit on a helper's ride
 };
 
 // Game functions the hook functions call, resolved when the code is built.
@@ -421,6 +509,31 @@ void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
     g_func_HS64_PerspectiveF(rdram, ctx);
 }
 
+// The star a stage opens and closes with, and the bosses' (func_800BB98C):
+// a black model with a hole that grows until it is clear of the picture,
+// 300 wide. Scaled up by as much as the picture is wider, it covers all of
+// it, and is clear of its sides when it is over. Returns &dobj->scale.
+void around_wipe(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    original(rdram, ctx);
+    const float widen = halberd::widescreen_factor();
+    const uint32_t scale = static_cast<uint32_t>(ctx->r2);
+    if (widen <= 1.001f || (scale & 0xFF800003) != 0x80000000) return;
+    for (uint32_t a : {scale, scale + 4}) {
+        uint32_t& w = *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC));
+        w = static_cast<uint32_t>(bits_of(float_of(static_cast<int32_t>(w)) * widen));
+    }
+    // Its camera shows 300 pixels; widened, the HUD's edge can stick out by
+    // a pixel past that. Two more on each side cover it (black border, else).
+    auto word = [&](uint32_t a) -> uint32_t& { return *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC)); };
+    const uint32_t gobj = word(0x800D6B24);  // D_800D6B24: the wipe's camera object
+    const uint32_t cam = gobj != 0 ? word(gobj + 0x3C) : 0;
+    int16_t* const vscale = reinterpret_cast<int16_t*>(rdram + (((cam + 8) & 0x00FFFFFE) ^ 2));
+    if (cam == 0 || *vscale != 600) return;
+    *vscale = 608;
+    word(cam + 0x1C) = static_cast<uint32_t>(bits_of(-152.0f));  // ortho.left, right
+    word(cam + 0x20) = static_cast<uint32_t>(bits_of(152.0f));
+}
+
 // Widescreen sky. A level's sky (func_80100790, ovl2: its layers, SPObjs
 // from GObj+0x4C) is drawn as rows of texture rectangles across the 4:3
 // screen, and RT64 stretches a rectangle that spans the whole scissor
@@ -453,6 +566,11 @@ void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
 // game's G_TP_NONE would halve the triangles' texture coordinates, so
 // G_TP_PERSP is set for them (w is 1). RT64's state is pushed and popped
 // around the list, and S2DEX2 and its object render mode are loaded back.
+// A vertex's texture coordinate holds +-1024 texels: at 21:9 and wider a
+// half-scale layer's row (1-1's clouds) ran past that and was left as the
+// game drew it, moved by the margin, so the top of the sky broke up; such a
+// row is now drawn as several quads, each moved back by whole periods of
+// its tile's wrap (pieces_of, recentre).
 namespace sky {
 
 constexpr uint32_t kRingBase = 0x00A30000, kRingEnd = 0x00A3E000;  // physical, after coop.cpp's spare AObjs (0x00A26000-0x00A30000)
@@ -515,6 +633,38 @@ bool neutral(uint32_t op) {  // a command both microcodes read alike
     return op == 0x00 || (op >= 0xE0 && op != 0xE5);
 }
 
+// Vertex texture coordinates are s10.5: a rectangle whose s runs past
+// +-1024 texels (a half-scale layer across a 21:9 or wider rect) is drawn as
+// quads of at most kPieceS each, every one moved back by whole periods of
+// its tile's wrap.
+constexpr double kPieceS = 16384.0;
+int pieces_of(uint32_t w0, uint32_t w1, uint32_t h1, uint32_t h2) {
+    const double width = (((w0 >> 12) & 0xFFF) - ((w1 >> 12) & 0xFFF)) / 4.0;
+    const double s0 = int16_t(h1 >> 16), span = width * int16_t(h2 >> 16) / 1024.0 * 32.0;
+    if (std::max(std::fabs(s0), std::fabs(s0 + span)) < 32767.0) return 1;
+    return std::clamp(static_cast<int>(std::ceil(std::fabs(span) / kPieceS)), 1, 8);
+}
+
+// A tile's wrap along s (shift 0) or t (shift 10) in s10.5 units, 0 when it
+// clamps or has no mask: moving a coordinate by it samples the same texel.
+double wrap_period(uint32_t tile, int at) {
+    const uint32_t cm = (tile >> (8 + at)) & 3, mask = (tile >> (4 + at)) & 0xF, shift = (tile >> at) & 0xF;
+    if (mask == 0 || (cm & 2) != 0) return 0.0;
+    double p = double(1u << std::min(mask, 10u)) * ((cm & 1) ? 2.0 : 1.0) * 32.0;
+    if (shift >= 1 && shift <= 10) p *= double(1u << shift);
+    if (shift >= 11) p /= double(1u << (16 - shift));
+    return p;
+}
+
+// [a, b] moved by whole periods to lie around 0.
+void recentre(double& a, double& b, double period) {
+    if (period > 0.0 && std::max(std::fabs(a), std::fabs(b)) >= 32767.0) {
+        const double k = std::round((a + b) * 0.5 / period) * period;
+        a -= k;
+        b -= k;
+    }
+}
+
 // The emitted [from, to): each run of texture rectangles between the
 // S2DEX2-only commands becomes a call of a list drawing it as triangles.
 void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int layers, float shift_x, float shift_y,
@@ -524,14 +674,15 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
         uint32_t start, end;
         int rects;
         uint32_t rendermode;
+        int quads;
     };
     Run runs[16];
     int nruns = 0;
     uint32_t rendermode = 0xFFFFFFFF;  // the last G_OBJ_RENDERMODE (S2DEX2), none yet
-    Run cur{0, 0, 0, 0};
+    Run cur{0, 0, 0, 0, 0};
     auto close = [&]() {
         if (cur.start != 0 && cur.rects > 0 && nruns < 16) runs[nruns++] = cur;
-        cur = {0, 0, 0, 0};
+        cur = {0, 0, 0, 0, 0};
     };
     for (uint32_t a = from; a < to; a += 8) {
         const uint32_t op = rd(a) >> 24;
@@ -541,9 +692,10 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
             close();
             continue;
         }
-        if (cur.start == 0) cur = {a, a, 0, rendermode};
+        if (cur.start == 0) cur = {a, a, 0, rendermode, 0};
         if (rect) {
             cur.rects++;
+            cur.quads += pieces_of(rd(a), rd(a + 4), rd(a + 12), rd(a + 20));
             cur.end = a + 24;
             a += 16;
         }
@@ -551,10 +703,10 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
     close();
     if (nruns == 0) return;
 
-    // Room: each run's commands, a quad per rectangle, the list's own
-    // commands and a matrix.
+    // Room: each run's commands, its quads, the list's own commands and a
+    // matrix.
     uint32_t need = 0;
-    for (int r = 0; r < nruns; r++) need += (runs[r].end - runs[r].start) + runs[r].rects * 88 + 512;
+    for (int r = 0; r < nruns; r++) need += (runs[r].end - runs[r].start) + runs[r].quads * 80 + 512;
     if (need > (kRingEnd - kLists) / 4) return;
     if (g_cursor + need > kRingEnd) g_cursor = kLists;
     put_constants(rdram);
@@ -588,7 +740,7 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
         put_mtx(rdram, mtx, m);
         at += 64;
         const uint32_t list = at;
-        const uint32_t verts = list + (run.end - run.start) + 8 * 40;  // after the list
+        const uint32_t verts = list + (run.end - run.start) + run.quads * 16 + 8 * 40;  // after the list
         uint32_t vtx = verts;
         auto q = [](float v) { return static_cast<uint32_t>(std::lround(v * 4.0f)) & 0xFFF; };
         put(0xE1000000, kF3dex2Data);
@@ -608,37 +760,47 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
         put(0x00000009, 0);
         put(0xDA380002, mtx);         // gSPMatrix modelview, load, push
         bool fits = true;
+        uint32_t tiles[8] = {};  // the run's G_SETTILEs so far
         for (uint32_t a = run.start; a < run.end; a += 8) {
             const uint32_t w0 = rd(a), w1 = rd(a + 4);
             if ((w0 >> 24) != 0xE4) {
+                if ((w0 >> 24) == 0xF5) tiles[(w1 >> 24) & 7] = w1;
                 put(w0, w1);
                 continue;
             }
             const uint32_t h1 = rd(a + 12), h2 = rd(a + 20);
             a += 16;
+            const uint32_t tile = tiles[(w1 >> 24) & 7];
             const double x0 = ((w1 >> 12) & 0xFFF) / 4.0 - shift_x, y0 = (w1 & 0xFFF) / 4.0 - shift_y;
             const double x1 = ((w0 >> 12) & 0xFFF) / 4.0 - shift_x, y1 = (w0 & 0xFFF) / 4.0 - shift_y;
             const double s0 = int16_t(h1 >> 16) / 32.0, t0 = int16_t(h1 & 0xFFFF) / 32.0;
-            const double s1 = s0 + (x1 - x0) * int16_t(h2 >> 16) / 1024.0;
+            const double dsdx = int16_t(h2 >> 16) / 1024.0;
             const double t1 = t0 + (y1 - y0) * int16_t(h2 & 0xFFFF) / 1024.0;
-            const double xs[2] = {std::round(x0 * kUnitX) - lay.tx, std::round(x1 * kUnitX) - lay.tx};
             const double ys[2] = {std::round(y0 * kUnitY) - lay.ty, std::round(y1 * kUnitY) - lay.ty};
-            const double ss[2] = {s0 * 32.0, s1 * 32.0}, ts[2] = {t0 * 32.0, t1 * 32.0};
-            for (double v : {xs[0], xs[1], ys[0], ys[1], ss[0], ss[1], ts[0], ts[1]}) {
-                if (!(std::fabs(v) < 32767.0)) fits = false;
-            }
-            static const int kCorner[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-            const auto i16 = [](double v) { return static_cast<uint32_t>(static_cast<int32_t>(std::lround(v))) & 0xFFFFu; };
-            for (const auto& c : kCorner) {
-                word(rdram, vtx + 0) = (i16(xs[c[0]]) << 16) | i16(ys[c[1]]);
-                word(rdram, vtx + 4) = 0;
-                word(rdram, vtx + 8) = (i16(ss[c[0]]) << 16) | i16(ts[c[1]]);
-                word(rdram, vtx + 12) = 0xFFFFFFFF;
-                vtx += 16;
-            }
+            double ts[2] = {t0 * 32.0, t1 * 32.0};
+            recentre(ts[0], ts[1], wrap_period(tile, 10));
+            const int n = pieces_of(w0, w1, h1, h2);
             put(0xD7000002 | (((w1 >> 24) & 7) << 8), 0xFFFFFFFF);  // gSPTexture on, the rectangle's tile
-            put(0x01004008, vtx - 64);                               // four vertices
-            put(0x06000204, 0x00000406);                             // two triangles
+            for (int p = 0; p < n; p++) {
+                const double xa = x0 + (x1 - x0) * p / n, xb = p + 1 == n ? x1 : x0 + (x1 - x0) * (p + 1) / n;
+                const double xs[2] = {std::round(xa * kUnitX) - lay.tx, std::round(xb * kUnitX) - lay.tx};
+                double ss[2] = {(s0 + (xa - x0) * dsdx) * 32.0, (s0 + (xb - x0) * dsdx) * 32.0};
+                recentre(ss[0], ss[1], wrap_period(tile, 0));
+                for (double v : {xs[0], xs[1], ys[0], ys[1], ss[0], ss[1], ts[0], ts[1]}) {
+                    if (!(std::fabs(v) < 32767.0)) fits = false;
+                }
+                static const int kCorner[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+                const auto i16 = [](double v) { return static_cast<uint32_t>(static_cast<int32_t>(std::lround(v))) & 0xFFFFu; };
+                for (const auto& c : kCorner) {
+                    word(rdram, vtx + 0) = (i16(xs[c[0]]) << 16) | i16(ys[c[1]]);
+                    word(rdram, vtx + 4) = 0;
+                    word(rdram, vtx + 8) = (i16(ss[c[0]]) << 16) | i16(ts[c[1]]);
+                    word(rdram, vtx + 12) = 0xFFFFFFFF;
+                    vtx += 16;
+                }
+                put(0x01004008, vtx - 64);    // four vertices
+                put(0x06000204, 0x00000406);  // two triangles
+            }
         }
         put(0xD8380002, 64);          // gSPPopMatrix modelview
         put(0x6400000D, 1);           // gEXPopMatrixGroup
@@ -792,6 +954,153 @@ void around_sky_layers(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origi
         w32(saved[i].layer + 0x20) = saved[i].x;
         w32(saved[i].layer + 0x28) = saved[i].scale;
     }
+}
+
+// Widescreen 2D effects. func_8009E8F4 (ovl1) draws the particles (stars,
+// sparkles, dust, the inhale's gusts) as raw RDP texture rectangles: each
+// one's position goes through the current camera's projection (its 4:3
+// aspect) and is dropped when it falls outside -1..1, then placed with the
+// camera's viewport, and rectangle coordinates below 0 are cut off. RT64
+// keeps such a rectangle where it belongs beside the widened 3D, but its
+// scissor at the 4:3 bounds, so effects vanished at the old edge. While it
+// runs, a camera drawing the whole 320 width has its projection widened by
+// the widescreen factor (aspect, or an orthographic camera's left/right)
+// and its viewport's x scale by the same, so -1..1 covers the picture
+// shown and every position comes out as before, and its viewport moved
+// right by `shift` pixels so nothing on screen is below 0. Afterwards each
+// rectangle becomes RT64's extended one (signed coordinates), moved back,
+// and the effects' scissor is stretched to the picture (gEXSetScissorAspect)
+// for their draws. The camera is put back; nothing the game keeps changes.
+// (With remove_black_border the rectangles get border_zoom.cpp's zoom here,
+// which does not read extended ones.)
+namespace particles {
+
+constexpr uint32_t kCamera = 0x8004A7C8;  // omCurrentCamera: its GObj, the Camera at +0x3C
+constexpr uint32_t kExHook = 0xE0525464, kExEnable = 0x10000064, kExDisable = 0x20000000;
+constexpr uint32_t kExTexRect = 0x64000002;         // G_EX_TEXRECT_V1
+constexpr uint32_t kExScissorAspect = 0x64000034;   // G_EX_SETSCISSORASPECT_V1
+constexpr uint32_t kOriginNone = 0x800;
+
+uint32_t& word(uint8_t* rdram, uint32_t a) {
+    return *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC));
+}
+int16_t& half(uint8_t* rdram, uint32_t a) {
+    return *reinterpret_cast<int16_t*>(rdram + ((a & 0x00FFFFFE) ^ 2));
+}
+
+// A list of ours: `first` (a command of the game's, replaced by the call),
+// then two more; from the sky's ring.
+uint32_t list3(uint8_t* rdram, const uint32_t (&cmds)[6]) {
+    if (sky::g_cursor + 32 > sky::kRingEnd) sky::g_cursor = sky::kLists;
+    const uint32_t at = sky::g_cursor;
+    sky::g_cursor += 32;
+    for (int i = 0; i < 6; i++) word(rdram, at + 4 * i) = cmds[i];
+    word(rdram, at + 24) = 0xDF000000;
+    word(rdram, at + 28) = 0;
+    return at;
+}
+
+void around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const float widen = halberd::widescreen_factor();
+    const uint32_t head = static_cast<uint32_t>(ctx->r6);  // Gfx**
+    const uint32_t cam_obj = word(rdram, kCamera);
+    const uint32_t cam = cam_obj != 0 ? word(rdram, cam_obj + 0x3C) : 0;
+    if (!(widen > 1.001f) || head == 0 || cam == 0) {
+        original(rdram, ctx);
+        return;
+    }
+    // A camera across the screen (its viewport x centred, 150 or 160 pixels
+    // each way), with a projection: one of the kinds func_8009E8F4's switch reads as
+    // the projection (3/4/other: perspective, 5: orthographic).
+    const uint32_t count = word(rdram, cam + 0x60);
+    int proj = 0;  // 1 perspective, 2 orthographic
+    for (uint32_t i = 0; i < count && i < 2; i++) {
+        const uint32_t m = word(rdram, cam + 0x64 + 4 * i);
+        const uint8_t kind = m != 0 ? rdram[((m + 4) & 0x00FFFFFF) ^ 3] : 0;
+        if (kind == 5) proj = 2;
+        else if (kind < 6 || kind > 17) proj = 1;
+    }
+    const int shift = static_cast<int>(std::ceil(160.0f * (widen - 1.0f))) + 16;  // pixels
+    const int16_t vscale = half(rdram, cam + 8);
+    if (proj == 0 || vscale < 600 || vscale > 640 || half(rdram, cam + 0x10) != 640 ||
+        160 + 160 * widen + shift > 1000.0f) {
+        original(rdram, ctx);
+        return;
+    }
+    const uint32_t saved[3] = {word(rdram, cam + 0x1C), word(rdram, cam + 0x20), word(rdram, cam + 0x24)};
+    auto f32 = [&](uint32_t a) { return float_of(static_cast<int32_t>(word(rdram, a))); };
+    auto set_f32 = [&](uint32_t a, float v) { word(rdram, a) = static_cast<uint32_t>(bits_of(v)); };
+    if (proj == 1) {
+        set_f32(cam + 0x24, f32(cam + 0x24) * widen);  // persp.aspect
+    } else {
+        const float l = f32(cam + 0x1C), r = f32(cam + 0x20), mid = (l + r) * 0.5f;  // ortho.left, right
+        set_f32(cam + 0x1C, mid + (l - mid) * widen);
+        set_f32(cam + 0x20, mid + (r - mid) * widen);
+    }
+    half(rdram, cam + 8) = static_cast<int16_t>(std::lround(vscale * widen));
+    half(rdram, cam + 0x10) = static_cast<int16_t>(640 + 4 * shift);
+    const uint32_t from = word(rdram, head) & 0x00FFFFFF;
+    original(rdram, ctx);
+    const uint32_t to = word(rdram, head) & 0x00FFFFFF;
+    word(rdram, cam + 0x1C) = saved[0];
+    word(rdram, cam + 0x20) = saved[1];
+    word(rdram, cam + 0x24) = saved[2];
+    half(rdram, cam + 8) = vscale;
+    half(rdram, cam + 0x10) = 640;
+    if (!(to > from + 16 && to - from < 0x40000)) return;
+
+    // border_zoom.cpp's zoom, for remove_black_border.
+    const bool zoom = halberd::settings().remove_black_border;
+    constexpr double kZoom = 16.0 / 15.0, kToY = 0.5 * halberd::kBorderCropRows * 4.0;
+    auto i16 = [](double v) { return static_cast<uint32_t>(static_cast<uint16_t>(std::clamp<long>(std::lround(v), -32768L, 32767L))); };
+    for (uint32_t a = from; a + 24 <= to; a += 8) {
+        const uint32_t w0 = word(rdram, a), w1 = word(rdram, a + 4);
+        if ((w0 >> 24) != 0xE4 || (word(rdram, a + 8) >> 24) != 0xE1 || (word(rdram, a + 16) >> 24) != 0xF1) continue;
+        const uint32_t h1 = word(rdram, a + 12), h2 = word(rdram, a + 20);
+        int ulx = (w1 >> 12) & 0xFFF, lrx = (w0 >> 12) & 0xFFF;
+        if (lrx < ulx) lrx += 0x1000;  // past 1024 pixels: the game's 12 bits wrapped
+        double x0 = ulx - 4.0 * shift, x1 = lrx - 4.0 * shift, y0 = w1 & 0xFFF, y1 = w0 & 0xFFF;
+        double s = int16_t(h1 >> 16), t = int16_t(h1 & 0xFFFF), dsdx = int16_t(h2 >> 16), dtdy = int16_t(h2 & 0xFFFF);
+        if (zoom) {
+            x0 = 640.0 + (x0 - 640.0) * kZoom;
+            x1 = 640.0 + (x1 - 640.0) * kZoom;
+            y0 = kToY + (y0 - 480.0) * kZoom;
+            y1 = std::min(kToY + (y1 - 480.0) * kZoom, 230.0 * 4.0);  // the framebuffer's last row
+            dsdx /= kZoom;
+            dtdy /= kZoom;
+            if (y0 < 0.0) {
+                t += (-y0 / 4.0) * dtdy / 32.0;
+                y0 = 0.0;
+            }
+            if (y1 <= y0) {
+                for (int i = 0; i < 6; i++) word(rdram, a + 4 * i) = 0;  // nothing left on screen
+                a += 16;
+                continue;
+            }
+        }
+        word(rdram, a + 0) = kExTexRect;
+        word(rdram, a + 4) = ((w1 >> 24) & 7) | (kOriginNone << 3) | (kOriginNone << 15);
+        word(rdram, a + 8) = (i16(x0) << 16) | i16(y0);
+        word(rdram, a + 12) = (i16(x1) << 16) | i16(y1);
+        word(rdram, a + 16) = (i16(s) << 16) | i16(t);
+        word(rdram, a + 20) = (i16(dsdx) << 16) | i16(dtdy);
+        a += 16;
+    }
+    // The first and last commands (a pipe sync, a render mode) become calls
+    // that also turn the extended commands and the stretched scissor on/off.
+    const uint32_t first[6] = {word(rdram, from), word(rdram, from + 4), kExHook, kExEnable, kExScissorAspect, 1};
+    const uint32_t last[6] = {word(rdram, to - 8), word(rdram, to - 4), kExScissorAspect, 0, kExHook, kExDisable};
+    const uint32_t on = list3(rdram, first), off = list3(rdram, last);
+    word(rdram, from) = 0xDE000000;
+    word(rdram, from + 4) = on;
+    word(rdram, to - 8) = 0xDE000000;
+    word(rdram, to - 4) = off;
+}
+
+} // namespace particles
+
+void around_particles(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    particles::around_draw(rdram, ctx, original);
 }
 
 constexpr uint32_t kHookBase = 0x80F00000;  // nothing of the game is there
@@ -974,8 +1283,68 @@ void halberd_pause_self(uint8_t* rdram) {
     }
 }
 
+// Test aid, HALBERD_CHECK_LISTS=1: before and after each hook that runs in
+// a scene's update (omGUpdateObj, omGDispatchProc and what they call), the
+// game's lists of particles and their generators are walked; the first bad
+// pointer is printed with the hook it appeared in.
+bool lists_ok(const uint8_t* rdram, std::string& why) {
+    struct List {
+        const char* name;
+        uint32_t head;
+    };
+    static constexpr List kLists[] = {{"generators", 0x800D6A0C}, {"free generators", 0x800D6A08},
+                                      {"free particles", 0x800D69C0}, {"free places", 0x800D6AEC}};
+    auto word = [&](uint32_t a) { return *reinterpret_cast<const uint32_t*>(rdram + (a & 0x00FFFFFC)); };
+    for (const List& l : kLists) {
+        uint32_t from = l.head;
+        for (int n = 0; n < 2000; n++) {
+            const uint32_t p = word(from);
+            if (p == 0) break;
+            if ((p & 3) != 0 || p < 0x80000000 || p >= 0x80400000 || n == 1999) {
+                char text[160];
+                snprintf(text, sizeof(text), "%s: 0x%08X at 0x%08X (entry %d)", l.name, p, from, n);
+                why = text;
+                return false;
+            }
+            from = p;
+        }
+    }
+    return true;
+}
+struct ListCheck {
+    ListCheck(uint8_t* rdram, size_t slot) : rdram_(rdram), slot_(slot) {
+        static const bool on = std::getenv("HALBERD_CHECK_LISTS") != nullptr;
+        if (!on) return;
+        const std::string& f = g_hook_func[slot];
+        top_ = depth == 0 && (f == "omGUpdateObj" || f == "omGDispatchProc");
+        if (depth == 0 && !top_) return;
+        in_ = true;
+        depth++;
+        check("before");
+    }
+    ~ListCheck() {
+        if (!in_) return;
+        check("after");
+        depth--;
+    }
+    void check(const char* when) {
+        static bool told = false;
+        std::string why;
+        if (told || lists_ok(rdram_, why)) return;
+        told = true;
+        fprintf(stdout, "[halberd] lists: bad %s %s (depth %d): %s\n", when, g_hook_func[slot_].c_str(), depth, why.c_str());
+        fflush(stdout);
+    }
+    static thread_local int depth;
+    uint8_t* rdram_;
+    size_t slot_;
+    bool in_ = false, top_ = false;
+};
+thread_local int ListCheck::depth = 0;
+
 void run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
     check_stack_depth();
+    const ListCheck lists{rdram, slot};
     if (g_hook_missing[slot]) {
         fatal("the game called " + g_hook_func[slot] + ", a libultra function the runtime does not provide");
     }
@@ -990,6 +1359,9 @@ void run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
         return;
     }
     g_hooks[slot](rdram, ctx);
+    if (g_wrap_original[slot] != nullptr) {  // (an entry hook's function)
+        g_wrap_original[slot](rdram, ctx);
+    }
 }
 
 void missing_libultra(uint8_t*, recomp_context*) {}  // never runs: g_hook_missing
@@ -1009,8 +1381,21 @@ struct Built {
     size_t num_functions = 0;
     size_t code_size = 0;
     double ms = 0;
+    // For mods (game_code_offer_to_mods): the hooked functions' entries in
+    // `funcs` with the stub the game calls and the body mods may change, and
+    // the instruction words HALBERD compiled in (ROM offset, word as stored).
+    struct Hooked {
+        FuncEntry* entry;
+        recomp_func_t* stub;
+        recomp_func_t* body;
+        uint32_t body_size;
+    };
+    std::vector<Hooked> hooked;
+    std::vector<std::pair<uint32_t, uint32_t>> changed_words;
+    bool cheats_compiled = false;  // a cheat's writes are in the code
 };
 Built g_built;
+recomp_func_t* g_hook_code[16] = {};  // kHookFuncs, compiled
 
 // For crash reports: function start addresses (sorted) and their names.
 std::vector<std::pair<uintptr_t, std::string>> g_func_names;
@@ -1357,17 +1742,18 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
         }
         f->words[index] = byteswap(patch.value);
     }
-    // User patches that write game code (patches.cpp): the instruction words
+    // Cheats that write game code (cheats.cpp): the instruction words
     // themselves, so they are compiled in.
-    halberd::patches_apply_code(
-        [&](uint32_t vram) {
-            int n = 0;
-            for (const N64Recomp::Function& f : context.functions) {
-                if (f.ignored || f.reimplemented || f.words.empty()) continue;
-                if (vram >= f.vram && vram < f.vram + 4 * f.words.size()) n++;
-            }
-            return n;
-        },
+    std::vector<halberd::CodeRange> functions, parts;
+    for (const N64Recomp::Function& f : context.functions) {
+        if (f.ignored || f.reimplemented || f.words.empty()) continue;
+        functions.push_back({f.vram, f.vram + 4 * static_cast<uint32_t>(f.words.size())});
+    }
+    for (const N64Recomp::Section& section : context.sections) {
+        if (section.ram_addr >= 0x80000000u && section.size != 0) parts.push_back({section.ram_addr, section.ram_addr + section.size});
+    }
+    out.cheats_compiled = halberd::cheats_apply_code(
+        std::move(functions), std::move(parts),
         [&](uint32_t vram, uint32_t value, int bytes) {
             for (N64Recomp::Function& f : context.functions) {
                 if (f.ignored || f.reimplemented || f.words.empty()) continue;
@@ -1383,10 +1769,6 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     if (!config.function_hooks.empty()) {
         why = "kirby64.toml has C text hooks, which the live recompiler cannot run";
         return false;
-    }
-    for (const EntryHook& h : kEntryHooks) {
-        if (find_func(context, h.func, why) == nullptr) return false;
-        add_slot(context.functions_by_name.at(h.func), h.hook, nullptr);
     }
     // HALBERD's hook functions, in a section of their own at kHookBase. They
     // are not registered with librecomp: only the patched jals reach them.
@@ -1410,18 +1792,39 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
         }
     }
 
-    // A wrapped function becomes a stub that runs the wrap; its body is
-    // compiled again as a copy nothing else calls.
-    std::vector<size_t> wrap_copies;
-    for (const Wrap& w : kWraps) {
-        N64Recomp::Function* f = find_func(context, w.func, why);
+    // Game code HALBERD changed (kirby64.toml's instruction patches, code
+    // writes of cheats), for functions rebuilt from the ROM for a mod.
+    out.changed_words.clear();
+    for (const N64Recomp::Function& f : context.functions) {
+        if (f.ignored || f.reimplemented || f.stubbed || f.rom == 0 || f.words.size() <= 2) continue;
+        if (f.rom + 4 * f.words.size() > context.rom.size()) continue;
+        const auto* original = reinterpret_cast<const uint32_t*>(context.rom.data() + f.rom);
+        for (size_t w = 0; w < f.words.size(); w++) {
+            if (f.words[w] != original[w]) out.changed_words.emplace_back(f.rom + 4 * static_cast<uint32_t>(w), f.words[w]);
+        }
+    }
+
+    // A hooked function becomes a stub that runs the hook; its body is
+    // compiled again as a copy only the hook calls. (Entry hooks too: a mod
+    // may rebuild the body, which would drop a hook compiled into it.)
+    std::vector<std::pair<size_t, size_t>> bodies;  // the function, its body's copy
+    auto split_body = [&](const char* name) -> bool {
+        N64Recomp::Function* f = find_func(context, name, why);
         if (f == nullptr) return false;
         N64Recomp::Function copy = *f;
-        copy.name = std::string(w.func) + "_halberd_body";
+        copy.name = std::string(name) + "_halberd_body";
         make_stub(*f);
-        add_slot(context.functions_by_name.at(w.func), nullptr, w.hook, false, w.around);
-        wrap_copies.push_back(context.functions.size());
+        bodies.emplace_back(context.functions_by_name.at(name), context.functions.size());
         context.functions.push_back(std::move(copy));
+        return true;
+    };
+    for (const EntryHook& h : kEntryHooks) {
+        if (!split_body(h.func)) return false;
+        add_slot(context.functions_by_name.at(h.func), h.hook, nullptr);
+    }
+    for (const Wrap& w : kWraps) {
+        if (!split_body(w.func)) return false;
+        add_slot(context.functions_by_name.at(w.func), nullptr, w.hook, false, w.around);
     }
 
     // Functions only reached by a jal into a section's unnamed code (N64Recomp
@@ -1510,6 +1913,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_func_80020EB4 = only_func_at(0x80020EB4);
     g_func_80020BB8 = only_func_at(0x80020BB8);
     g_func_800A2C80 = only_func_at(0x800A2C80);
+    g_play_sound = only_func_at(0x800A7678);
     g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
     halberd::coop_bind(only_func_at(0x800AEC08), only_func_at(0x800B1900), only_func_at(0x801103C4),
                        only_func_at(0x800A8BAC), only_func_at(0x800BD0E8), only_func_at(0x800BBFE0),
@@ -1524,6 +1928,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     halberd::coop_bind_flyback_star(only_func_at(0x800A9864));  // func_800A9864
     halberd::coop_bind_star_mix(only_func_at(0x801BC27C));  // func_801BC27C_ovl7, reqMixStarTrk
     halberd::coop_bind_caught(only_func_at(0x8016BD24));  // func_8016BD24_ovl3: Kirby let go by an enemy
+    halberd::coop_bind_path(only_func_at(0x800F98EC), only_func_at(0x800F9020));  // along a slot's path, a point of it
     halberd::coop_bind_ride(only_func_at(0x800A9760));  // func_800A9760: an object's model (piggyback)
     // func_800296C0 (alCSPNew), func_8002CEC0 (alCSPSetBank), auRomRead, alCSeqNew, alCSPSetSeq, alCSPPlay,
     // func_8002D180 (alCSPStop), alCSPSetVol, n_alCSPSetChlPriority, n_alSynSetVol
@@ -1537,31 +1942,45 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
         return false;
     }
 
-    // Wrapped bodies, entrypoint, and librecomp's section table.
-    for (size_t k = 0; k < wrap_copies.size(); k++) {
-        const size_t slot = inputs.entry_func_hooks.at(context.functions_by_name.at(kWraps[k].func));
-        g_wrap_original[slot] = code->functions[wrap_copies[k]];
+    static_assert(sizeof(kHookFuncs) / sizeof(kHookFuncs[0]) <= sizeof(g_hook_code) / sizeof(g_hook_code[0]));
+    for (size_t n = 0; n < sizeof(kHookFuncs) / sizeof(kHookFuncs[0]); n++) {
+        g_hook_code[n] = code->functions[context.functions_by_name.at(kHookFuncs[n].name)];
+    }
+
+    // Hooked functions' bodies, entrypoint, and librecomp's section table.
+    std::unordered_map<size_t, size_t> body_of;
+    for (const auto& [index, body] : bodies) {
+        g_wrap_original[inputs.entry_func_hooks.at(index)] = code->functions[body];
+        body_of.emplace(index, body);
     }
     out.entrypoint = code->functions[entry_index];
     out.entrypoint_address = config.entrypoint;
     out.funcs.clear();
     out.sections.clear();
+    out.hooked.clear();
     out.funcs.reserve(context.sections.size());
     for (size_t s = 0; s < context.sections.size(); s++) {
         const N64Recomp::Section& section = context.sections[s];
         std::vector<FuncEntry> entries;
+        std::vector<std::pair<size_t, size_t>> hooked_here;  // entry, body
         for (size_t fi : context.section_functions[s]) {
             const N64Recomp::Function& f = context.functions[fi];
             if (f.reimplemented || (!f.name.empty() && !f.ignored && !f.words.empty())) {
                 FuncEntry e{};
                 e.func = code->functions[fi];
                 e.offset = f.rom - section.rom_addr;
-                e.rom_size = f.reimplemented ? 0 : static_cast<uint32_t>(f.words.size() * 4);
+                // 0: mods cannot hook it (the runtime's, or stubbed out).
+                e.rom_size = f.reimplemented || f.words.size() <= 2 ? 0 : static_cast<uint32_t>(f.words.size() * 4);
+                if (auto body = body_of.find(fi); body != body_of.end()) hooked_here.emplace_back(entries.size(), body->second);
                 entries.push_back(e);
             }
         }
         if (entries.empty()) continue;
         out.funcs.push_back(std::move(entries));
+        for (const auto& [at, body] : hooked_here) {
+            FuncEntry* e = &out.funcs.back()[at];
+            out.hooked.push_back({e, e->func, code->functions[body], static_cast<uint32_t>(context.functions[body].words.size() * 4)});
+        }
         SectionTableEntry t{};
         t.rom_addr = section.rom_addr;
         t.ram_addr = section.ram_addr;
@@ -1633,9 +2052,20 @@ bool halberd::game_code_build(std::vector<uint8_t>&& rom, std::string& why) {
     if (g_built.ok) {
         return true;
     }
+    const std::vector<uint8_t> kept = rom;
     if (!build(std::move(rom), g_built)) {
-        why = g_built.why;
-        return false;
+        // A cheat can make an instruction the recompiler cannot use: again
+        // without the ones that change the code.
+        if (!g_built.cheats_compiled) {
+            why = g_built.why;
+            return false;
+        }
+        halberd::cheats_code_failed();
+        g_built = Built{};
+        if (!build(std::vector<uint8_t>(kept), g_built)) {
+            why = g_built.why;
+            return false;
+        }
     }
     fprintf(stdout, "[halberd] game code: %zu functions recompiled from the ROM in %.0f ms (%.1f MB native code)\n",
             g_built.num_functions, g_built.ms, g_built.code_size / (1024.0 * 1024.0));
@@ -1659,10 +2089,6 @@ bool halberd::game_code_describe(const void* address, char* out, size_t out_size
     return true;
 }
 
-bool halberd::game_code_ready() {
-    return g_built.ok;
-}
-
 void halberd::register_game_code() {
     recomp::overlays::overlay_section_table_data_t sections{
         .code_sections = g_built.sections.data(),
@@ -1676,8 +2102,39 @@ void halberd::register_game_code() {
     recomp::overlays::register_overlays(sections, overlays);
 }
 
+// Mods change functions through librecomp's section table: a replacement
+// writes a jump at the function's start, a hook rebuilds it from the ROM and
+// does the same. While mods load, a function HALBERD hooks stands there as
+// its body, so HALBERD's hook runs around whatever a mod made of it; and the
+// ROM in memory has HALBERD's instruction words, so a rebuilt function keeps
+// them. While the game runs the table has the stubs the game must call.
+void halberd::game_code_offer_to_mods(bool loading) {
+    for (const Built::Hooked& h : g_built.hooked) {
+        h.entry->func = loading ? h.body : h.stub;
+        h.entry->rom_size = loading ? h.body_size : 0;
+    }
+    if (!loading) return;
+    const std::span<const uint8_t> rom = recomp::get_rom();
+    std::vector<uint8_t> changed(rom.begin(), rom.end());
+    for (const auto& [at, word] : g_built.changed_words) {
+        if (at + 4 <= changed.size()) std::memcpy(changed.data() + at, &word, 4);
+    }
+    recomp::set_rom_contents(std::move(changed));
+    for (size_t n = 0; n < sizeof(kHookFuncs) / sizeof(kHookFuncs[0]); n++) {  // (what those words call)
+        recomp::overlays::add_loaded_function(static_cast<int32_t>(kHookBase + 8 * static_cast<uint32_t>(n)), g_hook_code[n]);
+    }
+}
+
+namespace {
+void start_game_code(uint8_t* rdram, recomp_context* ctx) {
+    halberd::mods_game_starts();
+    halberd::game_code_offer_to_mods(false);
+    g_built.entrypoint(rdram, ctx);
+}
+} // namespace
+
 recomp_func_t* halberd::game_code_entrypoint() {
-    return g_built.entrypoint;
+    return g_built.entrypoint != nullptr ? start_game_code : nullptr;
 }
 
 int32_t halberd::game_code_entrypoint_address() {

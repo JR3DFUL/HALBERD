@@ -23,8 +23,8 @@ How to play
    F11 or Alt+Enter = fullscreen, Ctrl+Q = quit. Controllers (Xbox,
    PlayStation, Switch Pro, ...) work too, up to four players.
 4. Escape (or a controller's Back button) opens the settings menu:
-   graphics, widescreen, higher frame rates, audio and controls, changed
-   while you play and saved for next time.
+   display, mods (co-op is one), cheats and controls, changed while you
+   play and saved for next time.
 
 Your files
 ----------
@@ -34,8 +34,9 @@ the data folder:
   Linux    ~/.local/share/halberd-recomp
   macOS    ~/Library/Application Support/halberd-recomp
   RecompLauncher: recompdata in the game's folder.
-To keep everything next to the program instead, create an empty file named
-portable.txt here; the data then goes to halberd-data/.
+To keep everything next to the program instead, turn on Portable Mode in
+the menu (Escape > General), or create an empty file named portable.txt
+here; the data then goes to halberd-data/.
 
 Needs a graphics card with Vulkan (Windows: Direct3D 12 or Vulkan; macOS:
 Metal).

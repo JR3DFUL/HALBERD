@@ -29,7 +29,8 @@ struct Application;
 }
 
 namespace halberd {
-    inline constexpr const char* kVersion = "0.2.2";
+    inline constexpr const char* kVersion = "0.3.0";
+    inline constexpr const char* kModGameId = "kirby64";  // a mod.json's game_id
     inline constexpr const char* kExpectedRomSha1 = "6cea2d46b929a3bb347b060a77fccc83526fb855";
     inline constexpr const char8_t* kGameId = u8"kirby64.n64.us.1.0";
     inline constexpr const char* kDisplayName = "Kirby 64: The Crystal Shards (US)";
@@ -49,7 +50,16 @@ namespace halberd {
 
     Options& options();
     std::filesystem::path executable_dir();
+    std::filesystem::path program_folder();     // the AppImage's or .app's own folder, else executable_dir()
     std::filesystem::path default_data_dir();
+    std::filesystem::path standard_data_dir();  // not portable: the system's place for it
+
+    // ------------------------------------------------------------ portable.cpp
+    bool portable_now();
+    bool portable_wanted();  // as the menu's switch has it, for the next start
+    bool portable_can_switch(std::string& why);
+    bool portable_request(bool on, std::string& why);
+    void portable_finish();  // as the process ends
 
     // ------------------------------------------------------------ rom_picker.cpp
     // Message boxes for a player who started the program by double-clicking.
@@ -91,11 +101,8 @@ namespace halberd {
     void note_rdram(uint8_t* rdram);
     uint8_t* rdram_now();  // null before the renderer is up
     uint32_t game_state();
-    // Whether the picture is widened right now: a wide aspect ratio, and
-    // in a cutscene only with [enhancements] cutscenes_4_3 off, as it was
-    // when the cutscene started (latch_cutscene_shape).
+    // Whether the picture is widened: a wide aspect ratio.
     bool widescreen_now();
-    void latch_cutscene_shape();  // a cutscene starts (game_code.cpp)
 
     // ------------------------------------------------------------ main.cpp
     // Flips between windowed and fullscreen. Main thread only.
@@ -124,6 +131,19 @@ namespace halberd {
     // G_BG_COPY commands RT64 would draw wrong (4/8-bit or scrolled images) with
     // equivalent RDP command lists. See the file for why.
     void fix_bg_copy(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
+    void bg_blocks_restore(uint8_t* rdram);  // the pictures fix_bg_copy drew in blocks: the game's commands again
+    // RT64's extended commands (opcode 0x64) can be 16 or 24 bytes long: the
+    // bytes that follow the first 8 of the one starting with `w0`. They are
+    // data, and a list reader has to step over them.
+    constexpr uint32_t ex_command_data(uint32_t w0) {
+        if ((w0 >> 24) != 0x64) return 0;
+        switch (w0 & 0x00FFFFFF) {
+            case 0x02: case 0x08: return 16;  // G_EX_TEXRECT, G_EX_SETSCISSORALIGN
+            case 0x03: case 0x04: case 0x05: case 0x06: case 0x07: case 0x0C:
+            case 0x13: case 0x14: case 0x30: case 0x31: return 8;
+            default: return 0;
+        }
+    }
     // Whether the microcode whose data segment starts there is S2DEX.
     bool ucode_is_s2dex(const uint8_t* rdram, uint32_t ucode_data_address);
 
@@ -140,27 +160,40 @@ namespace halberd {
                               std::vector<FilterUndo>& undo);
     void texture_filter_restore(uint8_t* rdram, const std::vector<FilterUndo>& undo);
 
-    // ------------------------------------------------------------ patches.cpp
-    // User patches (<data>/patches/*.toml, GameShark-style codes); see the file.
-    struct PatchInfo {
-        std::string id;       // the file name without .toml; its key in [patches]
+    // ------------------------------------------------------------ cheats.cpp
+    struct CheatInfo {
+        std::string id;       // the file name without .toml (and its name, in a group); its key in [cheats]
         std::string name;
         std::string author;
+        std::string group;    // listed with the others of its file under this name, empty for a file's only cheat
         std::string problem;  // why it cannot be used, empty if it can
         bool enabled_at_start = false;
         bool changes_code = false;  // writes game code: takes effect at the next start
+        bool changes_save = false;
+        bool uses_buttons = false;
+        bool needs_value = false;   // it has ?s: 0 to value_max
+        bool picks_power = false;   // the value is a copy ability (power_names)
+        int value_max = 0;
+        bool enabled = false;       // (cheats_list) now
+        int value = 0;
     };
-    void patches_load(const std::filesystem::path& dir);  // main thread, after load_settings
-    // Called by the game code build with the functions containing an address
-    // and a way to change their code: compiles in the code writes of the
-    // patches that are on.
-    void patches_apply_code(const std::function<int(uint32_t)>& functions_at,
-                            const std::function<void(uint32_t, uint32_t, int)>& poke);
-    void patches_apply_ram(uint8_t* rdram);  // each VI
-    size_t patch_count();
-    const PatchInfo& patch_info(size_t i);
-    bool patch_enabled(size_t i);
-    void patch_set_enabled(size_t i, bool on);  // the menu: also its [patches] entry
+    struct CodeRange {
+        uint32_t start, end;
+    };
+    const std::vector<std::string>& power_names();  // Kirby's copy abilities by the game's number
+    void cheats_load();  // main thread, after load_settings, before mods_before_game
+    // Called by the game code build with the game's functions and loaded
+    // parts, and a way to change an instruction's bytes: compiles in the
+    // code writes of the cheats that are on. True if there were any.
+    bool cheats_apply_code(std::vector<CodeRange> functions, std::vector<CodeRange> parts,
+                           const std::function<void(uint32_t, uint32_t, int)>& poke);
+    void cheats_code_failed();  // the build did not work with them: off
+    void cheats_apply_ram(uint8_t* rdram);  // each VI
+    std::vector<CheatInfo> cheats_list();
+    void cheat_set_enabled(const std::string& id, bool on);  // the menu: also its [cheats] entry
+    void cheat_set_value(const std::string& id, int value);
+    // Writes pasted codes to the cheats folder and lists them; false and why.
+    bool cheats_add(const std::string& name, const std::string& text, std::string& why);
 
     // ------------------------------------------------------------ border_zoom.cpp
     // [enhancements] remove_black_border: the game leaves a 10-pixel black
@@ -170,16 +203,18 @@ namespace halberd {
     // made for that (game memory is not changed), or 0 to use the list as it is.
     uint32_t border_zoom(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
     // ------------------------------------------------------------ menu_widescreen.cpp
-    // A menu is shown widened: not a level, not a cutscene.
-    bool menu_widescreen_now();
     // Before RT64 reads a task: the menus' 2D backdrops at 4:3, continued
     // out to the widened sides (in the game's list, as fix_bg_copy).
     void menu_widescreen(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
 
     // interp_guard.cpp: while a cutscene plays, a list that sends `dl`
     // without RT64's in-between frames (0: send `dl` as it is).
-    uint32_t interp_guard(uint8_t* rdram, uint32_t dl_address);
+    uint32_t interp_guard(uint8_t* rdram, uint32_t dl_address, uint32_t game_dl);  // (game_dl: the game's own list, `dl` may be border_zoom's copy)
     void set_cutscene_playing(bool playing);
+    // The next frame drawn goes without in-between frames (the planet select's
+    // jumps); skip_between_drawing: a frame is being drawn, its list so far to `list`.
+    void skip_between_frame();
+    void skip_between_drawing(uint32_t list);
     bool cutscene_playing();  // (rt64_context.cpp: RT64 at the original refresh rate)
 
     // ------------------------------------------------------------ texture_upscale.cpp
@@ -253,11 +288,11 @@ namespace halberd {
     void input_sync_game_ports(uint8_t* rdram, recomp_context* ctx);
     // Co-op: player `player` (0-3) plays as the game's player, so the
     // game's controller 1 and theirs trade places (0: as they are).
-    // input_swap_players(b) is input_set_lead(b ? 1 : 0).
     void input_set_lead(int player);
-    void input_swap_players(bool swapped);
     // A player's own controller (port `player`), whoever leads.
     bool input_get_player(int player, uint16_t* buttons, float* x, float* y);
+    // Whether that port has a controller plugged in now, or the keyboard.
+    bool input_player_plugged(int player);
     // A port's buttons whether or not the game counts it (co-op's log).
     uint16_t input_port_buttons(int port);
     // VIs counted by input_on_vi (the clock of the scripted inputs).
@@ -288,7 +323,6 @@ namespace halberd {
     // Game RAM as the N64 sees it (vaddr 0x80000000.., big-endian values),
     // available once the game has started; false before that or when the
     // address is out of range or misaligned. size is 1, 2 or 4.
-    bool test_ram_attached();
     bool test_ram_read(uint32_t vaddr, int size, uint32_t& out);
     bool test_ram_write(uint32_t vaddr, int size, uint32_t value);
 
@@ -313,14 +347,46 @@ namespace halberd {
     // ------------------------------------------------------------ game_code.cpp
     // Recompiles the game code from the ROM (N64Recomp's live recompiler).
     bool game_code_build(std::vector<uint8_t>&& rom, std::string& why);
-    bool game_code_ready();
     void register_game_code();
+    void game_code_offer_to_mods(bool loading);  // around librecomp's mod loading (game_registration.cpp)
     recomp_func_t* game_code_entrypoint();
+
+    // ------------------------------------------------------------ mods.cpp
+    struct ModInfo {
+        std::string id;           // empty: it could not be opened
+        std::string name;
+        std::string version;
+        std::string authors;
+        std::string description;
+        std::string problem;      // why it is off
+        bool usable = true;
+        bool included = false;    // comes with HALBERD (recomp/mods)
+        bool live = false;        // switches while the game runs (else at the next start)
+        bool on_at_start = false;
+    };
+    void mods_prepare();       // before the runtime starts
+    void mods_before_game();   // before recomp::start_game
+    bool mods_with_code();     // one of the mods that are on has game code
+    bool mods_load_failed(const std::string& message);
+    bool mods_retry_start();
+    void mods_game_starts();   // game thread, the game's entry point
+    // The menu's: a mod's options are librecomp's (get_mod_config).
+    std::vector<ModInfo> mods_list();
+    bool mod_enabled(const std::string& id);
+    void mod_set_enabled(const std::string& id, bool on);
+    void mod_options_changed();
+    std::vector<std::string> mods_load_order();
+    void mod_move(const std::string& id, int by);
 
     // ------------------------------------------------------------ crystal_tracker.cpp
     // [enhancements] crystal_tracker: the level's crystal shards under the
     // HUD's lives box, made shorter (wraps draw_kirby_lives).
     void crystal_tracker_around_lives(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+
+    // ------------------------------------------------------------ boss_battles.cpp
+    // Boss Battles Extended: three more bosses, a random order.
+    void boss_battles_around_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);      // func_800A34C8
+    void boss_battles_around_crystal(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801D447C_ovl8
 
     // ------------------------------------------------------------ achievements.cpp
     // Recomp Achievements (RecompLauncher): once per game update, the entry
@@ -338,6 +404,7 @@ namespace halberd {
     void coop_gulp_bind(recomp_func_t* dump_star, recomp_func_t* assign_process);  // a Kirby inhaling the other
     void coop_gulp_anim_bind(recomp_func_t* anim_set, recomp_func_t* anim_step);  // the one inhaled tumbling
     void coop_frame(uint8_t* rdram, recomp_context* ctx);  // entry of func_800F61A0
+    void coop_new_game(uint8_t* rdram, recomp_context* ctx);  // entry of func_800A2CE4 (a game from the file select)
     void coop_thread_ended(uint8_t* rdram);  // a game thread ended (halberd_run_hook): its partner window closed
     // [enhancements] coop_friendly_fire: func_8010FC30 (a player entry against
     // an enemy's) and func_801105E8 (a player body hurt).
@@ -346,27 +413,44 @@ namespace halberd {
     void coop_around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // omGUpdateObj
     void coop_around_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // omGDispatchProc
     void coop_around_hurt(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_801105E8
+    void coop_around_boarding(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t node);  // a helper's ride waits for Kirby on that node
     void coop_around_body(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80111574
     void coop_around_shot(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_801117BC
     void coop_around_effect(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_80111A04
     void coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80123354
     void coop_around_hud_pip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // draw_hp_segment
     void coop_around_hud_power(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BDAA8
+    void around_change_hp(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // change_kirby_hp: Max Health
     void coop_around_hud_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BD6E0
     void coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_8011D40C
+    void coop_around_crush(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
     void coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // Kirby's death
+    void coop_around_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // func_800FBA98
     void coop_around_camera_focus(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800FA5C0
     void coop_around_camera_limits(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800FA92C
     void coop_around_door(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80156050_ovl3
     void coop_around_crystal_pose(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8011E438
     void coop_around_door_target(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800F9438
     void coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BC1FC
+    void coop_around_small_tree_hit(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801DDBA4_ovl11
     void coop_around_goal_game(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_801F0050_ovl10
     void coop_around_anim_wait(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_800AF27C
     void coop_around_request_track(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // request_track_general
     void coop_around_goal_hit(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_801F0EC8_ovl10
     void coop_around_sleep(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // ohSleep
-    void coop_around_aobj_pop(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // HS64_AObjPop
+    void coop_around_pool_pop(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // HS64_AObjPop, HS64_DObjPop, ...
+    void coop_around_last_boss_made(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801E0A74_ovl17
+    void coop_around_last_boss_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801DBA8C_ovl17
+    void coop_around_hud(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);           // func_800BDD08
+    void coop_around_last_boss_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801DC98C_ovl17
+    void coop_around_heap_reset(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // gtlResetHeap
+    void coop_around_heap_check(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // gtlCheckBuffers
+    // Whether an address (physical or 0x80......) is the game's memory: its
+    // 8 MB, or what co-op adds to its pools and frames (coop.cpp).
+    inline bool game_ram(uint32_t a) {
+        a &= 0x00FFFFFF;
+        return a < 0x00800000 || (a >= 0x00810000 && a < 0x00A00000);
+    }
     void coop_around_om_init(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);      // HS64_omInit
     void coop_around_down_skip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // (see coop.cpp)
     void coop_around_bgm_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // auSetBGMVolume
@@ -389,6 +473,8 @@ namespace halberd {
     void coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_8015170C_ovl6 and kin
     void coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80154D60_ovl6
     void coop_around_title(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // func_80151CEC_ovl4
+    void coop_around_battle_results(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80182FE8_ovl5
+    bool coop_battles_perfect();  // (every player's health full after the Boss Battles)
     void coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_800AB2C0
     void coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800AB314
     void coop_around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_800F6AD4
@@ -407,10 +493,13 @@ namespace halberd {
     void coop_bind_ride(recomp_func_t* model_set);  // func_800A9760, an object's model (the Dedede ride's pose)
     // An enemy catching a Kirby (coop.cpp, "caught"): func_80169430_ovl3; func_8016BD24_ovl3 lets go.
     void coop_bind_caught(recomp_func_t* let_go);
+    // Partners put beside the lead as they start (coop.cpp, "spots"): func_800F98EC, func_800F9020.
+    void coop_bind_path(recomp_func_t* move, recomp_func_t* point);
     void coop_around_caught(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
     void coop_around_stood_on(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8011E244
     // King Dedede (coop.cpp, "dedede"): func_800F8560, the area's kind.
     void coop_around_area_kind(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+    void coop_around_change_hp(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 
     // Names a code address inside the recompiled code ("func+0x1C"), for
     // crash reports; false if the address is not in it. No allocation.

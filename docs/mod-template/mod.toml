@@ -1,0 +1,24 @@
+[manifest]
+id = "my_first_mod"
+version = "1.0.0"
+display_name = "My First Mod"
+short_description = "Five lives at every level's start."
+authors = ["You"]
+game_id = "kirby64"
+minimum_recomp_version = "0.2.2"
+
+[inputs]
+elf_path = "build/mod.elf"
+mod_filename = "my_first_mod"
+func_reference_syms_file = "../../recomp/symbols/kirby.us.syms.toml"
+data_reference_syms_files = ["../../recomp/symbols/kirby.us.data.syms.toml"]
+
+# Options show in the menu under the mod.
+#[[manifest.config_options]]
+#id = "lives"
+#name = "Lives"
+#description = ""
+#type = "Number"
+#min = 1
+#max = 99
+#default = 6

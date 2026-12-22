@@ -8,8 +8,7 @@ live recompiler (well under a second), runs it on N64ModernRuntime
 lists, and runs the game's audio microcode with a small RSP interpreter.
 Function names and boundaries come from a symbol file committed here
 (`symbols/`). The program itself holds nothing from the game, so it builds
-without a ROM and can be shared as it is. The older native port (`src/pc`,
-`tools/pc`, `Makefile.pc`, `port/`) is separate and unaffected.
+without a ROM and can be shared as it is.
 
 ## Not affiliated — do not report HALBERD problems upstream
 
@@ -611,10 +610,11 @@ one-line summary of the settings in effect.
 | section | settings |
 |---|---|
 | `[window]` | `width`, `height` (960x720); `fullscreen` (false; borderless at desktop resolution); `vsync` (true) |
-| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_filter_preset` (the 2D texture filter: `""` off, `"xbrz-cpu"`: xBRZ on the CPU, `texture_upscale` (2-6) times larger, `"pixel-1"` / `"pixel-2"` / `"pixel-4"`: Pixelated 1:1, 1/2 or 1/4 on the CPU (`"pixel-8"` / `"pixel-16"` of 0.2.1 load as `"pixel-4"`), or a shader preset's path in `filters/texture`, e.g. `"scalefx.slangp"`, run at the preset's own scale; each texture is enlarged the first time it is drawn, through RT64's texture dump and replacements, and kept in `cache/textures/<filter>/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; older files' `texture_upscale` = 2-6 without this key mean `"xbrz-cpu"`; `src/texture_upscale.cpp`, Shader filters below); `screen_filter_preset` (a shader preset from `filters/screen` run on the finished picture every frame, e.g. `"crt-geom.slangp"`, `""` off; a value that is not in its own folder is looked for in the other one; below); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below) |
+| `[graphics]` | RT64's user options: `api` (`auto`/`vulkan`/`d3d12`/`metal`); `resolution` (`original` (default): 240 lines, `window`: smallest multiple of 240 lines covering the window, `manual`: 240 x `resolution_scale`, 1-32); `supersampling` (1-8, with `original`/`manual`); `msaa` (`none`/`2x`/`4x`/`8x`); `aspect_ratio` (`original` 4:3, `expand` = widescreen, `manual` = `aspect_ratio_target`, a number or `"16:9"`); `filtering` (`pixel_scaling`/`linear`/`nearest`); `upscale_2d` (`scaled_only`/`all`/`original`); `texture_filter` (`n64` three-point / `bilinear` / `nearest`; older files' `three_point_filtering` still works); `texture_filter_2d` (`same` / `nearest` / `game`, for 2D images); `sharp_distant_textures` (true: RT64's texture LOD scaling); `texture_filter_preset` (the 2D texture filter: `""` off, `"xbrz-cpu"`: xBRZ on the CPU, `texture_upscale` (2-6) times larger, `"pixel-1"` / `"pixel-2"` / `"pixel-4"`: Pixelated 1:1, 1/2 or 1/4 on the CPU (`"pixel-8"` / `"pixel-16"` of 0.2.1 load as `"pixel-4"`), or a shader preset's path in `filters/texture`, e.g. `"scalefx.slangp"`, run at the preset's own scale; each texture is enlarged the first time it is drawn, through RT64's texture dump and replacements, and kept in `cache/textures/<filter>/` in the data directory (before 0.2.1: `textures/`, which can be deleted), so later sessions load them at once; older files' `texture_upscale` = 2-6 without this key mean `"xbrz-cpu"`; `src/texture_upscale.cpp`, Shader filters below); `screen_filter_preset` (a shader preset from `filters/screen` run on the finished picture every frame, e.g. `"crt-geom.slangp"`, `""` off; a value that is not in its own folder is looked for in the other one; below); `refresh_rate` (`original`/`display`/`manual` + `refresh_rate_target`; above 30/60 RT64 generates in-between frames, except in cutscenes: they redraw only part of the picture each frame, so in-between frames flashed black there, and RT64 is set to `original` meanwhile: above it, it rebuilds matched matrices even with no in-between frame, which made the glow around Ripple Star a flashing white sheet in the opening; the planet select goes without them for the one frame where its camera and its space jump together, a move on from planet 1 after 7; `src/interp_guard.cpp`); `color_format` (`auto`/`standard`/`high`); `display_buffering` (`triple`/`double`); `show_fps` (false: a corner counter of pictures shown per second, and a log line every ten seconds, below) |
 | `[audio]` | `volume` (0-100, default 100) |
-| `[enhancements]` | each on or off by itself, see Enhancements: `kirby_speed_enabled` (false: Kirby's movement) with `kirby_speed` (1.0-3.0, default 1.5) and `infinite_flight` (false); `cutscenes_4_3` (true: in widescreen, story cutscenes and Theater movies stay 4:3; older files' `menus_4_3` is ignored); `remove_black_border` (false); `crystal_tracker` (false: the level's crystal shards under the HUD's lives box); `coop` (false, experimental: controller 2 drops in a second Kirby); `coop_boss_scale` (100: a boss's health grows by this percent of its own per player after the first; 0-400); `coop_friendly_fire` (false) |
-| `[patches]` | one `name = true/false` per file in the `patches` folder, see Patches |
+| `[enhancements]` | `remove_black_border` (false) |
+| `[mods]` | `<id> = true/false` per mod, see Mods; a mod's options are in `mod_config/<id>.json` |
+| `[cheats]` | `<file name> = true/false` per cheat (`<file name>-<cheat>` in a file of several), see Cheats; `[cheat_values]` has the value picked for one |
 | `[input]` | `keyboard_port` (1-4, 0 = no keyboard; 1); `connected_ports` (`"auto"` or 1-4; see Controllers) |
 | `[keyboard]` | one list of SDL key names per N64 control: `a b z start l r dpad_up dpad_down dpad_left dpad_right c_up c_down c_left c_right stick_up stick_down stick_left stick_right`, e.g. `start = ["Return", "Space"]` |
 | `[controller]` | the same controls as SDL game-controller names (`"a"`, `"start"`, `"leftshoulder"`, `"lefttrigger"`, `"righty-"`, ...); `stick` (`left`/`right`/`none`); `deadzone` (0.12, radial, rescaled); `axis_threshold` (0.5, for triggers and stick directions bound to buttons); `rumble` (0-100); `stick_as_dpad` (true: the stick also presses the D-pad directions past half way) |
@@ -720,23 +720,32 @@ GPU here); not on Metal yet (the drawable cannot be read back; the menu
 says so), where xBRZ (CPU) still works. `--check-filters` loads
 librashader and reads every shipped preset (CI).
 
-### Enhancements
+### Mods
 
-The menu's Enhancements page is one list: the built-in enhancements, then
-the patches in the `patches` folder. Each is switched on or off by itself,
-and an enhancement's own settings show under it while it is on. All of them
-change while the game runs, except patches that change game code (marked
-"restart"). The built-in ones are hooks in the live-recompiled code
-(`src/game_code.cpp`): an instruction patch in `kirby64.toml` turns one game
-instruction into a call to the hook, which does that instruction's work
-adjusted by its setting, read on every call. Off, the game runs as on the
-console. Adding one: find the instruction in the decomp, add a hook
-function to `kHookFuncs` and the patch to `kirby64.toml`, a setting, and an
-entry in `page_enhancements` (`src/menu.cpp`).
+Everything that changes the game beyond its picture is a mod: a folder (or
+an `.nrm` file) in the data directory's `mods` with a `mod.json`,
+N64ModernRuntime's manifest. The menu's Mods page lists them; each is
+switched on or off by itself and shows its options (the manifest's
+`config_schema`) while it is on. `src/mods.cpp`.
 
-- Kirby's movement (`kirby_speed_enabled`; the menu's "Kirby's movement"
-  with Speed and Infinite flight under it). Speed (`kirby_speed` 1.0-3.0,
-  default 1.5): Kirby's movement tick (`func_800B531C`) stores each frame's speed
+HALBERD's own -- co-op, Kirby tweaks, the crystal tracker, Boss Battles
+Extended, Back to Main Menu -- are in
+`recomp/mods`, one folder each, and are put in the player's mods folder at
+startup. What they do is built into the program (hooks in the live-recompiled
+code, `src/game_code.cpp`), so their switches and options are copied into the
+settings that code reads, and they change while the game runs.
+
+A mod with game code (`docs/mod-template` is a small one) hooks or replaces
+the game's functions by the names in `symbols/`; it is loaded at startup, so
+switching it takes a restart. Functions HALBERD hooks can be hooked too: a
+mod changes the function's body, and HALBERD's hook runs around it
+(`game_code_offer_to_mods`). libultra functions, and the few HALBERD leaves
+out, cannot. A mod that fails to load is switched off with its reason on the
+page, and the game starts without it. ROM patches (`patch.bps`) are not
+supported yet.
+
+- Kirby Tweaks. Max Health (1-6): Kirby's health is held to it as it changes
+  (`change_kirby_hp`) and as a level starts. Speed (1.0-3.0, default 1.5): Kirby's movement tick (`func_800B531C`) stores each frame's speed
   along the path (his own plus any push) at 0x800B54C8 and moves him by it,
   then puts his own speed back; the hook stores it multiplied. So he covers
   that many times the ground per frame (walking, running, flying), with his
@@ -781,7 +790,20 @@ entry in `page_enhancements` (`src/menu.cpp`).
   offset kept continuous across the game's wraps: RT64 moves the layer
   smoothly between frames. The game draws the layers a margin past the
   sky's rect (in widescreen, out to the widened sides, at their own size)
-  and the RDP scissor keeps the rect (`game_code.cpp`, `sky::draw`).
+  and the RDP scissor keeps the rect (`game_code.cpp`, `sky::draw`). A
+  triangle's texture coordinate only reaches +-1024 texels, which a
+  half-scale layer's row passes at 21:9 and wider (1-1's clouds); such a
+  row was left as the game drew it, a margin too low, and the top of the
+  sky broke up. It is now cut into several quads, each moved back by whole
+  periods of its tile's wrap. The 2D effects (`func_8009E8F4`: stars,
+  sparkles, dust, the inhale's gusts, as raw texture rectangles) were
+  dropped once their centre left the 4:3 projection and cut at the 4:3
+  scissor, since texture rectangles cannot go left of 0 and RT64 keeps a
+  small one's scissor at 4:3. While they are drawn, a camera across the
+  screen has its projection and viewport widened by the widescreen factor
+  (positions unchanged) and its viewport moved right, and afterwards the
+  rectangles become RT64's extended ones (signed), moved back, drawn
+  with the scissor stretched to the picture (`particles::around_draw`).
   Menus are widescreen too: RT64 widens their 3D (planet select, the
   stage select's book and cast, game over), and their 2D backdrops, all
   S2DEX2 `G_BG_1CYC` pictures laid out for 4:3, are drawn at 4:3 with the
@@ -793,12 +815,19 @@ entry in `page_enhancements` (`src/menu.cpp`).
   (`src/menu_widescreen.cpp`). Before, RT64 stretched a backdrop that
   spans the frame (the title's logo, the cork board) and left the others
   at 4:3, with the 3D scene beside the stage select's tiles.
-  `cutscenes_4_3` (default true; menu "4:3 Cutscenes"): story cutscenes
-  and Theater movies stay at 4:3. It is read when a cutscene starts
-  (`game_code.cpp` `around_cutscene`): RT64 changing the picture's shape
-  in the middle of a Theater movie left the movie's frame cut and shifted
-  until it ended. RT64's aspect is switched by the first task drawn at
-  the new shape (`rt64_context.cpp`, `sync_widescreen`).
+  Story cutscenes and Theater movies keep their movie at 4:3 and extend
+  their border the same way (it is a `G_BG_COPY`, which `fix_bg_copy`
+  then turns into texture rectangles): each viewport in a cutscene gets an
+  extended origin, so RT64 does not widen the movie's 3D, and the movie
+  window's fill rectangles (black and depth), which RT64 clears as wide as
+  their framebuffer pair's scissor, come after one pixel under the whole
+  frame's scissor. The commands replaced in the game's lists are put back
+  before the next task (one of the viewports is in a list built once).
+  Older files' `menus_4_3` and `cutscenes_4_3` are ignored. In the
+  credits a drawing that touches one side of the frame and does not reach
+  the other (the "Project K-64" card) is moved out to the widened side.
+  A see-through picture drawn in blocks (`src/s2dex_bg_copy.cpp`) is blended by its
+  alpha: cut out at one threshold, upscaled 2D had a pale, jagged rim.
 - Remove black border (`remove_black_border`): the game never draws the
   outer 10 pixels of its frame (its scissor is 10..310 x 10..230), so the
   picture has a black frame inside the framebuffer, which RT64's own
@@ -842,18 +871,28 @@ entry in `page_enhancements` (`src/menu.cpp`).
   Being part of the HUD's picture, the tracker shows and hides with the
   HUD (cutscenes, the goal room, boss intros), in widescreen and beside
   co-op's split HUD alike.
+- Boss Battles Extended (`src/boss_battles.cpp`, default off). Include Waddle Doo,
+  Include Adeleine, Include King Dedede (on): Waddle Doo (1-1), Adeleine (1-2)
+  and the possessed King Dedede (1-3), whose fights are rooms of their own in
+  the story, come first in Boss Battles' list (`D_800BE438`), and the crystal
+  shard each leaves ends its fight as the bosses' crystals do there. Random
+  Order (off): the whole list is shuffled for every run.
+- Back to Main Menu (`around_planet_input`, default off): B on the planet select
+  goes back to the file select, as B on the stage select goes back to the
+  planets. The game's loop has the way back (`D_800D6B78` after
+  `func_80159A54_ovl4`), but no button there took it.
 - Co-op (`coop`, default false). **Experimental: a large and still buggy
   feature set** -- the game was made for one Kirby, and what follows is
   how each part of it was taught about up to four, with what was and
   wasn't verified. In a level, START on
-  controller 2 drops in a second Kirby, drawn as Keeby (yellow), with 3
-  health, multiplayer's starting health: a Kirby with more drops to 3
-  (player 1's 6 split between the two), one with less keeps it (coming
-  back after going down too);
+  controller 2 drops in a second Kirby, drawn as Keeby (yellow), with full
+  health. A player who leaves comes back with the health it left with. A Kirby going down while others play on costs a
+  life (Deaths Use Lives, on); with none to spare it comes back with half
+  the health, as does one joining with START with none left;
   holding START
   for two seconds drops out. Controllers 3 and 4 drop in a third and a
   fourth Kirby the same way, green and blue, each in an object slot of its own (0x6F, 0x6E, 0x6D) with
-  its own copy of the player globals, also with 3 health; everything below holds for each partner (the camera leans
+  its own copy of the player globals; everything below holds for each partner (the camera leans
   toward the partners' middle, a boss's health grows with each player, only
   all down costs a life, the lead going down hands slot 0 to a Kirby
   playing on, any Kirby can inhale any other (a partner holds one in its
@@ -935,13 +974,35 @@ entry in `page_enhancements` (`src/menu.cpp`).
   drawn again in its pose for each). While the lead gets on (Kirby's own
   moves 0x4B-0x4E, which are no scene for the partners) the partners stay
   where they are, in play and seen, with no flight back meanwhile; once it
-  sits each flies to its seat as a star (as one flies back to the lead)
+  sits each flies from there to its seat as a star (as one flies back to the
+  lead), and those standing where Dedede will stop (2-2) make room for him
+  first (`spot_make_room`)
   and rides from when it lands, as does one joining on the way; the stack
   is in the order they sat, and those above one that gets off ease down
-  into its place. Everyone aboard steers
+  into its place. The helper's own Kirby (hopping in, riding) is drawn in
+  the lead's colours, and the helper stays the lead's when players trade
+  places (before, a partner could get on alone and a player 2-4 lead hopped
+  in as pink Kirby); a lead riding a partner's head when a raft or sled
+  claims it is first put at the partner's feet (it hung in the air, a
+  softlock). Whoever walks up to a raft, sled or helper gets on it
+  first, in their own colour (of a stack, the one on the ground), and
+  leads from then on (`boards_another`; the game only looks at slot 0). At the end of
+  4-4's and 5-4's ride King Dedede throws every Kirby aboard, one after
+  another (`draw_thrown`). A partner coming into a room under a door
+  that closes behind them goes to the lead instead of being crushed. In piggyback riders turn with their carrier, but an ability's
+  side pose or aim turns only the Kirby using it (but the laser sword, Spark + Cutter,
+  which stays out: its rider turns with the carrier unless they steer), and an
+  ability ending with the stick still held stands on the head instead of
+  walking off. A Kirby whose model changes on a head (sitting down,
+  an ability) is drawn that frame without RT64's in-between frames, as are
+  the Kirbys drawn after it (they were matched to the wrong matrices: a
+  flash at 60 fps). Everyone aboard steers
   (buttons ORed, the d-pad and stick of whoever pushes furthest, the lead
-  first on a tie); a swap of places trades only who plays which; the
-  lead's pit or death is everyone's; a new room (the ride's end) brings
+  first on a tie); a swap of places trades only who plays which; a hit
+  costs everyone aboard one health (`change_kirby_hp`), one left with none
+  goes down and the ride goes on (the lead's place first going to the
+  healthiest rider), and the lead's pit, or a hit nobody has health
+  for, is everyone's death; a new room (the ride's end) brings
   everyone along as any does, and a ride over without one flies each back
   to the lead. When a helper in a level takes Kirby through
   a scripted move (helper.c: onto Dedede's launch platform in 3-3's fourth
@@ -1054,8 +1115,21 @@ entry in `page_enhancements` (`src/menu.cpp`).
   on the lead's spot (the game walks it in) nor brought back from off
   screen (the room has its own camera); with four Kirbys the game's
   animation pool (AObjs, sized for one Kirby) ran out and the game stopped
-  on its fault screen, so an empty pool gets 64 more from RAM above the
-  game's 8 MB (`HS64_AObjPop`; a game `fatal_printf` now shows in the log).
+  on its fault screen, so each of the game's object pools (AObjs, model
+  parts, materials, matrices, processes, threads) gets more from RAM above
+  the game's 8 MB when it is empty (`coop_around_pool_pop`; a game
+  `fatal_printf` now shows in the log), and a frame's drawing memory is
+  larger while partners play (`gtlResetHeap`).
+  The last boss's fight (7-1, `ovl17`) has its own flying controls and its
+  own death: Kirby's start there makes the boss, so only the lead's does
+  (`func_801E0A74_ovl17`; there was a boss for every player); partners
+  fly out from behind the lead at the start and when they come back; the
+  camera is behind the middle of everyone, and backs off and widens its
+  picture until all are in it (`func_801DC98C_ovl17`; past 1500 units the
+  rings around the place would come between); one going down leaves the others
+  playing (`func_801DC460_ovl17` runs as any death); and each player's
+  Ribbon has her bow and dress in that player's colour (`colour_ribbon`),
+  player 1's in red.
   Taking a boss's crystal, both hold it up and dance, side by side
   (`func_8011E438`, run again for the other at the lead's place; the
   crystal runs as player 2's once player 2 touches it, so then the lead
@@ -1085,7 +1159,8 @@ entry in `page_enhancements` (`src/menu.cpp`).
   the boss bar) starts with its health plus that percent of it for each
   player after the first while a partner plays (`func_800BC1FC`, the boss
   bar's start, and the health it was read from; Whispy Woods keeps its
-  own, `D_800D70D8`); a player joining during the fight adds its share
+  own, `D_800D70D8`; Miracle Matter's seven elements each have a count of
+  hits besides, which grows with it: `scale_elements`); a player joining during the fight adds its share
   then (the boss's health and the bar's, the bar kept as full as it was),
   while one leaving or going down takes nothing away and coming back adds
   nothing again. `coop_friendly_fire` (default false, "Friendly
@@ -1130,14 +1205,53 @@ entry in `page_enhancements` (`src/menu.cpp`).
   a level starts in co-op: when the game starts playing one
   (`func_800F6AD4(0)`: a stage picked, the next, the room again after a
   lost life; not a door to the next area) everyone on a port the game
-  counts who is not in joins at once, as with START (3 health each); a
+  counts, with a controller there now (the count never goes down), who is not in
+  joins at once, as with START, but free; a
   player who dropped out (holding START) stays out, level after level,
   until START again. Those players are also beside Kirby in the story
   cutscenes and the Theater's movies (`func_80154D60_ovl6`, states 21 and
   34) without having played. Leaving a level (not for its next area)
   with player 2-4 leading gives player 1 the lead (the menus' controller)
-  back. START on a port in a level that brings no one in says why in the
+  back, and each player keeps their own power and health: player 1
+  playing as a partner trades the player globals with the leader, and a
+  player down then starts afresh; the powers (and healths, up to a
+  joiner's 3) of those who join at the next level's start are their own
+  from the last level's end (none after a game from the file select,
+  `func_800A2CE4`). A combined power star meeting a plain one (or a
+  Kirby's power) swaps a power with it: one of its pair, at random, makes
+  way for the other, and the power left over is a star on the loose; two
+  combined ones swap one each. Food taken on a helper's ride (King
+  Dedede, Waddle Dee's vehicles) heals everyone aboard at once, by what the
+  food is worth, also when the one who ate had full health. START on a port in a level that brings no one in says why in the
   log (the port not connected for the game, just left, no free place).
+  A partner made on the lead's spot (a level's start, a new room, a join)
+  no longer walks out of the lead: it is put at once beside it along the
+  path (`func_800F98EC`, `func_800F9020`; picture left or right, the
+  side a scene draws it on), so it is there from the first frame; after a
+  new room's walk out of its door it eases from where its copy was drawn.
+  In 4-5's lava each takes a stepping stone of its own. The goal game's
+  camera (the prize wheel's process) waits until every Kirby has landed,
+  not only the lead (`D_800E9C60[0]`). In the goal room each Kirby walks
+  in on its own lane from the start (no sideways slide). A room entered by
+  a ladder (MapIn with `gKirbyState.unkB` 5) draws the partners on the
+  ladder behind the lead's climb, and they stay on it. A Kirby that flew
+  back stays with the one it flew to (the ground there may move, 5-3's
+  lift); a walk out of the lead, where one is still needed, stops after
+  1.5 s, its own distance, or when the lead's player moves.
+  The arenas of 1-4 and 2-5 are rings (one closed piece of path, the camera
+  outside it looking in), where a lean toward the others brought the camera
+  in: there it goes around the ring to the players' middle (`ring_frame`) and backs
+  off, then widens its picture, until everyone is in it (`ring_fit`).
+  Nobody flies back there for being far apart or out of the picture.
+  Whispy Woods' first half is his three small trees' health, so there a health
+  scale makes the trees tougher (`scale_whispy`; before, only the bar grew).
+  Boss Battles (state 33) is co-op too: each boss is a level's run of its own
+  (`func_800F6AD4(1)`), and everyone comes along to the next with the health
+  they have. As in the game's own mode there is one life each: a player who
+  goes down stays out until the run ends, the others fight on, and with
+  everyone down it is lost. The results ("It's hopeless...", "Congratulations!",
+  "Perfect!") show every player's Kirby (`coop_around_battle_results`), and a run is
+  perfect only if everyone ends it with full health (the game looks at the leader's).
   The partner flies back
   when far apart (450 units) as well as off screen, and the camera never
   leans more than 120 units from the lead. The lean eases once per camera
@@ -1149,7 +1263,9 @@ entry in `page_enhancements` (`src/menu.cpp`).
   up, the boss standing) the camera is at the plain midpoint and a partner
   flies back only after two seconds out of the picture with the lead in it
   (Acro's arena moves on and leaves a Kirby behind; Whispy Woods' shows it
-  all), not for being far apart, and does not step out again. Palettes of up to 32 colours are recoloured (only colours with as
+  all), not for being far apart, and does not step out again. In a boss's
+  room a spat Kirby whose star leaves the picture flies back from there
+  (`boss_room`): past 5-5's arena there is no floor. Palettes of up to 32 colours are recoloured (only colours with as
   much blue as green, Kirby's pink, are made the player's), which takes in
   the needle form's spikes (a 32-colour palette, its first 16 Kirby's
   pink), so they are in the player's colour: the stone
@@ -1215,6 +1331,12 @@ entry in `page_enhancements` (`src/menu.cpp`).
   seconds (`HALBERD_COOP_TEST_HIDE=<frame>` hides player 2 to try it). A
   Kirby an enemy throws or spits out hurts the other Kirbys it flies into,
   one health as an enemy's touch would (`func_801105E8`), and flies on.
+  Kirbys an enemy holds together (5-1's and 5-2's blue drops in the pits,
+  bank 0 entity 0x23, `func_801EABC0_ovl9`, which swallow Kirby and throw
+  him up: catch 6, `func_80169C10_ovl3`) come out one after another, 8
+  frames apart, not as one; and a Kirby flying back to a caught one lands
+  where that one last stood instead (`HALBERD_COOP_TEST_CATCH_ALL=1`,
+  `HALBERD_COOP_TEST_RETURN_CAUGHT=1` to try them).
   The level's moving collision pieces (a room's bank 5 entities,
   `ovl2_10.c`: 3-3's logs that sink while stood on and float back up,
   falling and tipping platforms) ask `func_8011E244` which piece Kirby
@@ -1224,14 +1346,15 @@ entry in `page_enhancements` (`src/menu.cpp`).
   inhales it) and 1-4 (Whispy Woods turns to the one it chose). Helpers
   are untested with two players, and of the bosses only Whispy Woods
   (both halves knocked out
-  with the test aid below, the crystal pose for two). `HALBERD_COOP_TRACE=1` logs player 2 once a second and the
+  with the test aid below, the crystal pose for two). `HALBERD_CHECK_LISTS=1` checks the game's particle lists around every hook and names the one that broke them. `HALBERD_COOP_TRACE=1` logs player 2 once a second and the
   lead's actions; `HALBERD_COOP_TEST_BOSS_KO=<frames>` knocks a boss out
   that long after its bar starts (Whispy Woods, or a boss taking damage
   through `D_800EC660`); `HALBERD_COOP_TEST_TARGET=1` (or `2`) sends every
   enemy to the lead (or to player 2);
   `HALBERD_COOP_TEST_POWER=<lead>,<partner>[,...]` gives
   powers after a join, `HALBERD_COOP_TEST_DROP=<frame>[,<lead's frame>]`
-  knocks one loose, and `HALBERD_COOP_TEST_P2="<frame>:<buttons>[:<held>[:<stick x>]],..."`
+  knocks one loose, `HALBERD_COOP_TEST_LEAD=<frame>[:<health>:<the old lead's>]`
+  makes the first partner the lead then (once), and `HALBERD_COOP_TEST_P2="<frame>:<buttons>[:<held>[:<stick x>]],..."`
   presses controller 2 that many frames into a level (`HALBERD_COOP_TEST_P3`,
   `_P4`: controllers 3 and 4).
   A partner on no piece of the room's path (its node not one of the
@@ -1242,12 +1365,11 @@ entry in `page_enhancements` (`src/menu.cpp`).
   `HALBERD_COOP_TEST_RAIL=<frame>:<place>` puts a partner off the path to
   try it.
 
-### Patches
+### Cheats
 
-A patch is a `.toml` file in the `patches` folder of the data directory
-(the menu's Enhancements page has a button that opens it), listed in the
-Enhancements page under its `name`, off until switched on there (saved in
-`[patches]` by file name):
+A cheat is a `.toml` file in the data directory's `cheats` (the menu's
+Cheats page writes one from pasted codes, and has a button that opens the
+folder), listed there under its `name`, off until switched on:
 
 ```toml
 name = "Infinite health"
@@ -1257,19 +1379,39 @@ codes = """
 """
 ```
 
-`codes` are GameShark-style codes for the US 1.0 game, one per line,
-anything after them or after `#` a comment: `80aaaaaa 00vv` / `A0` / `F0`
-write a byte, `81aaaaaa vvvv` / `A1` / `F1` a halfword; `D0` / `D1` run the
-next code only if the byte / halfword there is `vv`, `D2` / `D3` only if it
-is not; `5000nnss vvvv` repeats the next write `nn` times, the address
-advancing `ss` and the value `vvvv`. A write to game data is done every VI
-while the patch is on, as a GameShark does. A write into the game's code
-(an address inside a function of the symbol file) changes the instruction
-the live recompiler compiles, so it takes effect at the next start (the
-menu marks such patches "restart" and lights its Restart button); a code
-address that several overlays share, or one behind a condition, is skipped
-with a message. A file that cannot be used shows as "can't load", with the
-reason when pointed at, and in the log. `src/patches.cpp`.
+`codes` are GameShark codes for the US 1.0 game, one per line, anything
+after them or after `#` a comment: `80aaaaaa 00vv` / `A0` / `F0` write a
+byte, `81aaaaaa vvvv` / `A1` / `F1` a halfword; `D0` / `D1` run the next
+write only if the byte / halfword there is `vv`, `D2` / `D3` only if it is
+not (several in a row: all of them); `5000nnss vvvv` repeats the next write
+`nn` times, the address advancing `ss` and the value `vvvv`; `DE` and the
+other cartridge setup codes are left out. A value with `?`s is picked in the
+menu. Button conditions (`D0098AB4`, `D0098AB5`) read the controllers.
+
+A file can also hold several cheats, each with its own switch, listed in the
+menu under a heading that opens (`recomp/cheats/crystals.toml`). Each one's
+key in `[cheats]` is `<file name>-<its name>`, as `crystals-pop-star-1`:
+
+```toml
+group = "Crystals"
+
+[[cheats]]
+name = "Pop Star 1"
+codes = """
+800D6BC8 0007
+"""
+```
+
+A write to game data is done every VI while the cheat is on, as a GameShark
+does. A write into the game's code changes the instruction the live
+recompiler compiles, so it takes effect at the next start. The game loads
+its parts over one another, so an address can be code in one and data in
+another (the minigames' variables): the write is then made to the data;
+`code = true` in the file means the code. If the game's code does not
+compile with a cheat, the cheat is switched off and the game starts. Before
+a cheat that changes the save is first used, the save is kept as
+`saves/<name>.bin.before-cheats`. HALBERD comes with a few (`recomp/cheats`,
+addresses from the decomp); Infinite Flight is a hook instead of a code. `src/cheats.cpp`.
 
 Texture filters RT64 lacks (`texture_filter = "nearest"`, a different
 filter for 2D images): RT64 filters each draw as the game's othermode says,
@@ -1284,15 +1426,16 @@ back once RT64 has read the list (synchronously, in `send_dl`).
 Escape or a controller's Back button opens a settings menu over the game
 (`src/menu.cpp`), in the game's colours; the same key closes it, as do B (C
 on the keyboard) and "Resume"; with a drop-down list open, Escape / Back
-close just the list. Pages: **Graphics** (display: fullscreen, window size,
-resolution, supersampling, MSAA, frame rate, vsync, show FPS; textures: 3D
-and 2D filter, distant-texture detail, 2D Texture Filter (Off, xBRZ (CPU) with
-its scale, Pixelated 1:1, 1/2 or 1/4, or any shader preset), 2D upscaling, screen scaling, Screen
-Filter (Off or any shader preset), and the Filters Folder and Clear Filter Cache buttons; renderer: graphics API, buffering and colour precision, marked
-"restart"), **Enhancements** (see
-Enhancements and Patches), **Audio** (volume), **Controls** (stick,
-deadzone, rumble, keyboard player, re-paired at once; the stick working
-the D-pad; the Buttons table, below), **General** (version, data folder). At the bottom: Resume on the
+close just the list. Pages: **Display** (screen: fullscreen, window size,
+aspect ratio, black border, FPS counter; quality: resolution, supersampling,
+MSAA, frame rate, vsync; textures: smoothing, distant-texture detail,
+Texture Filter, 2D upscaling; picture: Screen Filter, screen scaling; the
+Filters Folder and Clear Filter Cache buttons; advanced: buffering, colour
+precision and, on Windows, graphics API, marked "restart"), **Mods**, **Cheats** (above), **Controls** (stick, deadzone, rumble,
+keyboard player, re-paired at once; the stick working the D-pad; the Buttons
+table, below), **General** (volume, version, Portable Mode, data folder,
+licences, reset). Portable Mode makes or removes `portable.txt` as HALBERD
+closes and copies the data folder's files along (`src/portable.cpp`). At the bottom: Resume on the
 left; Restart (lit when a change waits for it; HALBERD quits as usual and
 starts itself again with the same command line, `src/restart.cpp`) and
 Quit together on the right. Resolution, widescreen shape, frame rate and window size are lists of
@@ -1319,7 +1462,10 @@ Mouse, keyboard (arrows, Enter or the game's A key to choose, its B key
 back, its L / R keys switch pages: X, C, A, S unless rebound) and
 controller (D-pad or stick, A, B, L / R) all work. While the menu is
 open the game keeps running but sees no keyboard or controller input, so
-pause the game first (START) if Kirby is in danger.
+pause the game first (START) if Kirby is in danger, or turn on Menu Pauses
+Game on the General page (`[window] menu_pauses_game`): the game, its sound
+too, then waits while the menu is open, but for a few frames after each
+change, so that it shows.
 
 How it is drawn: RT64 calls a host draw hook (`RT64::SetRenderHooks`) on
 its present thread after the game's image, and `src/menu_render.cpp`

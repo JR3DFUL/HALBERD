@@ -60,10 +60,12 @@ struct Hotkey {
     uint8_t mods = 0;
     int scancode = 0;
     std::string text;  // as written in the file, for messages
+    bool operator==(const Hotkey&) const = default;
 };
 
 struct Settings {
     // [window]
+    bool menu_pauses_game = false;  // the game waits while the menu is open (menu.cpp, menu_hold_game)
     int window_width = 960;
     int window_height = 720;
     bool fullscreen = false;
@@ -97,20 +99,32 @@ struct Settings {
     // [audio]
     double volume = 100.0;  // percent
 
-    // [enhancements]  (each on its own; the menu lists them with the user's patches)
+    // The mods HALBERD comes with: their switches and options, which are
+    // [mods] and librecomp's (mods.cpp copies them here). Older files have
+    // them in [enhancements].
     bool kirby_speed_enabled = false;
     double kirby_speed = 1.5;           // multiple of Kirby's own speed, 1 to 3 (game_code.cpp)
-    bool infinite_flight = false;       // with kirby_speed_enabled: puffed up, Kirby never tires (game_code.cpp)
-    bool cutscenes_4_3 = true;          // widescreen: story cutscenes and Theater movies at 4:3
+    int kirby_max_health = 6;           // 1 to 6 (coop.cpp, "health")
+    bool infinite_flight = false;       // a cheat of HALBERD's own (cheats.cpp): puffed up, Kirby never tires (game_code.cpp)
     bool crystal_tracker = false;       // the level's crystal shards under the HUD's lives box (crystal_tracker.cpp)
+    int boss_battles_more = 0;          // Boss Battles too: 1 Waddle Doo, 2 Adeleine, 4 King Dedede (boss_battles.cpp)
+    bool boss_battles_random = false;   // Boss Battles in a new order every run
+    bool planets_back = false;          // B on the planet select goes back to the file select (game_code.cpp)
     bool coop = false;                  // a second Kirby on controller 2 (coop.cpp)
     int coop_boss_scale = 100;          // co-op: % of a boss's own health added per extra player
+    bool coop_deaths_use_lives = true;  // co-op: a Kirby going down costs a life (none left: back with half the health)
+    bool coop_leave_on_unplug = false;  // co-op: a player whose controller is unplugged leaves
     bool coop_friendly_fire = false;    // co-op: a Kirby's ability attacks hurt the other Kirby
     int coop_flight_exhaustion = 100;   // co-op: % of a floating Kirby's tiring added per Kirby on its head (coop.cpp, "ride")
+
+    // [enhancements]
     bool remove_black_border = false;   // zoom the black frame out of view (border_zoom.cpp)
 
-    // [patches]  file name (without .toml) in <data>/patches -> enabled (patches.cpp)
-    std::vector<std::pair<std::string, bool>> patches;
+    // [mods]  a mod's id -> on (mods.cpp)
+    std::vector<std::pair<std::string, bool>> mods;
+    // [cheats]  file name (without .toml) in <data>/cheats -> on; [cheat_values] the value picked (cheats.cpp)
+    std::vector<std::pair<std::string, bool>> cheats;
+    std::vector<std::pair<std::string, int>> cheat_values;
 
     // [input]
     int keyboard_port = 1;                       // 1-4, 0 = keyboard off
@@ -131,6 +145,8 @@ struct Settings {
     std::vector<Hotkey> hotkey_fullscreen;
     std::vector<Hotkey> hotkey_quit;
     std::vector<Hotkey> hotkey_menu;
+
+    bool operator==(const Settings&) const = default;
 };
 
 // The settings in effect. Filled once by load_settings() on the main thread
@@ -162,9 +178,6 @@ bool save_settings_changes(const std::filesystem::path& file, const Settings& be
 // setting keeps its default. Returns the number of problems reported.
 int load_settings(const std::filesystem::path& file);
 
-// The default settings file, comments included.
-const char* default_settings_text();
-
 // Kirby's speed multiple in effect: 1 unless the enhancement is on.
 double kirby_speed_now();
 bool infinite_flight_now();
@@ -172,8 +185,6 @@ bool infinite_flight_now();
 // One line describing the settings in effect, for the startup log.
 std::string settings_summary();
 
-// Names used in the file, for messages elsewhere.
-std::string hotkey_list(const std::vector<Hotkey>& keys);
 
 } // namespace halberd
 

@@ -1,8 +1,6 @@
-port/o2r/
 baserom*.z64
 build/
 third_party/
-out/
 __pycache__/
 
 # Generated from the ROM (recomp/tools/generate.py, export_symbols.sh): never commit

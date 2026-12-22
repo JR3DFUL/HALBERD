@@ -559,8 +559,8 @@ public:
             fflush(stdout);
         }
         halberd::stats().last_ucode.store(task->t.ucode, std::memory_order_relaxed);
-        halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
         halberd::menu_widescreen(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
+        halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);  // (also in menu_widescreen's lists)
         filter_undo_.clear();
         if (halberd::texture_filter_active()) {
             halberd::texture_filter_apply(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF,
@@ -584,7 +584,7 @@ public:
         app_->state->rsp->reset();
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         uint32_t start = zoomed != 0 ? zoomed : dl;
-        const uint32_t guarded = halberd::interp_guard(rdram_, start);  // (interp_guard.cpp)
+        const uint32_t guarded = halberd::interp_guard(rdram_, start, dl);  // (interp_guard.cpp)
         halberd::texture_upscale_gfx(app_.get());                        // (texture_upscale.cpp)
         // Above the original refresh rate RT64 also matches each frame's
         // matrices with the last frame's and draws the matched ones rebuilt
@@ -619,6 +619,7 @@ public:
         }
         rates_.tasks++;
         app_->processDisplayLists(app_->core.RDRAM, start, 0, true);
+        halberd::bg_blocks_restore(rdram_);
         halberd::texture_filter_restore(rdram_, filter_undo_);  // RT64 has read the list (texture_filter.cpp)
     }
 
@@ -685,13 +686,19 @@ public:
         apply_menu_changes();
         update_vi_shadow();
         note_frame_length();
+        // RT64 shows a picture when the game sends one. With the game held by
+        // the menu none comes, so RT64 draws the last one again, as it does
+        // when its debugger pauses.
+        bool& paused = app_->state->debuggerInspector.paused;
+        paused = halberd::menu_holds_game();
         app_->updateScreen();
+        paused = false;
         log_frame_rates();
     }
 
-    // [enhancements] cutscenes_4_3: a cutscene is shown at 4:3 and the rest
-    // widened; RT64 is told when that changes (by the first task drawn at
-    // the new shape, or the screen update before it).
+    // RT64's aspect follows widescreen_now(); RT64 is told when it changes
+    // (by the first task drawn at the new shape, or the screen update
+    // before it).
     void sync_widescreen() {
         const bool wide = halberd::widescreen_now();
         if (wide != widescreen_applied_) {

@@ -1,0 +1,5 @@
+name = "Infinite Lives"
+codes = """
+800D6E4F 0063    # gKirbyLives
+800D6E8B 0063    # as the HUD shows them
+"""

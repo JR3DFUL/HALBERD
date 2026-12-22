@@ -30,8 +30,10 @@
 //     same factor, so the texels keep their size;
 //   - then the game's own command, at 4:3 (G_EX_ASPECT_ADJUST), over them.
 // Only the game's own picture is drawn, and it keeps every pixel it had.
-// The list goes where the command was, in the game's per-frame list (as
-// fix_bg_copy does); border_zoom.cpp then scales it like the game's own.
+// The list goes where the command was (as fix_bg_copy does), and the
+// command is put back before the next task; border_zoom.cpp then scales the
+// list like the game's own. Cutscenes are done the same way: their border
+// is a menu backdrop, and their movie is kept at 4:3.
 
 #include <algorithm>
 #include <atomic>
@@ -58,13 +60,13 @@ inline uint8_t rd8(const uint8_t* rdram, uint32_t a) {
 }
 
 // F3DEX2 / S2DEX2 numbering.
-constexpr uint8_t kOpBg1Cyc = 0x09;  // S2DEX2
-constexpr uint8_t kOpMoveWord = 0xDB, kOpLoadUcode = 0xDD, kOpDl = 0xDE, kOpEndDl = 0xDF;
+constexpr uint8_t kOpBg1Cyc = 0x09, kOpBgCopy = 0x0A;  // S2DEX2
+constexpr uint8_t kOpMoveMem = 0xDC, kOpMoveWord = 0xDB, kOpLoadUcode = 0xDD, kOpDl = 0xDE, kOpEndDl = 0xDF;
 constexpr uint8_t kOpRdpHalf1 = 0xE1, kOpTexRect = 0xE4, kOpLoadSync = 0xE6;
 constexpr uint8_t kOpPipeSync = 0xE7, kOpTileSync = 0xE8, kOpSetScissor = 0xED, kOpRdpHalf2 = 0xF1;
 constexpr uint8_t kOpSetTileSize = 0xF2, kOpLoadTile = 0xF4, kOpSetTile = 0xF5, kOpSetTImg = 0xFD;
-constexpr uint8_t kOpSetCImg = 0xFF;
-constexpr uint8_t kFmtCI = 2, kSiz4b = 0, kSiz8b = 1;
+constexpr uint8_t kOpSetCImg = 0xFF, kOpFillRect = 0xF6;
+constexpr uint8_t kFmtCI = 2, kFmtI = 4, kSiz4b = 0, kSiz8b = 1;
 constexpr uint8_t kLoadTile = 7, kRenderTile = 0;
 constexpr uint32_t kTileMirror = 1, kTileClamp = 2;
 
@@ -76,6 +78,10 @@ constexpr uint32_t kExSetRectAspect = 0x64000033;  // G_EX_SETRECTASPECT_V1
 constexpr uint32_t kExPushOtherMode = 0x64000019, kExPopOtherMode = 0x6400001A;  // G_EX_PUSH/POPOTHERMODE_V1
 constexpr uint32_t kSetTexFiltPoint = 0xE3001201;  // G_SETOTHERMODE_H, G_MDSFT_TEXTFILT (12, 2 bits): G_TF_POINT
 constexpr uint32_t kAspectAuto = 0, kAspectStretch = 1, kAspectAdjust = 2;
+constexpr uint32_t kExSetViewportAlign = 0x64000007, kOriginCenter = 0x200;  // G_EX_SETVIEWPORTALIGN_V1
+constexpr uint32_t kExScissorAspect = 0x64000034;                            // G_EX_SETSCISSORASPECT_V1
+constexpr uint32_t kExSetRectAlign = 0x64000006, kOriginNone = 0x800;        // G_EX_SETRECTALIGN_V1
+constexpr uint32_t kCreditsState = 19;                                       // (and the ending's scenes before them)
 
 // Lists: physical RDRAM above the game's 8 MB, between game_code.cpp's sky
 // ring (to 0x00A3E000) and coop.cpp's ROM scratch and model copies (from
@@ -111,6 +117,13 @@ constexpr Look kLooks[] = {
                                          // bevel leave plain cork only at 289-299)
     {12, 64, true, 0, 0, 0, false},  // stage select: the tile, repeated
 };
+// The pause screen's two bars behind "Continue" and "Try Again" (272x27 I4,
+// each reaching one side of the frame): plain columns from kPauseBarLeft
+// on (the bar at the left side) or kPauseBarRight (at the right).
+constexpr uint32_t kPauseBarLeft = 32, kPauseBarRight = 200;
+constexpr uint32_t kBgBytes = 40;  // uObjScaleBg_t
+constexpr uint32_t kPauseBarW = 272, kPauseBarH = 27;
+constexpr uint32_t kPauseObj = 0x800BE544;  // D_800BE544: the pause screen's object while paused
 constexpr Look kDefaultLook = {0, 16, false, 0, 0, 0, false};  // ovl5's paper, plain for 24 pixels
 
 // Game states that are a level being played (game.c game_tick): 15, the
@@ -170,8 +183,22 @@ struct Emitter {
         wr32(rdram, cur + 4, w1);
         cur += 8;
     }
+    // `bytes` (a multiple of 8) at the slot's end, for what a command reads.
+    uint32_t data(uint32_t bytes) {
+        if (cur + bytes > end) {
+            overflow = true;
+            return start;
+        }
+        return end -= bytes;
+    }
     void aspect(uint32_t a) {
         cmd(kExSetRectAspect, a);
+    }
+    // Rectangles from here on are drawn `x` quarter pixels to the right.
+    void move(int x) {
+        cmd(kExSetRectAlign, kOriginNone | (kOriginNone << 12));
+        const uint32_t by = uint32_t(uint16_t(int16_t(x))) << 16;
+        cmd(by, by);
     }
 };
 
@@ -184,10 +211,27 @@ uint32_t s16(double v) {
     return uint16_t(int16_t(std::clamp<long>(std::lround(v), -32768L, 32767L)));
 }
 
+// A pause bar (its uObjScaleBg_t at `src`) on from `edge` to the side: the
+// same command for a plain piece of it, four times as wide, which RT64
+// stretches, so its rows are the bar's.
+void extend_pause_bar(Emitter& e, uint32_t src, const Scissor& sc, bool left, double edge, double widen, uint32_t w0) {
+    const double inner = 160.0 + (edge - 160.0) / widen;
+    const uint32_t x0 = uint32_t(left ? sc.ulx : std::floor(inner)), x1 = uint32_t(left ? std::ceil(inner) : sc.lrx);
+    if (x1 <= x0) return;
+    const uint32_t bg = e.data(kBgBytes);
+    if (e.overflow) return;
+    for (uint32_t i = 0; i < kBgBytes; i += 4) wr32(e.rdram, bg + i, rd32(e.rdram, src + i));
+    const uint32_t from = left ? kPauseBarLeft : kPauseBarRight;
+    wr32(e.rdram, bg + 0x00, ((from * 32) << 16) | (kPauseBarW << 2));  // imageX, imageW
+    wr32(e.rdram, bg + 0x04, ((x0 * 4) << 16) | ((x1 - x0) * 4));       // frameX, frameW
+    wr32(e.rdram, bg + 0x1C, (0x100u << 16) | 0x400u);                  // scaleW, scaleH
+    e.cmd(w0, bg);
+}
+
 // The backdrop past one edge of the picture `b` shows, at `edge` (a pixel
 // of the 4:3 frame), out to the scissor's side, which RT64 stretches to the
 // widened side: `widen` is the picture's widening.
-void extend(Emitter& e, const Bg& b, const Look& look, const Scissor& sc, bool left, double edge, double widen) {
+void extend(Emitter& e, const Bg& b, const Look& look, const Scissor& sc, bool left, double edge, double widen, bool copy) {
     const uint32_t bits = 4u << b.siz;
     const uint32_t k = look.width;
     if (b.imageW < k || b.imageH == 0 || (b.siz == kSiz4b && (b.imageW & 1))) return;
@@ -244,7 +288,7 @@ void extend(Emitter& e, const Bg& b, const Look& look, const Scissor& sc, bool l
         e.cmd((uint32_t(kOpTexRect) << 24) | ((qx1 & 0xFFF) << 12) | (qy1 & 0xFFF),
               (uint32_t(kRenderTile) << 24) | ((qx0 & 0xFFF) << 12) | (qy0 & 0xFFF));
         e.cmd(uint32_t(kOpRdpHalf1) << 24, (s16(s * 32.0) << 16) | s16(t * 32.0));
-        e.cmd(uint32_t(kOpRdpHalf2) << 24, (s16(dsdx * 1024.0) << 16) | s16(1024.0));
+        e.cmd(uint32_t(kOpRdpHalf2) << 24, (s16(dsdx * (copy ? 4096.0 : 1024.0)) << 16) | s16(1024.0));  // copy mode: 4 a clock
     };
     auto band = [&](uint32_t r0, uint32_t n, double top, double bottom, bool repeat_rows) {
         e.cmd(uint32_t(kOpPipeSync) << 24, 0);
@@ -342,14 +386,45 @@ const Look* look_of(const uint8_t* rdram, const Bg& b, uint32_t state) {
 } // namespace
 
 
-bool halberd::menu_widescreen_now() {
-    return widescreen_now() && !cutscene_playing() && !level_state(game_state());
+// The game's commands replaced by a G_DL into a list here, put back before
+// the next task: some sit in lists the game builds once (a cutscene's
+// viewport in a list of ovl1's data), which would keep pointing at this
+// task's list. One the game has rewritten since is left alone.
+struct Patched {
+    uint32_t addr, w0, w1, list;
+};
+constexpr size_t kPatchedMax = 512;
+static Patched g_patched[kPatchedMax];
+static size_t g_patched_n = 0;
+
+static void patch(uint8_t* rdram, uint32_t addr, uint32_t list) {
+    if (g_patched_n == kPatchedMax) return;
+    g_patched[g_patched_n++] = {addr, rd32(rdram, addr), rd32(rdram, addr + 4), list};
+    wr32(rdram, addr, uint32_t(kOpDl) << 24);  // G_DL, push
+    wr32(rdram, addr + 4, list);
+}
+
+static void unpatch(uint8_t* rdram) {
+    for (size_t i = g_patched_n; i-- > 0;) {
+        const Patched& p = g_patched[i];
+        if (rd32(rdram, p.addr) == uint32_t(kOpDl) << 24 && rd32(rdram, p.addr + 4) == p.list) {
+            wr32(rdram, p.addr, p.w0);
+            wr32(rdram, p.addr + 4, p.w1);
+        }
+    }
+    g_patched_n = 0;
 }
 
 void halberd::menu_widescreen(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
     // Also in a level's state: a menu's picture fading out keeps its sides
     // (look_of: nothing first drawn in a level is touched).
-    if (!widescreen_now() || cutscene_playing()) return;
+    // A cutscene's movie stays 4:3 in the middle (its viewports and window
+    // fills, below), and its 2D border (ovl6 func_80154938_ovl6, a
+    // G_BG_COPY) is drawn like a menu's backdrop: at 4:3, its sides
+    // continued.
+    unpatch(rdram);
+    const bool movie = cutscene_playing();
+    if (!widescreen_now()) return;
     const double widen = widescreen_factor();
     if (!(widen > 1.001)) return;
     const uint32_t state = game_state();
@@ -362,90 +437,157 @@ void halberd::menu_widescreen(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) 
     bool screen = true;
     uint32_t half1 = 0;
     Scissor sc;
+    uint32_t sc_w0 = (uint32_t(kOpSetScissor) << 24) | (40u << 12) | 40u, sc_w1 = (1240u << 12) | 920u;
     const uint32_t slot = kListBase + (g_slot++ % kSlotCount) * kSlotBytes;
     Emitter e{rdram, slot, slot, slot + kSlotBytes};
     auto resolve = [&](uint32_t a) { return (seg[(a >> 24) & 0xF] + (a & 0x00FFFFFF)) & 0x00FFFFFF; };
 
-    for (int n = 0; n < (1 << 20); n++) {
-        const uint32_t here = pc;
-        const uint32_t w0 = rd32(rdram, pc), w1 = rd32(rdram, pc + 4);
-        const uint8_t op = uint8_t(w0 >> 24);
-        pc += 8;
-        if (s2dex && op == kOpBg1Cyc) {
-            if (!screen) continue;
-            const Bg b = read_bg(rdram, resolve(w1));
-            if (b.scaleW != 0x400 || b.scaleH != 0x400 || b.siz > 2 || (b.fmt == kFmtCI && b.siz > kSiz8b)) continue;
-            const double x0 = std::max(b.frameX, sc.ulx), x1 = std::min(b.frameX + std::min(b.frameW, double(b.imageW)), sc.lrx);
-            const bool left = x0 <= sc.ulx + 0.001 && x1 > x0, right = x1 >= sc.lrx - 0.001 && x1 > x0;
-            if (!left && !right) continue;
-            const Look* look = look_of(rdram, b, state);
-            if (look == nullptr) continue;
-            const uint32_t list = e.cur;
-            e.cmd(kExHook, kExEnable);
-            e.aspect(kAspectStretch);
-            // RT64 samples an unscaled rectangle on the game's own pixels
-            // unless upscale_2d is "all": point sampling keeps the strips'
-            // texels as sharp as the picture's.
-            const bool sharp = settings().upscale_2d != Upscale2D::All;
-            if (sharp) {
-                e.cmd(kExPushOtherMode, 0);
-                e.cmd(kSetTexFiltPoint, 0);
-            }
-            if (left) extend(e, b, *look, sc, true, x0, widen);
-            if (right) extend(e, b, *look, sc, false, x1, widen);
-            if (sharp) e.cmd(kExPopOtherMode, 0);
-            e.aspect(kAspectAdjust);
-            e.cmd(w0, w1);  // the game's own, at 4:3
-            e.aspect(kAspectAuto);
-            e.cmd(kExHook, kExDisable);
-            e.cmd(uint32_t(kOpEndDl) << 24, 0);
-            if (e.overflow) return;
-            wr32(rdram, here, uint32_t(kOpDl) << 24);  // G_DL, push
-            wr32(rdram, here + 4, list);
-            continue;
-        }
-        switch (op) {
-            case kOpMoveWord:
-                if (((w0 >> 16) & 0xFF) == 0x06) seg[((w0 & 0xFFFF) >> 2) & 0xF] = w1 & 0x00FFFFFF;
-                break;
-            case kOpSetCImg:
-                screen = (w0 & 0xFFF) + 1 == 320;
-                break;
-            case kOpSetScissor:
-                sc.ulx = ((w0 >> 12) & 0xFFF) / 4.0;
-                sc.uly = (w0 & 0xFFF) / 4.0;
-                sc.lrx = ((w1 >> 12) & 0xFFF) / 4.0;
-                sc.lry = (w1 & 0xFFF) / 4.0;
-                break;
-            case kOpRdpHalf1:
-                half1 = w1;
-                break;
-            case kOpLoadUcode:
-                s2dex = ucode_is_s2dex(rdram, half1);
-                break;
-            case kOpTexRect:
-                // F3DEX2's texture rectangle carries two halves (in S2DEX2
-                // 0xE4 is also G_RDPHALF_0 of a G_SELECT_DL).
-                if (uint8_t(rd32(rdram, pc) >> 24) == kOpRdpHalf1 && uint8_t(rd32(rdram, pc + 8) >> 24) == kOpRdpHalf2) {
-                    pc += 16;
+    [&] {
+        for (int n = 0; n < (1 << 20); n++) {
+            const uint32_t here = pc;
+            const uint32_t w0 = rd32(rdram, pc), w1 = rd32(rdram, pc + 4);
+            const uint8_t op = uint8_t(w0 >> 24);
+            pc += 8 + halberd::ex_command_data(w0);
+            const bool copy = op == kOpBgCopy && movie;  // uObjBg: no scale (0x1C on is TMEM sizes)
+            if (s2dex && (op == kOpBg1Cyc || copy)) {
+                if (!screen) continue;
+                Bg b = read_bg(rdram, resolve(w1));
+                if (copy) b.scaleW = b.scaleH = 0x400;
+                if (b.scaleW != 0x400 || b.scaleH != 0x400 || b.siz > 2 || (b.fmt == kFmtCI && b.siz > kSiz8b)) continue;
+                const double x0 = std::max(b.frameX, sc.ulx), x1 = std::min(b.frameX + std::min(b.frameW, double(b.imageW)), sc.lrx);
+                const bool left = x0 <= sc.ulx + 0.001 && x1 > x0, right = x1 >= sc.lrx - 0.001 && x1 > x0;
+                if (!left && !right) continue;
+                const bool pause_bar = b.fmt == kFmtI && b.siz == kSiz4b && b.imageW == kPauseBarW && b.imageH == kPauseBarH &&
+                                       level_state(state) && int32_t(rd32(rdram, kPauseObj)) > 0;
+                const Look* look = movie ? &kDefaultLook : pause_bar ? &kDefaultLook : look_of(rdram, b, state);
+                if (look == nullptr) continue;
+                const uint32_t list = e.cur;
+                if (state == kCreditsState && !copy && !(left && right) && b.frameH < sc.lry - sc.uly) {
+                    // A drawing at the side of the credits is no backdrop: it
+                    // goes out to the widened side as it is.
+                    const double out = left ? (sc.ulx - 160.0) * (widen - 1.0) : (sc.lrx - 160.0) * (widen - 1.0);
+                    e.cmd(kExHook, kExEnable);
+                    e.aspect(kAspectAdjust);
+                    e.cmd(kExScissorAspect, kAspectStretch);  // (what it is cut at is the widened side too)
+                    e.move(int(std::lround(out * 4.0)));
+                    e.cmd(w0, w1);
+                    e.move(0);
+                    e.cmd(kExScissorAspect, kAspectAuto);
+                    e.aspect(kAspectAuto);
+                    e.cmd(kExHook, kExDisable);
+                    e.cmd(uint32_t(kOpEndDl) << 24, 0);
+                    if (e.overflow) return;
+                    patch(rdram, here, list);
+                    continue;
                 }
-                break;
-            case kOpDl: {
-                const uint32_t target = resolve(w1) & 0x00FFFFF8;
-                if (target >= 0x00800000) break;  // HALBERD's own lists: nothing of the game's there
-                if (((w0 >> 16) & 0xFF) == 0) {
-                    if (sp == 32) return;
-                    stack[sp++] = pc;
+                e.cmd(kExHook, kExEnable);
+                e.aspect(kAspectStretch);
+                // RT64 samples an unscaled rectangle on the game's own pixels
+                // unless upscale_2d is "all": point sampling keeps the strips'
+                // texels as sharp as the picture's.
+                const bool sharp = settings().upscale_2d != Upscale2D::All;
+                if (sharp) {
+                    e.cmd(kExPushOtherMode, 0);
+                    e.cmd(kSetTexFiltPoint, 0);
                 }
-                pc = target;
-                break;
+                if (pause_bar) {
+                    extend_pause_bar(e, resolve(w1), sc, left, left ? x0 : x1, widen, w0);
+                } else {
+                    if (left) extend(e, b, *look, sc, true, x0, widen, copy);
+                    if (right) extend(e, b, *look, sc, false, x1, widen, copy);
+                }
+                if (sharp) e.cmd(kExPopOtherMode, 0);
+                e.aspect(kAspectAdjust);
+                e.cmd(w0, w1);  // the game's own, at 4:3
+                e.aspect(kAspectAuto);
+                e.cmd(kExHook, kExDisable);
+                e.cmd(uint32_t(kOpEndDl) << 24, 0);
+                if (e.overflow) return;
+                patch(rdram, here, list);
+                continue;
             }
-            case kOpEndDl:
-                if (sp == 0) return;
-                pc = stack[--sp];
-                break;
-            default:
-                break;
+            // A cutscene's 3D stays 4:3 in the middle: RT64 widens only a
+            // viewport without an extended origin, and forgets the origin at
+            // every full sync, so each viewport gets one.
+            if (movie && !s2dex && op == kOpMoveMem && (w0 & 0xFF) == 0x08) {
+                const uint32_t list = e.cur;
+                e.cmd(kExHook, kExEnable);
+                // gEXSetViewportAlign(G_EX_ORIGIN_CENTER, -160 px, 0): RT64
+                // moves the viewport by the origin (half the frame), the
+                // offset puts it back.
+                e.cmd(kExSetViewportAlign, kOriginCenter);
+                e.cmd(uint32_t(uint16_t(int16_t(-160 * 4))) << 16, 0);
+                e.cmd(kExHook, kExDisable);
+                e.cmd(w0, w1);
+                e.cmd(uint32_t(kOpEndDl) << 24, 0);
+                if (e.overflow) return;
+                patch(rdram, here, list);
+                continue;
+            }
+            // A cutscene's fill rectangle that only fills its scissor (the
+            // movie window's black and its depth, ovl6) stays 4:3 with the
+            // movie. RT64 turns a fill-mode rectangle into a clear and widens
+            // one as wide as its framebuffer pair's scissors so far (the window
+            // only: its depth image starts a new pair); one pixel of the same
+            // fill first, at the same corner and under the whole frame's
+            // scissor, widens those. A full-frame one (a fade) still covers
+            // the sides.
+            if (movie && op == kOpFillRect && screen && (sc.ulx > 10.0 || sc.lrx < 310.0)) {
+                const uint32_t list = e.cur;
+                e.cmd(uint32_t(kOpSetScissor) << 24 | (40u << 12) | 40u, (1240u << 12) | 920u);  // 10,10 - 310,230
+                e.cmd((uint32_t(kOpFillRect) << 24) | (w1 & 0x00FFFFFF), w1);  // its upper-left pixel
+                e.cmd(sc_w0, sc_w1);
+                e.cmd(w0, w1);
+                e.cmd(uint32_t(kOpEndDl) << 24, 0);
+                if (e.overflow) return;
+                patch(rdram, here, list);
+                continue;
+            }
+            switch (op) {
+                case kOpMoveWord:
+                    if (((w0 >> 16) & 0xFF) == 0x06) seg[((w0 & 0xFFFF) >> 2) & 0xF] = w1 & 0x00FFFFFF;
+                    break;
+                case kOpSetCImg:
+                    screen = (w0 & 0xFFF) + 1 == 320;
+                    break;
+                case kOpSetScissor:
+                    sc_w0 = w0;
+                    sc_w1 = w1;
+                    sc.ulx = ((w0 >> 12) & 0xFFF) / 4.0;
+                    sc.uly = (w0 & 0xFFF) / 4.0;
+                    sc.lrx = ((w1 >> 12) & 0xFFF) / 4.0;
+                    sc.lry = (w1 & 0xFFF) / 4.0;
+                    break;
+                case kOpRdpHalf1:
+                    half1 = w1;
+                    break;
+                case kOpLoadUcode:
+                    s2dex = ucode_is_s2dex(rdram, half1);
+                    break;
+                case kOpTexRect:
+                    // F3DEX2's texture rectangle carries two halves (in S2DEX2
+                    // 0xE4 is also G_RDPHALF_0 of a G_SELECT_DL).
+                    if (uint8_t(rd32(rdram, pc) >> 24) == kOpRdpHalf1 && uint8_t(rd32(rdram, pc + 8) >> 24) == kOpRdpHalf2) {
+                        pc += 16;
+                    }
+                    break;
+                case kOpDl: {
+                    const uint32_t target = resolve(w1) & 0x00FFFFF8;
+                    if (!halberd::game_ram(target)) break;  // HALBERD's own lists: nothing of the game's there
+                    if (((w0 >> 16) & 0xFF) == 0) {
+                        if (sp == 32) return;
+                        stack[sp++] = pc;
+                    }
+                    pc = target;
+                    break;
+                }
+                case kOpEndDl:
+                    if (sp == 0) return;
+                    pc = stack[--sp];
+                    break;
+                default:
+                    break;
+            }
         }
-    }
+    }();
 }

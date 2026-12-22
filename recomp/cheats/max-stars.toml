@@ -1,0 +1,7 @@
+name = "Max Stars (Hold L + R)"
+codes = """
+D0098AB5 0030
+810D6E60 0000    # gKirbyStars = 29
+D0098AB5 0030
+810D6E62 001D
+"""

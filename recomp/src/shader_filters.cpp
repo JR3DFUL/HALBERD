@@ -1153,10 +1153,6 @@ bool hf::find(Kind kind, const std::string& id, Preset& out) {
     return find_in(g_catalogue.lists[own], id, out) || find_in(g_catalogue.lists[1 - own], id, out);
 }
 
-bool hf::library_ready(std::string* why) {
-    return library(why) != nullptr;
-}
-
 bool hf::check() {
     std::string why;
     Librashader* l = library(&why);
@@ -1349,10 +1345,6 @@ struct hf::ImageFilter::Impl {
 hf::ImageFilter::ImageFilter() : impl_(std::make_unique<Impl>()) {}
 hf::ImageFilter::~ImageFilter() {
     close();
-}
-
-bool hf::ImageFilter::is_open() const {
-    return impl_->open;
 }
 
 namespace {

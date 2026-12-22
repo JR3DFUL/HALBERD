@@ -31,12 +31,19 @@ namespace halberd {
 
 // ------------------------------------------------------------ main thread
 bool menu_open();
+// The game's loop, once per game update: with menu_pauses_game it waits here
+// while the menu is open.
+void menu_hold_game();
+bool menu_holds_game();  // it is waiting there now
 void menu_set_open(bool open);
 // Opens/closes the menu on its hotkey or a controller's Back button, and
 // while it is open hands keyboard, mouse and controller events to it.
 // True if the event was the menu toggle, or a press taken for a key or
 // button binding (nothing else should act on it).
 bool menu_handle_event(const SDL_Event& event);
+// Each main loop pass: the clipboard, when the menu wants it.
+void menu_main_thread();
+bool menu_take_clipboard(std::string& text);  // (present thread) the text, once it is there
 // A fullscreen change made in the menu: true once, with the wanted state.
 bool menu_take_fullscreen_request(bool& fullscreen);
 // A window size picked in the menu: true once, with the size.

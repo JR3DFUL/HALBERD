@@ -36,6 +36,11 @@
 #else
 #include <spawn.h>
 #include <sys/stat.h>
+#if defined(__APPLE__)
+#include <sys/ucontext.h>
+#else
+#include <ucontext.h>
+#endif
 #include <unistd.h>
 extern char** environ;
 #endif
@@ -397,6 +402,7 @@ int g_log_fd = 2;
     struct timespec ts{0, 100 * 1000 * 1000};
     nanosleep(&ts, nullptr);
 #endif
+    halberd::portable_finish();
     halberd::restart_if_requested();
     _exit(halberd::exit_code());
 }
@@ -771,12 +777,41 @@ void on_abort_signal(int) {
 }
 
 #if !defined(_WIN32)
-void on_fault_signal(int sig) {
-    char what[96];
-    snprintf(what, sizeof(what), "Signal %d (%s).", sig,
+// Where the program was: the instruction's address and, in recompiled game
+// code, its function and the recompiled functions whose code addresses are
+// on the stack, newest first (stale ones show up too).
+void on_fault_signal(int sig, siginfo_t* info, void* context) {
+    uintptr_t pc = 0, sp = 0;
+#if defined(__linux__) && defined(__x86_64__)
+    const auto* uc = static_cast<const ucontext_t*>(context);
+    pc = static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RIP]);
+    sp = static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RSP]);
+#elif defined(__APPLE__) && defined(__aarch64__)
+    const auto* uc = static_cast<const ucontext_t*>(context);
+    pc = static_cast<uintptr_t>(__darwin_arm_thread_state64_get_pc(uc->uc_mcontext->__ss));
+#endif
+    (void)context;
+    char where[200] = "the program";
+    if (pc != 0 && !halberd::game_code_describe(reinterpret_cast<const void*>(pc), where, sizeof(where))) {
+        snprintf(where, sizeof(where), "code at %p", reinterpret_cast<void*>(pc));
+    }
+    char what[400];
+    snprintf(what, sizeof(what), "Signal %d (%s) at address %p, in %s.", sig,
              sig == SIGSEGV ? "segmentation fault" : sig == SIGBUS ? "bus error" : sig == SIGILL ? "illegal instruction"
-                                                                      : "arithmetic error");
+                                                                      : "arithmetic error",
+             info != nullptr ? info->si_addr : nullptr, where);
     report_crash(what);
+    if (sp != 0) {
+        char line[300];
+        int found = 0;
+        for (uintptr_t p = sp & ~uintptr_t{7}; p < sp + 16 * 1024 && found < 16; p += 8) {
+            const uintptr_t v = *reinterpret_cast<const uintptr_t*>(p);
+            if (!halberd::game_code_describe(reinterpret_cast<const void*>(v), where, sizeof(where))) continue;
+            const int n = snprintf(line, sizeof(line), "[halberd]   [sp+0x%zx] %s\n", static_cast<size_t>(p - sp), where);
+            (void)!write(g_log_fd, line, static_cast<size_t>(std::min<int>(n, sizeof(line) - 1)));
+            found++;
+        }
+    }
     crash_exit(70);
 }
 #endif
@@ -928,10 +963,10 @@ void arm_crash_reporter(const std::filesystem::path& data_dir) {
     std::set_terminate(on_unexpected_terminate);
     std::signal(SIGABRT, on_abort_signal);
 #if !defined(_WIN32)
-    std::signal(SIGSEGV, on_fault_signal);
-    std::signal(SIGBUS, on_fault_signal);
-    std::signal(SIGILL, on_fault_signal);
-    std::signal(SIGFPE, on_fault_signal);
+    struct sigaction action {};
+    action.sa_sigaction = on_fault_signal;
+    action.sa_flags = SA_SIGINFO;
+    for (int sig : {SIGSEGV, SIGBUS, SIGILL, SIGFPE}) sigaction(sig, &action, nullptr);
 #endif
 #if defined(_WIN32)
     SetUnhandledExceptionFilter(on_unhandled_exception);
@@ -1116,6 +1151,7 @@ void update_gfx(void*) {
     }
 
     // Fullscreen switched in the menu.
+    halberd::menu_main_thread();
     if (bool want_fullscreen = false; halberd::menu_take_fullscreen_request(want_fullscreen)) {
         SDL_Window* w = halberd::window();
         const bool is_fullscreen = w != nullptr && (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
@@ -1164,6 +1200,10 @@ void update_gfx(void*) {
         g_game_pending = false;
         fprintf(stdout, "[halberd] starting %s\n", halberd::kDisplayName);
         fflush(stdout);
+        halberd::mods_before_game();
+        recomp::start_game(halberd::kGameId, "");
+    }
+    if (halberd::mods_retry_start()) {
         recomp::start_game(halberd::kGameId, "");
     }
 
@@ -1192,12 +1232,15 @@ void update_gfx(void*) {
 void message_box(const char* msg) {
     fprintf(stderr, "[halberd] %s\n", msg);
     fflush(stderr);
+    if (halberd::mods_load_failed(msg)) {
+        return;
+    }
     halberd::show_error(msg);
 }
 
 void on_vi() {
     halberd::input_on_vi();
-    halberd::patches_apply_ram(halberd::rdram_now());
+    halberd::cheats_apply_ram(halberd::rdram_now());
 }
 
 std::string thread_name(const OSThread* t) {
@@ -1316,7 +1359,8 @@ int main(int argc, char** argv) {
     recomp::register_config_path(opt.data_dir);
 
     halberd::load_settings(opt.settings_path);
-    halberd::patches_load(opt.data_dir / "patches");
+    halberd::cheats_load();
+    halberd::mods_prepare();
     halberd::filters::load();          // (shader_filters.cpp)
     halberd::texture_upscale_init();   // (texture_upscale.cpp)
     const halberd::Settings& settings = halberd::settings();
@@ -1380,7 +1424,7 @@ int main(int argc, char** argv) {
     recomp::Configuration cfg{};
     cfg.argc = 0;  // librecomp's own --game parsing is not used: the game is started directly
     cfg.argv = nullptr;
-    cfg.project_version = recomp::Version{0, 1, 0};
+    recomp::Version::from_string(halberd::kVersion, cfg.project_version);  // (mods ask for a minimum)
     cfg.rsp_callbacks = recomp::rsp::callbacks_t{
         .get_rsp_microcode = halberd::get_rsp_microcode,
     };
@@ -1423,6 +1467,7 @@ int main(int argc, char** argv) {
     }
     SDL_Quit();
     fprintf(stdout, "[halberd] exit %d\n", halberd::exit_code());
+    halberd::portable_finish();
     halberd::restart_if_requested();
     return halberd::exit_code();
 }

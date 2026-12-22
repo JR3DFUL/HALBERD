@@ -1,0 +1,5 @@
+name = "All Movies"
+codes = """
+800D6BA1 000F    # D_800D6BA0, a bit a movie
+810D6BA2 FFFF
+"""
