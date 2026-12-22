@@ -9,11 +9,11 @@ struct EffectCB {
     float4 clipFromWorld[4];    // columns
     float4 prevClipFromWorld[4];
     float4 rect;                // the 3D area: left, top, right, bottom
-    float4 target;              // the picture's width, height; how much of the game's frame one picture's motion is made up to; -
+    float4 target;              // the picture's width, height; how much of the game's frame one picture's motion is made up to; how bright what blooms is
     float4 screen;              // the game's screen: width, height; -, -
     float4 occlusion;           // reach in the world, strength; -, -
-    float4 focus;               // depth of field: how far off is sharp (0: what is in the middle), blur in pixels; tilt shift: blur in pixels, the sharp line's height
-    float4 bloom;               // from how bright, strength; motion blur: strength, most pixels
+    float4 focus;               // depth of field: how far off is sharp (0: what is in the middle), blur in pixels; -, -
+    float4 bloom;               // how much light a flame has to add, strength; motion blur: strength, most pixels
 };
 struct PassCB {
     float4 size;    // of what is read: width, height; of what is drawn: width, height

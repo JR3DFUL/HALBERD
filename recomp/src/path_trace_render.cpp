@@ -54,6 +54,7 @@
 // _GLOW and _GLOW_OWN (what glows: how much it lights, and has itself).
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -179,6 +180,7 @@ struct Scene {
     float sun[3] = {0.0f, 1.0f, 0.0f};  // toward the sun
     float sun_reach = 1e30f;            // how far off something still shades (more or less)
     float fill = 0.0f;                  // light every surface gets, besides the ambient
+    float glare[3] = {};                // light from everywhere where much of the place gives it off (lava)
     float snow = 0.0f;                  // how much of the place is white: its light is cold
     float facing = 0.0f;                // how far what the sun shines on faces it (n.l), 0: nothing does
     float sun_color[3] = {}, sky_color[3] = {};  // Frame's, changing slowly
@@ -472,7 +474,7 @@ struct SunAim {
     int turned_away = 0;                  // frames
     int here = 0;                         // frames in this place
     float reach = 0.0f, reach_goal = 0.0f;  // log2
-    float fill = 0.0f, facing = 0.0f, snow = 0.0f;
+    float fill = 0.0f, facing = 0.0f, snow = 0.0f, glare[3] = {};
     float sun_color[3] = {}, sky_color[3] = {};
 };
 
@@ -536,6 +538,27 @@ void aim_sun(Scene& s, SunAim& aim) {
         }
         return known == 1;
     };
+    // What lava and the like has for a colour, on the whole.
+    float glare[3] = {};
+    std::vector<std::array<float, 3>> emitted(s.tex_info.size() / 4, {-1.0f, 0.0f, 0.0f});
+    auto shine = [&](uint32_t tri) {
+        const uint32_t* m = &s.materials[size_t(s.tri_info[size_t(tri) * 4 + 3] & kTriMaterial) * 8];
+        float emission;
+        std::memcpy(&emission, &m[6], 4);
+        if (!(emission > 0.0f) || m[0] == ~0u) return;
+        std::array<float, 3>& mean = emitted[m[0]];
+        if (mean[0] < 0.0f) {
+            const uint32_t* t = &s.tex_info[size_t(m[0]) * 4];
+            const size_t n = size_t(t[1] & 0xFFFF) * (t[1] >> 16), step = std::max<size_t>(n / 61, 1);
+            float count = 0.0f;
+            mean = {0.0f, 0.0f, 0.0f};
+            for (size_t i = 0; i < n; i += step, count += 1.0f) {
+                for (int k = 0; k < 3; k++) mean[k] += float((s.texels[t[0] + i] >> (8 * k)) & 0xFF) / 255.0f;
+            }
+            for (float& c : mean) c /= std::max(count, 1.0f);
+        }
+        for (int k = 0; k < 3; k++) glare[k] += mean[k] * emission;
+    };
     int whites = 0;
     std::vector<Point> points;
     float from_clip[16];
@@ -568,6 +591,7 @@ void aim_sun(Scene& s, SunAim& aim) {
         p.two_sided = (s.tri_info[size_t(tri) * 4 + 3] & kTriTwoSided) != 0;
         points.push_back(p);
         whites += white(tri) ? 1 : 0;
+        shine(tri);
     }
     for (int k = 0; k < 3; k++) {
         aim.sun_color[k] += (f.sun_color[k] - aim.sun_color[k]) * (fresh ? 1.0f : kEase);
@@ -580,6 +604,7 @@ void aim_sun(Scene& s, SunAim& aim) {
     s.fill = aim.fill;
     s.facing = aim.facing;
     s.snow = aim.snow;
+    std::memcpy(s.glare, aim.glare, sizeof(s.glare));
     if (points.size() < 20) return;  // (a black screen, the sky)
 
     auto cosine = [](const Point& p, const float* sun) {
@@ -649,6 +674,12 @@ void aim_sun(Scene& s, SunAim& aim) {
     const float snow = std::clamp((float(whites) / float(points.size()) - 0.2f) / 0.25f, 0.0f, 1.0f);
     aim.snow = fresh ? snow : aim.snow + (snow - aim.snow) * kEase;
     s.snow = aim.snow;
+    for (int k = 0; k < 3; k++) {
+        // (A tenth of what is seen is as good as all of it: the rest lies behind.)
+        const float all_around = std::min(glare[k] / float(points.size()) * 1.6f, 0.36f);
+        aim.glare[k] = fresh ? all_around : aim.glare[k] + (all_around - aim.glare[k]) * (all_around > aim.glare[k] ? 0.1f : 0.01f);
+    }
+    std::memcpy(s.glare, aim.glare, sizeof(s.glare));
     aim.set = true;
 }
 
@@ -1122,6 +1153,10 @@ private:
                 if (f->number <= built) {
                     continue;
                 }
+                if (!pt::enabled()) {  // (captured for the bloom alone)
+                    built = f->number;
+                    continue;
+                }
                 std::shared_ptr<Scene> s = prepare(f, aim_, tracks_);
                 built = f->number;
                 {
@@ -1305,10 +1340,10 @@ struct Gpu {
     // from nowhere: a shadow has the light of the sky and of what is around
     // it, in their colours, a little deeper than they are. A curve for
     // contrast, and brightening is eased.
-    float sun = 0.86f, sun_radius = 5.0f, ambient = 0.08f, eye = 0.08f, sky = 0.34f, bounce = 1.0f,
-          bounce_ambient = 0.35f, tint = 0.8f, sky_tint = 1.3f, exposure = 1.0f, curve = 1.2f, highlights = 0.5f,
+    float sun = 0.86f, sun_radius = 5.0f, ambient = 0.08f, eye = 0.08f, sky = 0.34f, bounce = 0.9f,
+          bounce_ambient = 0.35f, tint = 0.8f, sky_tint = 1.15f, exposure = 1.0f, curve = 1.2f, highlights = 0.5f,
           factor_floor = 0.0f,
-          max_factor = 2.0f, sky_length = 0.35f, bounce_hue = 1.3f, sunlit = 1.0f, most_sun = 1.8f, glow = 1.0f, glow_own = 1.2f;
+          max_factor = 2.0f, sky_length = 0.35f, bounce_hue = 1.15f, sunlit = 1.0f, most_sun = 1.8f, glow = 1.0f, glow_own = 1.2f;
     double stat_ms[kQueryCount] = {};
     double stat_build = 0.0, stat_wall = 0.0, stat_wait = 0.0, stat_off = 0.0, stat_worst = 0.0, stat_longest = 0.0, stat_light = 0.0;
     int stat_traced = 0, stat_shown = 0, stat_missed = 0, stat_waited = 0, stat_between = 0;
@@ -1752,9 +1787,9 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
     const float sky_luma = luma(scene->sky_color);
     for (int i = 0; i < 3; i++) {
         const float tinted = 1.0f + (std::min(sky_hue[i], 2.0f) - 1.0f) * g.tint;
-        p.sun_color[i] = g.sun * sun_hue[i] * warm[i];
+        p.sun_color[i] = g.sun * (1.0f + (sun_hue[i] - 1.0f) * 0.4f) * warm[i];  // (its colour is in the picture already)
         p.sky_color[i] = g.sky * (sky_luma + (scene->sky_color[i] - sky_luma) * g.sky_tint) * cold[i];
-        p.ambient[i] = (g.ambient + scene->fill) * tinted * cold[i];
+        p.ambient[i] = (g.ambient + scene->fill) * tinted * cold[i] + scene->glare[i];
         p.bounce_light[i] = g.bounce_ambient * tinted;
     }
     // The sun is as strong as it takes: what it shines on in full is as
@@ -2073,13 +2108,7 @@ void halberd::pt::light(const halberd::tap::Picture& p) {
         g_failed = true;
         return;
     }
-    std::shared_ptr<const Frame> frame;
-    {
-        std::lock_guard lock(g_frame_mutex);
-        for (const auto& f : g_frames) {
-            if (f != nullptr && f->workload == p.workload) frame = f;
-        }
-    }
+    const std::shared_ptr<const Frame> frame = frame_of(p.workload);
     if (frame == nullptr || frame->triangles.empty()) {
         skipped(g, frame == nullptr ? "its frame was not captured" : "no scene was captured");
         return;

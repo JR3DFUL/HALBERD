@@ -451,10 +451,9 @@ uint32_t g_draws = 0;
 uint32_t g_cursor = kLists;
 
 // RT64 draws in-between frames (rt64_context.cpp keeps the original rate in
-// cutscenes and while path tracing).
+// cutscenes).
 bool between_frames() {
-    return halberd::settings().refresh_rate != halberd::RefreshMode::Original && !halberd::cutscene_playing() &&
-           !halberd::pt::enabled();
+    return halberd::settings().refresh_rate != halberd::RefreshMode::Original && !halberd::cutscene_playing();
 }
 
 inline uint32_t& word(uint8_t* rdram, uint32_t a) {
@@ -485,6 +484,7 @@ void put_constants(uint8_t* rdram) {
 struct Info {
     uint32_t image = 0, image_end = 0;  // the layer's texture (physical)
     int16_t tx = 0, ty = 0;             // its continuous offset, in vertex units
+    long ox = 0, oy = 0;                // the same as the game has it drawn, at a whole pixel
     uint32_t id = 0;
 };
 
@@ -635,14 +635,14 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
             const double s0 = int16_t(h1 >> 16) / 32.0, t0 = int16_t(h1 & 0xFFFF) / 32.0;
             const double dsdx = int16_t(h2 >> 16) / 1024.0;
             const double t1 = t0 + (y1 - y0) * int16_t(h2 & 0xFFFF) / 1024.0;
-            const double ys[2] = {std::round(y0 * kUnitY) - lay.ty, std::round(y1 * kUnitY) - lay.ty};
+            const double ys[2] = {std::round(y0 * kUnitY) - lay.oy, std::round(y1 * kUnitY) - lay.oy};
             double ts[2] = {t0 * 32.0, t1 * 32.0};
             recentre(ts[0], ts[1], wrap_period(tile, 10));
             const int n = pieces_of(w0, w1, h1, h2);
             put(0xD7000002 | (((w1 >> 24) & 7) << 8), 0xFFFFFFFF);  // gSPTexture on, the rectangle's tile
             for (int p = 0; p < n; p++) {
                 const double xa = x0 + (x1 - x0) * p / n, xb = p + 1 == n ? x1 : x0 + (x1 - x0) * (p + 1) / n;
-                const double xs[2] = {std::round(xa * kUnitX) - lay.tx, std::round(xb * kUnitX) - lay.tx};
+                const double xs[2] = {std::round(xa * kUnitX) - lay.ox, std::round(xb * kUnitX) - lay.ox};
                 double ss[2] = {(s0 + (xa - x0) * dsdx) * 32.0, (s0 + (xb - x0) * dsdx) * 32.0};
                 recentre(ss[0], ss[1], wrap_period(tile, 0));
                 for (double v : {xs[0], xs[1], ys[0], ys[1], ss[0], ss[1], ts[0], ts[1]}) {
@@ -745,7 +745,13 @@ void draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t
         in.ty = static_cast<int16_t>(std::lround(st.v * kUnitY));
         in.id = kGroupId | ((obj & 0xF) << 12) | (static_cast<uint32_t>(n & 0x3F) << 6) | (st.epoch & 0x3F);
         // Moved with the rect; a repeating layer starts left of / above it.
-        float nx = x + reach_x, ny = y + reach_y;
+        // At a whole pixel, so the game rounds its rectangles alike in every
+        // frame; the fraction goes into the matrix (convert). Drawn where it
+        // is, the sky shook by up to a pixel as the camera moved slowly.
+        const float whole_x = std::round(x), whole_y = std::round(y);
+        in.ox = std::lround((st.u - x + whole_x) * kUnitX);
+        in.oy = std::lround((st.v - y + whole_y) * kUnitY);
+        float nx = whole_x + reach_x, ny = whole_y + reach_y;
         if (wrap_x > 1.0) {
             while (nx > clip[0]) nx -= static_cast<float>(wrap_x);
         }

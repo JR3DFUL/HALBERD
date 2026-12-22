@@ -6,14 +6,16 @@
 //   - ambient occlusion: from the picture's depth at half its size, laid
 //     over it depth-aware (EffectOcclusion*);
 //   - motion blur: the solid scene's triangles once more, from RT64's own
-//     vertices, with how far each went since the last picture; the picture
-//     is then averaged along it (EffectMotion*). RT64 knows the ways only
+//     vertices, with how far each went since the last picture; each thing
+//     then trails behind itself (EffectMotion*). RT64 knows the ways only
 //     while it draws pictures in between the game's frames;
-//   - depth of field and tilt shift: one blur, by how far a pixel is from
-//     what is looked at (the first Kirby) or from the sharp line across the
-//     picture (EffectFocus, EffectBlur*);
-//   - bloom: what is bright, halved in size again and again and added back
-//     (EffectBright, EffectDown, EffectUp).
+//   - depth of field: a blur by how far a pixel is before or behind what is
+//     looked at, the first Kirby (EffectFocus, EffectBlur*);
+//   - bloom: what gives off light, halved in size again and again and added
+//     back (EffectDown, EffectUp). That is the triangles path tracing knows to
+//     glow (Frame::shining; the capture runs for them), and what flames and
+//     sparks add to the solid scene's picture, and with a lower threshold
+//     whatever is bright (EffectGlow, _Half, _Bright).
 // Shaders: recomp/shaders.
 
 #include "picture_effects.hpp"
@@ -39,6 +41,10 @@
 #include "halberd_shaders/EffectDownPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectFocusMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectFocusPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectGlowMSPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectGlowPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectHalfMSPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectHalfPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionLayPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionPS.hlsl.spirv.h"
@@ -59,6 +65,10 @@
 #include "halberd_shaders/EffectDownPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectFocusMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectFocusPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectGlowMSPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectGlowPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectHalfMSPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectHalfPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionLayPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionPS.hlsl.dxil.h"
@@ -80,6 +90,10 @@
 #include "halberd_shaders/EffectDownPS.hlsl.metal.h"
 #include "halberd_shaders/EffectFocusMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectFocusPS.hlsl.metal.h"
+#include "halberd_shaders/EffectGlowMSPS.hlsl.metal.h"
+#include "halberd_shaders/EffectGlowPS.hlsl.metal.h"
+#include "halberd_shaders/EffectHalfMSPS.hlsl.metal.h"
+#include "halberd_shaders/EffectHalfPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionLayPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionPS.hlsl.metal.h"
@@ -93,6 +107,7 @@
 #endif
 
 #include "halberd.hpp"
+#include "path_trace.hpp"
 #include "picture_tap.hpp"
 #include "settings.hpp"
 
@@ -140,7 +155,7 @@ struct Blob {
     Blob { name##BlobSPIRV, FX_DXIL(name), FX_METAL(name), sizeof(name##BlobSPIRV), FX_DXIL_SIZE(name), FX_METAL_SIZE(name) }
 
 enum Pass {
-    kOcclusion, kOcclusionLay, kMotion, kCopy, kMotionLay, kFocus, kBlur, kBlurLay, kBright, kDown, kUp, kUpLay, kPassCount
+    kOcclusion, kOcclusionLay, kMotion, kCopy, kMotionLay, kFocus, kBlur, kBlurLay, kHalf, kGlow, kBright, kDown, kUp, kUpLay, kPassCount
 };
 
 struct Image {
@@ -165,7 +180,8 @@ struct State {
     std::unique_ptr<plume::RenderBuffer> constants;  // upload heap
     std::vector<std::unique_ptr<plume::RenderDescriptorSet>> sets;  // one for each pass of a picture
     size_t used = 0;
-    Image occlusion, copy, motion, focus, blur, bloom[kMips];
+    Image occlusion, copy, motion, focus, blur, half, glow, bloom[kMips];
+    bool half_made = false;  // of this picture
 };
 
 State* g_state = nullptr;
@@ -202,6 +218,8 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
         {kFocus, many ? FX_BLOB(EffectFocusMSPS) : FX_BLOB(EffectFocusPS), false, kColour, B::ONE, B::ZERO},
         {kBlur, FX_BLOB(EffectBlurPS), false, kColour, B::ONE, B::ZERO},
         {kBlurLay, FX_BLOB(EffectBlurLayPS), true, format, B::SRC_ALPHA, B::INV_SRC_ALPHA},
+        {kHalf, many ? FX_BLOB(EffectHalfMSPS) : FX_BLOB(EffectHalfPS), false, kColour, B::ONE, B::ZERO},
+        {kGlow, many ? FX_BLOB(EffectGlowMSPS) : FX_BLOB(EffectGlowPS), false, kColour, B::ONE, B::ZERO},
         {kBright, many ? FX_BLOB(EffectBrightMSPS) : FX_BLOB(EffectBrightPS), false, kColour, B::ONE, B::ZERO},
         {kDown, FX_BLOB(EffectDownPS), false, kColour, B::ONE, B::ZERO},
         {kUp, FX_BLOB(EffectUpPS), false, kColour, B::ONE, B::ONE},
@@ -209,7 +227,7 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
     };
     for (const Kind& k : kinds) {
         const std::unique_ptr<plume::RenderShader> pixel = shader(k.blob, "PSMain");
-        plume::RenderShader* vertex = k.pass == kMotion ? scene.get() : whole.get();
+        plume::RenderShader* vertex = k.pass == kMotion || k.pass == kGlow ? scene.get() : whole.get();
         if (pixel == nullptr || vertex == nullptr) return false;
         plume::RenderGraphicsPipelineDesc desc;
         desc.pipelineLayout = s.layout.get();
@@ -289,12 +307,12 @@ plume::RenderRect area(const Picture& p) {
 
 // The settings, 0 to 1.
 struct Amounts {
-    float bloom, field, tilt, occlusion, motion;
+    float bloom, field, occlusion, motion;
 };
 Amounts amounts() {
     const halberd::Settings& s = halberd::settings();
     auto part = [](int v) { return float(std::clamp(v, 0, 100)) / 100.0f; };
-    return {part(s.bloom), part(s.depth_of_field), part(s.tilt_shift), part(s.ambient_occlusion), part(s.motion_blur)};
+    return {part(s.bloom), part(s.depth_of_field), part(s.ambient_occlusion), part(s.motion_blur)};
 }
 
 // Draws one pass: into `to`, or onto the picture.
@@ -335,13 +353,15 @@ public:
         if (first != nullptr) set->setTexture(3, first->texture.get(), Layout::SHADER_READ, first->view.get());
         if (second != nullptr) set->setTexture(4, second->texture.get(), Layout::SHADER_READ, second->view.get());
         set->setSampler(5, s_.sampler.get());
-        if (pass == kMotion) {
+        if (pass == kMotion || pass == kGlow) {
             const RT64::WorkloadQueue& queue = *p_.queue;
             const RT64::OutputBuffers& out = queue.workloads[queue.gameFrames[queue.curFrameIndex].workloads[0]].outputBuffers;
             const plume::RenderBufferStructuredView view(16);
             uint32_t at = 6;
             for (const RT64::ComputedBuffer* b : {&out.screenPosBuffer, &out.worldPosBuffer, &out.worldVelBuffer}) {
-                set->setBuffer(at++, b->buffer.get(), b->allocatedSize, &view);
+                // (The last two are not there while RT64 draws only the game's own frames.)
+                const RT64::ComputedBuffer& have = b->buffer != nullptr ? *b : out.screenPosBuffer;
+                set->setBuffer(at++, have.buffer.get(), have.allocatedSize, &view);
             }
         }
         p_.list->setGraphicsPipelineLayout(s_.layout.get());
@@ -359,48 +379,62 @@ public:
 
     // The scene's triangles, by RT64's own calls.
     void draw_scene(Image& to) {
-        begin(kMotion, &to, nullptr, nullptr, {}, false);
-        p_.list->setViewports(plume::RenderViewport(0.0f, 0.0f, p_.width, p_.height));
-        p_.list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
+        begin_scene(kMotion, to, false);
         const RT64::FramebufferRenderer& r = *p_.queue->framebufferRenderer;
-        p_.list->setIndexBuffer(&r.indexBufferView);
         for (const uint32_t i : *p_.solid) {
             const RT64::InstanceDrawCall& call = r.instanceDrawCallVector[i];
             if (call.type != RT64::InstanceDrawCall::Type::IndexedTriangles || call.triangles.vertexTestZ || call.triangles.scissor.isEmpty()) continue;
-            PassConstants c;
-            c.size[2] = float(to.width), c.size[3] = float(to.height);
-            c.screen[0] = call.triangles.screenScale.x, c.screen[1] = call.triangles.screenScale.y;
-            c.screen[2] = call.triangles.screenOffset.x, c.screen[3] = call.triangles.screenOffset.y;
-            p_.list->setGraphicsPushConstants(0, &c);
-            p_.list->setScissors(call.triangles.scissor);
-            p_.list->drawIndexedInstanced(call.triangles.faceCount * 3, 1, call.triangles.indexStart, 0, 0);
+            triangles(call, 0.0f, call.triangles.indexStart, call.triangles.faceCount * 3);
+        }
+    }
+
+    // Those that give off light.
+    void draw_shining(Image& to, const halberd::pt::Frame* frame) {
+        begin_scene(kGlow, to, true);
+        const RT64::FramebufferRenderer& r = *p_.queue->framebufferRenderer;
+        if (frame == nullptr || p_.solid->empty()) return;
+        const RT64::InstanceDrawCall& call = r.instanceDrawCallVector[p_.solid->front()];
+        if (call.type != RT64::InstanceDrawCall::Type::IndexedTriangles) return;
+        for (const halberd::pt::Shining& t : frame->shining) {
+            if ((t.first + t.count) * 3 * sizeof(uint32_t) > r.indexBufferView.size) break;
+            triangles(call, t.strength, t.first * 3, t.count * 3);
         }
     }
 
 private:
+    void begin_scene(Pass pass, Image& to, bool reads) {
+        begin(pass, &to, nullptr, nullptr, {}, reads);
+        p_.list->setViewports(plume::RenderViewport(0.0f, 0.0f, p_.width, p_.height));
+        p_.list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
+        p_.list->setIndexBuffer(&p_.queue->framebufferRenderer->indexBufferView);
+    }
+
+    void triangles(const RT64::InstanceDrawCall& call, float strength, uint32_t first, uint32_t count) {
+        PassConstants c;
+        c.size[0] = strength;
+        c.screen[0] = call.triangles.screenScale.x, c.screen[1] = call.triangles.screenScale.y;
+        c.screen[2] = call.triangles.screenOffset.x, c.screen[3] = call.triangles.screenOffset.y;
+        p_.list->setGraphicsPushConstants(0, &c);
+        p_.list->setScissors(area(p_));
+        p_.list->drawIndexedInstanced(count, 1, first, 0, 0);
+    }
+
     State& s_;
     const Picture& p_;
     bool color_readable_ = false;
 };
 
-// Where the first Kirby is: how far from the camera, and how high in the
-// picture; false where there is none.
-bool looked_at(const Picture& p, float& distance, float& height) {
+// How far from the camera the first Kirby is, 0 where there is none.
+float looked_at(const Picture& p) {
     constexpr uint32_t kJob = 0x800DD710, kPlaces[3] = {0x800E25D0, 0x800E2790, 0x800E2950};
     const uint8_t* rdram = p.app->core.RDRAM;
     uint32_t job;
     std::memcpy(&job, rdram + (kJob & 0xFFFFFF), 4);
-    if (job != 0x12) return false;
-    float at[4] = {0.0f, 0.0f, 0.0f, 1.0f}, clip[4] = {};
+    if (job != 0x12) return 0.0f;
+    float at[4] = {0.0f, 0.0f, 0.0f, 1.0f}, distance = 0.0f;
     for (int k = 0; k < 3; k++) std::memcpy(&at[k], rdram + (kPlaces[k] & 0xFFFFFF), 4);
-    for (int r = 0; r < 4; r++) {
-        for (int c = 0; c < 4; c++) clip[r] += p.clip_from_world[c * 4 + r] * at[c];
-    }
-    if (!(clip[3] > 1.0f) || !std::isfinite(clip[1])) return false;
-    distance = clip[3];
-    const float up = std::clamp(clip[1] / clip[3], -0.8f, 0.8f);
-    height = (p.rect[1] + p.rect[3]) * 0.5f - up * (p.rect[3] - p.rect[1]) * 0.5f;
-    return true;
+    for (int c = 0; c < 4; c++) distance += p.clip_from_world[c * 4 + 3] * at[c];
+    return std::isfinite(distance) && distance > 1.0f ? distance : 0.0f;
 }
 
 // Everything up to the first pass; false when there is nothing to do.
@@ -420,16 +454,13 @@ bool ready(const Picture& p) {
     std::memcpy(c.rect, p.rect, sizeof(c.rect));
     c.target[0] = p.width, c.target[1] = p.height;
     c.target[2] = p.original_rate > 0 && p.rate > p.original_rate ? float(p.rate) / float(p.original_rate) : 1.0f;
+    c.target[3] = float(std::clamp(halberd::settings().bloom_threshold, 0, 100)) / 100.0f;
     c.screen[0] = p.screen_w, c.screen[1] = p.screen_h;
     c.occlusion[0] = 30.0f;  // (about as wide as Kirby)
     c.occlusion[1] = a.occlusion;
-    float distance = 0.0f, height = (p.rect[1] + p.rect[3]) * 0.5f;
-    looked_at(p, distance, height);
-    c.focus[0] = distance;
+    c.focus[0] = looked_at(p);
     c.focus[1] = a.field * tall * 0.022f;
-    c.focus[2] = a.tilt * tall * 0.022f;
-    c.focus[3] = height;
-    c.bloom[0] = 0.72f;
+    c.bloom[0] = 0.15f;
     c.bloom[1] = a.bloom;
     c.bloom[2] = a.motion;
     c.bloom[3] = tall * 0.05f;
@@ -443,23 +474,34 @@ bool ready(const Picture& p) {
 
 bool halberd::effects::wanted() {
     const Amounts a = amounts();
-    return a.bloom + a.field + a.tilt + a.occlusion + a.motion > 0.0f;
+    return a.bloom + a.field + a.occlusion + a.motion > 0.0f;
 }
 
 void halberd::effects::scene_drawn(const tap::Picture& p) {
     if (g_state != nullptr) g_state->used = 0;
-    if (amounts().occlusion <= 0.0f || !ready(p)) return;
+    if (g_state != nullptr) g_state->half_made = false;
+    const Amounts a = amounts();
+    if (a.occlusion + a.bloom <= 0.0f || !ready(p)) return;
     State& s = *g_state;
-    size_image(s, s.occlusion, uint32_t(p.rect[2] - p.rect[0]) / 2, uint32_t(p.rect[3] - p.rect[1]) / 2, plume::RenderFormat::R8_UNORM);
     Painter paint(s, p);
-    paint.draw(kOcclusion, &s.occlusion, nullptr, nullptr, {});
-    paint.draw(kOcclusionLay, nullptr, &s.occlusion, nullptr, {});
+    const uint32_t width = uint32_t(p.rect[2] - p.rect[0]) / 2, height = uint32_t(p.rect[3] - p.rect[1]) / 2;
+    if (a.occlusion > 0.0f) {
+        size_image(s, s.occlusion, width, height, plume::RenderFormat::R8_UNORM);
+        paint.draw(kOcclusion, &s.occlusion, nullptr, nullptr, {});
+        paint.draw(kOcclusionLay, nullptr, &s.occlusion, nullptr, {});
+    }
+    if (a.bloom > 0.0f) {
+        size_image(s, s.half, width, height, kColour);
+        paint.draw(kHalf, &s.half, nullptr, nullptr, {}, true);
+        paint.set_color(false);
+        s.half_made = true;
+    }
 }
 
 void halberd::effects::all_drawn(const tap::Picture& p) {
     const Amounts a = amounts();
     const bool motion = a.motion > 0.0f && p.moving && !p.solid->empty();
-    if ((!motion && a.field + a.tilt + a.bloom <= 0.0f) || !ready(p)) return;
+    if ((!motion && a.field + a.bloom <= 0.0f) || !ready(p)) return;
     State& s = *g_state;
     const uint32_t width = uint32_t(p.rect[2] - p.rect[0]), height = uint32_t(p.rect[3] - p.rect[1]);
     Painter paint(s, p);
@@ -471,27 +513,29 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
         paint.draw(kCopy, &s.copy, nullptr, nullptr, {}, true);
         paint.draw(kMotionLay, nullptr, &s.copy, &s.motion, {});
     }
-    if (a.field + a.tilt > 0.0f) {
+    if (a.field > 0.0f) {
         size_image(s, s.focus, width / 2, height / 2, kColour);
         size_image(s, s.blur, width / 2, height / 2, kColour);
         paint.draw(kFocus, &s.focus, nullptr, nullptr, {}, true);
         paint.draw(kBlur, &s.blur, &s.focus, nullptr, {});
         paint.draw(kBlurLay, nullptr, &s.blur, nullptr, {});
     }
-    if (a.bloom > 0.0f) {
+    if (a.bloom > 0.0f && s.half_made) {
+        size_image(s, s.glow, uint32_t(std::ceil(p.width)), uint32_t(std::ceil(p.height)), kColour);
+        paint.draw_shining(s.glow, halberd::pt::frame_of(p.workload).get());
         int mips = 0;
         uint32_t w = width, h = height;
         while (mips < kMips && std::min(w, h) >= 8) {
             w /= 2, h /= 2;
             size_image(s, s.bloom[mips++], w, h, kColour);
         }
-        paint.draw(kBright, &s.bloom[0], nullptr, nullptr, {}, true);
+        paint.draw(kBright, &s.bloom[0], &s.glow, &s.half, {}, true);
         for (int i = 1; i < mips; i++) paint.draw(kDown, &s.bloom[i], &s.bloom[i - 1], nullptr, {});
         PassConstants c;
         c.screen[2] = 0.85f;
         for (int i = mips - 1; i > 0; i--) paint.draw(kUp, &s.bloom[i - 1], &s.bloom[i], nullptr, c);
         c.screen[0] = p.rect[0], c.screen[1] = p.rect[1];
-        c.screen[2] = a.bloom * 1.1f / ((1.0f - std::pow(0.85f, float(mips))) / 0.15f);
+        c.screen[2] = a.bloom * 4.0f / ((1.0f - std::pow(0.85f, float(mips))) / 0.15f);
         paint.draw(kUpLay, nullptr, &s.bloom[0], nullptr, c);
     }
     paint.set_color(false);

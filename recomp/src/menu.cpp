@@ -789,15 +789,21 @@ void texture_rows(halberd::Settings& s) {
     }
 }
 
+void sub_row(const char* label, bool on = true);
+
 void effect_rows(halberd::Settings& s) {
     const std::pair<const char*, int*> effects[] = {
-        {"Ambient Occlusion", &s.ambient_occlusion}, {"Bloom", &s.bloom},           {"Depth of Field", &s.depth_of_field},
-        {"Motion Blur", &s.motion_blur},             {"Tilt Shift", &s.tilt_shift},
+        {"Ambient Occlusion", &s.ambient_occlusion}, {"Bloom", &s.bloom}, {"Bloom Threshold", &s.bloom_threshold},
+        {"Depth of Field", &s.depth_of_field},       {"Motion Blur", &s.motion_blur},
     };
     for (const auto& [name, value] : effects) {
-        row(name);
+        const bool under = value == &s.bloom_threshold;
+        if (under) sub_row(name, s.bloom > 0);
+        else row(name);
         ImGui::PushID(name);
-        ImGui::SliderInt("##value", value, 0, 100, *value == 0 ? "Off" : "%d%%");
+        ImGui::BeginDisabled(under && s.bloom == 0);
+        ImGui::SliderInt("##value", value, 0, 100, *value == 0 && !under ? "Off" : "%d%%");
+        ImGui::EndDisabled();
         ImGui::PopID();
     }
 }
@@ -918,7 +924,7 @@ bool group_row(const char* name, int count) {
 }
 
 // A setting of the entry above, indented under its name; muted while off.
-void sub_row(const char* label, bool on = true) {
+void sub_row(const char* label, bool on) {
     focus_if_first();
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
@@ -1593,6 +1599,13 @@ struct FrameState {
     int tab = 0;
     int requested_tab = -1;
     float applied_scale = -1.0f;
+    // Where the page was left: put back in the first frames it is open again.
+    bool opened = false;
+    int restore = 0;
+    float scroll = 0.0f;
+    ImGuiID selected = 0;
+    ImRect selected_rect;
+    bool cursor = false;
     std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
 };
 FrameState g_frame;
@@ -1835,6 +1848,31 @@ void halberd::menu_set_renderer_info(const std::string& api, const std::string& 
     g_device_name = device;
 }
 
+namespace {
+// In the page's window: puts back where it was left, or notes where it is.
+void keep_place() {
+    ImGuiContext& g = *GImGui;
+    ImGuiWindow* page = ImGui::GetCurrentWindow();
+    if (g_frame.restore > 0) {
+        g_frame.restore--;
+        ImGui::SetScrollY(g_frame.scroll);
+        if (g_frame.selected != 0) {
+            g.NavInitRequest = false;
+            ImGui::FocusWindow(page);
+            ImGui::SetNavID(g_frame.selected, ImGuiNavLayer_Main, page->NavRootFocusScopeId, g_frame.selected_rect);
+            ImGui::SetNavCursorVisible(g_frame.cursor);
+        }
+        return;
+    }
+    g_frame.scroll = ImGui::GetScrollY();
+    if (g.NavWindow == page && page->NavLastIds[0] != 0) {
+        g_frame.selected = page->NavLastIds[0];
+        g_frame.selected_rect = page->NavRectRel[0];
+        g_frame.cursor = g.NavCursorVisible;
+    }
+}
+}  // namespace
+
 ImDrawData* halberd::menu_build_frame(int width, int height) {
     (void)restart_needed(settings());  // keeps the settings HALBERD started with
     const bool open = g_open.load();
@@ -1856,7 +1894,11 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         halberd::texture_cache_measure();  // (Clear Filter Cache's size)
         g_frame.before = settings();
         g_frame.last = now;
-        g_focus_first = true;
+        // Where it was left: the page and how far down it was, with what was
+        // selected.
+        g_frame.restore = g_frame.opened ? 3 : 0;
+        g_focus_first = !g_frame.opened;
+        g_frame.opened = true;
         std::lock_guard lock{g_input_mutex};
         g_input.clear();
         io.ClearInputKeys();
@@ -1955,6 +1997,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
                     }
                     g_frame.tab = i;
                     ImGui::BeginChild("##page", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
+                    keep_place();
                     switch (i) {
                         case 0: page_display(s); break;
                         case 1: page_mods(); break;

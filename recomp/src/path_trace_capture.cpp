@@ -95,7 +95,7 @@ constexpr uint32_t kMwFog = 0x08;  // G_MOVEWORD
 constexpr uint32_t kMwMatrix = 0, kMwForceMtx = 0x0C, kMwNumLight = 2, kMwSegment = 6, kMwLightCol = 0x0A;  // G_MOVEWORD
 
 // Geometry mode (F3DEX2).
-constexpr uint32_t kGFog = 0x10000;
+constexpr uint32_t kGFog = 0x10000, kGCullBoth = 0x600;
 constexpr uint32_t kGZBuffer = 0x1, kGCullBack = 0x400, kGLighting = 0x20000, kGTexGen = 0x40000;
 // Othermode L.
 constexpr uint32_t kAcMask = 3, kAcThreshold = 1, kZCmp = 0x10, kCvgXAlpha = 0x1000;
@@ -471,7 +471,15 @@ struct Emitter {
     float glow;      // 0, or as a thing of its own (Frame::glows): small ones, that few rays would find
 };
 constexpr Emitter kEmitters[] = {
-    {0, 0.0f, 0.0f},
+    {0x01b30629b734a6aeull, 3.0f, 0.0f},  // lava (4-4, its boss)
+    {0x3fc00f17c15ull, 3.0f, 0.0f},  // lava boiling in the boss's room (by the sum of its texels: its frames are the same ones in another order)
+    {0x3fc01503bdeull, 3.0f, 0.0f},  // ... with a hole in it
+    {0xc10d9826d6ff613aull, 3.5f, 0.0f},  // stained glass (1-3)
+    {0x51cc1100f4b3f957ull, 0.0f, 0.9f},  // star lamps (1-3)
+    {0x718f16ed86a9e90full, 1.6f, 0.0f},  // hot ground (5-4)
+    {0x1c486b229e3b92a9ull, 2.5f, 0.0f},  // lit tiles (5-4)
+    {0xbce8570bbc30c752ull, 2.5f, 0.0f},
+    {0xe3cce7a341fa095bull, 2.5f, 0.0f},
 };
 
 struct CachedTexture {
@@ -607,6 +615,8 @@ private:
     uint32_t material_ = 0;
     uint32_t material_key_ = 0;  // changes whenever the material does (shared lit vertices)
     bool scene_ok_ = false;      // the draw state makes scene triangles
+    bool backdrop_light_ = false;
+    uint32_t triangles_ = 0;  // of the frame so far, as RT64 counts them
     bool mostly_solid(int slot);
     const Emitter* emitter_of(int slot);
     const Emitter* emitter_ = nullptr;  // the drawn texture is this one
@@ -668,6 +678,8 @@ void Capturer::reset_frame() {
     f.vertices.clear();
     f.triangles.clear();
     f.loads.clear();
+    f.shining.clear();
+    triangles_ = 0;
     f.matrices.clear();
     f.materials.clear();
     f.overlay.clear();
@@ -1000,7 +1012,10 @@ void Capturer::update_material() {
     const bool zbuf = (geom_ & kGZBuffer) != 0 && (om_l_ & kZCmp) != 0;
     scene_ok_ = frame_target_ && zbuf && !translucent && !decal && cycle < 2;
     tri_kind_ = scene_ok_ ? 0 : (translucent || decal) ? 2 : 1;
-    if (!scene_ok_) {
+    // Lava drawn first and without depth, as a backdrop, lights the scene all the same.
+    backdrop_light_ = !scene_ok_ && frame_target_ && !zbuf && !translucent && !decal && cycle < 2 && tex_on_ &&
+                      emitter_of(texture_slot(tex_tile_, false)) != nullptr;
+    if (!scene_ok_ && !backdrop_light_) {
         if (log_) {
             std::fprintf(stdout, "[halberd] pt: state kind %u: combine %08X %08X othermode %06X %08X geom %06X cimg %06X\n",
                          tri_kind_, comb_w_[0], comb_w_[1], om_h_, om_l_, geom_, cimg_addr_);
@@ -1122,6 +1137,8 @@ inline float tex_shift(float c, int sh) {
 }
 
 void Capturer::triangle(int ia, int ib, int ic) {
+    if ((geom_ & kGCullBoth) == kGCullBoth) return;  // (RT64 does not count these either)
+    const uint32_t number = triangles_++;
     if (!frame_target_ || ia >= 64 || ib >= 64 || ic >= 64) return;
     if (!material_valid_) update_material();
     const int view = current_view();
@@ -1171,16 +1188,18 @@ void Capturer::triangle(int ia, int ib, int ic) {
             triangle_glow(view, v, object_.solid);
         }
     }
-    if (scene_ok_ && emitter_ != nullptr && emitter_->glow > 0.0f && cv.perspective) triangle_glow(view, v, emitter_->glow);
-    if (!scene_ok_ || !cv.perspective) return;
+    if (scene_ok_ && emitter_ != nullptr && emitter_->glow > 0.0f && cv.perspective && object_.solid <= 0.0f) triangle_glow(view, v, emitter_->glow);
+    if ((!scene_ok_ && !backdrop_light_) || !cv.perspective) return;
     View& vw = views_[view];
-    if (vw.scene_tris == 0) {
-        vw.first_seq = seq_;
-        vw.color_image = cimg_addr_;
-        std::memcpy(vw.scissor, scissor_, sizeof(scissor_));
+    if (!backdrop_light_) {
+        if (vw.scene_tris == 0) {
+            vw.first_seq = seq_;
+            vw.color_image = cimg_addr_;
+            std::memcpy(vw.scissor, scissor_, sizeof(scissor_));
+        }
+        vw.scene_tris++;
+        scene_started_ = true;
     }
-    vw.scene_tris++;
-    scene_started_ = true;
     if ((geom_ & kGLighting) != 0 && num_lights_ > 0) {
         for (int k = 0; k < 3; k++) {
             vw.sun[k] += light_dir_[0][k];
@@ -1208,6 +1227,15 @@ void Capturer::triangle(int ia, int ib, int ic) {
             f.materials.push_back(m);
         }
         mat_index = it->second;
+    }
+    if ((f.materials[mat_index].flags & kGlow) != 0) {
+        // (A sea of lava is not as bright as a lamp.)
+        const float strength = emitter_ != nullptr && emitter_->emission > 0.0f ? 0.28f : 1.0f;
+        if (!f.shining.empty() && f.shining.back().first + f.shining.back().count == number && f.shining.back().strength == strength) {
+            f.shining.back().count++;
+        } else {
+            f.shining.push_back({number, 1, strength});
+        }
     }
     const Material& mat = f.materials[mat_index];
     const bool textured = mat.texture >= 0;
@@ -1443,8 +1471,10 @@ const Emitter* Capturer::emitter_of(int slot) {
         uint64_t h = 0;
         for (uint32_t t : c.tex.rgba) h = mix(h, t);
         h = mix(h, c.tex.width);
+        uint64_t sum = 0;
+        for (uint32_t t : c.tex.rgba) sum += t;
         for (const Emitter& e : kEmitters) {
-            if (e.texture == h) c.emitter = &e;
+            if (e.texture == h || e.texture == sum) c.emitter = &e;
         }
     }
     return c.emitter;
@@ -1524,7 +1554,7 @@ void Capturer::object_drawn(uint32_t model) {
         } else if (id == kPix) {
             object_.solid = 2.6f;
         } else if (id == kFlame) {
-            object_.solid = 2.6f;
+            object_.solid = 4.5f;
         }
         return;
     }
@@ -1614,9 +1644,9 @@ void Capturer::finish_glows(int main_view) {
         if (f.glows.size() >= kMostGlows || g.weight < 25.0f) break;
         const float size = std::sqrt(g.area), strength = g.weight / g.area;
         Glow out;
-        for (int k = 0; k < 3; k++) out.pos[k] = g.pos[k] / g.weight, out.color[k] = g.color[k] / g.weight * std::min(strength, 3.2f);
+        for (int k = 0; k < 3; k++) out.pos[k] = g.pos[k] / g.weight, out.color[k] = g.color[k] / g.weight * std::min(strength, 3.6f);
         out.body = size * 0.45f;
-        out.reach = std::clamp(size * 10.0f, 160.0f, 2000.0f);
+        out.reach = std::clamp(size * 10.0f * std::max(std::sqrt(strength), 1.0f), 160.0f, 2000.0f);
         f.glows.push_back(out);
     }
 }
@@ -2163,6 +2193,8 @@ void Capturer::finish() {
     }
     if (backdrop_.area >= 0.1f * float(f.fb_width) * float(f.fb_height)) {
         for (int k = 0; k < 3; k++) f.sky_color[k] = backdrop_.sum[k] / backdrop_.area;
+        // (Hills drawn as a backdrop are no sky: it is not green.)
+        f.sky_color[1] = std::min(f.sky_color[1], std::max(f.sky_color[0], f.sky_color[2]) * 1.1f);
         f.sky_found = true;
     }
     std::memcpy(main_scissor_, vw.scissor, sizeof(main_scissor_));

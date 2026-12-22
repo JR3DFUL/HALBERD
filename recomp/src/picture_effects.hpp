@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // halberd-recomp: effects on the game's 3D picture (Graphics > Effects):
-// ambient occlusion on the solid scene; motion blur, depth of field, tilt
-// shift and bloom on all of it, under the HUD (picture_tap.hpp).
+// ambient occlusion on the solid scene; motion blur, depth of field and
+// bloom on all of it, under the HUD (picture_tap.hpp).
 
 #pragma once
 

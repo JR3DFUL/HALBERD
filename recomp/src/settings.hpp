@@ -98,7 +98,7 @@ struct Settings {
     bool show_fps = false;
     bool path_tracing = false;           // path_trace_*.cpp
     // Effects (picture_effects.cpp), percent, 0: off.
-    int ambient_occlusion = 0, bloom = 0, depth_of_field = 0, motion_blur = 0, tilt_shift = 0;
+    int ambient_occlusion = 0, bloom = 0, bloom_threshold = 100, depth_of_field = 0, motion_blur = 0;
 
     // [audio]
     double volume = 100.0;  // percent

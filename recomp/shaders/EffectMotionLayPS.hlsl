@@ -1,8 +1,9 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: motion blur: the picture along the way each pixel went, or
-// that of what passed over it.
+// halberd-recomp: motion blur: each thing leaves its picture behind it, along
+// the way it came. What is in front of it stays as it is: a pixel takes the
+// colour of what has passed over it, not of what will.
 
 #include "EffectCommon.hlsli"
 
@@ -24,18 +25,17 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         discard;
     }
     const float2 along = way / reach;
-    const float mine = abs(dot(own, along));
     float3 sum = gFirst.Load(int3(int2(pos.xy), 0)).rgb;
     float weight = 1.0f;
-    const int count = 12;
-    const float shake = grain(pos.xy + 17.0f) - 0.5f;
+    const int count = 14;
+    const float shake = grain(pos.xy + 17.0f);
     [loop]
     for (int i = 0; i < count; i++) {
-        const float t = ((float(i) + 0.5f + shake) / float(count) - 0.5f) * reach;
+        // (It went that way, so it is further along it now.)
+        const float t = (float(i) + shake) / float(count) * reach;
         const float2 q = clamp(pos.xy + along * t, low, high);
-        const float theirs = abs(dot(gSecond.Load(int3(int2(q), 0)).xy, along));
-        // It is seen here if it went this far, or if this did.
-        const float k = saturate(max(theirs, mine) * 0.5f - abs(t) + 1.0f);
+        const float went = dot(gSecond.Load(int3(int2(q), 0)).xy, along);
+        const float k = saturate(went - t + 0.5f) * (1.0f - 0.6f * t / reach);
         sum += gFirst.SampleLevel(gLinear, q * texel, 0.0f).rgb * k;
         weight += k;
     }

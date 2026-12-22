@@ -1,7 +1,7 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: depth of field and tilt shift: the blur, a disc of points
+// halberd-recomp: depth of field: the blur, a disc of points
 // around, each as far as it is out of focus itself (what is sharp does not
 // spread).
 
@@ -10,7 +10,7 @@
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const float2 texel = 1.0f / gPass.size.xy;
     const float4 centre = gFirst.Load(int3(int2(pos.xy), 0));
-    const float most = max(gEffect.focus.y, gEffect.focus.z) * 0.5f;  // (of these, half as large, pixels)
+    const float most = gEffect.focus.y * 0.5f;  // (of these, half as large, pixels)
     const float own = centre.a * most;
     float3 sum = centre.rgb;
     float weight = 1.0f;
