@@ -69,8 +69,8 @@ Esc > Controls has a page for each of the four players: keyboard or controller, 
 - **Mods:** Back to Main Menu, Boss Battles Extended, Co-Op, Crystal Tracker, Kirby Colors and
   Kirby Tweaks are included; add others, or `.bps` ROM hacks, to the `mods` folder
   ([making one](docs/mod-template)).
-- **Asset packs:** textures, pictures, and lighting for path tracing; switch them on and put them in
-  order in Esc > Assets. **Dump Assets** there saves the game's own, to
+- **Asset packs:** textures, pictures, models, music, sounds, and lighting for path tracing; switch
+  them on and put them in order in Esc > Assets. **Dump Assets** there saves the game's own, to
   [make a pack](recomp/README.md#asset-packs) from.
 - **Cheats:** infinite health, lives and flight, any power, all stages and more; or paste
   GameShark codes for the USA version in Esc > Cheats.

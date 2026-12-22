@@ -273,7 +273,8 @@ namespace halberd {
     std::vector<uint8_t> read_rom(const std::filesystem::path& path);
 
     // Pictures of the Japanese game, from the player's own ROM of it (japanese.cpp).
-    void japanese_boot();
+    // `more` bytes after its own room, too: where they are.
+    uint32_t japanese_boot(uint32_t more);
     void japanese_frame(uint8_t* rdram);
     bool japanese_ready();
     bool japanese_can_choose();
@@ -360,6 +361,7 @@ namespace halberd {
     const char* audio_mode_description();
     // Output volume, 0.0 (mute) to 1.0 (full); any thread.
     void audio_set_volume(float volume);
+    int audio_output_rate();  // 0: no device
 
     // ------------------------------------------------------------ rsp_ucode.cpp
     bool have_audio_microcode();
@@ -375,6 +377,8 @@ namespace halberd {
     bool game_code_build(std::vector<uint8_t>&& rom, std::string& why);
     void register_game_code();
     void game_code_offer_to_mods(bool loading);  // around librecomp's mod loading (game_registration.cpp)
+    // The game runs: the ROM in memory (recomp::get_rom()) stays as it is now.
+    bool rom_ready();
     recomp_func_t* game_code_entrypoint();
 
     // ------------------------------------------------------------ mods.cpp

@@ -82,10 +82,12 @@
 #include "halberd.hpp"
 #include "kirby_draw.hpp"
 #include "menu.hpp"
+#include "model_packs.hpp"
 #include "native_mods.hpp"
 #include "path_trace.hpp"
 #include "picture_packs.hpp"
 #include "settings.hpp"
+#include "sound_packs.hpp"
 
 #if defined(__linux__)
 #include <unistd.h>
@@ -218,9 +220,13 @@ struct EntryHook {
     const char* func;
     HookFunc* hook;
 };
+std::atomic<bool> g_game_runs{false};
 void hook_update(uint8_t* rdram, recomp_context* ctx) {
+    g_game_runs = true;
     halberd::achievements_frame(rdram, ctx);
     halberd::japanese_frame(rdram);
+    halberd::model_packs::frame(rdram);
+    halberd::sound_packs::frame(rdram, ctx);
     halberd::kirby_looks_frame(rdram);
     for (const halberd::NativeMod& m : halberd::native_mods()) {
         if (m.update != nullptr) m.update(rdram);
@@ -281,6 +287,9 @@ void around_planet_move(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
 // (Kirby's colours are kirby_draw.cpp's; mods in C++ bring their own.)
 constexpr Wrap kWraps[] = {
     {"func_80154D60_ovl6", nullptr, around_cutscene},  // a cutscene plays
+    {"alCSPPlay", nullptr, halberd::sound_packs::around_play},  // a song starts, its volume, and its end (sound_packs.cpp)
+    {"alCSPSetVol", nullptr, halberd::sound_packs::around_volume},
+    {"func_8002D180", nullptr, halberd::sound_packs::around_stop},
     {"func_80159A54_ovl4", halberd_test_warp_world, nullptr},  // HALBERD_WARP
     {"func_8015531C_ovl4", halberd_test_warp_level, nullptr},
     {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
@@ -1839,6 +1848,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_func_80020BB8 = only_func_at(0x80020BB8);
     g_func_800A2C80 = only_func_at(0x800A2C80);
     g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
+    halberd::sound_packs::bind(only_func_at(0x8002CF00));  // alCSPSetVol
     for (const halberd::NativeMod& m : halberd::native_mods()) {
         if (m.bind != nullptr) m.bind(only_func_at);
     }
@@ -2038,6 +2048,8 @@ void start_game_code(uint8_t* rdram, recomp_context* ctx) {
     g_built.entrypoint(rdram, ctx);
 }
 } // namespace
+
+bool halberd::rom_ready() { return g_game_runs; }
 
 recomp_func_t* halberd::game_code_entrypoint() {
     return g_built.entrypoint != nullptr ? start_game_code : nullptr;

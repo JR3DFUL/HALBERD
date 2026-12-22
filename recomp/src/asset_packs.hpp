@@ -39,5 +39,7 @@ bool add_under(RT64::TextureCache& cache, uint64_t hash, const std::string& file
 
 // A file of a pack or mod, a folder or an archive: the one nearest its top.
 bool read(const std::filesystem::path& pack, const char* file, std::string& text);
+// The one at `file` in it.
+bool read_file(const std::filesystem::path& pack, const std::string& file, std::vector<uint8_t>& bytes);
 
 }  // namespace halberd::assets

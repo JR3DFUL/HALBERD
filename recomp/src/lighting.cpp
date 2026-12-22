@@ -35,8 +35,6 @@
 #include "common/rt64_tmem_hasher.h"
 #include "toml++/toml.hpp"
 
-#include "librecomp/game.hpp"
-
 #include "asset_dump.hpp"
 #include "asset_packs.hpp"
 #include "halberd.hpp"
@@ -296,7 +294,7 @@ void halberd::lighting::poll() {
     if (Clock::now() - last < std::chrono::milliseconds(700)) return;
     last = Clock::now();
     const std::vector<Source> list = sources();
-    std::vector<std::pair<std::string, int64_t>> now{{"ROM", recomp::get_rom().empty() ? 0 : 1}};
+    std::vector<std::pair<std::string, int64_t>> now{{"ROM", halberd::rom_ready() ? 1 : 0}};
     for (const Source& s : list) now.emplace_back(s.name, changed(s));
     if (read && now == before) return;
     read = true;

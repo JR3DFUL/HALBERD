@@ -87,6 +87,7 @@
 #include "kirby_draw.hpp"
 #include "native_mods.hpp"
 #include "settings.hpp"
+#include "sound_packs.hpp"
 
 namespace {
 

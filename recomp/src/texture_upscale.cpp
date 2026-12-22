@@ -53,8 +53,6 @@
 #include "stb/stb_image.h"
 #include "stb/stb_image_write.h"
 
-#include "librecomp/game.hpp"
-
 #include "asset_packs.hpp"
 #include "halberd.hpp"
 #include "lighting.hpp"
@@ -646,7 +644,7 @@ void halberd::texture_upscale_present(RT64::Application* app) {
     if (g_clear_asked.exchange(false)) clear_cache(cache);
     // (Packs name their textures by the ROM's files: not before it is there.)
     if (const std::vector<std::string>& packs = halberd::settings().asset_packs;
-        (want != g_present_pack || packs != g_present_assets) && !recomp::get_rom().empty()) {
+        (want != g_present_pack || packs != g_present_assets) && halberd::rom_ready()) {
         if (!g_present_pack.empty() && g_dirty) cache.saveReplacementDatabase();
         g_dirty = false;
         g_present_pack = want;

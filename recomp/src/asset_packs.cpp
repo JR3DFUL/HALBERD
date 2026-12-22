@@ -22,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -33,14 +34,16 @@
 #include "asset_packs.hpp"
 #include "halberd.hpp"
 #include "lighting.hpp"
+#include "model_packs.hpp"
 #include "picture_packs.hpp"
 #include "settings.hpp"
+#include "sound_packs.hpp"
 
 namespace {
 
 namespace fs = std::filesystem;
 
-constexpr const char* kNothing = "No textures or lighting found in it.";
+constexpr const char* kNothing = "Nothing for the game found in it.";
 std::map<std::string, std::string> g_problems;  // by pack, from the last load
 
 std::string lower(std::string s) {
@@ -180,6 +183,8 @@ std::vector<Pack> list() {
         if (at == there.end()) continue;  // (gone: its place is kept)
         const auto why = g_problems.find(name);
         std::string problem = why == g_problems.end() ? "" : why->second;
+        if (problem.empty()) problem = sound_packs::problem(name);
+        if (problem.empty()) problem = model_packs::problem(name);
         if (lighting::has(name) && (problem.empty() || problem == kNothing)) problem = lighting::problem(name);
         packs.push_back({name, true, std::move(problem)});
         there.erase(at);
@@ -205,6 +210,8 @@ void load(RT64::TextureCache& cache, const fs::path& under) {
     pictures::clear();
     std::vector<RT64::ReplacementDirectory> dirs;
     std::vector<std::string> names;
+    std::vector<sound_packs::Source> more;
+    std::set<std::string> with_more;
     // RT64 takes the last one that has a texture: from the bottom up.
     if (!under.empty()) {
         dirs.emplace_back(under);
@@ -221,10 +228,13 @@ void load(RT64::TextureCache& cache, const fs::path& under) {
             continue;
         }
         const std::string base = base_of(files);
+        if (sound_packs::count(files) + model_packs::count(files) > 0) with_more.insert(*name), more.push_back({*name, path, files});
         if (fs::is_directory(path, ec)) dirs.emplace_back(path / fs::path(std::u8string(base.begin(), base.end())));
         else dirs.emplace_back(path, base);
         names.push_back(*name);
     }
+    model_packs::load(more);
+    sound_packs::load(std::move(more));
     if (dirs.empty()) {
         cache.clearReplacementDirectories();
         return;
@@ -240,7 +250,7 @@ void load(RT64::TextureCache& cache, const fs::path& under) {
             if (names[i].empty()) continue;
             const std::vector<std::string> files = add_named(map, i);
             const size_t count = map.fileSystemResolvedPaths[i].size(), whole = pictures::add_pack(map, i, files);
-            if (count + whole == 0) g_problems[names[i]] = kNothing;
+            if (count + whole == 0 && with_more.count(names[i]) == 0) g_problems[names[i]] = kNothing;
             fprintf(stdout, "[halberd] assets: %s, %zu textures and %zu pictures\n", names[i].c_str(), count, whole);
         }
         fflush(stdout);
@@ -277,6 +287,18 @@ bool add_under(RT64::TextureCache& cache, uint64_t hash, const std::string& file
         }
     }
     return cache.addReplacement(hash, file, RT64::ReplacementShift::None);
+}
+
+bool read_file(const fs::path& pack, const std::string& file, std::vector<uint8_t>& bytes) {
+    std::error_code ec;
+    if (fs::is_directory(pack, ec)) {
+        std::ifstream in(pack / fs::path(std::u8string(file.begin(), file.end())), std::ios::binary);
+        if (!in) return false;
+        bytes.assign(std::istreambuf_iterator<char>(in), {});
+        return true;
+    }
+    const std::unique_ptr<RT64::FileSystem> zip = RT64::FileSystemZip::create(pack, "");
+    return zip != nullptr && zip->load(file, bytes);
 }
 
 bool read(const fs::path& pack, const char* file, std::string& text) {

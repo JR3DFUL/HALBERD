@@ -94,7 +94,7 @@ Co-Op is written in C++ instead: its `src` is compiled into the program when HAL
 
 ## Asset packs
 
-An asset pack changes textures, pictures and the lighting of path tracing. It is a folder, or a `.zip` or
+An asset pack changes textures, pictures, models, music, sounds and the lighting of path tracing. It is a folder, or a `.zip` or
 `.rtz` file, in the data folder's `asset_packs`. Esc > Assets turns packs on and off and sets their order:
 where two change the same thing, the upper one is used.
 
@@ -105,15 +105,18 @@ without playing:
 | --- | --- |
 | `textures/` | What models and particles are drawn with, by where they are used: `Levels/1-1/M11PLAIN01`, `Characters/100CB` |
 | `pictures/` | Whole pictures: skies, menus, the HUD, text, cutscenes |
+| `models/` | Models and rooms, in the game's own format: `Characters/100CB.bin` |
+| `music/` | The songs, as `.mid`: `013 Pop Star.mid` |
+| `sounds/` | `Effects`, and the `Instruments` the songs are played with, as `.wav` |
 | `lighting.toml` | HALBERD's own lighting: [`docs/lighting.md`](../docs/lighting.md) |
 | `rt64.json` | RT64's list of the textures |
 
 To make a pack:
 
 1. Make a folder in `asset_packs`.
-2. Copy the files you want to change into it. Keep their names, and `pictures` in a folder of that name.
-   Other subfolders don't matter.
-3. Edit them. They stay `.png` files, but can be any size.
+2. Copy the files you want to change into it. Keep their names, and `pictures`, `models`, `music` and
+   `sounds` in folders of those names. Textures can be in any.
+3. Edit them. Pictures and textures stay `.png` files, but can be any size.
 4. Turn the pack on, or off and on again to see new changes.
 
 The names are the game's own file numbers, as its other modding tools have them: `100DA_100DB_32x32.png`
@@ -122,6 +125,18 @@ is file DA of bank 1 with the colors of file DB. `10067-A10_16x16.png` is inside
 
 The digits, health, stars and ability names in the HUD are pictures of their own, which the game puts into
 the HUD's.
+
+A model is the game's file for it, a geometry block: vertices, display lists and moving textures. Kirby 64's
+other modding tools read and write the same. A changed one shows the next time the game loads it, and
+uses the textures the game has; what a room is walked on is not in it.
+
+For a song, put a recording in `music` as `.ogg` (Vorbis) or `.wav`, or an edited `.mid`, which the game
+plays with its own instruments. Only the number in front of the name counts. A recording repeats where
+the game's song does: all of it, or the part its `LOOPSTART` and `LOOPLENGTH` tags give, in samples. In a
+`.mid`, controller 102 is where the repeat starts and 103 where it ends.
+
+Sounds are played at 32,000 Hz with one channel; other `.wav` files are converted. Loop points in the file
+are used.
 
 Packs made with RT64's tools (with an `rt64.json`, or files named by hash) work too.
 
@@ -205,6 +220,8 @@ Each file in `src/` starts with a comment that explains how it works.
 | `path_trace_capture.cpp`, `path_trace_render.cpp` | Path tracing: the scene from the game's display lists; tracing and lighting it |
 | `picture_effects.cpp` | The effects, and reflections with path tracing |
 | `asset_packs.cpp`, `picture_packs.cpp` | Asset packs: textures, and whole pictures |
+| `sound_packs.cpp`, `sound_files.cpp` | Asset packs: music and sounds |
+| `model_packs.cpp` | Asset packs: models |
 | `asset_dump.cpp`, `model_files.cpp` | Dump Assets, straight from the ROM |
 | `lighting.cpp` | `lighting.toml` files, for path tracing |
 | `japanese.cpp` | Pictures of the Japanese game, from the player's ROM of it |

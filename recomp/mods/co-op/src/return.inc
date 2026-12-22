@@ -727,6 +727,7 @@ void music_hold(uint8_t* rdram) {
         m.vol_waits = false;
         m.held.store(true);
     }
+    halberd::sound_packs::hold(true);
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: music: level's song held (%d voices, next event in %d samples; sample %u)\n",
                 m.held_count, m.held_next, word(rdram, word(rdram, kNSyn) + 0x2C));
@@ -751,6 +752,7 @@ void music_let_go(uint8_t* rdram, const recomp_context* ctx, bool silence, const
     {
         std::lock_guard<std::mutex> lock(m.vol_lock);
         m.held.store(false);
+        halberd::sound_packs::hold(false);
         vol_waits = m.vol_waits;
         vol = m.vol;
         m.vol_waits = false;
@@ -772,6 +774,7 @@ void music_step(uint8_t* rdram, const recomp_context* ctx) {
     if (m.made && word(rdram, syn + 8) != kJingle) {  // the synthesizer was made again (an audio restart): ours went with it
         m.made = m.playing = m.restart = m.stopping = false;
         m.held.store(false);
+        halberd::sound_packs::hold(false);
         music_trace(rdram, "audio restarted");
     }
     const uint32_t status_at = word(rdram, kBgmStatus);

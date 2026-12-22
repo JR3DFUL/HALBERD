@@ -194,10 +194,10 @@ void store(const fs::path& to) {
 
 // Once the ROM is loaded, before the game starts: room after it, and the
 // Japanese ROM of --japanese-rom, an earlier run or beside the program.
-void halberd::japanese_boot() {
+uint32_t halberd::japanese_boot(uint32_t more_room) {
     const std::span<const uint8_t> usa = recomp::get_rom();
     g_rom_size = uint32_t((usa.size() + 15) & ~size_t(15));
-    std::vector<uint8_t> more(g_rom_size + 2 * kRoom);
+    std::vector<uint8_t> more(g_rom_size + 2 * kRoom + more_room);
     std::copy(usa.begin(), usa.end(), more.begin());
     recomp::set_rom_contents(std::move(more));
     std::string why;
@@ -208,6 +208,7 @@ void halberd::japanese_boot() {
         fprintf(stderr, "[halberd] Japanese version: %s\n", why.c_str());
         if (path == options().japanese_rom) g_problem = why;
     }
+    return g_rom_size + 2 * kRoom;
 }
 
 // Each game update (hook_update).

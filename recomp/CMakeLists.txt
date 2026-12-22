@@ -283,6 +283,10 @@ add_executable(halberd-recomp
     src/picture_tap.cpp
     src/shader_filters.cpp
     src/audio.cpp
+    src/sound_files.cpp
+    src/sound_packs.cpp
+    src/model_packs.cpp
+    "${RT64_DIR}/src/contrib/stb/stb_vorbis.c"
     src/rsp_ucode.cpp
     src/rsp_interp.cpp
     src/game_registration.cpp
