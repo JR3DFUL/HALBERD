@@ -5329,13 +5329,13 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
             start_refused(person, who.cooldown);
         }
     }
-    // A player whose controller is unplugged (and stays so for a second)
+    // The option on, a player whose controller is unplugged (and stays so for a second)
     // leaves, as one who holds START; the lead once another player leads.
     for (int n = 0; n < kPlayers; n++) {
         Person& p = g.people[n];
         const bool plugged = halberd::input_player_plugged(n);
         p.plugged = p.plugged || plugged;
-        p.unplugged = p.plugged && !plugged ? std::min(p.unplugged + 1, kUnpluggedLeaves) : 0;
+        p.unplugged = halberd::settings().coop_leave_on_unplug && p.plugged && !plugged ? std::min(p.unplugged + 1, kUnpluggedLeaves) : 0;
     }
     if (g.people[lead_person()].unplugged >= kUnpluggedLeaves && !going_down(0) && !g.k[0].ret.active && !held(0) && !holding(0) &&
         !lead_in_scene(rdram) && !g.pose && g.door_in == 0) {

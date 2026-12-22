@@ -157,6 +157,7 @@ void apply_included() {
     const halberd::Settings& d = halberd::default_settings();
     s.coop = on(kCoop);
     s.coop_deaths_use_lives = flag(kCoop, "deaths_use_lives", d.coop_deaths_use_lives);
+    s.coop_leave_on_unplug = flag(kCoop, "leave_on_unplug", d.coop_leave_on_unplug);
     s.coop_boss_scale = static_cast<int>(std::clamp(std::lround(number(kCoop, "boss_health", d.coop_boss_scale)), 0l, 400l));
     s.coop_friendly_fire = flag(kCoop, "friendly_fire", d.coop_friendly_fire);
     s.coop_flight_exhaustion = static_cast<int>(std::clamp(std::lround(number(kCoop, "flight_exhaustion", d.coop_flight_exhaustion)), 0l, 400l));

@@ -24,8 +24,15 @@
 // scrolls (imageX/imageY != 0). Plain 16-bit copies (the in-level lives
 // counter, ovl1_13 func_800BCEEC) stay with RT64, which draws them right
 // and keeps its framebuffer fast path for them. 32-bit images cannot be
-// copied by the RDP and are left alone. G_BG_1CYC is RT64's own port of the
-// microcode's slicing and is not touched.
+// copied by the RDP and are left alone.
+//
+// G_BG_1CYC (the menus' pictures, logos and text) is RT64's own port of the
+// microcode's slicing: strips of a few rows, each as wide as the picture.
+// Drawn larger than the console's pixels with smoothing (upscale_2d "all", or a
+// texture filter), each strip is smoothed by itself and a line shows
+// between them. So then an unscaled 4- or 8-bit picture that needs several strips
+// is drawn here, as blocks whose textures reach kMargin texels under their
+// neighbours (build_bg_blocks).
 //
 // Mechanics. The generated lists live in RDRAM above the 8 MB the game sees
 // (osMemSize is 8 MB; librecomp keeps 0x80800000..0x80801000 for PI handles,
@@ -43,6 +50,7 @@
 #include <cstring>
 #include <algorithm>
 #include <unordered_map>
+#include <vector>
 
 #include "halberd.hpp"
 #include "settings.hpp"
@@ -66,6 +74,7 @@ inline void wr32(uint8_t* rdram, uint32_t a, uint32_t v) {
 
 // ---------------------------------------------------------------- GBI (F3DEX2 / S2DEX2 numbering)
 constexpr uint8_t kOpBgCopy = 0x0A;      // S2DEX2 G_BG_COPY
+constexpr uint8_t kOpBg1Cyc = 0x09;      // S2DEX2 G_BG_1CYC
 constexpr uint8_t kOpMoveWord = 0xDB;    // G_MOVEWORD (index G_MW_SEGMENT = 6)
 constexpr uint8_t kOpLoadUcode = 0xDD;   // G_LOAD_UCODE (data address in the preceding RDPHALF_1)
 constexpr uint8_t kOpDl = 0xDE;          // G_DL
@@ -231,6 +240,110 @@ uint32_t build_bg_copy(Emitter& e, const BgCopy& b, const Scissor& sc) {
     return e.overflow ? 0 : e.start;
 }
 
+// G_BG_1CYC, unscaled, in blocks of up to 64 x 64 texels that overlap in
+// TMEM. Each starts a multiple of 4 texels into the picture, so the
+// "Pixelated" filters' squares line up across them.
+constexpr int kMargin = 4;
+
+struct BgScaled {
+    uint16_t scaleW, scaleH;
+    bool flip;
+};
+
+bool smoothed_2d() {
+    return halberd::settings().upscale_2d == halberd::Upscale2D::All || !halberd::settings().texture_filter_preset.empty();
+}
+
+uint32_t build_bg_blocks(Emitter& e, const BgCopy& b, const BgScaled& s, const Scissor& sc) {
+    if (s.scaleW != 0x400 || s.scaleH != 0x400 || b.imageSiz > kSiz8b || (b.imageX & 31) != 0 || (b.imageY & 31) != 0 ||
+        ((b.frameX | b.frameY) & 3) != 0) {
+        return 0;
+    }
+    const int W = b.imageW >> 2, H = b.imageH >> 2;
+    const int row_bytes = (W << b.imageSiz) >> 1;  // the picture's
+    if (W == 0 || H == 0 || (row_bytes & 7) != 0) return 0;
+    const int tmem = b.imageFmt == kFmtCI ? 2048 : 4096;
+    if (row_bytes * H <= tmem) return 0;  // one strip
+    const int bw = 64, bh = std::min(64, tmem / ((bw << b.imageSiz) >> 1));
+    const int ix = b.imageX >> 5, iy = b.imageY >> 5;
+    // The microcode draws a whole picture without its last column and row.
+    const int fw = std::min<int>(b.frameW, (b.imageW - 1) & ~3) >> 2, fh = std::min<int>(b.frameH, (b.imageH - 1) & ~3) >> 2;
+    if (ix + fw > W || iy + fh > H) return 0;  // (it repeats)
+    const int fx = b.frameX >> 2, fy = b.frameY >> 2;
+    const int x0 = std::max(fx, sc.ulx), y0 = std::max(fy, sc.uly);
+    const int x1 = std::min(fx + fw, sc.lrx), y1 = std::min(fy + fh, sc.lry);
+    if (x0 >= x1 || y0 >= y1) {
+        e.cmd(uint32_t(kOpEndDl) << 24, 0);
+        return e.start;
+    }
+    // The columns and rows shown.
+    const int c0 = s.flip ? ix + (fx + fw - x1) : ix + (x0 - fx), c1 = c0 + (x1 - x0);
+    const int r0 = iy + (y0 - fy), r1 = r0 + (y1 - y0);
+    const uint8_t load_siz = kSiz8b;
+    const int half = b.imageSiz == kSiz4b ? 2 : 1;  // texels in a byte
+    // Blocks start every (size - 2 margins) texels; one shows what is past its
+    // first margin (the picture's first block all) up to the next one's.
+    const int step_x = bw - 2 * kMargin, step_y = bh - 2 * kMargin;
+    for (int ty = 0; ty == 0 || ty + kMargin < H; ty += step_y) {
+        const int top = ty == 0 ? 0 : ty + kMargin, bottom = ty + bh >= H ? H : ty + bh - kMargin;
+        const int ra = std::max(top, r0), rb = std::min(bottom, r1);
+        if (ra >= rb) {
+            if (bottom == H) break;
+            continue;
+        }
+        const int rows = std::min(bh, H - ty);
+        for (int tx = 0; tx == 0 || tx + kMargin < W; tx += step_x) {
+            const int left = tx == 0 ? 0 : tx + kMargin, right = tx + bw >= W ? W : tx + bw - kMargin;
+            const int ca = std::max(left, c0), cb = std::min(right, c1);
+            if (ca < cb) {
+                if (!e.room(14)) return 0;
+                const int cols = std::min(bw, W - tx);
+                const uint32_t line = uint32_t(((cols << b.imageSiz) >> 1) + 7) >> 3;
+                e.cmd(uint32_t(kOpPipeSync) << 24, 0);
+                e.cmd(settimg(b.imageFmt, load_siz, uint32_t(W / half)), b.imagePtr);
+                settile(e, kLoadTile, b.imageFmt, load_siz, line, 0, 0);
+                e.cmd(uint32_t(kOpLoadSync) << 24, 0);
+                tilecmd(e, kOpLoadTile, kLoadTile, uint32_t(tx / half) << 2, uint32_t(ty) << 2, uint32_t((tx + cols) / half - 1) << 2,
+                        uint32_t(ty + rows - 1) << 2);
+                e.cmd(uint32_t(kOpPipeSync) << 24, 0);
+                e.cmd((uint32_t(kOpSetTile) << 24) | (uint32_t(b.imageFmt & 7) << 21) | (uint32_t(b.imageSiz & 3) << 19) | (line << 9),
+                      (uint32_t(kRenderTile) << 24) | ((b.imagePal & 0xFu) << 20) | (2u << 18) | (2u << 8));  // clamped
+                tilecmd(e, kOpSetTileSize, kRenderTile, 0, 0, uint32_t(cols - 1) << 2, uint32_t(rows - 1) << 2);
+                e.cmd(uint32_t(kOpTileSync) << 24, 0);
+                const int xa = s.flip ? fx + fw - (cb - ix) : fx + (ca - ix), xb = xa + (cb - ca);
+                const int ya = fy + (ra - iy), yb = ya + (rb - ra);
+                const int st = (s.flip ? cb : ca) - tx;
+                e.cmd((uint32_t(kOpTexRect) << 24) | (uint32_t(xb & 0x3FF) << 14) | (uint32_t(yb & 0x3FF) << 2),
+                      (uint32_t(kRenderTile) << 24) | (uint32_t(xa & 0x3FF) << 14) | (uint32_t(ya & 0x3FF) << 2));
+                e.cmd(uint32_t(kOpRdpHalf1) << 24, (uint32_t(uint16_t(st << 5)) << 16) | uint16_t((ra - ty) << 5));
+                e.cmd(uint32_t(kOpRdpHalf2) << 24, (uint32_t(uint16_t(s.flip ? -1024 : 1024)) << 16) | 1024u);
+            }
+            if (right == W) break;
+        }
+        if (bottom == H) break;
+    }
+    e.cmd(uint32_t(kOpPipeSync) << 24, 0);
+    e.cmd(uint32_t(kOpEndDl) << 24, 0);
+    return e.overflow ? 0 : e.start;
+}
+
+// The G_BG_1CYC commands replaced for the last task, put back before the next
+// (menu_widescreen.cpp does its own the same way, after these).
+struct Replaced {
+    uint32_t addr, w0, w1, list;
+};
+std::vector<Replaced> g_replaced;
+
+void put_back(uint8_t* rdram) {
+    for (const Replaced& p : g_replaced) {
+        if (rd32(rdram, p.addr) == uint32_t(kOpDl) << 24 && rd32(rdram, p.addr + 4) == p.list) {
+            wr32(rdram, p.addr, p.w0);
+            wr32(rdram, p.addr + 4, p.w1);
+        }
+    }
+    g_replaced.clear();
+}
+
 // Is the microcode whose data segment starts at `data` S2DEX? Its data
 // segment carries "RSP Gfx ucode S2DEX  fifo 2.04 ...".
 bool is_s2dex(const uint8_t* rdram, uint32_t data) {
@@ -262,6 +375,10 @@ bool disabled() {
 
 bool halberd::ucode_is_s2dex(const uint8_t* rdram, uint32_t ucode_data) {
     return is_s2dex(rdram, ucode_data);
+}
+
+void halberd::bg_blocks_restore(uint8_t* rdram) {
+    put_back(rdram);
 }
 
 void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
@@ -314,6 +431,27 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
                 sc.lrx = int((w1 >> 12) & 0xFFF) >> 2;
                 sc.lry = int(w1 & 0xFFF) >> 2;
                 break;
+            case kOpBg1Cyc: {
+                if (!s2dex || !smoothed_2d()) break;
+                const uint32_t at = resolve(w1);
+                const BgScaled bs{rd16(rdram, at + 0x1C), rd16(rdram, at + 0x1E), (rd16(rdram, at + 0x1A) & 1) != 0};
+                if (!slot_taken) {
+                    const uint32_t base = kScratchBase + (g_slot++ % kSlotCount) * kSlotBytes;
+                    e = Emitter{rdram, base, base, base + kSlotBytes};
+                    slot_taken = true;
+                }
+                e.start = e.cur;
+                const uint32_t list = build_bg_blocks(e, read_bg(rdram, at), bs, sc);
+                if (list == 0) {
+                    e.cur = e.start;
+                    e.overflow = false;
+                    break;
+                }
+                g_replaced.push_back({here, w0, w1, list});
+                wr32(rdram, here, uint32_t(kOpDl) << 24);  // G_DL, push
+                wr32(rdram, here + 4, list);
+                break;
+            }
             case kOpBgCopy: {
                 if (!s2dex) break;
                 const BgCopy b = read_bg(rdram, resolve(w1));

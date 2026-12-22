@@ -131,6 +131,7 @@ namespace halberd {
     // G_BG_COPY commands RT64 would draw wrong (4/8-bit or scrolled images) with
     // equivalent RDP command lists. See the file for why.
     void fix_bg_copy(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
+    void bg_blocks_restore(uint8_t* rdram);  // the pictures fix_bg_copy drew in blocks: the game's commands again
     // RT64's extended commands (opcode 0x64) can be 16 or 24 bytes long: the
     // bytes that follow the first 8 of the one starting with `w0`. They are
     // data, and a list reader has to step over them.

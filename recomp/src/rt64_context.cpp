@@ -625,6 +625,7 @@ public:
         }
         rates_.tasks++;
         app_->processDisplayLists(app_->core.RDRAM, start, 0, true);
+        halberd::bg_blocks_restore(rdram_);
         halberd::texture_filter_restore(rdram_, filter_undo_);  // RT64 has read the list (texture_filter.cpp)
     }
 

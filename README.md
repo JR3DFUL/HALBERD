@@ -82,8 +82,9 @@ Settings apply immediately.
 Enable it in Esc > Mods.
 
 - 1 to 4 players, each with its own colour and HUD section.
-- Press START on a controller to join. Hold START for 2 seconds, or unplug the controller, to
-  leave; you keep your health for when you come back.
+- Press START on a controller to join. Hold START for 2 seconds to leave; you keep
+  your health for when you come back. Unplugging the controller can do the same (an option,
+  off by default).
 - Each player joins with full health. Going down costs a life; with none left, you come back
   with half health. This can be turned off.
 - The level ends only when all players are down.
