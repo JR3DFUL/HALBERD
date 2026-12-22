@@ -363,8 +363,10 @@ namespace halberd {
         bool included = false;    // comes with HALBERD (recomp/mods)
         bool live = false;        // switches while the game runs (else at the next start)
         bool on_at_start = false;
+        bool patch = false;       // a ROM patch (patch.bps)
     };
     void mods_prepare();       // before the runtime starts
+    void mods_patch_rom(std::vector<uint8_t>& image);  // before the game code is made
     void mods_before_game();   // before recomp::start_game
     bool mods_with_code();     // one of the mods that are on has game code
     bool mods_load_failed(const std::string& message);

@@ -77,6 +77,10 @@ A mod is a folder with a `mod.json`, or an `.nrm` file, in the data folder's `mo
 [`docs/mod-template`](../docs/mod-template) is a small example with a build script. Mods can hook or
 replace game functions by the names in `symbols/`. Turning on a mod with code needs a restart.
 
+A ROM hack made as a `.bps` patch for the USA version works too: put the `.bps` file in `mods`, start
+HALBERD, turn it on and restart. Your ROM isn't changed. One can be on at a time, and each has its own
+save.
+
 The included mods are in `recomp/mods`. Their code is part of the program.
 
 ## Cheats

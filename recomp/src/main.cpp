@@ -1390,6 +1390,7 @@ int main(int argc, char** argv) {
                 rom->path.string().c_str(), rom->byte_order.c_str(), rom->sha1.c_str(),
                 rom->internal_name.c_str());
 
+        halberd::mods_patch_rom(rom->image);
         halberd::rsp_audio_load(rom->image);
         std::string code_why;
         if (!halberd::game_code_build(std::move(rom->image), code_why)) {

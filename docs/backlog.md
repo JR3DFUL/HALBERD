@@ -26,9 +26,7 @@ Next, in this order
 2. Path tracing.
 3. The included mods as real mod files, made with the tools Kirby 64 modders use.
 4. The Japanese version of the game (needs a dump of it to build and test with).
-5. ROM patches (a mod folder with a patch.bps, e.g. Whispy's Trials): patch the player's ROM
-   in memory before its code is recompiled.
-6. Asset packs: a page for texture packs (RT64's format) with a switch and order for each,
+5. Asset packs: a page for texture packs (RT64's format) with a switch and order for each,
    and dumping textures while playing. Models after that.
 
 Later
