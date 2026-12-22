@@ -865,6 +865,9 @@ bool ride_process(uint8_t* rdram, const recomp_context* ctx, uint32_t proc, uint
         if (!r.through || r.carrier < 0 || rp < 0 || ride_gobj(rdram, rp) != gobj) continue;
         if (proc != word(rdram, kGameObjProcess + 4 * kSlotOf[rp]) || ride_byte(rdram, rp, kRidingWhat + 1) != 0) return false;
         if (rp != 0 && (g.k[rp].fresh_windows > 0 || held(rp) || g.k[rp].ret.active || scene_holds(rdram, rp))) return false;
+        // (the lead once its own start has put it on the room's path: the game's
+        // camera reads its piece of path, func_800FA438, and crashed on none, -1)
+        if (rp == 0 && (static_cast<int32_t>(word(rdram, kRailNode)) < 0 || !node_ok(rdram, word(rdram, kRailNode)))) return false;
         if (rp != 0) enter(rdram, rp, false);
         const uint32_t saved = word(rdram, kOmCurrentObj);
         word(rdram, kOmCurrentObj) = gobj;

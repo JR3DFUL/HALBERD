@@ -328,6 +328,7 @@ const halberd::AddNativeMod g_mod{{
         {"func_801DC98C_ovl17", around_last_boss_camera},
         {"func_801DBA8C_ovl17", around_last_boss_tick},  // Kirby's frame there
         {"func_800FBA98", around_camera},  // a level's camera
+        {"func_800FA438", around_camera_node},  // its settings, from the path
         {"func_800FA5C0", around_camera_focus},
         {"func_800FA92C", around_camera_limits},  // the camera's eye and look-at point
         {"func_80156050_ovl3", around_door},  // Kirby going into a door

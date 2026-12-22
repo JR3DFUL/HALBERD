@@ -1972,6 +1972,18 @@ void ring_fit(uint8_t* rdram, uint32_t state) {
     word(rdram, state + 0x10) = float_bits(2.0f * std::atan((own + g_ring.wider) / kWide) / kRad);
 }
 
+// func_800FA438(slot, state): the camera's settings from the followed slot's
+// piece of path, read with no check. On no piece of this room's path (a
+// Kirby whose start has not run), the settings stay as they were.
+void around_camera_node(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t slot = static_cast<uint32_t>(ctx->r4);
+    if (g_options.on && slot < kSlots) {
+        const uint32_t node = word(rdram, kRailNode + 4 * slot);
+        if (static_cast<int32_t>(node) < 0 || !node_ok(rdram, node)) return;
+    }
+    original(rdram, ctx);
+}
+
 // func_800FBA98: a level's camera, once a tick, for slot 0's place on its
 // path: around a ring, the players' middle instead.
 void around_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
