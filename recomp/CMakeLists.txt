@@ -337,7 +337,7 @@ halberd_shader(PathTraceLightMSPS ${HALBERD_DXC_PS_OPTS})
 halberd_shader(PathTraceLightWholePS ${HALBERD_DXC_PS_OPTS})
 # The picture's effects (src/picture_effects.cpp).
 halberd_shader(EffectMotionVS ${HALBERD_DXC_VS_OPTS})
-foreach (pass Behind BehindMS BlurLay Blur Bright BrightMS Copy CopyMS Down Edges EdgesMS Focus FocusMS Glow GlowMS Half HalfMS Mirror MirrorMS MotionLay Motion MotionMS Nearer NearerMS OcclusionLay OcclusionLayMS Occlusion OcclusionMS Up)
+foreach (pass Behind BehindMS BlurLay Blur Bright BrightMS Copy CopyMS Down Edges EdgesMS Focus FocusMS Glow GlowMS Half HalfMS Mirror MirrorMS MotionLay Motion MotionMS OcclusionLay OcclusionLayMS Occlusion OcclusionMS Up)
     halberd_shader(Effect${pass}PS ${HALBERD_DXC_PS_OPTS})
 endforeach()
 # The screen filter's source image (src/shader_filters.cpp).

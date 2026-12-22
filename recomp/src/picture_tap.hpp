@@ -13,6 +13,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace RT64 {
@@ -26,6 +27,11 @@ struct RenderFramebuffer;
 }
 
 namespace halberd::tap {
+
+// Some of the scene's triangles, as RT64 counts them.
+struct Triangles {
+    uint32_t first, count;
+};
 
 // The picture as it stands. On RT64's workload
 // thread, while it records. Matrices are column-major (M * (x, y, z, 1)).
@@ -45,6 +51,9 @@ struct Picture {
     uint32_t game_width = 320;                 // of the game's framebuffer
     uint32_t color_image = 0;                  // its address
     float rect[4] = {};                        // the 3D area in it: left, top, right, bottom
+    const std::vector<Triangles>* cutouts = nullptr;  // cut-out pictures that fade at their rim (soft_edges_apply)
+    const std::vector<Triangles>* sharp = nullptr;    // see-through things in focus: not drawn yet,
+    std::function<void()> draw_sharp;                 // this does, over the depth of field
     const std::vector<uint32_t>* solid = nullptr;  // the scene's draws (RT64's instanceDrawCallVector)
     bool moving = false;                       // RT64 matched it with the last frame: prev_clip_from_world and its
                                                // vertices' ways (worldVelBuffer) are those since the last picture

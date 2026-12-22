@@ -1967,13 +1967,6 @@ void Capturer::finish() {
     clouds_ = world == 4 && level == 1;
     const uint32_t state = rd32(rdram_, 0x800BE4F0);
     if (state != 15) find_dome(f);  // (not in a level: a cutscene)
-    if (state == 12) {
-        // The level select's marker and labels are flat pictures held over the
-        // notebook: a shadow would fall beside them.
-        for (Material& m : f.materials) {
-            if ((m.flags & kCutout) != 0) m.flags |= kNoShadow;
-        }
-    }
     f.textures.resize(tex_count_);
     f.fb_width = 320;
     f.fb_height = uint16_t(halberd::settings().remove_black_border ? halberd::kBorderCropRows : 240);
@@ -2018,6 +2011,15 @@ void Capturer::finish() {
         const float c[3] = {vw.sun_col[0] / float(vw.sun_count), vw.sun_col[1] / float(vw.sun_count),
                             vw.sun_col[2] / float(vw.sun_count)};
         if (c[0] + c[1] + c[2] > 0.05f) std::memcpy(f.sun_color, c, sizeof(c));
+    }
+    if (state == 12) {
+        // The level select is a table seen from above, its things held a little
+        // over the notebook: lit from beside the camera, their shadows are close.
+        float to[3], up[3], right[3];
+        for (int k = 0; k < 3; k++) right[k] = f.clip_from_world[k * 4], up[k] = f.clip_from_world[k * 4 + 1], to[k] = f.clip_from_world[k * 4 + 3];
+        normalize3(right), normalize3(up), normalize3(to);
+        for (int k = 0; k < 3; k++) f.sun_dir[k] = -to[k] + up[k] * 0.3f - right[k] * 0.22f;
+        normalize3(f.sun_dir);
     }
     if (backdrop_.area >= 0.1f * float(f.fb_width) * float(f.fb_height)) {
         for (int k = 0; k < 3; k++) f.sky_color[k] = backdrop_.sum[k] / backdrop_.area;

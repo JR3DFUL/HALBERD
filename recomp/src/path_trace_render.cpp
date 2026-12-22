@@ -1279,7 +1279,10 @@ struct Gpu {
     plume::RenderDescriptorSetBuilder light_builder;
     std::unique_ptr<plume::RenderPipelineLayout> light_layout;
     std::unique_ptr<plume::RenderDescriptorSet> light_set;
-    std::unique_ptr<plume::RenderPipeline> light, debug, light_whole, debug_whole;  // for the targets RT64 has now
+    std::unique_ptr<plume::RenderPipeline> light, light_whole;  // for the targets RT64 has now
+    std::unique_ptr<plume::RenderTexture> picture;  // before it is lit
+    std::unique_ptr<plume::RenderTextureView> picture_view;
+    uint32_t picture_width = 0, picture_height = 0;
     plume::RenderFormat light_format = plume::RenderFormat::UNKNOWN;
     uint32_t light_samples = 0;
     std::unique_ptr<plume::RenderBuffer> light_params;  // upload heap
@@ -1340,7 +1343,7 @@ struct Gpu {
     float sun = 0.86f, sun_radius = 5.0f, ambient = 0.08f, eye = 0.08f, sky = 0.34f, bounce = 0.9f,
           bounce_ambient = 0.35f, tint = 0.8f, sky_tint = 1.15f, exposure = 1.0f, curve = 1.2f, highlights = 0.5f,
           factor_floor = 0.0f,
-          max_factor = 2.0f, sky_length = 0.35f, bounce_hue = 1.15f, sunlit = 1.0f, most_sun = 1.8f, glow = 1.0f, glow_own = 1.2f;
+          max_factor = 2.0f, sky_length = 0.35f, bounce_hue = 0.25f, sunlit = 1.0f, most_sun = 1.8f, glow = 1.0f, glow_own = 1.2f;
     double stat_ms[kQueryCount] = {};
     double stat_build = 0.0, stat_wall = 0.0, stat_wait = 0.0, stat_off = 0.0, stat_worst = 0.0, stat_longest = 0.0, stat_light = 0.0;
     int stat_traced = 0, stat_shown = 0, stat_missed = 0, stat_waited = 0, stat_between = 0;
@@ -1409,6 +1412,7 @@ bool create_pipelines(Gpu& g) {
     lsb.addStructuredBuffer(2);
     lsb.addStructuredBuffer(3);
     lsb.addTexture(4);
+    lsb.addTexture(5);
     lsb.end();
     g.light_set = lsb.create(device);
     lb.begin();
@@ -1429,7 +1433,7 @@ bool light_pipelines(Gpu& g, plume::RenderFormat format, const plume::RenderMult
     // (Several samples: only an outline's pixels are lit sample by sample.)
     std::unique_ptr<plume::RenderShader> whole = samples.sampleCount > 1 ? PT_SHADER(device, shader_format, PathTraceLightWholePS, "PSMain") : nullptr;
     if (vs == nullptr || ps == nullptr || (samples.sampleCount > 1 && whole == nullptr)) return false;
-    auto graphics = [&](plume::RenderShader* pixel, plume::RenderBlend src, plume::RenderBlend dst) {
+    auto graphics = [&](plume::RenderShader* pixel) {
         plume::RenderGraphicsPipelineDesc desc;
         desc.pipelineLayout = g.light_layout.get();
         desc.vertexShader = vs.get();
@@ -1443,21 +1447,17 @@ bool light_pipelines(Gpu& g, plume::RenderFormat format, const plume::RenderMult
         desc.depthFunction = plume::RenderComparisonFunction::GREATER;
         plume::RenderBlendDesc& blend = desc.renderTargetBlend[0];
         blend.blendEnabled = true;
-        blend.srcBlend = src;
-        blend.dstBlend = dst;
+        blend.srcBlend = plume::RenderBlend::ONE;
+        blend.dstBlend = plume::RenderBlend::ZERO;
         blend.blendOp = plume::RenderBlendOperation::ADD;
         blend.srcBlendAlpha = plume::RenderBlend::ZERO;
         blend.dstBlendAlpha = plume::RenderBlend::ONE;
         blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
         return device->createGraphicsPipeline(desc);
     };
-    using B = plume::RenderBlend;
-    g.light = graphics(ps.get(), B::DEST_COLOR, B::SRC_COLOR);  // twice their product
-    g.light_whole = whole != nullptr ? graphics(whole.get(), B::DEST_COLOR, B::SRC_COLOR) : nullptr;
-    if (g.debug_view != 0) {
-        g.debug = graphics(ps.get(), B::ONE, B::ZERO);
-        g.debug_whole = whole != nullptr ? graphics(whole.get(), B::ONE, B::ZERO) : nullptr;
-    }
+    g.light = graphics(ps.get());
+    g.light_whole = whole != nullptr ? graphics(whole.get()) : nullptr;
+    g.picture = nullptr;
     g.light_format = format;
     g.light_samples = samples.sampleCount;
     return g.light && (whole == nullptr || g.light_whole);
@@ -1752,8 +1752,8 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
     p.picture[2] = g.highlights;
     p.picture[3] = scene->sun_reach;
     p.sun_dir[3] = std::tan(sun_radius);
-    // The sun has the hue of the game's own light, warmed as the legacy
-    // RT64's sun (0.8, 0.75, 0.65); the sky is the backdrop's colour, and
+    // The sun has the hue of the game's own light, a little (it is in the
+    // picture's colours already); the sky is the backdrop's colour, and
     // the ambient light leans toward its hue.
     auto luma = [](const float* c) { return 0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2]; };
     auto hue = [&](const float* c, float* out) {
@@ -1763,12 +1763,12 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
     float sun_hue[3], sky_hue[3];
     hue(scene->sun_color, sun_hue);
     hue(scene->sky_color, sky_hue);
-    const float warm[3] = {1.03f - 0.13f * scene->snow, 1.0f - 0.03f * scene->snow, 0.93f + 0.17f * scene->snow};
+    const float warm[3] = {1.0f - 0.1f * scene->snow, 1.0f - 0.03f * scene->snow, 1.0f + 0.1f * scene->snow};
     const float cold[3] = {1.0f - 0.3f * scene->snow, 1.0f - 0.05f * scene->snow, 1.0f + 0.3f * scene->snow};
     const float sky_luma = luma(scene->sky_color);
     for (int i = 0; i < 3; i++) {
         const float tinted = 1.0f + (std::min(sky_hue[i], 2.0f) - 1.0f) * g.tint;
-        p.sun_color[i] = g.sun * (1.0f + (sun_hue[i] - 1.0f) * 0.4f) * warm[i];  // (its colour is in the picture already)
+        p.sun_color[i] = g.sun * (1.0f + (sun_hue[i] - 1.0f) * 0.4f) * warm[i];
         p.sky_color[i] = g.sky * (sky_luma + (scene->sky_color[i] - sky_luma) * g.sky_tint) * cold[i];
         p.ambient[i] = (g.ambient + scene->fill) * tinted * cold[i] + scene->glare[i];
         p.bounce_light[i] = g.bounce_ambient * tinted;
@@ -2002,8 +2002,7 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Result& a, cons
     l.times[2] = &a == &b ? 0.0f : float(std::clamp((time - a.time) / std::max(b.time - a.time, 1e-6), 0.0, 1.0));
     l.times[3] = 1.0f;
     l.widths[2] = g.debug_view == 9 ? p.width * 0.5f : 1e9f;
-    const bool debug = g.debug_view != 0 && g.debug_view != 9;
-    l.widths[3] = debug ? 1.0f : 0.0f;
+    l.widths[3] = g.debug_view != 0 && g.debug_view != 9 ? 1.0f : 0.0f;
     l.target[0] = p.width, l.target[1] = p.height;
     std::memcpy(g.light_params->map(), &l, sizeof(l));
     const plume::RenderRange written(0, sizeof(l));
@@ -2021,10 +2020,26 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Result& a, cons
     g.light_set->setBuffer(2, b.output.buffer.get(), b.output.size, &view);
     g.light_set->setTexture(3, p.depth->texture.get(), plume::RenderTextureLayout::DEPTH_READ, p.depth->textureView.get());
 
+    // The picture as it is, to read from.
+    if (g.picture == nullptr || g.picture_width != p.color->width || g.picture_height != p.color->height) {
+        g.picture = g.device->createTexture(plume::RenderTextureDesc::ColorTarget(p.color->width, p.color->height, g.light_format, p.color->multisampling));
+        g.picture_view = g.picture->createTextureView(plume::RenderTextureViewDesc::Texture2D(g.light_format));
+        g.picture_width = p.color->width, g.picture_height = p.color->height;
+    }
+    g.light_set->setTexture(4, g.picture.get(), plume::RenderTextureLayout::SHADER_READ, g.picture_view.get());
+
     plume::RenderCommandList* list = p.list;
     list->resetQueryPool(g.light_queries.get(), 0, 2);
     list->writeTimestamp(g.light_queries.get(), 0);
     g.light_timed = true;
+    const plume::RenderTextureBarrier before[] = {{p.color->texture.get(), plume::RenderTextureLayout::COPY_SOURCE},
+                                                  {g.picture.get(), plume::RenderTextureLayout::COPY_DEST}};
+    list->barriers(plume::RenderBarrierStage::COPY, before, 2);
+    list->copyTexture(g.picture.get(), p.color->texture.get());
+    const plume::RenderTextureBarrier after[] = {{p.color->texture.get(), plume::RenderTextureLayout::COLOR_WRITE},
+                                                 {g.picture.get(), plume::RenderTextureLayout::SHADER_READ}};
+    list->barriers(plume::RenderBarrierStage::GRAPHICS, after, 2);
+    list->setFramebuffer(p.framebuffer);
     list->setViewports(plume::RenderViewport(0.0f, 0.0f, p.width, p.height));
     // (What the game's own 3D area is: a black border is not the scene's.)
     list->setScissors(plume::RenderRect(0, 0, int32_t(std::ceil(p.width)), int32_t(std::ceil(p.height))));
@@ -2032,10 +2047,10 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Result& a, cons
     list->setGraphicsDescriptorSet(g.light_set.get(), 0);
     list->setVertexBuffers(0, nullptr, 0, nullptr);
     list->setIndexBuffer(nullptr);
-    list->setPipeline(debug ? g.debug.get() : g.light.get());
+    list->setPipeline(g.light.get());
     list->drawInstanced(3, 1, 0, 0);
     if (g.light_whole != nullptr) {
-        list->setPipeline(debug ? g.debug_whole.get() : g.light_whole.get());
+        list->setPipeline(g.light_whole.get());
         list->drawInstanced(3, 1, 0, 0);
     }
     list->writeTimestamp(g.light_queries.get(), 1);

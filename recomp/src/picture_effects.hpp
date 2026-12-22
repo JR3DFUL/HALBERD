@@ -17,6 +17,7 @@ bool wanted();  // any is on
 // RT64's workload thread (picture_tap.cpp).
 void scene_drawn(const tap::Picture& picture);
 void all_drawn(const tap::Picture& picture);
+bool in_focus(const tap::Picture& picture, float distance, float nearest, float farthest);
 // As RT64 ends, its threads done.
 void shutdown();
 

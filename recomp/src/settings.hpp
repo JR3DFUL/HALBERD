@@ -64,6 +64,13 @@ struct Hotkey {
     bool operator==(const Hotkey&) const = default;
 };
 
+// An effect: its switch, and how strong it is (kept while off).
+struct Effect {
+    bool on = false;
+    int amount = 50;  // percent
+    bool operator==(const Effect&) const = default;
+};
+
 inline constexpr int kPlayerCount = 4;
 
 // How one player plays: on the keyboard, or with a controller of their own.
@@ -113,8 +120,9 @@ struct Settings {
     bool show_fps = false;
     bool effects = true;                 // all of these, path tracing too: off keeps them as they are set
     bool path_tracing = false;           // path_trace_*.cpp
-    // Effects (picture_effects.cpp), percent, 0: off.
-    int ambient_occlusion = 0, bloom = 0, bloom_threshold = 100, depth_of_field = 0, motion_blur = 0, smooth_edges = 0;
+    // Effects (picture_effects.cpp), percent.
+    Effect ambient_occlusion, bloom, depth_of_field, motion_blur, smooth_edges;
+    int bloom_threshold = 100;
 
     // [audio]
     double volume = 100.0;  // percent

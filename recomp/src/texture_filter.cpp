@@ -21,6 +21,10 @@
 // alpha, which goes from 0 to 1 over a texel; RT64 draws every pixel of that
 // rim in full, so its outline is the texels' own stairs. The render modes
 // that draw them (coverage times alpha) are set to blend by that alpha.
+//
+// Path tracing lights what is solid. The body of the cactus enemy is a disc of
+// one colour that the game draws last, as if it were see-through: it is drawn
+// as the bodies of other enemies are, a cut-out picture (solid_bodies_apply).
 
 #include <cstdint>
 #include <unordered_map>
@@ -190,10 +194,39 @@ void halberd::texture_filter_restore(uint8_t* rdram, const std::vector<FilterUnd
     }
 }
 
+void halberd::solid_bodies_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, std::vector<FilterUndo>& undo) {
+    undo.clear();
+    constexpr uint32_t kSeeThrough = 0x005049D8, kCutout = 0x00553078;  // render modes: (AA_ZB_XLU_SURF, AA_ZB_TEX_EDGE)
+    constexpr uint32_t kJob = 0x800DD710, kModelAt = 0x800DF4D0, kSlots = 0x70;  // by slot
+    uint32_t mode_at = 0, prim = 0, combine[2] = {}, model = 0;
+    walk(rdram, dl, ucode_data, [&](uint32_t here, uint8_t op, uint32_t w0, uint32_t w1, bool s2dex) {
+        if (op == kOpMoveWord && (w0 & 0x00FFFFFF) == 0x060010) {
+            model = w1 & 0x00FFFFFF;  // (an object's model is its segment 4)
+        } else if (op == kOpSetOtherModeL || op == kOpRdpSetOtherMode) {
+            const uint32_t len = (w0 & 0xFF) + 1, shift = 32 - ((w0 >> 8) & 0xFF) - len;
+            if (op == kOpRdpSetOtherMode || shift + len == 32) mode_at = op == kOpRdpSetOtherMode || shift <= 3 ? here + 4 : 0;
+        } else if (op == 0xFA) {
+            prim = w1;
+        } else if (op == 0xFC) {
+            combine[0] = w0, combine[1] = w1;
+        } else if (draws_triangles(op, s2dex) && mode_at != 0) {
+            const uint32_t word = rd32(rdram, mode_at);
+            if ((word & ~7u) != kSeeThrough || (prim & 0xFF) != 0xFF || combine[0] != kBodyCombine[0] || combine[1] != kBodyCombine[1]) return;
+            for (uint32_t s = 0; s < kSlots; s++) {
+                const uint32_t job = rd32(rdram, kJob + 4 * s);
+                if ((rd32(rdram, kModelAt + 4 * s) & 0x00FFFFFF) != model || job < 0x17 || job > 0x19) continue;  // (enemies, bosses)
+                undo.push_back({mode_at, word});
+                wr32(rdram, mode_at, kCutout | (word & 7));
+                break;
+            }
+        }
+    });
+}
+
 void halberd::soft_edges_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, std::vector<FilterUndo>& undo) {
     undo.clear();
     const Settings& s = settings();
-    if (!s.effects || s.smooth_edges == 0) return;
+    if (!s.effects || !s.smooth_edges.on) return;
     uint32_t current = 0;  // the address of the render mode in effect, 0 if none in this task
     bool two_cycles = false;
     walk(rdram, dl, ucode_data, [&](uint32_t here, uint8_t op, uint32_t w0, uint32_t w1, bool s2dex) {

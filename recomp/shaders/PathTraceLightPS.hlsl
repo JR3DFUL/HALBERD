@@ -7,8 +7,11 @@
 // the light is that of the traced pixels on the same surface, moved to
 // where it is in the picture. So it keeps the picture's edges, whatever the
 // tracer's resolution and however long ago the light was traced. The light
-// of two moments, one before the picture and one after it, is blended. The
-// blend state does the multiply: twice the picture times half the factor.
+// of two moments, one before the picture and one after it, is blended.
+//
+// A colour that light takes past the brightest there is would bleach: its
+// strongest part stays where it is while the others go on. So it is only as
+// bright as it can be with its hue (vivid()).
 
 struct LightCB {
     float4 worldFromTarget[4];  // columns: (pixel x, pixel y, depth, 1) -> the world
@@ -23,8 +26,10 @@ StructuredBuffer<float4> gFirst : register(t2);   // 3 x pixels: factor + what i
 StructuredBuffer<float4> gSecond : register(t3);
 #ifdef PT_SAMPLES
 Texture2DMS<float> gDepth : register(t4);
+Texture2DMS<float4> gPicture : register(t5);  // the picture before
 #else
 Texture2D<float> gDepth : register(t4);
+Texture2D<float4> gPicture : register(t5);
 #endif
 
 float3 unpackNormal(uint v) {
@@ -165,6 +170,15 @@ float3 lightOf(uint which, float3 p, float3 n) {
     return (r.weight > 0.0f) ? r.sum / r.weight : 1.0f;
 }
 
+float3 vivid(float3 colour, float3 factor) {
+    const float3 lit = colour * factor;
+    const float high = max(lit.r, max(lit.g, lit.b));
+    const float knee = 0.9f, rest = 1.0f - knee;
+    const float3 shown = (high > knee) ? lit * ((knee + rest * (1.0f - exp((knee - high) / rest))) / high) : lit;
+    const float grey = dot(shown, float3(0.299f, 0.587f, 0.114f));
+    return saturate(lerp(grey.xxx, shown, 1.08f));
+}
+
 float4 PSMain(in float4 pos : SV_Position
 #if defined(PT_SAMPLES) && !defined(PT_WHOLE)
     , in uint s : SV_SampleIndex
@@ -203,5 +217,10 @@ float4 PSMain(in float4 pos : SV_Position
     if (gLight.widths.w != 0.0f) {
         return float4(factor, 1.0f);
     }
-    return float4(lerp(1.0f, max(factor, 0.0f), gLight.times.w) * 0.5f, 1.0f);
+#ifdef PT_SAMPLES
+    const float3 colour = gPicture.Load(c, s).rgb;
+#else
+    const float3 colour = gPicture.Load(int3(c, 0)).rgb;
+#endif
+    return float4(vivid(colour, lerp(1.0f, max(factor, 0.0f), gLight.times.w)), 1.0f);
 }

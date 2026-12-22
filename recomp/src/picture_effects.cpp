@@ -9,11 +9,12 @@
 //     vertices, with how far each went since the last picture; each thing
 //     then trails behind itself (EffectMotion*). RT64 knows the ways only
 //     while it draws pictures in between the game's frames;
-//   - smooth edges: outlines blurred along the way they run (EffectEdges);
+//   - smooth edges: the outlines of cut-out pictures blurred along the way they
+//     run (EffectEdges), after soft_edges_apply (texture_filter.cpp);
 //   - depth of field: a blur by how far a pixel is before or behind what is
-//     looked at, the first Kirby (EffectFocus, EffectBlur*), see-through
-//     things and those without depth by where they are themselves
-//     (EffectNearer, EffectBehind);
+//     looked at, the first Kirby (EffectFocus, EffectBlur*), things without
+//     depth by where they are themselves (EffectBehind). See-through things
+//     in focus are drawn after it (in_focus, picture_tap.cpp);
 //   - bloom: what gives off light, halved in size again and again and added
 //     back (EffectDown, EffectUp). That is the triangles path tracing knows to
 //     glow (Frame::shining; the capture runs for them), and what flames and
@@ -65,8 +66,6 @@
 #include "halberd_shaders/EffectMotionMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionVS.hlsl.spirv.h"
-#include "halberd_shaders/EffectNearerMSPS.hlsl.spirv.h"
-#include "halberd_shaders/EffectNearerPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectOcclusionLayMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectOcclusionLayPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectOcclusionMSPS.hlsl.spirv.h"
@@ -97,8 +96,6 @@
 #include "halberd_shaders/EffectMotionMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionVS.hlsl.dxil.h"
-#include "halberd_shaders/EffectNearerMSPS.hlsl.dxil.h"
-#include "halberd_shaders/EffectNearerPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectOcclusionLayMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectOcclusionLayPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectOcclusionMSPS.hlsl.dxil.h"
@@ -130,8 +127,6 @@
 #include "halberd_shaders/EffectMotionMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionVS.hlsl.metal.h"
-#include "halberd_shaders/EffectNearerMSPS.hlsl.metal.h"
-#include "halberd_shaders/EffectNearerPS.hlsl.metal.h"
 #include "halberd_shaders/EffectOcclusionLayMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectOcclusionLayPS.hlsl.metal.h"
 #include "halberd_shaders/EffectOcclusionMSPS.hlsl.metal.h"
@@ -191,7 +186,7 @@ struct Blob {
     Blob { name##BlobSPIRV, FX_DXIL(name), FX_METAL(name), sizeof(name##BlobSPIRV), FX_DXIL_SIZE(name), FX_METAL_SIZE(name) }
 
 enum Pass {
-    kOcclusion, kOcclusionLay, kMotion, kCopy, kMotionLay, kEdges, kFocus, kNearer, kBehind, kBlur, kBlurLay, kHalf, kGlow, kMirror, kBright, kDown, kUp, kUpLay, kPassCount
+    kOcclusion, kOcclusionLay, kMotion, kCopy, kMotionLay, kEdges, kFocus, kBehind, kBlur, kBlurLay, kHalf, kGlow, kMirror, kBright, kDown, kUp, kUpLay, kPassCount
 };
 
 struct Image {
@@ -204,7 +199,7 @@ struct Image {
 
 constexpr int kMips = 6;
 
-constexpr uint32_t kMarks = 10;
+constexpr uint32_t kMarks = 12;
 constexpr auto kTell = std::chrono::seconds(60);
 struct State {
     RT64::Application* app = nullptr;
@@ -218,7 +213,7 @@ struct State {
     std::unique_ptr<plume::RenderBuffer> constants;  // upload heap
     std::vector<std::unique_ptr<plume::RenderDescriptorSet>> sets;  // one for each pass of a picture
     size_t used = 0;
-    Image occlusion, copy, motion, focus, blur, nearer, half, glow, bloom[kMips];
+    Image occlusion, copy, motion, focus, blur, half, glow, bloom[kMips];
     bool half_made = false;  // of this picture
 
     // How long each effect takes, for the log.
@@ -264,7 +259,6 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
         {kMotionLay, FX_BLOB(EffectMotionLayPS), true, format, B::ONE, B::ZERO},
         {kEdges, many ? FX_BLOB(EffectEdgesMSPS) : FX_BLOB(EffectEdgesPS), true, format, B::SRC_ALPHA, B::INV_SRC_ALPHA},
         {kFocus, many ? FX_BLOB(EffectFocusMSPS) : FX_BLOB(EffectFocusPS), false, kColour, B::ONE, B::ZERO},
-        {kNearer, many ? FX_BLOB(EffectNearerMSPS) : FX_BLOB(EffectNearerPS), false, kColour, B::ONE, B::ZERO},
         {kBehind, many ? FX_BLOB(EffectBehindMSPS) : FX_BLOB(EffectBehindPS), false, kColour, B::ZERO, B::ONE},
         {kBlur, FX_BLOB(EffectBlurPS), false, kColour, B::ONE, B::ZERO},
         {kBlurLay, FX_BLOB(EffectBlurLayPS), true, format, B::SRC_ALPHA, B::INV_SRC_ALPHA},
@@ -278,7 +272,7 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
     };
     for (const Kind& k : kinds) {
         const std::unique_ptr<plume::RenderShader> pixel = shader(k.blob, "PSMain");
-        plume::RenderShader* vertex = k.pass == kMotion || k.pass == kGlow || k.pass == kMirror || k.pass == kNearer || k.pass == kBehind ? scene.get() : whole.get();
+        plume::RenderShader* vertex = k.pass == kMotion || k.pass == kGlow || k.pass == kMirror || k.pass == kEdges || k.pass == kBehind ? scene.get() : whole.get();
         if (pixel == nullptr || vertex == nullptr) return false;
         plume::RenderGraphicsPipelineDesc desc;
         desc.pipelineLayout = s.layout.get();
@@ -363,7 +357,7 @@ struct Amounts {
 };
 Amounts amounts() {
     const halberd::Settings& s = halberd::settings();
-    auto part = [&](int v) { return !s.effects ? 0.0f : float(std::clamp(v, 0, 100)) / 100.0f; };
+    auto part = [&](const halberd::Effect& e) { return !s.effects || !e.on ? 0.0f : float(std::clamp(e.amount, 0, 100)) / 100.0f; };
     return {part(s.bloom), part(s.depth_of_field), part(s.ambient_occlusion), part(s.motion_blur), part(s.smooth_edges)};
 }
 
@@ -405,7 +399,7 @@ public:
         if (first != nullptr) set->setTexture(3, first->texture.get(), Layout::SHADER_READ, first->view.get());
         if (second != nullptr) set->setTexture(4, second->texture.get(), Layout::SHADER_READ, second->view.get());
         set->setSampler(5, s_.sampler.get());
-        if (pass == kMotion || pass == kGlow || pass == kMirror || pass == kNearer || pass == kBehind) {
+        if (pass == kMotion || pass == kGlow || pass == kMirror || pass == kEdges || pass == kBehind) {
             const RT64::WorkloadQueue& queue = *p_.queue;
             const RT64::OutputBuffers& out = queue.workloads[queue.gameFrames[queue.curFrameIndex].workloads[0]].outputBuffers;
             const plume::RenderBufferStructuredView view(16);
@@ -447,14 +441,6 @@ public:
         if (frame != nullptr) half_triangles(frame->shining);
     }
 
-    // Those of see-through things, half as large; `before`: the picture
-    // without them.
-    void draw_nearer(Image& to, Image& before, const halberd::pt::Frame* frame) {
-        begin(kNearer, &to, &before, nullptr, {}, true);
-        p_.list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
-        if (frame != nullptr) half_triangles(frame->see_through);
-    }
-
     // Those without depth behind the rest, into the half-sized picture of
     // what is out of focus.
     void draw_behind(Image& to, const halberd::pt::Frame* frame) {
@@ -463,8 +449,25 @@ public:
         half_triangles(frame->backdrop);
     }
 
-    // Water and ice, with `picture` as it is without the reflections.
-    void draw_mirrors(Image& picture, const halberd::pt::Frame& frame) {
+    // The outlines of cut-out pictures; `picture`: as it is.
+    void draw_edges(Image& picture, float amount) {
+        begin(kEdges, nullptr, &picture, nullptr, {}, false);
+        const RT64::FramebufferRenderer& r = *p_.queue->framebufferRenderer;
+        p_.list->setIndexBuffer(&r.indexBufferView);
+        const RT64::InstanceDrawCall& call = r.instanceDrawCallVector[p_.solid->front()];
+        if (call.type != RT64::InstanceDrawCall::Type::IndexedTriangles) return;
+        for (const halberd::tap::Triangles& t : *p_.cutouts) {
+            if ((t.first + t.count) * 3 * sizeof(uint32_t) > r.indexBufferView.size) continue;
+            PassConstants c;
+            c.size[0] = float(picture.width), c.size[1] = float(picture.height);
+            c.more[0] = amount;
+            triangles(call, c, t.first * 3, t.count * 3);
+        }
+    }
+
+    // Water and ice, with `picture` as it is without the reflections: those
+    // drawn over the depth of field (Picture::sharp), or the others.
+    void draw_mirrors(Image& picture, const halberd::pt::Frame& frame, bool sharp) {
         begin(kMirror, nullptr, &picture, nullptr, {}, false);
         const RT64::FramebufferRenderer& r = *p_.queue->framebufferRenderer;
         p_.list->setIndexBuffer(&r.indexBufferView);
@@ -472,6 +475,7 @@ public:
         if (call.type != RT64::InstanceDrawCall::Type::IndexedTriangles) return;
         for (const halberd::pt::Mirror& m : frame.mirrors) {
             if ((m.first + m.count) * 3 * sizeof(uint32_t) > r.indexBufferView.size) break;
+            if (is_sharp(m.first) != sharp) continue;
             PassConstants c;
             c.size[0] = m.shine, c.size[1] = m.bends;
             c.size[2] = float(picture.width), c.size[3] = float(picture.height);
@@ -481,6 +485,10 @@ public:
     }
 
 private:
+    bool is_sharp(uint32_t triangle) const {
+        return std::any_of(p_.sharp->begin(), p_.sharp->end(), [&](const auto& t) { return triangle >= t.first && triangle < t.first + t.count; });
+    }
+
     void begin_scene(Pass pass, Image& to) {
         begin(pass, &to, nullptr, nullptr, {}, false);
         p_.list->setViewports(plume::RenderViewport(0.0f, 0.0f, p_.width, p_.height));
@@ -562,18 +570,20 @@ void start_timing(State& s, const Picture& p) {
 // too, part of the way.
 struct Focus {
     float distance = 0.0f, sharp = 0.0f;
+    bool planet = false;  // a planet, with all that is around it
 };
 
-// The planet and the level select have no Kirby: what is in the middle of the
-// picture there, moving on to the next one.
+// The planet and the level select have no Kirby: what most of the middle of
+// the picture is there (Rock Star's pieces float before one another), moving
+// on to the next one.
 Focus middle(const Picture& p, float sharp) {
     static uint64_t of = ~0ull;
     static float now = 0.0f;
     if (of == p.workload) return {now, sharp};
     const std::shared_ptr<const halberd::pt::Frame> frame = halberd::pt::frame_of(p.workload);
     if (frame == nullptr) return {now, sharp};
-    constexpr float kPoints[][2] = {{0.0f, 0.0f}, {-0.12f, 0.0f}, {0.12f, 0.0f}, {0.0f, 0.15f}, {0.0f, -0.15f}};
-    std::array<float, std::size(kPoints)> ways;
+    constexpr int kAcross = 9;
+    std::array<float, kAcross * kAcross> ways;
     ways.fill(1e9f);
     for (const halberd::pt::Triangle& t : frame->triangles) {
         float at[3][2], w[3];
@@ -589,15 +599,16 @@ Focus middle(const Picture& p, float sharp) {
         const float area = (at[1][0] - at[0][0]) * (at[2][1] - at[0][1]) - (at[2][0] - at[0][0]) * (at[1][1] - at[0][1]);
         if (std::fabs(area) < 1e-9f) continue;
         for (size_t i = 0; i < ways.size(); i++) {
-            const float x = kPoints[i][0] - at[0][0], y = kPoints[i][1] - at[0][1];
+            const float x = (float(int(i) % kAcross) / float(kAcross - 1) - 0.5f) * 0.7f - at[0][0], y = (float(int(i) / kAcross) / float(kAcross - 1) - 0.5f) * 0.9f - at[0][1];
             const float b = (x * (at[2][1] - at[0][1]) - y * (at[2][0] - at[0][0])) / area, c = (y * (at[1][0] - at[0][0]) - x * (at[1][1] - at[0][1])) / area;
             if (b < 0.0f || c < 0.0f || b + c > 1.0f) continue;
             ways[i] = std::min(ways[i], 1.0f / ((1.0f - b - c) / w[0] + b / w[1] + c / w[2]));
         }
     }
     std::sort(ways.begin(), ways.end());
-    const float to = ways[ways.size() / 2] < 1e9f ? ways[ways.size() / 2] : ways[0] < 1e9f ? ways[0] : now;
-    now = now <= 0.0f || p.workload > of + 30 ? to : now + (to - now) * 0.15f;
+    const size_t seen = size_t(std::lower_bound(ways.begin(), ways.end(), 1e9f) - ways.begin());
+    const float to = seen > 4 ? ways[seen / 2] : now;
+    now = now <= 0.0f || p.workload > of + 30 ? to : now + (to - now) * 0.08f;
     of = p.workload;
     return {now, sharp};
 }
@@ -608,7 +619,11 @@ Focus looked_at(const Picture& p) {
     const uint8_t* rdram = p.app->core.RDRAM;
     uint32_t job, state;
     std::memcpy(&state, rdram + (kState & 0xFFFFFF), 4);
-    if (state == kPlanets) return middle(p, 0.3f);
+    if (state == kPlanets) {
+        Focus planet = middle(p, 0.4f);
+        planet.planet = true;
+        return planet;
+    }
     if (state == kLevels) return middle(p, 0.45f);  // (the notebook and all that lies on it)
     std::memcpy(&job, rdram + (kJob & 0xFFFFFF), 4);
     if (job != 0x12) return {};
@@ -674,7 +689,7 @@ void halberd::effects::scene_drawn(const tap::Picture& p) {
         start_timing(*g_state, p);
     }
     const Amounts a = amounts();
-    if (a.occlusion + a.bloom + a.field <= 0.0f || !ready(p)) return;
+    if (a.occlusion + a.bloom <= 0.0f || !ready(p)) return;
     State& s = *g_state;
     Painter paint(s, p);
     mark(s, p, "");
@@ -685,7 +700,7 @@ void halberd::effects::scene_drawn(const tap::Picture& p) {
         paint.draw(kOcclusionLay, nullptr, &s.occlusion, nullptr, {});
         mark(s, p, "ambient occlusion");
     }
-    if (a.bloom + a.field > 0.0f) {
+    if (a.bloom > 0.0f) {
         size_image(s, s.half, width, height, kColour);
         paint.draw(kHalf, &s.half, nullptr, nullptr, {}, true);
         paint.set_color(false);
@@ -698,26 +713,26 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
     const Amounts a = amounts();
     const bool motion = a.motion > 0.0f && p.moving && !p.solid->empty();
     const std::shared_ptr<const halberd::pt::Frame> frame = halberd::pt::enabled() || a.bloom + a.field > 0.0f ? halberd::pt::frame_of(p.workload) : nullptr;
-    const bool field = a.field > 0.0f && g_state != nullptr && g_state->half_made && looked_at(p).distance > 0.0f;
+    const bool field = a.field > 0.0f && looked_at(p).distance > 0.0f;
+    const bool edges = a.edges > 0.0f && !p.cutouts->empty() && !p.solid->empty();
     const bool mirrors = halberd::pt::enabled() && frame != nullptr && !frame->mirrors.empty() && !p.solid->empty();
-    if ((!motion && !mirrors && !field && a.bloom + a.edges <= 0.0f) || !ready(p)) return;
+    if ((!motion && !mirrors && !field && !edges && a.bloom <= 0.0f) || !ready(p)) return;
     State& s = *g_state;
     const uint32_t width = uint32_t(p.rect[2] - p.rect[0]), height = uint32_t(p.rect[3] - p.rect[1]);
     Painter paint(s, p);
     mark(s, p, "");
     const uint32_t w = uint32_t(std::ceil(p.width)), h = uint32_t(std::ceil(p.height));
-    if (mirrors) {
+    const auto reflect = [&](bool sharp) {
         size_image(s, s.copy, w, h, kColour);
         paint.draw(kCopy, &s.copy, nullptr, nullptr, {}, true);
-        paint.draw_mirrors(s.copy, *frame);
+        paint.draw_mirrors(s.copy, *frame, sharp);
         mark(s, p, "reflections");
-    }
-    if (a.edges > 0.0f) {
+    };
+    if (mirrors) reflect(false);
+    if (edges) {
         size_image(s, s.copy, w, h, kColour);
         paint.draw(kCopy, &s.copy, nullptr, nullptr, {}, true);
-        PassConstants c;
-        c.more[0] = a.edges;
-        paint.draw(kEdges, nullptr, &s.copy, nullptr, c);
+        paint.draw_edges(s.copy, a.edges);
         mark(s, p, "smooth edges");
     }
     if (motion) {
@@ -731,13 +746,16 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
     if (field) {
         size_image(s, s.focus, width / 2, height / 2, kColour);
         size_image(s, s.blur, width / 2, height / 2, kColour);
-        size_image(s, s.nearer, width / 2, height / 2, kColour);
-        paint.draw_nearer(s.nearer, s.half, frame.get());
-        paint.draw(kFocus, &s.focus, &s.nearer, nullptr, {}, true);
+        paint.draw(kFocus, &s.focus, nullptr, nullptr, {}, true);
         paint.draw_behind(s.focus, frame.get());
         paint.draw(kBlur, &s.blur, &s.focus, nullptr, {});
-        paint.draw(kBlurLay, nullptr, &s.blur, &s.nearer, {});
+        paint.draw(kBlurLay, nullptr, &s.blur, nullptr, {});
         mark(s, p, "depth of field");
+    }
+    if (!p.sharp->empty()) {
+        paint.set_color(false);
+        p.draw_sharp();
+        if (mirrors) reflect(true);
     }
     if (a.bloom > 0.0f && s.half_made) {
         size_image(s, s.glow, width / 2, height / 2, kColour);
@@ -761,6 +779,17 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
     paint.set_color(false);
     for (uint32_t i = s.marked; i < kMarks; i++) p.list->writeTimestamp(s.queries.get(), i);  // (all are read)
     s.timed = true;
+}
+
+// Whether a see-through thing this far from the camera (on the whole, and
+// its nearest and farthest) is drawn over the blur, as it is.
+bool halberd::effects::in_focus(const tap::Picture& p, float distance, float nearest, float farthest) {
+    if (amounts().field <= 0.0f || distance <= 0.0f) return false;
+    const Focus f = looked_at(p);
+    if (f.distance <= 0.0f) return false;
+    const auto off = [&](float w) { return std::fabs(w - f.distance) / std::max(w, 1e-3f) - f.sharp; };
+    if (f.planet) return off(distance) < 0.0f;
+    return off(distance) < 0.14f && off(nearest) < 0.2f && off(farthest) < 0.2f;
 }
 
 void halberd::effects::shutdown() {

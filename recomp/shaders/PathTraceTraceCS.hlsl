@@ -24,10 +24,12 @@
 #define STAGE_GLOW 4u
 #define STAGE_DONE 5u
 
-// Bounced light keeps the surface's hue, a little deeper than it is.
-float3 bounced(float3 c) {
+// Light that comes off a surface, with so much of the surface's hue: a little
+// for sunlight (all of it would turn what stands on grass green), more than
+// it has for what gives off light itself.
+float3 bounced(float3 c, float hue) {
     const float l = luminance(c);
-    return max(l + (c - l) * gParams.colour.x, 0.0f) * gParams.bounceLight.w;
+    return max(l + (c - l) * hue, 0.0f) * gParams.bounceLight.w;
 }
 
 // The light of glow i at a surface, and the way there.
@@ -149,11 +151,11 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             bn = (dot(bn, bg) < 0.0f) ? -bn : bn;
             const float gives = asfloat(gMaterials[bt.material * 2 + 1].z);
             if (gives > 0.0f) {  // lava, a lamp
-                indirect = bounced(surfaceAlbedo(bt).rgb) * gives;
+                indirect = bounced(surfaceAlbedo(bt).rgb, 1.15f) * gives;
                 bounceLight = 0.0f;
             }
             else {
-            bounceAlbedo = bounced(surfaceAlbedo(bt).rgb);
+            bounceAlbedo = bounced(surfaceAlbedo(bt).rgb, gParams.colour.x);
             bounceLight = dot(bn, sunDir);
             bounceLight = ((gMaterials[bt.material * 2].y & PT_MAT_CLOUD) != 0u) ? abs(bounceLight) * 0.4f : max(bounceLight, 0.0f);
             indirect = bounceAlbedo * (gParams.sunColor.rgb * bounceLight + gParams.bounceLight.rgb);

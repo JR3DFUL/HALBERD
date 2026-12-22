@@ -129,16 +129,21 @@ effects = true
 # Path tracing: ray traced sun and sky shadows and bounce light on top of
 # the game's picture (any GPU; HALBERD's own, RT64 has none yet).
 path_tracing = false
-# Effects on the 3D picture, in percent (0: off). Motion blur needs a refresh
-# rate above the game's own.
-ambient_occlusion = 0
-bloom = 0
+# Effects on the 3D picture: on or off, and how much, in percent. Motion blur
+# needs a refresh rate above the game's own.
+ambient_occlusion_on = false
+ambient_occlusion = 50
+bloom_on = false
+bloom = 50
 # How bright something is that blooms: 100 is only what gives off light, less
 # takes in more of the picture.
 bloom_threshold = 100
-depth_of_field = 0
-motion_blur = 0
-smooth_edges = 0
+depth_of_field_on = false
+depth_of_field = 50
+motion_blur_on = false
+motion_blur = 50
+smooth_edges_on = false
+smooth_edges = 50
 
 [audio]
 # Volume in percent: 0 (mute) to 100 (full).
@@ -668,6 +673,17 @@ private:
         get_bool("window", "menu_pauses_game", s_.menu_pauses_game);
     }
 
+    // An effect's switch and strength; an older file has the strength alone, 0 for off.
+    void get_effect(const std::string& key, Effect& out) {
+        const std::string on = key + "_on";
+        if (find("graphics", key.c_str()) == nullptr) return get_bool("graphics", on.c_str(), out.on);
+        int amount = out.amount;
+        get_int("graphics", key.c_str(), amount, 0, 100);
+        out.on = amount > 0;
+        if (amount > 0) out.amount = amount;
+        get_bool("graphics", on.c_str(), out.on);
+    }
+
     void graphics() {
         const char* g = "graphics";
         get_enum(g, "api", s_.api, kApiNames);
@@ -709,12 +725,12 @@ private:
         get_bool(g, "effects", s_.effects);
         get_bool(g, "path_tracing", s_.path_tracing);
         known_.insert("graphics.tilt_shift");  // (older files)
-        get_int(g, "ambient_occlusion", s_.ambient_occlusion, 0, 100);
-        get_int(g, "bloom", s_.bloom, 0, 100);
+        get_effect("ambient_occlusion", s_.ambient_occlusion);
+        get_effect("bloom", s_.bloom);
         get_int(g, "bloom_threshold", s_.bloom_threshold, 0, 100);
-        get_int(g, "depth_of_field", s_.depth_of_field, 0, 100);
-        get_int(g, "motion_blur", s_.motion_blur, 0, 100);
-        get_int(g, "smooth_edges", s_.smooth_edges, 0, 100);
+        get_effect("depth_of_field", s_.depth_of_field);
+        get_effect("motion_blur", s_.motion_blur);
+        get_effect("smooth_edges", s_.smooth_edges);
 
         if (s_.supersampling > 1 && s_.resolution == ResolutionMode::Window) {
             problem(find(g, "supersampling"),
@@ -1218,12 +1234,17 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.show_fps != b.show_fps, "graphics", "show_fps", boolean(b.show_fps));
     add(a.effects != b.effects, "graphics", "effects", boolean(b.effects));
     add(a.path_tracing != b.path_tracing, "graphics", "path_tracing", boolean(b.path_tracing));
-    add(a.ambient_occlusion != b.ambient_occlusion, "graphics", "ambient_occlusion", std::to_string(b.ambient_occlusion));
-    add(a.bloom != b.bloom, "graphics", "bloom", std::to_string(b.bloom));
+    add(a.ambient_occlusion.on != b.ambient_occlusion.on, "graphics", "ambient_occlusion_on", boolean(b.ambient_occlusion.on));
+    add(a.ambient_occlusion.amount != b.ambient_occlusion.amount, "graphics", "ambient_occlusion", std::to_string(b.ambient_occlusion.amount));
+    add(a.bloom.on != b.bloom.on, "graphics", "bloom_on", boolean(b.bloom.on));
+    add(a.bloom.amount != b.bloom.amount, "graphics", "bloom", std::to_string(b.bloom.amount));
     add(a.bloom_threshold != b.bloom_threshold, "graphics", "bloom_threshold", std::to_string(b.bloom_threshold));
-    add(a.depth_of_field != b.depth_of_field, "graphics", "depth_of_field", std::to_string(b.depth_of_field));
-    add(a.motion_blur != b.motion_blur, "graphics", "motion_blur", std::to_string(b.motion_blur));
-    add(a.smooth_edges != b.smooth_edges, "graphics", "smooth_edges", std::to_string(b.smooth_edges));
+    add(a.depth_of_field.on != b.depth_of_field.on, "graphics", "depth_of_field_on", boolean(b.depth_of_field.on));
+    add(a.depth_of_field.amount != b.depth_of_field.amount, "graphics", "depth_of_field", std::to_string(b.depth_of_field.amount));
+    add(a.motion_blur.on != b.motion_blur.on, "graphics", "motion_blur_on", boolean(b.motion_blur.on));
+    add(a.motion_blur.amount != b.motion_blur.amount, "graphics", "motion_blur", std::to_string(b.motion_blur.amount));
+    add(a.smooth_edges.on != b.smooth_edges.on, "graphics", "smooth_edges_on", boolean(b.smooth_edges.on));
+    add(a.smooth_edges.amount != b.smooth_edges.amount, "graphics", "smooth_edges", std::to_string(b.smooth_edges.amount));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
     add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
         boolean(b.remove_black_border));

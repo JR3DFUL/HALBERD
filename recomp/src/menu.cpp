@@ -800,22 +800,27 @@ void effect_rows(halberd::Settings& s) {
     row("All Effects");
     ImGui::Checkbox("##effects", &s.effects);
     ImGui::BeginDisabled(!s.effects);
-    const auto effect = [&](const char* name, int& value) {
-        const bool under = &value == &s.bloom_threshold;
-        const bool usable = s.effects && (!under || s.bloom > 0);
-        sub_row(name, usable, under ? 2 : 1);
+    // Its switch, then how strong it is.
+    const auto effect = [&](const char* name, halberd::Effect& e) {
+        sub_row(name, s.effects && e.on);
         ImGui::PushID(name);
-        ImGui::BeginDisabled(!usable);
-        ImGui::SliderInt("##value", &value, 0, 100, value == 0 && !under ? "Off" : "%d%%");
+        ImGui::Checkbox("##on", &e.on);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::BeginDisabled(!e.on);
+        ImGui::SliderInt("##amount", &e.amount, 1, 100, "%d%%");
         ImGui::EndDisabled();
         ImGui::PopID();
     };
     effect("Ambient Occlusion", s.ambient_occlusion);
     effect("Bloom", s.bloom);
-    effect("Bloom Threshold", s.bloom_threshold);
+    sub_row("Bloom Threshold", s.effects && s.bloom.on, 2);
+    ImGui::BeginDisabled(!s.bloom.on);
+    ImGui::SliderInt("##threshold", &s.bloom_threshold, 0, 100, "%d%%");
+    ImGui::EndDisabled();
     effect("Depth of Field", s.depth_of_field);
     effect("Motion Blur", s.motion_blur);
-    sub_row("Path Tracing (Beta)", s.effects);
+    sub_row("Path Tracing (Beta)", s.effects && s.path_tracing);
     ImGui::Checkbox("##rt", &s.path_tracing);
     effect("Smooth Edges", s.smooth_edges);
     ImGui::EndDisabled();
