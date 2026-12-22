@@ -229,7 +229,9 @@ constexpr uint32_t kKeebyModelCopies = 11;        // up to 0x80AF0400, below bor
 constexpr uint32_t kKeebyPalettes = 0x80AF8000;
 constexpr uint32_t kKeebyPaletteSlots = 128;
 static_assert(kKeebyPalettes >= kKeebyModels + kKeebyModelBytes * kKeebyModelCopies);
-static_assert(kKeebyPalettes + 32 * kKeebyPaletteSlots <= 0x80B00000);
+// Then his faces with whole eyes (kirby_colors.cpp), up to 64 x 64 4-bit pixels.
+constexpr uint32_t kFaces = kKeebyPalettes + 32 * kKeebyPaletteSlots, kFaceBytes = 0x800, kFaceSlots = 14;
+static_assert(kFaces + kFaceBytes * kFaceSlots <= 0x80B00000);
 
 // ---------------------------------------------------------------- RDRAM
 // N64Recomp keeps RDRAM as native-endian 32-bit words (byte address ^ 3).
@@ -1307,6 +1309,42 @@ uint32_t keeby_palette(uint8_t* rdram, uint32_t src, int person, uint32_t colour
     return dst;
 }
 
+// A player's copy of a 4-bit picture, if it is one of Kirby's faces and its
+// player's eyes are whole; 0 if not. Kept by source and what it holds.
+uint32_t keeby_face(uint8_t* rdram, uint32_t src, int person) {
+    struct Face {
+        uint32_t src = 0, sum = 0, tick = 0;
+    };
+    static std::array<Face, kFaceSlots> faces;
+    static std::array<Face, 32> others;  // seen, and no such face
+    static uint32_t tick = 0;
+    if (!recoloured(person) || !halberd::kirby_look(person).whole_eyes) return 0;
+    src &= 0x00FFFFFF;
+    if (src == 0 || (src & 3) != 0 || src + kFaceBytes > 0x00800000) return 0;
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < kFaceBytes; i += 4) sum = sum * 31 + word(rdram, 0x80000000u | (src + i));
+    tick++;
+    for (Face& f : others) {
+        if (f.src == src && f.sum == sum) return f.tick = tick, 0;
+    }
+    auto oldest = [](auto& list) { return std::min_element(list.begin(), list.end(), [](const Face& a, const Face& b) { return a.tick < b.tick; }); };
+    auto at = std::find_if(faces.begin(), faces.end(), [&](const Face& f) { return f.src == src && f.sum == sum; });
+    if (at == faces.end()) {
+        uint8_t bytes[kFaceBytes];
+        for (uint32_t i = 0; i < kFaceBytes; i++) bytes[i] = byte_at(rdram, 0x80000000u | (src + i));
+        if (!halberd::kirby_whole_eyes(bytes, 32) && !halberd::kirby_whole_eyes(bytes, 64)) {  // (levels, cutscenes)
+            *oldest(others) = {src, sum, tick};
+            return 0;
+        }
+        at = oldest(faces);
+        *at = {src, sum, tick};
+        const uint32_t dst = kFaces + kFaceBytes * static_cast<uint32_t>(at - faces.begin());
+        for (uint32_t i = 0; i < kFaceBytes; i++) byte_at(rdram, dst + i) = bytes[i];
+    }
+    at->tick = tick;
+    return kFaces + kFaceBytes * static_cast<uint32_t>(at - faces.begin());
+}
+
 // Palette slots free; with fewer than kPaletteRoom, every palette and model
 // copy is forgotten (made again as they are next drawn), as a cutscene's
 // start does: before a model is copied, so its palettes never take the
@@ -1442,6 +1480,8 @@ uint32_t keeby_copy(uint8_t* rdram, uint32_t src, bool own, int person) {
                     }
                 }
             }
+        } else if (w0 == 0xFD500000) {  // G_SETTIMG CI 16-bit: a 4-bit picture's load
+            if (const uint32_t face = keeby_face(rdram, w1, person); face != 0) word(rdram, dst + o + 4) = (w1 & 0xFF000000) == 0x80000000 ? face : (face & 0x00FFFFFF);
         } else if ((w0 >> 24) == 0xDE && (w1 >> 24) == 0x80 && in_model(w1, src)) {
             // G_DL to an absolute address in the model (the goal room's
             // model is linked so): into the copy instead.
@@ -1509,6 +1549,8 @@ void keeby_emitted(uint8_t* rdram, uint32_t from, uint32_t to, int depth, int pe
             if (pal != 0) word(rdram, a + 4) = (w1 & 0xFF000000) == 0x80000000 ? pal : (pal & 0x00FFFFFF);
         } else if (w0 == 0xFA000000 || w0 == 0xFB000000) {
             word(rdram, a + 4) = recolour_rgba8(w1, person);
+        } else if (w0 == 0xFD500000) {
+            if (const uint32_t face = keeby_face(rdram, w1, person); face != 0) word(rdram, a + 4) = (w1 & 0xFF000000) == 0x80000000 ? face : (face & 0x00FFFFFF);
         } else if ((op == 0xDE || w0 == 0xDB060038) && (w1 >> 24) == 0x80 && !is_copy(w1)) {
             // a list built for this draw (G_DL, or segment 0xE's): up to its end
             uint32_t end = w1;

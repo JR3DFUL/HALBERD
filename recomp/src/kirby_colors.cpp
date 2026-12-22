@@ -7,7 +7,8 @@
 // Kirby 64 has four Kirbys, pink, yellow, green and blue, in the minigames
 // (100-Yard Hop, Bumper Crop Bump, Checkerboard Chase): model 0x300B8 with
 // texture animation 0x300B0 stopped at its colour, whose step n is the
-// body's palette n (images 0x303A3, 0x303A5, 0x303A7, 0x303A9) and the arms'
+// body's palette n (images 0x303A3, 0x303A5, 0x303A7, 0x303A9; its face is the
+// image before each) and the arms'
 // and feet's primitive colour n. They are read from the ROM once.
 //
 // The mod's options give each player one of kColors. For the minigames their
@@ -43,10 +44,11 @@ using halberd::KirbyLook;
 // In the order of mod.json's options: after Default (0) the game's own four,
 // then these. Colours 0xRRGGBB; blush 0: none.
 constexpr uint32_t kBlue = 0xFF000000;   // the game's own eyes
-constexpr uint32_t kSolid = 0x01000000;  // the whole eye in the colour
+constexpr uint32_t kWhole = 0x01000000;  // the whole eye in the colour
 struct Color {
     const char* name;
     uint32_t skin, blush, eyes, feet;
+    uint32_t light = 0;  // whole eyes: their light, if of another colour
 };
 constexpr Color kColors[] = {
     {"Red", 0xF80038, 0xF800A0, kBlue, 0xF800A0},
@@ -70,10 +72,10 @@ constexpr Color kColors[] = {
     {"Fire Red", 0xFE5553, 0xF96B9B, kBlue, 0xD7524F},
     {"Dee Orange", 0xF67843, 0xE39735, 0x614132, 0xFECE4F},
     {"Burger Brown", 0xFEB498, 0x9C5342, 0x864532, 0xFE514F},
-    {"Driving Sky", 0x45BCFB, 0xC9855B, kSolid | 0xCFC9BC, 0x53514F},
+    {"Driving Sky", 0x45BCFB, 0xC9855B, kWhole | 0xD6CEC6, 0x53514F, 0xEEE8E2},
     {"Strawberry", 0xFF4846, 0xFEA696, 0x477C2F, 0x53A74F},
     {"Dedede Blue", 0x607AFE, 0x3F59FD, 0x2D5D80, 0xFEB750},
-    {"Meta Navy", 0x4D528A, 0xB55B8B, kSolid | 0xFFFF1A, 0x955FC4},
+    {"Meta Navy", 0x4D528A, 0xB55B8B, kWhole | 0xFFFF1A, 0x955FC4},
     {"Elfilin Peacock", 0x7CFEED, 0xD88D82, 0x2F81D2, 0xFE987C},
     {"Rick Cream", 0xF7EEE3, 0xD9A65B, 0x32637E, 0xFE7EBA},
     {"Kine Aqua", 0x60D9FE, 0xF1AE6F, 0x2F717E, 0xFEE450},
@@ -86,15 +88,15 @@ constexpr Color kColors[] = {
     {"Gooey Cobalt", 0x5655FE, 0xA84F88, 0x1B1B1D, 0xFE7C50},
     {"Chuchu Rosy", 0xFF78C3, 0xFE4159, 0x3B6E7E, 0x54D0FE},
     {"Daroach Gray", 0xA1AEB9, 0x747686, 0x8E6C32, 0xFE514F},
-    {"Magolor Umber", 0x675A4A, 0x755F3F, kSolid | 0xFFFF1A, 0x539EFE},
-    {"Taranza Chestnut", 0x915242, 0x975E35, kSolid | 0xFFFFFF, 0x537E5A},
-    {"Susie White", 0xF1EAD0, 0xFE8396, kSolid | 0x32BAF1, 0xFE62D0},
+    {"Magolor Umber", 0x675A4A, 0x755F3F, kWhole | 0xFFFF1A, 0x539EFE},
+    {"Taranza Chestnut", 0x915242, 0x975E35, kWhole | 0xFFFFFF, 0x537E5A},
+    {"Susie White", 0xF1EAD0, 0xFE8396, kWhole | 0x22B4FA, 0xFE62D0, 0x80F8FE},
     {"Francisca Frost", 0x74B2FE, 0x7BC2FD, 0x685081, 0x9B5BA8},
     {"Flamberge Scarlet", 0xE74451, 0x97383C, 0x685181, 0x9B5CA8},
     {"Zan Lightning", 0xFED667, 0xFB8C3A, 0x695182, 0x9B5CA8},
-    {"Morpho Midnight", 0x454342, 0, kSolid | 0xFFFFFF, 0xFE8D4F},
+    {"Morpho Midnight", 0x454342, 0, kWhole | 0xFFFFFF, 0xFE8D4F},
     {"Kiwi", 0x76F256, 0xAFE478, 0xAE7F45, 0xC5915D},
-    {"Pumpkin", 0xFF7643, 0xC75235, kSolid | 0xFEF51A, 0x619456},
+    {"Pumpkin", 0xFF7643, 0xC75235, kWhole | 0xFEF51A, 0x619456},
     {"Custard Pudding", 0xF9D77E, 0xBC6F3E, 0xAB583F, 0xAB5B4F},
     {"Retro Tone", 0xB0C692, 0x757D5D, 0x6E7A5B, 0x757C65},
 };
@@ -135,9 +137,11 @@ KirbyLook look_of(const Color& c, const KirbyLook& own) {
     l.body[8] = c5551(mix(blush, skin, 0.5f));
     if (c.eyes == kBlue) return l;
     const Rgb eyes = of(c.eyes);
-    if ((c.eyes & kSolid) != 0) {
-        for (int i : {4, 7, 10, 12, 13}) l.body[i] = c5551(eyes);
-        l.body[9] = c5551(lit(eyes, 0.5f));
+    if ((c.eyes & kWhole) != 0) {  // (as kirby_whole_eyes makes the faces)
+        l.whole_eyes = true;
+        for (int i : {10, 12, 13}) l.body[i] = c5551(eyes);
+        l.body[4] = c5551(c.light != 0 ? of(c.light) : eyes);
+        l.body[7] = c5551(mix(skin, eyes, 0.5f));
     } else {  // (measured in the shade of the lashes)
         l.body[13] = c5551(lit(eyes, 1.45f));
         l.body[7] = c5551(lit(eyes, 0.6f));
@@ -218,6 +222,8 @@ struct State {
     std::array<int, kKirbyPlayers> chosen{};
     uint32_t generation = 0;
     bool written = false;  // `now` is in the ROM's copy
+    std::array<uint32_t, kKirbyPlayers> faces{};                // in the ROM, and as they are there
+    std::array<std::vector<uint8_t>, kKirbyPlayers> own_faces;
 } g;
 
 void read_own(uint8_t* rdram) {
@@ -225,8 +231,11 @@ void read_own(uint8_t* rdram) {
     if (anim.size == 0) return;
     for (int p = 0; p < kKirbyPlayers; p++) {
         const Part pal = asset(rdram, kPalettes[p], kBankImages);
-        if (pal.size != 32) return;
+        const Part face = asset(rdram, kPalettes[p] - 1, kBankImages);
+        if (pal.size != 32 || face.size != 0x200) return;
         g.palettes[p] = pal.at;
+        g.faces[p] = face.at;
+        g.own_faces[p].assign(rom().begin() + face.at, rom().begin() + face.at + face.size);
         for (uint32_t i = 0; i < 16; i++) {
             g.own[p].body[i] = static_cast<uint16_t>((rom()[pal.at + 2 * i] << 8) | rom()[pal.at + 2 * i + 1]);
         }
@@ -260,12 +269,66 @@ void write(const std::array<KirbyLook, kKirbyPlayers>& looks) {
             rom()[g.palettes[p] + 2 * i] = static_cast<uint8_t>(looks[p].body[i] >> 8);
             rom()[g.palettes[p] + 2 * i + 1] = static_cast<uint8_t>(looks[p].body[i]);
         }
+        std::vector<uint8_t> face = g.own_faces[p];
+        if (looks[p].whole_eyes) halberd::kirby_whole_eyes(face.data(), 32);
+        std::copy(face.begin(), face.end(), rom().begin() + g.faces[p]);
         for (uint32_t a : g.arms[p]) set_be32(a, looks[p].arms | (be32(a) & 0xFF));
         for (uint32_t a : g.feet[p]) set_be32(a, looks[p].feet | (be32(a) & 0xFF));
     }
 }
 
 } // namespace
+
+bool halberd::kirby_whole_eyes(uint8_t* face, int size) {
+    const int n = size * size;
+    auto get = [&](int i) { return (face[i / 2] >> (i % 2 == 0 ? 4 : 0)) & 15; };
+    int count[16] = {};
+    for (int i = 0; i < n; i++) count[get(i)]++;
+    const int iris = count[7] + count[13];
+    if (100 * (count[0] + count[5]) < 45 * n || 100 * iris < n || 100 * count[4] < n || 100 * (iris + count[4]) > 25 * n) return false;
+    // Each eye: from its iris on through its black and its light; then its
+    // rim, a step around it.
+    constexpr uint32_t kEye = 1u << 1 | 1u << 4 | 1u << 7 | 1u << 10 | 1u << 12 | 1u << 13, kRim = 1u << 3 | 1u << 9 | 1u << 11;
+    enum : uint8_t { kNone, kIn, kRimmed };
+    std::vector<uint8_t> part(static_cast<size_t>(n), kNone);
+    auto around = [&](int i, auto f) {
+        for (int y = std::max(i / size - 1, 0); y <= std::min(i / size + 1, size - 1); y++) {
+            for (int x = std::max(i % size - 1, 0); x <= std::min(i % size + 1, size - 1); x++) f(y * size + x);
+        }
+    };
+    int eyes = 0;
+    std::vector<int> open;
+    for (int i = 0; i < n; i++) {
+        if ((get(i) != 7 && get(i) != 13) || part[i] != kNone) continue;
+        eyes++;
+        part[i] = kIn;
+        open.assign(1, i);
+        while (!open.empty()) {
+            const int at = open.back();
+            open.pop_back();
+            around(at, [&](int j) {
+                if (part[j] != kNone || (kEye >> get(j) & 1) == 0) return;
+                part[j] = kIn;
+                open.push_back(j);
+            });
+        }
+    }
+    if (eyes != 2) return false;
+    std::vector<uint8_t> to(static_cast<size_t>(n));
+    for (int i = 0; i < n; i++) {
+        to[i] = static_cast<uint8_t>(part[i] == kIn && get(i) != 4 ? 13 : get(i));
+        if (part[i] == kIn) around(i, [&](int j) { if (part[j] == kNone && (kRim >> get(j) & 1) != 0) part[j] = kRimmed; });
+    }
+    for (int i = 0; i < n; i++) {
+        if (part[i] == kRimmed) to[i] = 13;
+        if (part[i] == kNone) continue;
+        around(i, [&](int j) {  // what is left of the lashes' blur
+            if (part[j] == kNone && (get(j) == 14 || get(j) == 15)) to[j] = get(j) == 14 ? 7 : 5;
+        });
+    }
+    for (int i = 0; i < n; i += 2) face[i / 2] = static_cast<uint8_t>(to[i] << 4 | to[i + 1]);
+    return true;
+}
 
 // Once per game update, on the game's thread.
 void halberd::kirby_colors_frame(uint8_t* rdram) {
