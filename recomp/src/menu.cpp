@@ -959,18 +959,6 @@ bool entry(const char* name, bool& on, const char* tag = nullptr, bool usable = 
     return changed;
 }
 
-// A heading that opens and closes the entries under it; true while open.
-bool group_row(const char* name, int count) {
-    focus_if_first();
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::PushStyleColor(ImGuiCol_Text, kStar);
-    const bool open = ImGui::TreeNodeEx(name, ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_SpanAllColumns,
-                                        "%s (%d)", name, count);
-    ImGui::PopStyleColor();
-    return open;
-}
-
 // At the end of an entry's row, the arrow that shows and hides what is under
 // it; true while shown (until HALBERD ends).
 bool fold(const std::string& id) {
@@ -981,6 +969,25 @@ bool fold(const std::string& id) {
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - size));
     if (ImGui::ArrowButton("##fold", open.count(id) != 0 ? ImGuiDir_Up : ImGuiDir_Down) && open.erase(id) == 0) open.insert(id);
     return open.count(id) != 0;
+}
+
+// An entry without a switch of its own, only others under it.
+void group_entry(const char* name, const char* tag) {
+    focus_if_first();
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    const float in = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;  // (where the other names are)
+    ImGui::Indent(in);
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, kCream);
+    ImGui::TextUnformatted(name);
+    ImGui::PopStyleColor();
+    ImGui::Unindent(in);
+    ImGui::TableSetColumnIndex(1);
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+    ImGui::TextUnformatted(tag);
+    ImGui::PopStyleColor();
 }
 
 // A setting of the entry above, indented under its name; muted while off.
@@ -1200,44 +1207,66 @@ void add_code_popup() {
     ImGui::EndPopup();
 }
 
+// What a cheat's ?s are: a power or a number.
+void cheat_value_row(const halberd::CheatInfo& c, int depth) {
+    sub_row(c.picks_power ? "Power" : "Value", true, depth);
+    if (c.picks_power) {
+        const std::vector<std::string>& names = halberd::power_names();
+        if (ImGui::BeginCombo("##value", names[static_cast<size_t>(c.value)].c_str())) {
+            for (int v = 0; v <= c.value_max; v++) {
+                if (ImGui::Selectable(names[static_cast<size_t>(v)].c_str(), v == c.value)) halberd::cheat_set_value(c.id, v);
+                if (v == c.value) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+    } else if (int v = c.value; ImGui::SliderInt("##value", &v, 0, c.value_max)) {
+        halberd::cheat_set_value(c.id, v);
+    }
+}
+
 void page_cheats() {
     if (static const bool launcher = std::getenv("RL_SESSION") != nullptr; launcher) hint("No achievements while cheats are on.");
-    const std::vector<halberd::CheatInfo> cheats = halberd::cheats_list();
-    if (Rows rows{"##cheats"}) {
+    std::vector<halberd::CheatInfo> cheats = halberd::cheats_list();
+    const auto listed = [](const halberd::CheatInfo& c) { return c.group.empty() ? c.name : c.group; };
+    std::stable_sort(cheats.begin(), cheats.end(), [&](const auto& a, const auto& b) { return name_before(listed(a), listed(b)); });
+    if (Rows rows{"##cheats", 18.5f}) {
         std::string group;
         bool open = true;
         for (const halberd::CheatInfo& c : cheats) {
-            if (c.group != group) {
+            if (c.group.empty()) {
+                group.clear();
+                open = true;
+            } else if (c.group != group) {
                 group = c.group;
-                const auto same = std::count_if(cheats.begin(), cheats.end(), [&](const auto& o) { return o.group == group; });
-                open = group_row(group.c_str(), static_cast<int>(same));
+                int all = 0, on = 0;
+                for (const halberd::CheatInfo& o : cheats) all += o.group == group, on += o.group == group && o.enabled;
+                ImGui::PushID(group.c_str());
+                group_entry(group.c_str(), (std::to_string(on) + " of " + std::to_string(all) + " On").c_str());
+                open = fold("cheats/" + group);
+                ImGui::PopID();
             }
             if (!open) continue;
             ImGui::PushID(c.id.c_str());
             bool on = c.enabled;
-            std::string tag = c.changes_save ? "Changes Your Save" : c.uses_buttons ? "Uses Buttons" : "";
-            if (c.changes_code && on != c.enabled_at_start) tag = "Restart";
-            if (entry(c.name.c_str(), on, tag.c_str(), c.problem.empty())) {
-                halberd::cheat_set_enabled(c.id, on);
+            const char* const tag = c.changes_save ? "Changes Your Save" : c.uses_buttons ? "Uses Buttons" : " ";
+            bool changed = false;
+            if (c.group.empty()) {
+                changed = entry(c.name.c_str(), on, tag, c.problem.empty(), c.changes_code);
+            } else {
+                sub_row(c.name.c_str(), on);
+                ImGui::BeginDisabled(!c.problem.empty());
+                changed = ImGui::Checkbox("##on", &on);
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::PushStyleColor(ImGuiCol_Text, on ? kMuted : kOff);
+                ImGui::TextUnformatted(tag);
+                ImGui::PopStyleColor();
+                if (c.changes_code) restart_tag();
             }
+            if (changed) halberd::cheat_set_enabled(c.id, on);
+            const bool shown = on && c.needs_value && (!c.group.empty() || fold("cheat/" + c.id));
             problem_line(c.problem);
-            if (on && c.needs_value) {
-                sub_row(c.picks_power ? "Power" : "Value");
-                if (c.picks_power) {
-                    const std::vector<std::string>& names = halberd::power_names();
-                    if (ImGui::BeginCombo("##value", names[static_cast<size_t>(c.value)].c_str())) {
-                        for (int v = 0; v <= c.value_max; v++) {
-                            if (ImGui::Selectable(names[static_cast<size_t>(v)].c_str(), v == c.value)) {
-                                halberd::cheat_set_value(c.id, v);
-                            }
-                            if (v == c.value) ImGui::SetItemDefaultFocus();
-                        }
-                        ImGui::EndCombo();
-                    }
-                } else if (int v = c.value; ImGui::SliderInt("##value", &v, 0, c.value_max)) {
-                    halberd::cheat_set_value(c.id, v);
-                }
-            }
+            if (shown) cheat_value_row(c, c.group.empty() ? 1 : 2);
             ImGui::PopID();
         }
     }
