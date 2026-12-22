@@ -493,8 +493,6 @@ constexpr Glassy kGlassy[] = {
     {0xb46a50f388ef523bull, 0.8f, 0.0f, 1.0f},  // water (3-2)
     {0x17c513d996ec25abull, 0.7f, 0.0f, 0.6f},  // water over stones (3-1, 2-5)
     {0x171fc298ec9eeffcull, 0.7f, 0.0f, 0.6f},
-    {0xb8c5c3806eb3d6f3ull, 0.7f, 0.25f, 1.0f},  // the stream in the cave (4-2)
-    {0xc838d1c6b41b1ed1ull, 0.7f, 0.25f, 1.0f},
     {0x7b4ccbdffe6e8ff3ull, 0.8f, 0.0f, 1.0f},  // water (2-3)
     {0x4dade86604a01ff1ull, 0.8f, 0.3f, 0.0f},  // ice (5-1)
     {0x071b502138700dd6ull, 0.55f, 0.6f, -1.0f},  // crystals (5-2), the glitter of their faces: blue ones
@@ -655,6 +653,7 @@ private:
     const Glassy* glassy_of(int slot);
     const Glassy* glassy_ = nullptr;
     bool see_through_ = false;
+    bool faded_ = false;       // solid but for its rim
     bool water_ = false;       // drawn as the game draws its pools: where it lies flat it is water
     bool tex_used_ = false;    // a texture is part of the colour
     bool gems_ = false;        // this level's bright untextured rocks are gems (4-2)
@@ -1049,7 +1048,10 @@ void Capturer::update_material() {
                    b = (om_l_ >> (16 + sh)) & 3;
     const bool blend_alpha = (om_l_ & kForceBl) != 0 && p == 0 && a == 0 && m == 1 && b == 0;
     const uint32_t zmode = om_l_ & kZModeMask;
-    const bool translucent = zmode == kZModeXlu || blend_alpha;
+    // A solid piece of a level that only fades into the next one at its rim
+    // (4-2's floors) is blended too, but has its place in the depth.
+    faded_ = blend_alpha && zmode == 0 && (om_l_ & kZUpd) != 0;
+    const bool translucent = zmode == kZModeXlu || (blend_alpha && !faded_);
     const bool decal = zmode == kZModeDec;
     const bool zbuf = (geom_ & kGZBuffer) != 0 && (om_l_ & kZCmp) != 0;
     scene_ok_ = frame_target_ && zbuf && !translucent && !decal && cycle < 2;
@@ -1279,6 +1281,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
     if (scene_ok_ && emitter_ != nullptr && emitter_->glow > 0.0f && cv.perspective && object_.solid <= 0.0f) triangle_glow(view, v, emitter_->glow);
     if (gem && cv.perspective) triangle_glow(view, v, 1.5f);
     if ((!scene_ok_ && !backdrop_light_) || !cv.perspective) return;
+    if (faded_ && triangle_color(v).a < 0.5f) return;
     View& vw = views_[view];
     if (!backdrop_light_) {
         if (vw.scene_tris == 0) {

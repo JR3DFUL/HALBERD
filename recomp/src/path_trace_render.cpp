@@ -712,7 +712,7 @@ void round_normals(const pt::Frame& f, std::vector<float>& normals) {
     corners.reserve(f.triangles.size() * 3);
     for (const pt::Triangle& t : f.triangles) {
         if (t.v[0] >= f.vertices.size() || t.v[1] >= f.vertices.size() || t.v[2] >= f.vertices.size()) continue;
-        if (t.material < f.materials.size() && (f.materials[t.material].flags & (pt::kLit | pt::kRound)) != 0) continue;
+        if (t.material < f.materials.size() && (f.materials[t.material].flags & pt::kLit) != 0) continue;
         const float *a = f.vertices[t.v[0]].pos, *b = f.vertices[t.v[1]].pos, *c = f.vertices[t.v[2]].pos;
         const float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
         const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
