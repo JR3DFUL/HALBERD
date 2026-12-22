@@ -121,6 +121,13 @@ const char* const kCandidateNames[] = {
 
 } // namespace
 
+std::vector<uint8_t> halberd::read_rom(const std::filesystem::path& path) {
+    std::vector<uint8_t> rom = read_file(path);
+    std::string entry;
+    if ((is_zip(rom) && !unzip_rom(rom, entry)) || normalise_byte_order(rom) == nullptr) rom.clear();
+    return rom;
+}
+
 std::vector<std::filesystem::path> halberd::rom_search_paths() {
     std::vector<std::filesystem::path> out;
     const Options& opt = options();

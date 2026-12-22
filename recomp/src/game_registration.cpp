@@ -45,6 +45,7 @@ extern "C" void halberd_boot_low_rdram(uint8_t* rdram, recomp_context* ctx) {
     constexpr uint32_t kIpl3Stage2Size = 0x768 - 0x4C0;
     recomp::do_rom_read(rdram, static_cast<gpr>(static_cast<int32_t>(0x80000000)),
                         0x10000000 + kIpl3Stage2Rom, kIpl3Stage2Size);
+    halberd::japanese_boot();
 
     uint8_t* kseg1_page0 = rdram + 0x20000000;
 #ifdef _WIN32

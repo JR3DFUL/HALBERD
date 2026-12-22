@@ -145,6 +145,15 @@ volume = 100
 # Zoom the picture slightly so the game's black frame is out of view.
 remove_black_border = false
 
+[japanese]
+# Pictures of the Japanese game in place of the USA game's, from your own ROM
+# of it (chosen in the menu, General page): its HUD (Display 4), the
+# rice ball, its text, its title.
+hud = false
+items = false
+text = false
+title = false
+
 [mods]
 # Mods from the "mods" folder next to this file, by id: on (true) or off
 # (false). The menu's Mods page (Esc) lists them; their options are in
@@ -453,6 +462,7 @@ public:
         graphics();
         audio();
         enhancements();
+        japanese();
         mods();
         cheats();
         input();
@@ -766,6 +776,14 @@ private:
         bool cutscenes = true;  // older files' coop_cutscenes: partners are always in cutscenes now
         get_bool(e, "coop_cutscenes", cutscenes);
         get_bool(e, "remove_black_border", s_.remove_black_border);
+    }
+
+    void japanese() {
+        const char* j = "japanese";
+        get_bool(j, "hud", s_.japanese_hud);
+        get_bool(j, "items", s_.japanese_items);
+        get_bool(j, "text", s_.japanese_text);
+        get_bool(j, "title", s_.japanese_title);
     }
 
     // Any key: a mod's id, a cheat's file name. Ones that are not there are
@@ -1149,6 +1167,10 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
     add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
         boolean(b.remove_black_border));
+    add(a.japanese_hud != b.japanese_hud, "japanese", "hud", boolean(b.japanese_hud));
+    add(a.japanese_items != b.japanese_items, "japanese", "items", boolean(b.japanese_items));
+    add(a.japanese_text != b.japanese_text, "japanese", "text", boolean(b.japanese_text));
+    add(a.japanese_title != b.japanese_title, "japanese", "title", boolean(b.japanese_title));
     add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
     add(a.connected_ports != b.connected_ports, "input", "connected_ports",
         b.connected_ports == 0 ? quoted("auto") : std::to_string(b.connected_ports));

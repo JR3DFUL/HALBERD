@@ -1,4 +1,7 @@
 baserom*.z64
+*.z64
+*.n64
+*.v64
 build/
 third_party/
 __pycache__/

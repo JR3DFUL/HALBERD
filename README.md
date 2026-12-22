@@ -61,6 +61,11 @@ All N64 buttons can be remapped in Esc > Controls. Up to four controllers are su
   (interpolated), texture filtering, FPS counter, 2D texture filters (xBRZ, ScaleFX) and
   screen filters (CRT, LCD, ScaleFX, xBRZ) from RetroArch slang presets; add your own in
   the data folder's `filters/texture` and `filters/screen`.
+- **Effects:** ambient occlusion, bloom, depth of field, motion blur and smooth edges.
+- **Path tracing (beta):** sun and sky shadows, bounced light, light from stars, flames, lava and
+  lamps, and reflections on water, ice and crystals, on any GPU.
+- **Japanese version:** its title, text, HUD and rice ball in the USA game, from your own
+  Japanese ROM (Esc > General).
 - **Mods:** Back to Main Menu, Boss Battles Extended, Co-Op, Crystal Tracker, Kirby Colors and
   Kirby Tweaks are included; add others, or `.bps` ROM hacks, to the `mods` folder
   ([making one](docs/mod-template)).

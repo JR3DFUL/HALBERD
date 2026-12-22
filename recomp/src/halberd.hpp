@@ -263,6 +263,16 @@ namespace halberd {
     // `why` when nothing usable is found.
     std::optional<RomInfo> find_rom(std::string& why);
     std::vector<std::filesystem::path> rom_search_paths();
+    // An N64 ROM (or a .zip holding one) in .z64 order; empty if it is none.
+    std::vector<uint8_t> read_rom(const std::filesystem::path& path);
+
+    // Pictures of the Japanese game, from the player's own ROM of it (japanese.cpp).
+    void japanese_boot();
+    void japanese_frame(uint8_t* rdram);
+    bool japanese_ready();
+    bool japanese_can_choose();
+    void japanese_choose();
+    std::string japanese_problem();
 
     // ------------------------------------------------------------ rt64_context.cpp
     std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(

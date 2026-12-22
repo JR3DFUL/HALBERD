@@ -165,6 +165,10 @@ Each file in `src/` starts with a comment that explains how it works.
 | `menu.cpp`, `settings.cpp` | The menu and `settings.toml` |
 | `menu_widescreen.cpp`, `border_zoom.cpp`, `interp_guard.cpp` | Widescreen, Remove Black Border, frame rate |
 | `shader_filters.cpp`, `texture_upscale.cpp` | Screen and texture filters |
+| `picture_tap.cpp` | Lets the two below draw inside RT64's own frame, RT64 unchanged |
+| `path_trace_capture.cpp`, `path_trace_render.cpp` | Path tracing: the scene from the game's display lists; tracing and lighting it |
+| `picture_effects.cpp` | The effects, and reflections with path tracing |
+| `japanese.cpp` | Pictures of the Japanese game, from the player's ROM of it |
 | `input.cpp`, `audio.cpp` | Controllers and sound |
 
 `kirby64.toml` and `symbols/` tell N64Recomp where the game's functions are. They hold names, addresses

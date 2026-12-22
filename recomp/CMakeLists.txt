@@ -240,6 +240,7 @@ add_executable(halberd-recomp
     src/app_icon.cpp
     src/settings.cpp
     src/test_pads.cpp
+    src/japanese.cpp
     src/rom.cpp
     src/sha1.cpp
     src/rt64_context.cpp

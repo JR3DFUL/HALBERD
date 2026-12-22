@@ -10,8 +10,8 @@ To test by playing (fixed, checked in scripted runs only)
 - Real food and Maxim Tomatoes on a ride; combo stars with 3 or 4 players;
   4-5 with 2 or 3 players; Waddle Dee's sled in 5-1 with
   player 2 walking up to it; the leader dying in a pit while another player flies back
-  to them; the gooball cannon (5-1, 5-2)
-  with two or more players inside; an enemy's hit on King Dedede's ride with two or
+  to them; the green balls that shoot Kirby on (3-1, 3-2, 5-1) and the drops in 5-1's
+  and 5-2's pits with two or more players; an enemy's hit on King Dedede's ride with two or
   more players; flying
   back to a Kirby in 5-3's elevator; a Kirby walking out of another's way while the
   other walks along.
@@ -24,9 +24,11 @@ Known, not started
 
 Next, in this order
 1. Done: Speed is normal in every move the game makes for Kirby.
-2. Path tracing.
+2. Path tracing: done but for play testing. Its speed on real graphics cards, and the sky's
+   smoothness at 144 Hz, can only be judged there.
 3. Done: each included mod is all in its own folder.
-4. The Japanese version of the game (needs a dump of it to build and test with).
+4. Done: the Japanese game's title, text, HUD and rice ball as options (`japanese.cpp`).
+   Its levels and sounds are the same as the USA game's; the staff list is left as it is.
 5. Asset packs: a page for texture packs (RT64's format) with a switch and order for each,
    and dumping textures while playing. Models after that.
 

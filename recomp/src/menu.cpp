@@ -1503,6 +1503,30 @@ void reset_settings(halberd::Settings& s) {
 
 void page_general(halberd::Settings& s) {
     page_audio(s);
+    section("Japanese Version");
+    if (Rows rows{"##japanese"}) {
+        const bool ready = halberd::japanese_ready();
+        row("Japanese ROM");
+        if (ready) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Found");
+        } else {
+            ImGui::BeginDisabled(!halberd::japanese_can_choose());
+            if (ImGui::Button("Choose...")) halberd::japanese_choose();
+            ImGui::EndDisabled();
+        }
+        problem_line(halberd::japanese_problem());
+        const std::pair<const char*, bool*> parts[] = {
+            {"HUD", &s.japanese_hud}, {"Items", &s.japanese_items}, {"Text", &s.japanese_text}, {"Title", &s.japanese_title}};
+        for (const auto& [name, on] : parts) {
+            sub_row(name, ready);
+            ImGui::PushID(name);
+            ImGui::BeginDisabled(!ready);
+            ImGui::Checkbox("##on", on);
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+    }
     section("Menu");
     if (Rows rows{"##menu"}) {
         row("Menu Pauses Game");

@@ -219,6 +219,7 @@ struct EntryHook {
 };
 void hook_update(uint8_t* rdram, recomp_context* ctx) {
     halberd::achievements_frame(rdram, ctx);
+    halberd::japanese_frame(rdram);
     halberd::kirby_looks_frame(rdram);
     for (const halberd::NativeMod& m : halberd::native_mods()) {
         if (m.update != nullptr) m.update(rdram);
