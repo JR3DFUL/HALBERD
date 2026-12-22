@@ -431,6 +431,7 @@ namespace halberd {
     void coop_around_last_boss_made(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801E0A74_ovl17
     void coop_around_last_boss_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801DBA8C_ovl17
     void coop_around_hud(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);           // func_800BDD08
+    void coop_around_last_boss_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801DC98C_ovl17
     void coop_around_heap_reset(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // gtlResetHeap
     void coop_around_heap_check(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // gtlCheckBuffers
     // Whether an address (physical or 0x80......) is the game's memory: its

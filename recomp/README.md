@@ -1160,7 +1160,9 @@ supported yet.
   The last boss's fight (7-1, `ovl17`) has its own flying controls and its
   own death: Kirby's start there makes the boss, so only the lead's does
   (`func_801E0A74_ovl17`; there was a boss for every player); partners
-  start, and come back, beside the lead; one going down leaves the others
+  fly out from behind the lead at the start and when they come back; the
+  camera is behind the middle of everyone and backs off until all are in
+  the picture (`func_801DC98C_ovl17`); one going down leaves the others
   playing (`func_801DC460_ovl17` runs as any death); and each player's
   Ribbon has her bow and dress in that player's colour (`colour_ribbon`),
   player 1's in red.

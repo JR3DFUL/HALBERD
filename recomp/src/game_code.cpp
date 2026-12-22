@@ -279,6 +279,7 @@ constexpr Wrap kWraps[] = {
     {"func_80176490_ovl3", nullptr, halberd::coop_around_death},   // Kirby's death in a level
     {"func_801DC460_ovl17", nullptr, halberd::coop_around_death},  // and in the last boss's fight
     {"func_801E0A74_ovl17", nullptr, halberd::coop_around_last_boss_made},
+    {"func_801DC98C_ovl17", nullptr, halberd::coop_around_last_boss_camera},
     {"func_801DBA8C_ovl17", nullptr, halberd::coop_around_last_boss_tick},  // Kirby's frame there
     {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},
     {"func_800FA92C", nullptr, halberd::coop_around_camera_limits},  // the camera's eye and look-at point

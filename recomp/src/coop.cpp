@@ -340,6 +340,7 @@ struct Kirby {
     Return ret;
     int offscreen_frames = 0;
     int far_frames = 0;
+    int beside = 0;         // in the last boss's fight: frames left of its way out from behind the lead
     int fresh_windows = 0;  // windows left in which it starts at the lead's spot
     bool stacked = false;   // put on the lead's spot (a start, catch_up): steps out of it (step_out)
     int step_frames = 0;
@@ -901,6 +902,7 @@ void spawn(uint8_t* rdram, recomp_context* ctx, int i, int person, bool new_room
     word(rdram, p.gobj + kGObjOnAnimate) = kKirbyOnAnimate;
     copy_globals_out(rdram, p);           // starts as a copy of player 1's, set up by plyInit on its first run
     gulp_clear_mouth(rdram, i);           // but not what is in player 1's mouth (plyInit would make it again)
+    set_word(i, kShadow, 0);              // nor player 1's shadow (its own is made in plyInit; none in the last boss's fight)
     p.active = true;
     set_word(i, kKirbyHp, 0x40C00000);    // 6.0f until coop_frame sets what it gets
     set_word(i, kHudHpTarget, 6);
@@ -949,6 +951,17 @@ void puff_out(uint8_t* rdram, recomp_context* ctx, int i) {
     call(rdram, ctx, g_puff, 0, word(rdram, kPosX + 4 * slot), word(rdram, kPosY + 4 * slot), word(rdram, kPosZ + 4 * slot));
 }
 
+// Whether a ground shadow is one of this room's in use: its model part
+// (func_800FF144) is there, points back at it and hangs on the shadows'
+// object. Giving back another room's crashed the game (func_80009DF4(NULL)).
+bool shadow_ok(uint8_t* rdram, uint32_t shadow) {
+    constexpr uint32_t kShadowPart = 0x24, kPartShadow = 0x84, kPartObject = 0x04, kShadowsObject = 0x8012B998;
+    if ((shadow >> 24) != 0x80 || !halberd::game_ram(shadow) || (shadow & 3) != 0) return false;
+    const uint32_t part = word(rdram, shadow + kShadowPart);
+    if ((part >> 24) != 0x80 || !halberd::game_ram(part) || (part & 3) != 0) return false;
+    return word(rdram, part + kPartShadow) == shadow && word(rdram, part + kPartObject) == word(rdram, kShadowsObject);
+}
+
 void despawn(uint8_t* rdram, recomp_context* ctx, int i, const char* why) {
     Kirby& p = g.k[i];
     const uint32_t slot = kSlotOf[i];
@@ -970,10 +983,10 @@ void despawn(uint8_t* rdram, recomp_context* ctx, int i, const char* why) {
     }
     // Its ground shadow (D_8012E944, made by Kirby's init; the game only
     // gives it back when the room goes).
-    if (was_alive && g_free_shadow != nullptr && get_word(i, kShadow) != 0) {
+    if (was_alive && g_free_shadow != nullptr && shadow_ok(rdram, get_word(i, kShadow))) {
         call(rdram, ctx, g_free_shadow, get_word(i, kShadow));
-        set_word(i, kShadow, 0);
     }
+    if (was_alive) set_word(i, kShadow, 0);
     // What the partner made goes with them (an enemy they were holding
     // would otherwise be pulled to an empty slot).
     for (uint32_t s = 1; s < kSlots && g_despawn != nullptr && was_alive; s++) {
@@ -2040,41 +2053,64 @@ constexpr uint32_t kObjectTick = 0x800DF150;    // D_800DF150, per slot: what th
 constexpr uint32_t kFlyingTick = 0x801DBA8C;    // func_801DBA8C_ovl17: Kirby's there
 constexpr uint32_t kFlyAngle[3] = {0x800EA6E0, 0x800EA8A0, 0x800EAA60};
 constexpr uint32_t kFlyTurn[3] = {0x800EAC20, 0x800EADE0, 0x800EAFA0};  // its turning, per frame
-constexpr float kFlyBeside = 0.09f;             // (radians) a partner starts this far from the lead: about a Kirby
+constexpr float kFlyBeside = 0.09f;             // (radians) how far from the lead a partner comes out: about a Kirby
+constexpr int kFlyOut = 40;                     // the frames that takes
 
 bool last_boss(uint8_t* rdram, uint32_t slot) {
     constexpr uint32_t kWorldNow = 0x800BE500;  // D_800BE500: 6 Dark Star
     return word(rdram, kWorldNow) == 6 && word(rdram, kObjectTick + 4 * slot) == kFlyingTick;
 }
 
-// The Kirby in `slot`, at place i, beside the one in `lead`: to its left,
-// its right or above it, as the lead sees it. The turn is the game's
-// (func_801DBDA8: HS64_MkRotationMtxF of the turn, times that of the angles).
-void fly_beside(uint8_t* rdram, uint32_t slot, uint32_t lead, int i) {
-    using Matrix = std::array<std::array<float, 3>, 3>;
-    const auto rotation = [](float r, float p, float h) {
-        const float sr = std::sin(r), cr = std::cos(r), sp = std::sin(p), cp = std::cos(p), sh = std::sin(h), ch = std::cos(h);
-        return Matrix{{{cp * ch, cp * sh, -sp},
-                       {sr * sp * ch - cr * sh, sr * sp * sh + cr * ch, sr * cp},
-                       {cr * sp * ch + sr * sh, cr * sp * sh - sr * ch, cr * cp}}};
+// The game's rotations there (func_801DBDA8: HS64_MkRotationMtxF; its rows
+// are the object's axes, the third toward the boss).
+using Turn = std::array<std::array<float, 3>, 3>;
+Turn turn_of(float r, float p, float h) {
+    const float sr = std::sin(r), cr = std::cos(r), sp = std::sin(p), cp = std::cos(p), sh = std::sin(h), ch = std::cos(h);
+    return Turn{{{cp * ch, cp * sh, -sp},
+                 {sr * sp * ch - cr * sh, sr * sp * sh + cr * ch, sr * cp},
+                 {cr * sp * ch + sr * sh, cr * sp * sh - sr * ch, cr * cp}}};
+}
+Turn fly_turn(uint8_t* rdram, uint32_t slot) {
+    return turn_of(word_float(rdram, kFlyAngle[0] + 4 * slot), word_float(rdram, kFlyAngle[1] + 4 * slot),
+                   word_float(rdram, kFlyAngle[2] + 4 * slot));
+}
+void fly_angles(uint8_t* rdram, uint32_t slot, const Turn& m) {
+    const float angle[3] = {std::atan2(m[1][2], m[2][2]), std::asin(std::clamp(-m[0][2], -1.0f, 1.0f)), std::atan2(m[0][1], m[0][0])};
+    for (int k = 0; k < 3; k++) {
+        if (!std::isfinite(angle[k])) return;
+    }
+    for (int k = 0; k < 3; k++) word(rdram, kFlyAngle[k] + 4 * slot) = float_bits(angle[k]);
+}
+
+// The Kirby in `slot`, place i, behind the one in `lead`; from there
+// fly_out takes it out to its side over kFlyOut frames.
+void fly_behind(uint8_t* rdram, uint32_t slot, uint32_t lead, int i) {
+    for (int k = 0; k < 3; k++) {
+        word(rdram, kFlyAngle[k] + 4 * slot) = word(rdram, kFlyAngle[k] + 4 * lead);
+        word(rdram, kFlyTurn[k] + 4 * slot) = 0;
+    }
+    g.k[i].beside = kFlyOut;
+}
+
+// A frame of the way: place 1 to the left, 2 to the right, 3 up, on top of
+// the player's own flying.
+void fly_out(uint8_t* rdram, uint32_t slot, int i) {
+    int& left = g.k[i].beside;
+    if (left <= 0) return;
+    const auto way = [](int frames) {
+        const float t = 1.0f - static_cast<float>(frames) / kFlyOut;
+        return t * t * (3.0f - 2.0f * t);
     };
-    const Matrix turn = rotation(i == 3 ? kFlyBeside : 0.0f, i == 1 ? -kFlyBeside : i == 2 ? kFlyBeside : 0.0f, 0.0f);
-    const Matrix at = rotation(word_float(rdram, kFlyAngle[0] + 4 * lead), word_float(rdram, kFlyAngle[1] + 4 * lead),
-                               word_float(rdram, kFlyAngle[2] + 4 * lead));
-    Matrix m{};
+    const float step = kFlyBeside * (way(left - 1) - way(left));
+    left--;
+    const Turn turn = turn_of(i == 3 ? step : 0.0f, i == 1 ? -step : i == 2 ? step : 0.0f, 0.0f), at = fly_turn(rdram, slot);
+    Turn m{};
     for (int r = 0; r < 3; r++) {
         for (int c = 0; c < 3; c++) {
             for (int k = 0; k < 3; k++) m[r][c] += turn[r][k] * at[k][c];
         }
     }
-    const float angle[3] = {std::atan2(m[1][2], m[2][2]), std::asin(std::clamp(-m[0][2], -1.0f, 1.0f)), std::atan2(m[0][1], m[0][0])};
-    for (int k = 0; k < 3; k++) {
-        if (!std::isfinite(angle[k])) return;
-    }
-    for (int k = 0; k < 3; k++) {
-        word(rdram, kFlyAngle[k] + 4 * slot) = float_bits(angle[k]);
-        word(rdram, kFlyTurn[k] + 4 * slot) = 0;
-    }
+    fly_angles(rdram, slot, m);
 }
 
 // Kirby i (the lead too) is moved as a star, never in a blink: hidden and
@@ -2184,7 +2220,7 @@ void end_return(uint8_t* rdram, const recomp_context* ctx, int i, bool arrived) 
         if (alive(rdram, done.to)) lead_to_partner(rdram, done.to);  // (by the partner, a pit)
     } else {
         catch_up(rdram, i);
-        if (last_boss(rdram, 0) && last_boss(rdram, slot)) fly_beside(rdram, slot, 0, i);
+        if (last_boss(rdram, 0) && last_boss(rdram, slot)) fly_behind(rdram, slot, 0, i);
         g.k[i].stacked = false;  // it stays with the Kirby it flew to (the ground there may move: 5-3's lift)
     }
     show_partner(rdram, i, true);
@@ -6023,27 +6059,129 @@ void halberd::coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func
 // func_801E0A74_ovl17: the last boss is made, by Kirby's own start in its
 // fight (func_801DB1E0_ovl17). A partner's start would make one more.
 void halberd::coop_around_last_boss_made(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (settings().coop) word(rdram, kShadow) = 0;  // (nobody's shadow is made there: the one from the room before)
     if (settings().coop && g.swapped) return;
     original(rdram, ctx);
 }
 
 // func_801DBA8C_ovl17: Kirby's frame in that fight. A partner's first one
-// (it came in, or came back) puts it beside the lead.
+// (it came in, or came back) puts it behind the lead, and it flies out to
+// the side from there.
 void halberd::coop_around_last_boss_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (settings().coop && g.swapped && g.in > 0) {
         const uint32_t self = word(rdram, kOmCurrentObj);
         static uint32_t beside[kPlayers] = {};
         static int seen[kPlayers] = {};
         if (beside[g.in] != self || g.frames < seen[g.in] || g.frames > seen[g.in] + 60) {
-            if (last_boss(rdram, kSlotOf[g.in])) fly_beside(rdram, 0, kSlotOf[g.in], g.in);
+            if (last_boss(rdram, kSlotOf[g.in])) fly_behind(rdram, 0, kSlotOf[g.in], g.in);
         }
         beside[g.in] = self;
         seen[g.in] = g.frames;
+        fly_out(rdram, 0, g.in);
         // Nothing there sets a Kirby's light (kLight): the room's, the lead's.
         const long light = globals_at(kLight, kLightSize);
         for (uint32_t b = 0; b < kLightSize && light >= 0; b++) byte_at(rdram, kLight + b) = g.k[g.in].globals[light + b];
     }
     original(rdram, ctx);
+}
+
+// func_801DC98C_ovl17: the camera there, behind the lead (slot 0's angles
+// and place) and ahead of it where the first controller steers. With
+// partners playing it is behind the middle of everyone, looks ahead only
+// where they all steer, and backs off until all are in the picture. A
+// player coming in or going is taken in, or let go, over kCamJoin frames.
+void halberd::coop_around_last_boss_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    constexpr uint32_t kFight = 0x800D7098;    // D_800D7098.unk0: 0 the fight, 1 won, 2 its opening
+    constexpr uint32_t kDistance = 0x800D7168; // the camera's from the boss (1200; a Kirby's is 800)
+    constexpr float kRound = 800.0f, kFarthest = 2600.0f, kCamJoin = 40.0f, kCamBack = 0.08f;
+    constexpr float kHalfHeight = 0.268f, kHalfWidth = 0.357f;  // of the 30 degree picture, at 4:3, per unit of depth
+    constexpr float kRoomX = 55.0f, kRoomY = 80.0f;             // a Kirby and its Ribbon, and what is kept free around them
+    constexpr uint32_t kSteer = 0x0F00;
+    static struct {
+        int frame = -1;
+        float weight[kPlayers] = {}, back = 0.0f;
+        Turn turn[kPlayers] = {};
+    } cam;
+    if (!settings().coop || g.swapped || word(rdram, kFight) == 2 || word(rdram, kLevelEnd) == 1) {
+        cam.frame = -1;
+        original(rdram, ctx);
+        return;
+    }
+    const bool fresh = cam.frame < 0 || g.frames < cam.frame;
+    cam.frame = g.frames;
+    bool in[kPlayers] = {};
+    uint32_t steer = kSteer;
+    int count = 0;
+    const auto take = [&](int i) {
+        const int person = std::max(0, i == 0 ? lead_person() : g.k[i].person);
+        if (!last_boss(rdram, kSlotOf[i]) || going_down(i) || g.k[i].ret.active) return;
+        in[person] = true;
+        cam.turn[person] = fly_turn(rdram, kSlotOf[i]);
+        steer &= i == 0 ? half(rdram, kPlayerController0) : g.people[person].pad.held;
+        count++;
+    };
+    take(0);
+    for_partners([&](int i) {
+        if (playing(rdram, i)) take(i);
+    });
+    float sum = 0.0f;
+    for (int p = 0; p < kPlayers; p++) {
+        cam.weight[p] = fresh ? (in[p] ? 1.0f : 0.0f) : std::clamp(cam.weight[p] + (in[p] ? 1.0f : -1.0f) / kCamJoin, 0.0f, 1.0f);
+        sum += cam.weight[p];
+    }
+    std::array<float, 3> ahead{}, up{};
+    for (int p = 0; p < kPlayers; p++) {
+        for (int c = 0; c < 3; c++) {
+            ahead[c] += cam.weight[p] * cam.turn[p][2][c];
+            up[c] += cam.weight[p] * cam.turn[p][1][c];
+        }
+    }
+    const auto dot = [](const std::array<float, 3>& a, const std::array<float, 3>& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    const float along = std::sqrt(dot(ahead, ahead));
+    for (float& v : ahead) v /= along;
+    const float tilt = dot(up, ahead);
+    for (int c = 0; c < 3; c++) up[c] -= tilt * ahead[c];
+    const float tall = std::sqrt(dot(up, up));
+    for (float& v : up) v /= tall;
+    // Nobody but the lead, or no middle to speak of (across the boss from each other): the lead's.
+    if (count == 0 || (count == 1 && sum <= 1.0f && in[std::max(0, lead_person())]) || !(along > 0.05f * sum) || !(tall > 0.05f * sum)) {
+        cam.back *= 1.0f - kCamBack;
+        const uint32_t distance = word(rdram, kDistance);
+        word(rdram, kDistance) = float_bits(word_float(rdram, kDistance) + cam.back);
+        original(rdram, ctx);
+        word(rdram, kDistance) = distance;
+        return;
+    }
+    const std::array<float, 3> side = {up[1] * ahead[2] - up[2] * ahead[1], up[2] * ahead[0] - up[0] * ahead[2],
+                                       up[0] * ahead[1] - up[1] * ahead[0]};
+    const float distance = word_float(rdram, kDistance);
+    float needed = distance;
+    for (int p = 0; p < kPlayers; p++) {
+        const std::array<float, 3>& z = cam.turn[p][2];
+        const float x = kRound * std::fabs(dot(z, side)), y = kRound * std::fabs(dot(z, up)), deep = kRound * dot(z, ahead);
+        const float away = deep + std::max((x + kRoomX) / kHalfWidth, (y + kRoomY) / kHalfHeight);
+        needed = std::max(needed, distance + cam.weight[p] * (std::min(away, kFarthest) - distance));
+    }
+    cam.back = fresh ? 0.0f : cam.back + (needed - distance - cam.back) * kCamBack;
+    // the lead's angles, place and controller as the camera is to see them
+    uint32_t angle[3], place[3];
+    for (int k = 0; k < 3; k++) {
+        angle[k] = word(rdram, kFlyAngle[k]);
+        place[k] = word(rdram, kPosOf[k]);
+        word(rdram, kPosOf[k]) = float_bits(-kRound * ahead[k]);
+    }
+    fly_angles(rdram, 0, Turn{side, up, ahead});
+    uint16_t& pad = half(rdram, kPlayerController0);
+    const uint16_t held = pad;
+    pad = static_cast<uint16_t>((held & ~kSteer) | steer);
+    word(rdram, kDistance) = float_bits(distance + cam.back);
+    original(rdram, ctx);
+    word(rdram, kDistance) = float_bits(word_float(rdram, kDistance) - cam.back);  // (the game moves it when the fight is won)
+    pad = held;
+    for (int k = 0; k < 3; k++) {
+        word(rdram, kFlyAngle[k]) = angle[k];
+        word(rdram, kPosOf[k]) = place[k];
+    }
 }
 
 // func_800FA5C0(slot, state, out): the camera's focus, the player's
