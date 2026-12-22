@@ -153,7 +153,8 @@ constexpr uint32_t kTriMoving = 0x10000000u;
 constexpr uint32_t kTriShadowOnly = 0x04000000u;  // a sprite turned to the sun: what casts its shadow
 constexpr uint32_t kTriBehind = 0x08000000u;      // drawn without depth: behind all that has some
 constexpr uint32_t kTriFar = 0x02000000u;         // only the picture shows it (Place::Far)
-constexpr uint32_t kTriMaterial = 0x01FFFFFFu;
+constexpr uint32_t kTriWater = 0x01000000u;       // only light that comes down meets it (Place::Water)
+constexpr uint32_t kTriMaterial = 0x00FFFFFFu;
 
 // A captured frame, ready for the GPU (builder thread).
 struct Scene {
@@ -428,7 +429,7 @@ float cast(const Scene& s, const float* o, const float* d, bool sun, float front
             for (uint32_t i = first; i < first + count; i++) {
                 const float* t = &s.tris[size_t(i) * 12];
                 const uint32_t word = bits(t[3]);
-                if ((word & (sun ? kTriNoShadow | kTriFar : kTriShadowOnly)) != 0) continue;
+                if ((word & (sun ? kTriNoShadow | kTriFar | kTriWater : kTriShadowOnly | kTriWater)) != 0) continue;
                 const float* e1 = t + 4;
                 const float* e2 = t + 8;
                 const float p[3] = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
@@ -1039,7 +1040,7 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame, SunAim& a
         for (int k = 0; k < 3; k++) {
             centres[i * 3 + k] = (a[k] + b[k] + c[k]) * (1.0f / 3.0f);
         }
-        if (t.place != pt::Place::Far) near_box.grow(boxes[i]);
+        if (t.place != pt::Place::Far && t.place != pt::Place::Water) near_box.grow(boxes[i]);
         refs.push_back(i);
     }
     // The sprites once more, turned to the sun: what casts their shadows.
@@ -1074,7 +1075,7 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame, SunAim& a
         const float* a = sprite != nullptr ? sprite->at[0] : f.vertices[t.v[0]].pos;
         const float* b = sprite != nullptr ? sprite->at[1] : f.vertices[t.v[1]].pos;
         const float* c = sprite != nullptr ? sprite->at[2] : f.vertices[t.v[2]].pos;
-        uint32_t word = (nm != 0 ? mat_word[t.material] : 0u) | (t.place != pt::Place::Scene ? kTriBehind : 0u) | (t.place == pt::Place::Far ? kTriFar : 0u) |
+        uint32_t word = (nm != 0 ? mat_word[t.material] : 0u) | (t.place != pt::Place::Scene ? kTriBehind : 0u) | (t.place == pt::Place::Far ? kTriFar : t.place == pt::Place::Water ? kTriWater : 0u) |
                         ((moved[t.v[0]] || moved[t.v[1]] || moved[t.v[2]]) ? kTriMoving : 0u);
         if (sprite != nullptr) {
             word |= kTriShadowOnly;
@@ -1410,10 +1411,10 @@ struct Gpu {
     // from nowhere: a shadow has the light of the sky and of what is around
     // it, in their colours, a little deeper than they are. A curve for
     // contrast, and brightening is eased.
-    float sun = 0.86f, sun_radius = 5.0f, ambient = 0.08f, eye = 0.08f, sky = 0.34f, bounce = 0.9f,
-          bounce_ambient = 0.35f, tint = 0.8f, sky_tint = 1.15f, exposure = 1.0f, curve = 1.2f, highlights = 0.8f,
+    float sun = 0.86f, sun_radius = 5.0f, ambient = 0.06f, eye = 0.08f, sky = 0.3f, bounce = 0.9f,
+          bounce_ambient = 0.35f, tint = 0.8f, sky_tint = 1.15f, exposure = 1.0f, curve = 1.35f, highlights = 0.8f,
           factor_floor = 0.0f,
-          max_factor = 2.0f, sky_length = 0.35f, bounce_hue = 0.25f, sunlit = 1.0f, most_sun = 1.8f, glow = 1.0f, glow_own = 1.2f;
+          max_factor = 2.0f, sky_chroma = 0.45f, sky_length = 0.35f, bounce_hue = 0.9f, sunlit = 0.96f, most_sun = 1.8f, glow = 1.0f, glow_own = 1.2f;
     double stat_ms[kQueryCount] = {};
     double stat_build = 0.0, stat_wall = 0.0, stat_wait = 0.0, stat_off = 0.0, stat_worst = 0.0, stat_longest = 0.0, stat_light = 0.0;
     int stat_traced = 0, stat_shown = 0, stat_missed = 0, stat_waited = 0, stat_between = 0;
@@ -1851,17 +1852,26 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
         const float l = std::max(luma(c), 1e-3f);
         for (int i = 0; i < 3; i++) out[i] = c[i] / l;
     };
+    // (A pale sky's light has more of its colour than the sky itself has: else
+    // the shade is grey next to that of a level under an orange one.)
+    float sky[3];
+    {
+        const float* c = scene->sky_color;
+        const float l = luma(c), high = std::max({c[0], c[1], c[2]}), chroma = high - std::min({c[0], c[1], c[2]});
+        const float more = chroma > 0.02f ? std::clamp(g.sky_chroma * high / chroma, 1.0f, 3.0f) : 1.0f;
+        for (int i = 0; i < 3; i++) sky[i] = std::max(l + (c[i] - l) * more, 0.0f);
+    }
     float sun_hue[3], sky_hue[3];
     hue(scene->sun_color, sun_hue);
-    hue(scene->sky_color, sky_hue);
+    hue(sky, sky_hue);
     const float warm[3] = {1.0f - 0.1f * scene->snow, 1.0f - 0.03f * scene->snow, 1.0f + 0.1f * scene->snow};
     const float cold[3] = {1.0f - 0.3f * scene->snow, 1.0f - 0.05f * scene->snow, 1.0f + 0.3f * scene->snow};
-    const float sky_luma = luma(scene->sky_color);
+    const float sky_luma = luma(sky);
     const halberd::lighting::Look& look = scene->frame->look;
     for (int i = 0; i < 3; i++) {
         const float tinted = 1.0f + (std::min(sky_hue[i], 2.0f) - 1.0f) * g.tint;
         p.sun_color[i] = g.sun * (1.0f + (sun_hue[i] - 1.0f) * 0.4f) * warm[i];
-        p.sky_color[i] = g.sky * look.sky * (sky_luma + (scene->sky_color[i] - sky_luma) * g.sky_tint) * cold[i];
+        p.sky_color[i] = g.sky * look.sky * std::max(sky_luma + (sky[i] - sky_luma) * g.sky_tint, 0.0f) * cold[i];
         p.ambient[i] = (g.ambient + scene->fill) * look.sky * tinted * cold[i] + scene->glare[i];
         p.bounce_light[i] = g.bounce_ambient * look.bounce * tinted;
     }

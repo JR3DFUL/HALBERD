@@ -20,7 +20,7 @@ struct EffectCB {
 struct PassCB {
     float4 size;    // of what is read: width, height; of what is drawn: width, height
     float4 screen;  // the scene's triangles: scale x, y, offset x, y
-    float4 more;    // water: how much it moves, what its corners' alpha is (Mirror::fades); -
+    float4 more;    // water: how much it moves, what its corners' alpha is (Mirror::fades), how much of the sky it mirrors
 };
 [[vk::push_constant]] ConstantBuffer<PassCB> gPass : register(b0);
 ConstantBuffer<EffectCB> gEffect : register(b1);

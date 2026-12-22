@@ -236,5 +236,5 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     gAux[idx] = float4(prevPos, 0.0f);
     gAux[pixelCount() + idx] = float4(0.0f, factor);
     gOutput[pixelCount() + idx] = float4(origin0, asfloat(packNormal(ng)));
-    gOutput[pixelCount() * 2u + idx] = float4(way, 0.0f);
+    gOutput[pixelCount() * 2u + idx] = float4(way, (s.hit && glows(s.material)) ? 1.0f : s.normal.y);
 }

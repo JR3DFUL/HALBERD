@@ -19,6 +19,9 @@ float3 totalLight(Surface s, float4 v, uint2 id) {
     const float nv = s.twoSided ? abs(dot(s.normal, dir)) : max(-dot(s.normal, dir), 0.0f);
     const float around = 1.0f - gParams.compose.y * nl * v.x;
     const float3 light = gParams.sunColor.rgb * (nl * v.x) + v.yzw + gParams.ambient.rgb * around + gParams.ambient.w * nv;
+    if (glows(s.material) && (asfloat(gMaterials[s.material * 2 + 1].z) > 0.0f)) {
+        return gParams.colour.w;  // (lava, a sky that is part of the scene: the same all over)
+    }
     return glows(s.material) ? max(light, gParams.colour.w) : light;
 }
 

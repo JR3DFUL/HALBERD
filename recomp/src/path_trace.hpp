@@ -76,6 +76,7 @@ enum class Place : uint8_t {
     Scene,     // drawn with depth
     Backdrop,  // without, but part of the scene all the same: it gives off light (lava)
     Far,       // without: lit as the scene is, but nothing else sees it
+    Water,     // see-through: only light that comes down on it bounces off
 };
 
 struct Triangle {
@@ -105,6 +106,7 @@ struct Mirror {
     float shine;  // how much of a mirror it is
     float bends;  // how much of what is behind it is seen through it, out of place (ice, crystals)
     float waves;  // how much its surface moves; below 0: a crystal
+    float sky;    // how much of the sky it mirrors
     float fades;  // its corners' alpha: 1 how much of it there is, -1 how much fog is over it, 0 neither
 };
 

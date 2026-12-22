@@ -1728,17 +1728,23 @@ void page_general(halberd::Settings& s) {
     }
     section("Menu");
     if (Rows rows{"##menu"}) {
+        row("Menu Opacity");
+        ImGui::SliderInt("##menuopacity", &s.menu_opacity, 25, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
         row("Menu Pauses Game");
         ImGui::Checkbox("##menupauses", &s.menu_pauses_game);
-        row("Menu Scale");
         // (Once it is let go: the slider would move under the mouse.)
-        static int scale = 0;
-        if (scale == 0) scale = s.menu_scale;
-        ImGui::SliderInt("##menuscale", &scale, 50, 150, "%d%%", ImGuiSliderFlags_AlwaysClamp);
-        if (!ImGui::IsItemActive()) {
-            if (ImGui::IsItemDeactivatedAfterEdit()) s.menu_scale = scale;
-            scale = 0;
-        }
+        const auto size = [](const char* id, int& value, int& held) {
+            if (held == 0) held = value;
+            ImGui::SliderInt(id, &held, 50, 150, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::IsItemActive()) return;
+            if (ImGui::IsItemDeactivatedAfterEdit()) value = held;
+            held = 0;
+        };
+        static int scale = 0, window = 0;
+        row("Menu Scale");
+        size("##menuscale", s.menu_scale, scale);
+        row("Menu Window Size");
+        size("##menuwindow", s.menu_window_scale, window);
     }
     section("HALBERD");
     const std::filesystem::path data = halberd::options().data_dir;
@@ -2161,8 +2167,11 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         g_input.clear();
     }
 
-    // Everything scales with the window: the font is 1/46 of its height, times Menu Scale.
-    const float font = std::clamp(static_cast<float>(height) / 46.0f * static_cast<float>(settings().menu_scale) / 100.0f, 13.0f, 64.0f);
+    // Everything scales with the window: the font is 1/46 of its height, times
+    // Menu Scale, and the menu's window 40 x 30 of them at 100%.
+    const float unit = std::clamp(static_cast<float>(height) / 46.0f, 13.0f, 64.0f);
+    const float font = std::clamp(unit * static_cast<float>(settings().menu_scale) / 100.0f, 11.0f, 64.0f);
+    const float window = std::max(unit * static_cast<float>(settings().menu_window_scale) / 100.0f, font * 0.6f);
     const float scale = font / 18.0f;
     if (std::fabs(scale - g_frame.applied_scale) > 0.01f) {
         apply_theme(scale);
@@ -2182,10 +2191,11 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
     // The game stays visible, dimmed, behind the menu.
     ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(18, 6, 22, 150));
 
-    const ImVec2 size(std::min(io.DisplaySize.x * 0.92f, font * 40.0f), std::min(io.DisplaySize.y * 0.90f, font * 30.0f));
+    const ImVec2 size(std::min(io.DisplaySize.x * 0.96f, window * 40.0f), std::min(io.DisplaySize.y * 0.94f, window * 30.0f));
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
                             ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(static_cast<float>(settings().menu_opacity) / 100.0f);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                                    ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                                    ImGuiWindowFlags_NoScrollbar;

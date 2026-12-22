@@ -206,6 +206,7 @@ private:
             bool on = false;
             if (name == "clouds") { if (yes(node, on)) to.clouds = on; }
             else if (name == "gems") { if (yes(node, on)) to.gems = on; }
+            else if (name == "sea") { if (yes(node, on)) to.sea = on; }
             else if (name == "snow") { if (yes(node, on)) to.snow = on; }
             else if (name == "sky_color") color(node, to.sky_color);
             else if (name == "sun_color") color(node, to.sun_color);

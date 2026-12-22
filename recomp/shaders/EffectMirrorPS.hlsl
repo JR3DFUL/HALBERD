@@ -118,6 +118,7 @@ float4 PSMain(in float4 pos : SV_Position, in float4 now : TEXCOORD0, in float4 
             mirrored = lerp(mirrored, pictureAt(s), in_it);
         }
     }
+    mirrored = lerp(gFirst.Load(int3(int2(pos.xy), 0)).rgb, mirrored, gPass.more.z);
     if (hit > 0.0f) {
         // (Less and less toward the picture's sides, past which nothing is known.)
         const float2 side = min(at - gEffect.rect.xy, gEffect.rect.zw - at) / tall;

@@ -457,7 +457,7 @@ public:
             PassConstants c;
             c.size[0] = m.shine, c.size[1] = m.bends;
             c.size[2] = float(picture.width), c.size[3] = float(picture.height);
-            c.more[0] = m.waves, c.more[1] = m.fades;
+            c.more[0] = m.waves, c.more[1] = m.fades, c.more[2] = m.sky;
             triangles(call, c, m.first * 3, m.count * 3);
         }
     }

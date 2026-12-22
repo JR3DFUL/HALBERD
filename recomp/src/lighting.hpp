@@ -41,7 +41,7 @@ struct Look {
 
 struct Level {
     std::array<std::optional<float>, 6> look;  // over the general one, in Look's order
-    std::optional<bool> clouds, gems, snow;
+    std::optional<bool> clouds, gems, sea, snow;
     std::optional<std::array<float, 3>> sky_color, sun_color;
 };
 

@@ -79,6 +79,7 @@ Only in a `[level]`:
 | `sky_color`, `sun_color` | `"#rrggbb"`; without it, taken from the game |
 | `clouds` | `true`: the ground is cloud, and light goes through it |
 | `gems` | `true`: bright rocks without a texture are gems |
+| `sea` | `true`: flat blue surfaces without a texture are water |
 | `snow` | `true`: white ground is snow, with bluish light |
 
 Levels are `world-level` or `world-level-room`, all counted from 1. The screens are `title`, `planets` (the

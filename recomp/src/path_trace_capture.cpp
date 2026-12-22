@@ -92,6 +92,7 @@ constexpr uint32_t kMwFog = 0x08;  // G_MOVEWORD
 constexpr uint32_t kMwMatrix = 0, kMwForceMtx = 0x0C, kMwNumLight = 2, kMwSegment = 6, kMwLightCol = 0x0A;  // G_MOVEWORD
 
 // Geometry mode (F3DEX2).
+constexpr float kWaterLight = 1.3f;  // Material::emission
 constexpr uint32_t kGFog = 0x10000, kGCullBoth = 0x600;
 constexpr uint32_t kGZBuffer = 0x1, kGCullBack = 0x400, kGLighting = 0x20000, kGTexGen = 0x40000;
 // Othermode L.
@@ -572,10 +573,12 @@ private:
     const Glassy* glassy_ = nullptr;
     bool see_through_ = false;
     bool faded_ = false;       // solid but for its rim
+    bool plain_ = false;       // has its corners' colours alone
     bool water_ = false;       // drawn as the game draws its pools: where it lies flat it is water
     bool tex_used_ = false;    // a texture is part of the colour
     bool gems_ = false;        // this level's bright untextured rocks are gems (4-2)
     bool clouds_ = false;      // this level is made of clouds (5-2)
+    bool sea_ = false;         // what is flat, blue and has no texture is water in it (3-1)
     const halberd::lighting::Texture* emitter_ = nullptr;  // of the drawn texture, if it gives off light
     std::shared_ptr<const halberd::lighting::Table> lighting_;
     halberd::lighting::Level place_;  // where this is
@@ -988,13 +991,14 @@ void Capturer::update_material() {
     glassy_ = tex_on_ && frame_target_ && cycle < 2 ? glassy_of(texture_slot(tex_tile_, false)) : nullptr;
     water_ = translucent && !decal && tex_on_ && frame_target_ && cycle < 2 && comb_w_[0] == 0xFC121824 && comb_w_[1] == 0xFF33FFFF &&
              ((om_l_ & 0xFFEFFFFF) == 0x004049D8);
+    plain_ = !decal && frame_target_ && cycle < 2 && comb_w_[0] == 0xFCFFFFFF && (comb_w_[1] == 0xFFFE793C || comb_w_[1] == 0xFFFE7D3E);
     see_through_ = translucent && !decal && zbuf && frame_target_ && cycle < 2 && (om_l_ & kZUpd) == 0;
     // Lava drawn first and without depth, as a backdrop, lights the scene all the same.
     backdrop_light_ = !scene_ok_ && frame_target_ && !zbuf && !translucent && !decal && cycle < 2 && tex_on_ &&
                       emitter_of(texture_slot(tex_tile_, false)) != nullptr;
     // So may the ground itself be, on the far side of the path.
     far_ = !scene_ok_ && !backdrop_light_ && frame_target_ && !zbuf && !translucent && !decal && cycle < 2;
-    if (!scene_ok_ && !backdrop_light_ && !far_) {
+    if (!scene_ok_ && !backdrop_light_ && !far_ && !water_ && !(translucent && glassy_ != nullptr && glassy_->waves > 0.0f)) {
         return;
     }
 
@@ -1038,6 +1042,9 @@ void Capturer::update_material() {
         mat.emission = emitter_->light;
         mat.emission_color = emitter_->color;
     }
+    // Water gives more of its colour to what is over it than a wall of that
+    // colour would: light comes up through it, too.
+    if (!scene_ok_ && (water_ || (glassy_ != nullptr && glassy_->waves > 0.0f))) mat.emission = kWaterLight;
     // The round body of most enemies is a picture of a ball.
     if (object_.body && (mat.flags & (kCutout | kLit)) == kCutout && (geom_ & kGLighting) == 0 && mat.texture >= 0 &&
         mostly_solid(texture_slot(mat_tile_, true))) {
@@ -1136,6 +1143,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
         xy[k * 2 + 1] = cv.vp[3] - cv.vp[1] * v[k]->clip[1] / w;
     }
     const Glassy* glassy = glassy_;
+    bool plain = false;  // a sea without a texture: its colour is all the sky there is in it
     const bool gem = gems_ && tri_kind_ == 0 && object_.level && !tex_used_ && (geom_ & kGLighting) == 0 && vivid(v);
     if (gem) {
         static constexpr Glassy kGem = {0.45f, 0.45f, -1.0f};
@@ -1143,6 +1151,10 @@ void Capturer::triangle(int ia, int ib, int ic) {
     } else if (glassy == nullptr && water_ && object_.level && flat(v)) {
         static constexpr Glassy kPool = {0.8f, 0.0f, 1.0f};
         glassy = &kPool;
+    } else if (glassy == nullptr && sea_ && object_.level && plain_ && flat(v)) {
+        const C4 c = triangle_color(v);
+        static constexpr Glassy kSea = {0.8f, 0.0f, 1.0f};
+        if (c.b > 0.35f && c.b > c.r * 1.5f && c.b > c.g * 0.9f) glassy = &kSea, plain = true;
     }
     // (Faces turned away are not drawn; their edges would show.)
     const bool away = valid && (geom_ & kGCullBack) != 0 &&
@@ -1150,12 +1162,13 @@ void Capturer::triangle(int ia, int ib, int ic) {
     if (glassy != nullptr && cv.perspective && !away) {
         std::vector<Mirror>& m = frame_->mirrors;
         const auto shaded = [&](int k) { return comb_.aa[k] == 4 || comb_.ab[k] == 4 || comb_.ac[k] == 4 || comb_.ad[k] == 4; };
+        const float sky = plain ? 0.0f : 1.0f;
         const float fades = (geom_ & kGFog) != 0 ? -1.0f : tri_kind_ == 2 && (shaded(0) || shaded(1)) ? 1.0f : 0.0f;
         if (!m.empty() && m.back().first + m.back().count == number && m.back().shine == glassy->shine && m.back().waves == glassy->waves &&
-            m.back().fades == fades) {
+            m.back().fades == fades && m.back().sky == sky) {
             m.back().count++;
         } else {
-            m.push_back({number, 1, glassy->shine, glassy->bends, glassy->waves, fades});
+            m.push_back({number, 1, glassy->shine, glassy->bends, glassy->waves, sky, fades});
         }
     }
     const bool behind = tri_kind_ == 1 && ((om_h_ >> 20) & 3) < 2 && ((geom_ & kGZBuffer) == 0 || (om_l_ & (kZCmp | kZUpd)) == 0);
@@ -1191,7 +1204,8 @@ void Capturer::triangle(int ia, int ib, int ic) {
     }
     if (scene_ok_ && emitter_ != nullptr && emitter_->lamp > 0.0f && cv.perspective && object_.solid <= 0.0f) triangle_glow(view, v, emitter_->lamp, emitter_->color);
     if (gem && cv.perspective) triangle_glow(view, v, 1.5f);
-    if ((!scene_ok_ && !backdrop_light_ && !far_side) || !cv.perspective) return;
+    const bool water = tri_kind_ == 2 && glassy != nullptr && glassy->waves > 0.0f && triangle_color(v).a > 0.2f;
+    if ((!scene_ok_ && !backdrop_light_ && !far_side && !water) || !cv.perspective) return;
     if (faded_ && triangle_color(v).a < 0.5f) return;
     View& vw = views_[view];
     if (scene_ok_) {
@@ -1244,7 +1258,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
     const float inv_w = 1.0f / float(mat_shape_.w), inv_h = 1.0f / float(mat_shape_.h);
     Triangle tri;
     tri.material = mat_index;
-    tri.place = scene_ok_ ? Place::Scene : far_side ? Place::Far : Place::Backdrop;
+    tri.place = scene_ok_ ? Place::Scene : water ? Place::Water : far_side ? Place::Far : Place::Backdrop;
     if (far_side) far_numbers_.push_back({uint32_t(f.triangles.size()), number});
     for (int k = 0; k < 3; k++) {
         VtxSlot& s = *v[k];
@@ -2104,6 +2118,7 @@ void Capturer::find_place() {
         const halberd::lighting::Level& l = it->second;
         for (size_t k = 0; k < l.look.size(); k++) if (l.look[k]) place_.look[k] = l.look[k];
         if (l.clouds) place_.clouds = l.clouds;
+        if (l.sea) place_.sea = l.sea;
         if (l.gems) place_.gems = l.gems;
         if (l.snow) place_.snow = l.snow;
         if (l.sky_color) place_.sky_color = l.sky_color;
@@ -2122,6 +2137,7 @@ void Capturer::finish() {
     find_place();
     gems_ = place_.gems.value_or(false);
     clouds_ = place_.clouds.value_or(false);
+    sea_ = place_.sea.value_or(false);
     f.snow = place_.snow.value_or(false);
     float* const look[6] = {&f.look.sun, &f.look.sky, &f.look.bounce, &f.look.bounce_color, &f.look.highlights, &f.look.shade_color};
     for (size_t k = 0; k < 6; k++) *look[k] = place_.look[k].value_or(1.0f);

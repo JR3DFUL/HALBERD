@@ -20,7 +20,8 @@
 #define PT_TRI_SHADOWONLY 0x04000000u // a sprite turned to the sun: only shadow rays meet it
 #define PT_TRI_BEHIND    0x08000000u  // drawn without depth: behind all that has some, the last one drawn before the others
 #define PT_TRI_FAR       0x02000000u  // only the picture shows it: other rays do not meet it
-#define PT_TRI_MATERIAL  0x01FFFFFFu
+#define PT_TRI_WATER     0x01000000u  // only light that comes down on it meets it
+#define PT_TRI_MATERIAL  0x00FFFFFFu
 
 #define PT_MAT_LIT 4u                 // Material::flags kLit
 #define PT_MAT_GLOW 32u               // kGlow
@@ -385,6 +386,9 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
                     continue;
                 }
                 if (((word & PT_TRI_SHADOWONLY) != 0u) && (kind < PT_RAY_SHADOW)) {
+                    continue;
+                }
+                if (((word & PT_TRI_WATER) != 0u) && ((kind != 0u) || (dir.y > 0.0f))) {
                     continue;
                 }
                 if (((word & PT_TRI_FAR) != 0u) && (kind != PT_RAY_PRIMARY)) {
