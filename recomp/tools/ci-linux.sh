@@ -152,7 +152,7 @@ cmp -s "$WORK/bad.toml" "$WORK/bad.orig" || fail "the broken settings file was r
 step "cmake --install"
 cmake --install "$BUILD" --prefix "$WORK/prefix"
 for f in bin/halberd-recomp share/doc/halberd-recomp/README.md share/doc/halberd-recomp/COPYING \
-         share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt \
+         share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/DynaPuff.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt \
          $(included_mods share/halberd-recomp/mods/) share/halberd-recomp/cheats/crystals.toml share/halberd-recomp/filters/texture/scalefx.slangp share/halberd-recomp/filters/screen/crt-lottes.slangp \
          ${LIBRASHADER:+share/doc/halberd-recomp/licenses/librashader.txt lib/halberd-recomp/librashader.so} \
          share/applications/halberd-recomp.desktop share/icons/hicolor/256x256/apps/halberd-recomp.png; do

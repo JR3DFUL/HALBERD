@@ -95,8 +95,8 @@ struct Settings {
     // [window]
     bool menu_pauses_game = false;  // the game waits while the menu is open (menu.cpp, menu_hold_game)
     int menu_opacity = 75;          // percent, of its window
-    int menu_scale = 100;           // percent: its text and controls
-    int menu_window_scale = 100;    // percent: its window
+    int menu_scale = 90;            // percent: its text and controls
+    int menu_window_scale = 125;    // percent: its window
     int window_width = 960;
     int window_height = 720;
     bool fullscreen = false;

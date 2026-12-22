@@ -59,10 +59,10 @@ menu_pauses_game = false
 # How solid the menu's window is, in percent, 25 to 100.
 menu_opacity = 75
 # Size of the menu's text and buttons in percent, 50 to 150.
-menu_scale = 100
+menu_scale = 90
 # Size of the menu's window in percent, 50 to 150. Both grow with the game's
 # window.
-menu_window_scale = 100
+menu_window_scale = 125
 
 [graphics]
 # Rendering API: "auto", "vulkan", "d3d12" (Windows only), "metal" (macOS

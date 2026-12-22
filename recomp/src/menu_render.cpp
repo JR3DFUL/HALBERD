@@ -34,6 +34,7 @@
 
 #include "halberd.hpp"
 #include "menu.hpp"
+#include "menu_title_font.h"
 #include "path_trace.hpp"
 #include "picture_effects.hpp"
 #include "settings.hpp"
@@ -62,6 +63,8 @@ void check_vulkan_result(VkResult res) {
     }
 }
 
+ImFont* g_title_font = nullptr;
+
 // On the present thread, the first time the menu is drawn.
 bool init_backend() {
     IMGUI_CHECKVERSION();
@@ -75,6 +78,9 @@ bool init_backend() {
     // Mostly driven by keyboard or controller: always show where the focus is.
     io.ConfigNavCursorVisibleAlways = true;
     io.Fonts->AddFontDefaultVector();
+    ImFontConfig title;
+    title.FontDataOwnedByAtlas = false;
+    g_title_font = io.Fonts->AddFontFromMemoryTTF(const_cast<unsigned char*>(kMenuTitleFont), sizeof(kMenuTitleFont), 0.0f, &title);
 
     switch (g_r.api) {
         case GraphicsAPI::Vulkan: {
@@ -270,6 +276,8 @@ void deinit_hook() {
 }
 
 } // namespace
+
+ImFont* halberd::menu_title_font() { return g_title_font; }
 
 void halberd::menu_render_attach(RT64::Application* app) {
     g_r.app = app;

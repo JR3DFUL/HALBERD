@@ -365,14 +365,45 @@ void apply_theme(float scale) {
     st.ScaleAllSizes(scale);
 }
 
-// A five-pointed star, the game's warp star.
+// A five-pointed star with round corners, the game's warp star.
 void draw_star(ImDrawList* dl, ImVec2 center, float radius, ImU32 color) {
+    ImVec2 at[10];
     for (int i = 0; i < 10; i++) {
-        float r = (i % 2 == 0) ? radius : radius * 0.45f;
-        float a = -1.5707963f + static_cast<float>(i) * 0.6283185f;
-        dl->PathLineTo(ImVec2(center.x + std::cos(a) * r, center.y + std::sin(a) * r));
+        const float r = (i % 2 == 0) ? radius * 1.12f : radius * 0.62f;  // (the round tips end short of these)
+        const float a = -1.5707963f + static_cast<float>(i) * 0.6283185f;
+        at[i] = ImVec2(center.x + std::cos(a) * r, center.y + std::sin(a) * r);
+    }
+    for (int i = 0; i < 10; i++) {
+        const ImVec2 &before = at[(i + 9) % 10], &corner = at[i], &after = at[(i + 1) % 10];
+        const float t = (i % 2 == 0) ? 0.48f : 0.30f;  // how much of each side the corner's curve takes
+        dl->PathLineTo(ImVec2(corner.x + (before.x - corner.x) * t, corner.y + (before.y - corner.y) * t));
+        dl->PathBezierQuadraticCurveTo(corner, ImVec2(corner.x + (after.x - corner.x) * t, corner.y + (after.y - corner.y) * t), 10);
     }
     dl->PathFillConcave(color);
+}
+
+// The X in the window's top right corner: closes the menu. For the mouse;
+// the keyboard's and controller's focus skips it (Escape and B close).
+bool close_button(ImDrawList* dl, float size) {
+    const ImVec2 cursor = ImGui::GetCursorScreenPos();
+    const ImVec2 at(cursor.x + ImGui::GetContentRegionAvail().x - size, cursor.y);
+    ImGui::SetCursorScreenPos(at);
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    const bool pressed = ImGui::InvisibleButton("##close", ImVec2(size, size));
+    ImGui::PopItemFlag();
+    const bool hovered = ImGui::IsItemHovered(), held = ImGui::IsItemActive();
+    const ImVec2 mid(at.x + size * 0.5f, at.y + size * 0.5f);
+    dl->AddCircleFilled(mid, size * 0.5f, ImGui::GetColorU32(held ? kPinkDeep : hovered ? kPinkLight : kPink));
+    const float arm = size * 0.19f, thick = size * 0.15f;
+    const ImU32 white = ImGui::GetColorU32(hovered && !held ? kPlum : ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
+    for (const float side : {-1.0f, 1.0f}) {
+        const ImVec2 from(mid.x - arm, mid.y - arm * side), to(mid.x + arm, mid.y + arm * side);
+        dl->AddLine(from, to, white, thick);
+        dl->AddCircleFilled(from, thick * 0.5f, white);
+        dl->AddCircleFilled(to, thick * 0.5f, white);
+    }
+    ImGui::SetCursorScreenPos(cursor);
+    return pressed;
 }
 
 // ------------------------------------------------------------ widgets
@@ -2203,10 +2234,11 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         // Header: a warp star and the name.
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 p = ImGui::GetCursorScreenPos();
-        const float title = font * 1.7f;
+        const float title = font * 1.9f;
+        if (close_button(dl, font * 1.6f)) menu_set_open(false);
         draw_star(dl, ImVec2(p.x + title * 0.5f, p.y + title * 0.55f), title * 0.55f, ImGui::GetColorU32(kStar));
         ImGui::SetCursorScreenPos(ImVec2(p.x + title * 1.25f, p.y));
-        ImGui::PushFont(nullptr, title);
+        ImGui::PushFont(menu_title_font(), title);
         ImGui::PushStyleColor(ImGuiCol_Text, kPinkLight);
         ImGui::TextUnformatted("HALBERD");
         ImGui::PopStyleColor();
