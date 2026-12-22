@@ -1786,7 +1786,7 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
         g.height = h;
         g.history_valid = false;
     }
-    ensure(g, r.output, n * 3 * 16, plume::RenderBufferDesc::DefaultBuffer, writable);
+    ensure(g, r.output, n * 5 * 16, plume::RenderBufferDesc::DefaultBuffer, writable);
 
     plume::RenderCommandList* cl = g.worker->commandList.get();
     cl->begin();

@@ -80,6 +80,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     float3 way = 0.0f;
     float sunVis = 0.0f;
     float through = 1.0f;      // how much of the sun it takes
+    bool curved = false;       // its corners' normals are not its own: part of a round thing
     float3 indirect = gParams.skyColor.rgb;
     float3 bounceAlbedo = 0.0f;
     float bounceLight = 0.0f;  // n.l at the bounce
@@ -117,6 +118,9 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             s.albedo = float4(surfaceAlbedo(at).rgb, ((gMaterials[at.material * 2].y & PT_MAT_FOG) != 0u) ? at.color.a : 0.0f);
             factor = colourFactor(at);
             way = motion(h.tri, h.u, h.v);
+            const uint4 corners = gTriInfo[h.tri];
+            curved = min(abs(dot(ng, normalize(gVerts[corners.x * 3].xyz))),
+                         min(abs(dot(ng, normalize(gVerts[corners.y * 3].xyz))), abs(dot(ng, normalize(gVerts[corners.z * 3].xyz))))) < 0.995f;
             prevPos = pos - way * gParams.picture.x;
             const float offset = max(gParams.skyColor.w, h.t * 2e-4f);
             p = pos + ng * offset;
@@ -236,5 +240,5 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     gAux[idx] = float4(prevPos, 0.0f);
     gAux[pixelCount() + idx] = float4(0.0f, factor);
     gOutput[pixelCount() + idx] = float4(origin0, asfloat(packNormal(ng)));
-    gOutput[pixelCount() * 2u + idx] = float4(way, (s.hit && glows(s.material)) ? 1.0f : s.normal.y);
+    gOutput[pixelCount() * 2u + idx] = float4(way, curved ? 1.0f : 0.0f);
 }

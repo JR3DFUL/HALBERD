@@ -23,7 +23,7 @@ struct LightCB {
     float4 look;                // how pale highlights go, how much colour the shade has (lighting.toml)
 };
 ConstantBuffer<LightCB> gLight : register(b1);
-StructuredBuffer<float4> gFirst : register(t2);   // 3 x pixels: factor + what is there (-1 nothing, 0 still, 1 moving); place + which way it faces; how far it goes in one of the game's frames + its shaded normal's y
+StructuredBuffer<float4> gFirst : register(t2);   // 5 x pixels: the light + what is there (-1 nothing, 0 still, 1 moving); place + which way it faces; how far it goes in one of the game's frames + 1 on a round thing; its colour over the game's shading of it; the light that comes off what is around it + how much of all its light that is
 StructuredBuffer<float4> gSecond : register(t3);
 #ifdef PT_SAMPLES
 Texture2DMS<float> gDepth : register(t4);
@@ -94,8 +94,9 @@ float4 traced(uint which, uint i) {
 // added up. `way`: how the likeliest moving one goes, `near`: how near.
 struct Found {
     float3 sum;
+    float3 undo;
     float weight;
-    float up;  // the shaded normal's y, added up too
+    float4 around;
     float3 way;
     float best;
     bool moving;
@@ -125,11 +126,14 @@ void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, fl
     // Off the surface, in traced pixels, and turned away from it.
     const float out1 = max(abs(dot(off, facing)), abs(dot(off, n))) / width;
     const float same = abs(dot(facing, n));  // (two-sided things face either way)
-    const float fit = exp(-out1 * out1 * 4.0f) * pow(same, 12.0f);
+    // (A round thing's flat pieces go over into each other: its light too.)
+    const bool curved = goes.w > 0.5f;
+    const float fit = curved ? exp(-out1 * out1) * same * same : exp(-out1 * out1 * 4.0f) * pow(same, 12.0f);
     const float w = share * fit + share * 1e-7f / (1.0f + out1 * out1);
     r.sum += light.rgb * w;
+    r.undo += traced(which, count * 3u + i).rgb * w;
     r.weight += w;
-    r.up += goes.w * w;
+    r.around += traced(which, count * 4u + i) * w;
     if (fit * share > r.best) {
         r.best = fit * share;
         r.way = way;
@@ -137,8 +141,14 @@ void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, fl
     }
 }
 
-// The light, and how much the surface faces up.
-float4 lightOf(uint which, float3 p, float3 n) {
+// The light, what takes the game's own shading off the surface, and what of
+// the light comes off the things around it (`w`: how much).
+struct Light {
+    float3 all, undo;
+    float4 around;
+};
+
+Light lightOf(uint which, float3 p, float3 n) {
     const float4 h = float4(p, 1.0f);
     const float w = dot(gLight.pixelFromWorld[which][2], h);
     float2 at = float2(dot(gLight.pixelFromWorld[which][0], h), dot(gLight.pixelFromWorld[which][1], h)) / w - 0.5f;
@@ -147,8 +157,9 @@ float4 lightOf(uint which, float3 p, float3 n) {
     [loop]
     for (uint round = 0u; round < 2u; round++) {
         r.sum = 0.0f;
+        r.undo = 0.0f;
         r.weight = 0.0f;
-        r.up = 0.0f;
+        r.around = 0.0f;
         r.way = 0.0f;
         r.best = 0.0f;
         r.moving = false;
@@ -175,11 +186,14 @@ float4 lightOf(uint which, float3 p, float3 n) {
         const float4 then = float4(p - r.way, 1.0f);
         at = float2(dot(gLight.pixelFromWorld[which][0], then), dot(gLight.pixelFromWorld[which][1], then)) / dot(gLight.pixelFromWorld[which][2], then) - 0.5f;
     }
-    return (r.weight > 0.0f) ? float4(r.sum, r.up) / r.weight : float4(1.0f, 1.0f, 1.0f, 1.0f);
+    Light l;
+    l.all = (r.weight > 0.0f) ? r.sum / r.weight : 1.0f;
+    l.undo = (r.weight > 0.0f) ? r.undo / r.weight : 1.0f;
+    l.around = (r.weight > 0.0f) ? r.around / r.weight : 0.0f;
+    return l;
 }
 
-// `below`: how much the surface faces down.
-float3 toned(float3 colour, float3 factor, float below) {
+float3 toned(float3 colour, float3 factor, float4 around) {
     float light = max(dot(factor, float3(0.299f, 0.587f, 0.114f)), 1e-3f);
     float3 tint = factor / light;
     light = (light > 1.0f) ? 1.0f + (light - 1.0f) * gLight.look.x : light;
@@ -192,7 +206,8 @@ float3 toned(float3 colour, float3 factor, float below) {
     // Pink, skin and white have a rosy shade, not a grey one, nor much of the
     // yellow that comes off a path; where the light has a clear colour, that.
     const float3 own = colour / high;
-    const float clear_colour = smoothstep(0.25f, 0.5f, max(tint.g, tint.b) - tint.r) * below;
+    const float3 glow = around.rgb / max(max(around.r, max(around.g, around.b)), 1e-3f);
+    const float clear_colour = smoothstep(0.1f, 0.6f, max(glow.g, glow.b) - glow.r) * around.w;
     const float rosy = smoothstep(0.8f, 1.0f, own.r) * smoothstep(0.35f, 0.65f, own.b) * (1.0f - clear_colour);
     hue *= lerp(1.0f, float3(1.0f, 0.74f, 0.9f), rosy * saturate((1.15f - light) * 2.2f * gLight.look.y));
     tint.b = lerp(tint.b, max(tint.b, 1.0f), 0.7f * rosy * smoothstep(0.6f, 0.85f, tint.b));
@@ -200,13 +215,16 @@ float3 toned(float3 colour, float3 factor, float below) {
     const float knee = 0.9f, rest = 1.0f - knee;
     float bright = high * ((light > 1.0f) ? light : pow(light, 0.55f));
     bright = (bright > max(knee, high)) ? max(high, 1.0f - rest * exp((knee - bright) / rest)) : bright;
-    // The light's own colour: half of it on the surface's, and laid over it from
-    // below and in the shade (multiplied alone, it would only turn a pink thing
+    // The light's own colour: half of it on the surface's, and what comes off
+    // the things around it laid over that, from whatever side it comes and as
+    // much as there is of it (multiplied alone, it would only turn a pink thing
     // over water grey).
-    const float3 glow = tint / max(max(tint.r, max(tint.g, tint.b)), 1e-3f);
     const float colourful = 1.0f - min(glow.r, min(glow.g, glow.b));
-    const float laid = colourful * max(1.4f * below, 0.4f * (1.0f - smoothstep(0.35f, 0.9f, light))) * gLight.look.y;
-    return saturate(lerp(hue * bright * lerp(1.0f, tint, 0.5f), glow * bright, saturate(laid)));
+    // (Not so much of a green on what is pink: they do not go together.)
+    const float clash = rosy * saturate((glow.g - max(glow.r, glow.b)) * 3.0f);
+    const float laid = (1.0f - 0.7f * clash) * colourful * around.w * around.w * 0.8f * gLight.look.y;
+    // (A little brighter half way: pink and green mixed are dull.)
+    return saturate(lerp(hue * bright * lerp(1.0f, tint, 0.5f - 0.4f * clash), glow * bright, saturate(laid)) * (1.0f + 0.6f * laid * (1.0f - laid)));
 }
 
 float4 PSMain(in float4 pos : SV_Position
@@ -244,12 +262,14 @@ float4 PSMain(in float4 pos : SV_Position
     const float3 across = worldAt(middle + float2(1.0f, 0.0f), depth + slope(c, int2(1, 0), depth, s)) - p;
     const float3 down = worldAt(middle + float2(0.0f, 1.0f), depth + slope(c, int2(0, 1), depth, s)) - p;
     const float3 n = normalize(cross(across, down));
-    float4 found = (gLight.times.z < 1.0f) ? lightOf(0u, p, n) : 0.0f;
-    if (gLight.times.z > 0.0f) {
-        found = lerp(found, lightOf(1u, p, n), gLight.times.z);
+    Light found = lightOf((gLight.times.z < 1.0f) ? 0u : 1u, p, n);
+    if ((gLight.times.z > 0.0f) && (gLight.times.z < 1.0f)) {
+        const Light other = lightOf(1u, p, n);
+        found.all = lerp(found.all, other.all, gLight.times.z);
+        found.undo = lerp(found.undo, other.undo, gLight.times.z);
+        found.around = lerp(found.around, other.around, gLight.times.z);
     }
-    const float3 factor = found.rgb;
-    const float below = smoothstep(0.25f, -0.5f, found.w);
+    const float3 factor = found.all;
     if (gLight.widths.w != 0.0f) {
         return float4(factor, 1.0f);
     }
@@ -258,5 +278,5 @@ float4 PSMain(in float4 pos : SV_Position
 #else
     const float3 colour = gPicture.Load(int3(c, 0)).rgb;
 #endif
-    return float4(toned(colour, lerp(1.0f, max(factor, 0.0f), gLight.times.w), below), 1.0f);
+    return float4(toned(min(colour * lerp(1.0f, found.undo, gLight.times.w), 1.0f), lerp(1.0f, max(factor, 0.0f), gLight.times.w), found.around), 1.0f);
 }

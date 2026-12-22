@@ -197,7 +197,7 @@ RWStructuredBuffer<uint4> gGBuffer : register(u9);   // 2 halves x pixels
 RWStructuredBuffer<float4> gNoisy : register(u10);   // pixels: sun visibility, sky + bounce
 RWStructuredBuffer<float4> gHistory : register(u11); // 2 halves x pixels x (sun visibility + sky, history lengths)
 RWStructuredBuffer<float4> gFilter : register(u12);  // 2 halves x pixels
-RWStructuredBuffer<float4> gOutput : register(u13);  // 3 x pixels: factor (or the debug view), -1 nothing there, 0 still, 1 moving; the primary hit's place, which way it faces; how far it goes in one of the game's frames
+RWStructuredBuffer<float4> gOutput : register(u13);  // 5 x pixels: the light there (or the debug view), -1 nothing there, 0 still, 1 moving; the primary hit's place, which way it faces; how far it goes in one of the game's frames, 1 on a round thing; its colour over the game's shading of it; the light that comes off what is around it (and the sky), how much of all its light that is
 RWStructuredBuffer<float4> gAux : register(u14);     // 2 x pixels: the primary hit's place the frame before; colour factor
 
 

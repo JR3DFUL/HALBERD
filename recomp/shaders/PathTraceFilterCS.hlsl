@@ -25,15 +25,17 @@ float3 totalLight(Surface s, float4 v, uint2 id) {
     return glows(s.material) ? max(light, gParams.colour.w) : light;
 }
 
-// The factor RT64's picture is multiplied by: the light (exposure, curve)
-// times the surface's colour over the game's shading of it. Above 1 it is
-// eased (the picture's colours are lit already: brightening them further
-// bleaches them).
-float3 pictureFactor(float3 light, float3 colour) {
+// The light as the picture shows it (exposure, curve). Above 1 it is eased
+// (the picture's colours are lit already: brightening them further bleaches
+// them).
+float3 shownLight(float3 light) {
     const float3 l = pow(max(light * gParams.tuning.y, 0.0f), gParams.compose.x);
-    float3 f = l * colour;
-    f = min(f, 1.0f) + max(f - 1.0f, 0.0f) * gParams.picture.z;
-    return clamp(f, gParams.tuning.x, gParams.compose.w);
+    return clamp(min(l, 1.0f) + max(l - 1.0f, 0.0f) * gParams.picture.z, gParams.tuning.x, gParams.compose.w);
+}
+// All that RT64's picture is multiplied by: that times the surface's colour
+// over the game's shading of it.
+float3 pictureFactor(float3 light, float3 colour) {
+    return shownLight(light) * colour;
 }
 
 float3 debugView(uint mode, Surface s, float4 v, float3 factor, uint idx, uint2 id) {
@@ -110,21 +112,30 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
         return;
     }
 
-    float3 factor = float3(1.0f, 1.0f, 1.0f);
+    // Apart from each other: a thing the game lights from below (over lava) is
+    // not bright on top because its shading there is undone.
+    float3 factor = float3(1.0f, 1.0f, 1.0f), undo = float3(1.0f, 1.0f, 1.0f);
+    float4 around = 0.0f;
     if (s.hit) {
         const float3 colour = gAux[pixelCount() + idx].yzw;
-        factor = pictureFactor(totalLight(s, result, id), colour);
+        undo = colour;
+        const float3 light = totalLight(s, result, id);
+        factor = shownLight(light);
+        around = glows(s.material) ? 0.0f : float4(result.yzw, saturate(luminance(result.yzw) / max(luminance(light), 1e-3f)));
         if (s.albedo.a > 0.0f) {
             // The game's fog over the surface stays as it is.
             const float3 fog = unpackColor(gMaterials[s.material * 2 + 1].y).rgb * s.albedo.a;
             const float3 own = s.albedo.rgb / max(colour, 0.05f) * (1.0f - s.albedo.a);
-            factor = (own * factor + fog) / max(own + fog, 1.0f / 255.0f);
+            factor = (own * factor * undo + fog) / max(own + fog, 1.0f / 255.0f);
+            undo = 1.0f;
         }
     }
     const float there = !s.hit ? -1.0f : s.moving ? 1.0f : 0.0f;
     const uint mode = gParams.debug.x;
+    gOutput[n * 3u + idx] = float4(undo, 0.0f);
+    gOutput[n * 4u + idx] = around;
     if (mode != 0u) {
-        gOutput[idx] = float4(debugView(mode, s, result, factor, idx, id), there);
+        gOutput[idx] = float4(debugView(mode, s, result, factor * undo, idx, id), there);
     }
     else {
         gOutput[idx] = float4(factor, there);
