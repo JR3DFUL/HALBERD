@@ -209,7 +209,7 @@ namespace halberd {
 
     // interp_guard.cpp: while a cutscene plays, a list that sends `dl`
     // without RT64's in-between frames (0: send `dl` as it is).
-    uint32_t interp_guard(uint8_t* rdram, uint32_t dl_address);
+    uint32_t interp_guard(uint8_t* rdram, uint32_t dl_address, uint32_t game_dl);  // (game_dl: the game's own list, `dl` may be border_zoom's copy)
     void set_cutscene_playing(bool playing);
     // The next frame drawn goes without in-between frames (the planet select's
     // jumps); skip_between_drawing: a frame is being drawn, its list so far to `list`.

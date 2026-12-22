@@ -543,6 +543,9 @@ bool boards_another(uint8_t* rdram, uint32_t node);
 void helper_colours(uint8_t* rdram, uint32_t gobj);
 void start_frame(uint8_t* rdram, recomp_context* ctx);  // start, below
 bool ring_node(uint8_t* rdram, uint32_t node);  // a ring arena's path ("the camera's focus")
+uint32_t ports_in_use(uint8_t* rdram);  // a bit a player: those with a controller the game counts, and player 1
+bool here(int person);                  // has a controller, or the keyboard
+bool scene_shows(uint8_t* rdram, int person);  // stands beside Kirby in the cutscenes and the like
 void start_out(int person, bool out);
 void start_down(uint8_t* rdram, int person);  // the player went down
 bool start_lost(uint8_t* rdram, int person);  // and stays out (the Boss Battles)
@@ -7833,7 +7836,7 @@ void halberd::coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_f
     forget();
     if (g_trace) {
         int n = 0;
-        for (int p = 1; p < kPlayers; p++) n += (g_scene.seen[p] || p <= g_scene_test_partners || start_shows(rdram, p)) ? 1 : 0;
+        for (int p = 1; p < kPlayers; p++) n += (scene_shows(rdram, p)) ? 1 : 0;
         fprintf(stdout, "[halberd] co-op trace: cutscene %d (%d partner%s beside Kirby)\n", static_cast<int32_t>(ctx->r4), n,
                 n == 1 ? "" : "s");
         fflush(stdout);
@@ -7852,7 +7855,7 @@ void halberd::coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp
     if (slot >= kSlots || !scenes_on() || !is_kirby_model(g_scene.model[slot])) return;
     int people[kPlayers - 1], n = 0;
     for (int p = 1; p < kPlayers; p++) {
-        if (g_scene.seen[p] || p <= g_scene_test_partners || start_shows(rdram, p)) people[n++] = p;
+        if (scene_shows(rdram, p)) people[n++] = p;
     }
     if (n == 0) return;
     if (g_trace && g_scene.drawn[slot] == 0) {
@@ -7954,13 +7957,10 @@ void pose_write(uint8_t* rdram, const uint32_t* parts, int n, const uint32_t* fr
 
 // The players beside Kirby: each counted port's but the first's.
 int title_people(uint8_t* rdram, int out[kPlayers - 1]) {
-    const int32_t count = static_cast<int32_t>(word(rdram, kControllerCount));
     int n = 0;
-    for (int32_t i = 0; i < count && i < kPlayers; i++) {
-        const int port = static_cast<int8_t>(byte_at(rdram, kControllerPorts + static_cast<uint32_t>(i)));
-        if (port > 0 && port < kPlayers && n < kPlayers - 1) out[n++] = port;
+    for (int p = 1; p < kPlayers; p++) {
+        if ((ports_in_use(rdram) & (1u << p)) != 0) out[n++] = p;
     }
-    std::sort(out, out + n);
     return n;
 }
 
@@ -7976,7 +7976,7 @@ constexpr TitlePlace kResultsPlaces[kPlayers - 1] = {{200.0f, -115.0f}, {-200.0f
 int results_people(uint8_t* rdram, int out[kPlayers - 1]) {
     int n = 0;
     for (int p = 1; p < kPlayers; p++) {
-        if (g_scene.seen[p] || p <= g_scene_test_partners || start_shows(rdram, p)) out[n++] = p;
+        if (scene_shows(rdram, p)) out[n++] = p;
     }
     return n;
 }
@@ -8116,7 +8116,7 @@ void halberd::coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, rec
     if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kGameOverCast || !game_over_screen(rdram)) return;
     int people[kPlayers - 1], n = 0;
     for (int p = 1; p < kPlayers; p++) {
-        if (g_scene.seen[p] || p <= g_scene_test_partners || start_shows(rdram, p)) people[n++] = p;
+        if (scene_shows(rdram, p)) people[n++] = p;
     }
     const uint32_t root = word(rdram, gobj + kGObjDObj);
     if (n == 0 || root == 0 || !halberd::game_ram(root)) return;
@@ -8280,12 +8280,15 @@ void carry_join(uint8_t* rdram, int person) {
 }
 
 // The ports the game counts, as a mask by person.
+// The game never takes a port back out of its count (a controller unplugged
+// since, `connected_ports` in the settings file), so a player without a controller
+// or the keyboard is left out here.
 uint32_t ports_in_use(uint8_t* rdram) {
     uint32_t mask = 1;
     const int32_t count = static_cast<int32_t>(word(rdram, kControllerCount));
     for (int32_t i = 0; i < count && i < kPlayers; i++) {
         const int port = static_cast<int8_t>(byte_at(rdram, kControllerPorts + static_cast<uint32_t>(i)));
-        if (port >= 0 && port < kPlayers) mask |= 1u << port;
+        if (port >= 0 && port < kPlayers && here(port)) mask |= 1u << port;
     }
     return mask;
 }
@@ -8358,6 +8361,14 @@ void start_refused(int person, int cooldown) {
 }
 
 // Player `person` (2-4) beside Kirby in the story cutscenes and the Theater.
+bool here(int person) {
+    static const char* const aids[kPlayers] = {nullptr, "HALBERD_COOP_TEST_P2", "HALBERD_COOP_TEST_P3", "HALBERD_COOP_TEST_P4"};
+    return person == 0 || halberd::input_player_plugged(person) || std::getenv(aids[person]) != nullptr;
+}
+// One who played, or will as a level starts, and is still here.
+bool scene_shows(uint8_t* rdram, int person) {
+    return person <= g_scene_test_partners || (g_scene.seen[person] && here(person)) || start_shows(rdram, person);
+}
 bool start_shows(uint8_t* rdram, int person) {
     return halberd::settings().coop && person > 0 && person < kPlayers && (ports_in_use(rdram) & (1u << person)) != 0 &&
            !g_start.out[person];

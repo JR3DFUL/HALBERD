@@ -73,11 +73,11 @@ void halberd::skip_between_drawing(uint32_t list) {
     }
 }
 
-uint32_t halberd::interp_guard(uint8_t* rdram, uint32_t dl) {
+uint32_t halberd::interp_guard(uint8_t* rdram, uint32_t dl, uint32_t game_dl) {
     const uint32_t list = g_skip_list.load(std::memory_order_relaxed);
     // The two frames' lists lie 0xA000 apart, each frame's parts close together:
     // the one before may still wait to be sent.
-    const uint32_t apart = dl > list ? dl - list : list - dl;
+    const uint32_t apart = game_dl > list ? game_dl - list : list - game_dl;
     const bool skip = list != 0 && apart < kSameFrame;
     if (skip) g_skip_list.store(0, std::memory_order_relaxed);
     if (settings().refresh_rate == RefreshMode::Original || !(skip || g_cutscene.load(std::memory_order_relaxed))) {

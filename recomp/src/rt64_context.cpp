@@ -588,7 +588,7 @@ public:
         if (halberd::pt::enabled()) {
             halberd::pt::capture(rdram_, start, task->t.ucode_data & 0x3FFFFFF);  // (path_trace_capture.cpp)
         }
-        const uint32_t guarded = halberd::interp_guard(rdram_, start);  // (interp_guard.cpp)
+        const uint32_t guarded = halberd::interp_guard(rdram_, start, dl);  // (interp_guard.cpp)
         halberd::texture_upscale_gfx(app_.get());                        // (texture_upscale.cpp)
         // Above the original refresh rate RT64 also matches each frame's
         // matrices with the last frame's and draws the matched ones rebuilt

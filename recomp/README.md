@@ -1255,7 +1255,8 @@ supported yet.
   a level starts in co-op: when the game starts playing one
   (`func_800F6AD4(0)`: a stage picked, the next, the room again after a
   lost life; not a door to the next area) everyone on a port the game
-  counts who is not in joins at once, as with START, but free; a
+  counts, with a controller there now (the count never goes down), who is not in
+  joins at once, as with START, but free; a
   player who dropped out (holding START) stays out, level after level,
   until START again. Those players are also beside Kirby in the story
   cutscenes and the Theater's movies (`func_80154D60_ovl6`, states 21 and
