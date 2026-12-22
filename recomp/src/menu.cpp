@@ -409,20 +409,23 @@ private:
 };
 
 // `restart`: the setting takes effect the next time HALBERD starts.
+// Small, after what it is about: a change is for the next start.
+void restart_tag() {
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+    ImGui::PushFont(nullptr, ImGui::GetFontSize() * 0.75f);
+    ImGui::TextUnformatted("Restart");
+    ImGui::PopFont();
+    ImGui::PopStyleColor();
+}
+
 void row(const char* label, bool restart = false) {
     focus_if_first();  // the previous row's control
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(label);
-    if (restart) {
-        ImGui::SameLine();
-        ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
-        ImGui::PushFont(nullptr, ImGui::GetFontSize() * 0.75f);
-        ImGui::TextUnformatted("Restart");
-        ImGui::PopFont();
-        ImGui::PopStyleColor();
-    }
+    if (restart) restart_tag();
     ImGui::TableSetColumnIndex(1);
     ImGui::SetNextItemWidth(-FLT_MIN);
     if (g_focus_first) {
@@ -851,7 +854,7 @@ void page_display(halberd::Settings& s) {
 // its options show under it while it is on.
 
 // A list entry: its switch (the name is the checkbox's label) and a tag.
-bool entry(const char* name, bool& on, const char* tag = nullptr, bool usable = true) {
+bool entry(const char* name, bool& on, const char* tag = nullptr, bool usable = true, bool restart = false) {
     focus_if_first();
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
@@ -877,6 +880,7 @@ bool entry(const char* name, bool& on, const char* tag = nullptr, bool usable = 
         ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
         ImGui::TextUnformatted(tag);
         ImGui::PopStyleColor();
+        if (restart) restart_tag();
     }
     return changed;
 }
@@ -1010,16 +1014,15 @@ void page_mods() {
             const halberd::ModInfo& m = mods[i];
             ImGui::PushID(static_cast<int>(i));
             bool on = halberd::mod_enabled(m.id);
-            std::string tag = m.version.empty() ? "" : "Version " + m.version;
+            std::string tag = m.patch ? "ROM hack, one at a time" : m.version.empty() ? "" : "Version " + m.version;
             if (!m.authors.empty()) tag += (tag.empty() ? "By " : ", by ") + m.authors;
-            if (!m.live && on != m.on_at_start) tag = "Restart";
-            if (entry(m.name.c_str(), on, tag.c_str(), m.usable)) {
+            if (entry(m.name.c_str(), on, tag.empty() ? " " : tag.c_str(), m.usable, !m.live && !m.id.empty())) {
                 halberd::mod_set_enabled(m.id, on);
             }
             problem_line(on && m.on_at_start ? "" : m.problem);
             if (on) {
                 mod_option_rows(m.id);
-                if (!m.live && order.size() > 1) {  // (whose changes to the game come first)
+                if (!m.live && !m.patch && order.size() > 1) {  // (whose changes to the game come first)
                     const size_t at = static_cast<size_t>(std::find(order.begin(), order.end(), m.id) - order.begin());
                     sub_row("Load Order");
                     ImGui::BeginDisabled(at == 0);
