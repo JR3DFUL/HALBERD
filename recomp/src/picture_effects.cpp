@@ -545,10 +545,13 @@ void start_timing(State& s, const Picture& p) {
 
 // What is looked at: how far from the camera it is, 0 where all is sharp (the
 // title, cutscenes without Kirby), and how far before and behind it is sharp
-// too, part of the way.
+// too, part of the way. In some boss fights it is all from `distance` to
+// `farthest` (fight).
 struct Focus {
-    float distance = 0.0f, sharp = 0.0f;
+    float distance = 0.0f, sharp = 0.0f, farthest = 0.0f;
     bool planet = false;  // a planet, with all that is around it
+    // How far out of it something is, part of the way (outOfFocus, EffectCommon.hlsli).
+    float off(float w) const { return std::max({distance - w, w - farthest, 0.0f}) / std::max(w, 1e-3f) - sharp; }
 };
 
 // The planet and the level select have no Kirby: what is chosen there.
@@ -557,7 +560,52 @@ Focus chosen(const Picture& p, float sharp) {
     if (const std::shared_ptr<const halberd::pt::Frame> frame = halberd::pt::frame_of(p.workload)) {
         last = frame->prev_looked_at + (frame->looked_at - frame->prev_looked_at) * p.weight;
     }
-    return {last, sharp};
+    return {last, sharp, last};
+}
+
+// The bosses that stand far behind Kirby: Whispy Woods, Pix, Magman, HR-H and
+// Zero-Two. All from the nearest to the farthest of the Kirbys and the boss's
+// parts in the picture is sharp there, eased as they move, come and go. Kirby
+// is `kirby` far from the camera.
+void fight(const Picture& p, const uint8_t* rdram, float kirby, Focus& focus) {
+    constexpr uint32_t kJob = 0x800DD710, kGObj = 0x800DE350, kModel = 0x800E02D0, kPlaces[3] = {0x800E25D0, 0x800E2790, 0x800E2950};
+    constexpr uint32_t kWorld = 0x800BE500, kStage = 0x800BE504, kRoom = 0x800BE508;
+    constexpr uint32_t kSlots = 0x70, kKirbyJob = 0x12, kBossJob = 0x19;
+    struct Room {
+        uint32_t world, stage, room;
+    };
+    constexpr Room kRooms[] = {{0, 3, 0}, {1, 4, 0}, {3, 4, 0}, {4, 4, 0}, {6, 0, 2}};
+    static float nearest = 1.0f, farthest = 1.0f;  // of `kirby`
+    static std::chrono::steady_clock::time_point then;
+    const auto word = [&](uint32_t a) {
+        uint32_t v;
+        std::memcpy(&v, rdram + (a & 0xFFFFFF), 4);
+        return v;
+    };
+    const uint32_t world = word(kWorld), stage = word(kStage), room = word(kRoom);
+    if (std::none_of(std::begin(kRooms), std::end(kRooms), [&](const Room& r) { return r.world == world && r.stage == stage && r.room == room; })) {
+        nearest = farthest = 1.0f;
+        return;
+    }
+    float to_nearest = 1.0f, to_farthest = 1.0f;
+    for (uint32_t s = 0; s < kSlots; s++) {
+        const uint32_t job = word(kJob + 4 * s);
+        if ((job != kKirbyJob && job != kBossJob) || word(kGObj + 4 * s) == 0 || word(kModel + 4 * s) == 0xFFFFFFFF) continue;
+        float at[4] = {0.0f, 0.0f, 0.0f, 1.0f}, distance = 0.0f, across = 0.0f;
+        for (int k = 0; k < 3; k++) std::memcpy(&at[k], rdram + ((kPlaces[k] + 4 * s) & 0xFFFFFF), 4);
+        for (int c = 0; c < 4; c++) across += p.clip_from_world[c * 4] * at[c], distance += p.clip_from_world[c * 4 + 3] * at[c];
+        if (!std::isfinite(distance) || distance <= 1.0f || !(std::fabs(across) < distance * 1.3f)) continue;
+        to_nearest = std::min(to_nearest, distance / kirby);
+        to_farthest = std::max(to_farthest, distance / kirby);
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const float passed = std::clamp(std::chrono::duration<float>(now - then).count(), 0.0f, 0.1f);
+    then = now;
+    const float part = 1.0f - std::exp(-passed / 0.25f);
+    nearest += (to_nearest - nearest) * part;
+    farthest += (to_farthest - farthest) * part;
+    focus.distance = kirby * nearest;
+    focus.farthest = kirby * farthest;
 }
 
 Focus looked_at(const Picture& p) {
@@ -583,7 +631,9 @@ Focus looked_at(const Picture& p) {
         distance += p.clip_from_world[c * 4 + 3] * at[c];
     }
     const bool seen = std::isfinite(distance) && distance > 1.0f && std::fabs(across) < distance * 1.2f && std::fabs(up) < distance * 1.3f;
-    return {seen ? distance : 0.0f, 0.1f};
+    Focus kirby = {seen ? distance : 0.0f, 0.1f, distance};
+    if (seen) fight(p, rdram, distance, kirby);
+    return kirby;
 }
 
 // Everything up to the first pass; false when there is nothing to do.
@@ -614,6 +664,7 @@ bool ready(const Picture& p) {
     c.focus[0] = focus.distance;
     c.focus[1] = a.field * tall * 0.022f;
     c.focus[2] = focus.sharp;
+    c.focus[3] = focus.farthest;
     c.bloom[0] = 0.15f;
     c.bloom[1] = a.bloom;
     c.bloom[2] = a.motion;
@@ -740,9 +791,8 @@ bool halberd::effects::in_focus(const tap::Picture& p, float distance, float nea
     if (amounts().field <= 0.0f || distance <= 0.0f) return false;
     const Focus f = looked_at(p);
     if (f.distance <= 0.0f) return false;
-    const auto off = [&](float w) { return std::fabs(w - f.distance) / std::max(w, 1e-3f) - f.sharp; };
-    if (f.planet) return off(distance) < 0.0f;
-    return off(distance) < 0.14f && off(nearest) < 0.2f && off(farthest) < 0.2f;
+    if (f.planet) return f.off(distance) < 0.0f;
+    return f.off(distance) < 0.14f && f.off(nearest) < 0.2f && f.off(farthest) < 0.2f;
 }
 
 void halberd::effects::shutdown() {
