@@ -89,6 +89,7 @@
 #include "halberd_shaders/PathTraceTraceCS.hlsl.metal.h"
 #endif
 
+#include "halberd.hpp"
 #include "path_trace.hpp"
 #include "settings.hpp"
 
@@ -146,6 +147,8 @@ constexpr uint32_t kTriNoShadow = 0x40000000u;
 constexpr uint32_t kTriTwoSided = 0x20000000u;
 constexpr uint32_t kTriMoving = 0x10000000u;
 constexpr uint32_t kTriLayer = 0x08000000u;
+constexpr uint32_t kTriShadowOnly = 0x04000000u;  // a sprite turned to the sun: what casts its shadow
+constexpr uint32_t kTriMaterial = 0x03FFFFFFu;
 
 // A captured frame, ready for the GPU (builder thread).
 struct Scene {
@@ -157,8 +160,13 @@ struct Scene {
     std::vector<uint32_t> materials;   // 8 per material
     std::vector<uint32_t> tex_info;    // 4 per texture
     std::vector<uint32_t> texels;
-    std::vector<uint32_t> overlay;     // the overlay mask, 4 pixels a word
+    std::vector<uint32_t> overlay;     // Frame::overlay
     float extent = 1.0f;               // the scene's largest side
+    // The light, as aim_sun sets it.
+    float sun[3] = {0.0f, 1.0f, 0.0f};  // toward the sun
+    float sun_reach = 1e30f;            // how far off something still shades (more or less)
+    float fill = 0.0f;                  // light every surface gets, besides the ambient
+    float sun_color[3] = {}, sky_color[3] = {};  // Frame's, changing slowly
     double build_ms = 0.0;
 };
 
@@ -294,7 +302,431 @@ void build_bvh(std::vector<uint32_t>& refs, const std::vector<Box>& boxes, const
     }
 }
 
-std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame) {
+void invert(const float* m, float* out) {
+    double a[16], inv[16];
+    for (int i = 0; i < 16; i++) {
+        a[i] = m[i];
+    }
+    inv[0] = a[5] * a[10] * a[15] - a[5] * a[11] * a[14] - a[9] * a[6] * a[15] + a[9] * a[7] * a[14] + a[13] * a[6] * a[11] - a[13] * a[7] * a[10];
+    inv[4] = -a[4] * a[10] * a[15] + a[4] * a[11] * a[14] + a[8] * a[6] * a[15] - a[8] * a[7] * a[14] - a[12] * a[6] * a[11] + a[12] * a[7] * a[10];
+    inv[8] = a[4] * a[9] * a[15] - a[4] * a[11] * a[13] - a[8] * a[5] * a[15] + a[8] * a[7] * a[13] + a[12] * a[5] * a[11] - a[12] * a[7] * a[9];
+    inv[12] = -a[4] * a[9] * a[14] + a[4] * a[10] * a[13] + a[8] * a[5] * a[14] - a[8] * a[6] * a[13] - a[12] * a[5] * a[10] + a[12] * a[6] * a[9];
+    inv[1] = -a[1] * a[10] * a[15] + a[1] * a[11] * a[14] + a[9] * a[2] * a[15] - a[9] * a[3] * a[14] - a[13] * a[2] * a[11] + a[13] * a[3] * a[10];
+    inv[5] = a[0] * a[10] * a[15] - a[0] * a[11] * a[14] - a[8] * a[2] * a[15] + a[8] * a[3] * a[14] + a[12] * a[2] * a[11] - a[12] * a[3] * a[10];
+    inv[9] = -a[0] * a[9] * a[15] + a[0] * a[11] * a[13] + a[8] * a[1] * a[15] - a[8] * a[3] * a[13] - a[12] * a[1] * a[11] + a[12] * a[3] * a[9];
+    inv[13] = a[0] * a[9] * a[14] - a[0] * a[10] * a[13] - a[8] * a[1] * a[14] + a[8] * a[2] * a[13] + a[12] * a[1] * a[10] - a[12] * a[2] * a[9];
+    inv[2] = a[1] * a[6] * a[15] - a[1] * a[7] * a[14] - a[5] * a[2] * a[15] + a[5] * a[3] * a[14] + a[13] * a[2] * a[7] - a[13] * a[3] * a[6];
+    inv[6] = -a[0] * a[6] * a[15] + a[0] * a[7] * a[14] + a[4] * a[2] * a[15] - a[4] * a[3] * a[14] - a[12] * a[2] * a[7] + a[12] * a[3] * a[6];
+    inv[10] = a[0] * a[5] * a[15] - a[0] * a[7] * a[13] - a[4] * a[1] * a[15] + a[4] * a[3] * a[13] + a[12] * a[1] * a[7] - a[12] * a[3] * a[5];
+    inv[14] = -a[0] * a[5] * a[14] + a[0] * a[6] * a[13] + a[4] * a[1] * a[14] - a[4] * a[2] * a[13] - a[12] * a[1] * a[6] + a[12] * a[2] * a[5];
+    inv[3] = -a[1] * a[6] * a[11] + a[1] * a[7] * a[10] + a[5] * a[2] * a[11] - a[5] * a[3] * a[10] - a[9] * a[2] * a[7] + a[9] * a[3] * a[6];
+    inv[7] = a[0] * a[6] * a[11] - a[0] * a[7] * a[10] - a[4] * a[2] * a[11] + a[4] * a[3] * a[10] + a[8] * a[2] * a[7] - a[8] * a[3] * a[6];
+    inv[11] = -a[0] * a[5] * a[11] + a[0] * a[7] * a[9] + a[4] * a[1] * a[11] - a[4] * a[3] * a[9] - a[8] * a[1] * a[7] + a[8] * a[3] * a[5];
+    inv[15] = a[0] * a[5] * a[10] - a[0] * a[6] * a[9] - a[4] * a[1] * a[10] + a[4] * a[2] * a[9] + a[8] * a[1] * a[6] - a[8] * a[2] * a[5];
+    double det = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12];
+    det = (det != 0.0) ? 1.0 / det : 0.0;
+    for (int i = 0; i < 16; i++) {
+        out[i] = float(inv[i] * det);
+    }
+}
+
+// Which winding a front face has as seen through `clip_from_world` (the
+// game culls back faces on screen, counter-clockwise front, y up).
+float front_winding(const float* world_from_clip) {
+    auto unproject = [&](float x, float y, float z, float* out) {
+        float v[4];
+        for (int r = 0; r < 4; r++) {
+            v[r] = world_from_clip[r] * x + world_from_clip[4 + r] * y + world_from_clip[8 + r] * z + world_from_clip[12 + r];
+        }
+        for (int r = 0; r < 3; r++) {
+            out[r] = v[r] / v[3];
+        }
+    };
+    float o[3], px[3], py[3], far_point[3];
+    unproject(0, 0, 0, o);
+    unproject(0.1f, 0, 0, px);
+    unproject(0, 0.1f, 0, py);
+    unproject(0, 0, 1, far_point);
+    const float e1[3] = {px[0] - o[0], px[1] - o[1], px[2] - o[2]};
+    const float e2[3] = {py[0] - o[0], py[1] - o[1], py[2] - o[2]};
+    const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+    const float fwd[3] = {far_point[0] - o[0], far_point[1] - o[1], far_point[2] - o[2]};
+    // A counter-clockwise screen triangle faces the camera: its normal points back along the view.
+    return (n[0] * fwd[0] + n[1] * fwd[1] + n[2] * fwd[2]) < 0.0f ? 1.0f : -1.0f;
+}
+
+// The nearest triangle a ray meets, on the scene's GPU arrays. `sun`: toward
+// the sun (what casts a shadow); else from the camera, whose one-sided
+// triangles facing away (`front`: front_winding) it does not see.
+float cast(const Scene& s, const float* o, const float* d, bool sun, float front, uint32_t& hit) {
+    float best = 1e30f;
+    hit = ~0u;
+    if (s.nodes.empty()) return best;
+    float inv[3];
+    for (int k = 0; k < 3; k++) inv[k] = 1.0f / (std::fabs(d[k]) > 1e-12f ? d[k] : 1e-12f);
+    auto bits = [](float f) {
+        uint32_t u;
+        std::memcpy(&u, &f, 4);
+        return u;
+    };
+    auto hole = [&](uint32_t tri, float u, float v) {
+        const uint32_t* info = &s.tri_info[size_t(tri) * 4];
+        const uint32_t* m = &s.materials[size_t(info[3] & kTriMaterial) * 8];
+        if (m[0] == 0xFFFFFFFFu) return false;
+        const float* a = &s.verts[size_t(info[0]) * 12 + 4];
+        const float* b = &s.verts[size_t(info[1]) * 12 + 4];
+        const float* c = &s.verts[size_t(info[2]) * 12 + 4];
+        const uint32_t* tex = &s.tex_info[size_t(m[0]) * 4];
+        const int size[2] = {int(tex[1] & 0xFFFFu), int(tex[1] >> 16)};
+        int at[2];
+        for (int k = 0; k < 2; k++) {
+            const float x = (a[k] * (1.0f - u - v) + b[k] * u + c[k] * v) * float(size[k]);
+            const int i = std::isfinite(x) && std::fabs(x) < 1e6f ? int(std::floor(x)) : 0;
+            const uint32_t wrap = (tex[2] >> (8 * k)) & 0xFFu;
+            if (wrap == uint32_t(pt::Wrap::Clamp)) {
+                at[k] = std::clamp(i, 0, size[k] - 1);
+            } else {
+                const int n = wrap == uint32_t(pt::Wrap::Mirror) ? 2 * size[k] : size[k];
+                const int r = ((i % n) + n) % n;
+                at[k] = r < size[k] ? r : 2 * size[k] - 1 - r;
+            }
+        }
+        const uint32_t texel = s.texels[size_t(tex[0]) + size_t(at[1]) * size_t(size[0]) + size_t(at[0])];
+        float ref;
+        std::memcpy(&ref, &m[2], 4);
+        return float(texel >> 24) / 255.0f * float(m[3] >> 24) / 255.0f < ref;
+    };
+    uint32_t stack[64];
+    int depth = 0;
+    stack[depth++] = 0;
+    while (depth > 0) {
+        const float* n = &s.nodes[size_t(stack[--depth]) * 16];
+        for (int side = 0; side < 2; side++, n += 8) {
+            float lo = 0.0f, hi = best;
+            for (int k = 0; k < 3; k++) {
+                const float a = (n[k] - o[k]) * inv[k], b = (n[4 + k] - o[k]) * inv[k];
+                lo = std::max(lo, std::min(a, b));
+                hi = std::min(hi, std::max(a, b));
+            }
+            if (!(lo <= hi)) continue;
+            const uint32_t first = bits(n[3]), count = bits(n[7]);
+            if (count == 0) {
+                if (depth < 64) stack[depth++] = first;
+                continue;
+            }
+            for (uint32_t i = first; i < first + count; i++) {
+                const float* t = &s.tris[size_t(i) * 12];
+                const uint32_t word = bits(t[3]);
+                if ((word & kTriLayer) != 0 || (word & (sun ? kTriNoShadow : kTriShadowOnly)) != 0) continue;
+                const float* e1 = t + 4;
+                const float* e2 = t + 8;
+                const float p[3] = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
+                const float det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+                if (std::fabs(det) < 1e-20f || (!sun && (word & kTriTwoSided) == 0 && det * front < 0.0f)) continue;
+                const float r[3] = {o[0] - t[0], o[1] - t[1], o[2] - t[2]};
+                const float u = (r[0] * p[0] + r[1] * p[1] + r[2] * p[2]) / det;
+                if (u < 0.0f || u > 1.0f) continue;
+                const float q[3] = {r[1] * e1[2] - r[2] * e1[1], r[2] * e1[0] - r[0] * e1[2], r[0] * e1[1] - r[1] * e1[0]};
+                const float v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) / det;
+                const float at = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) / det;
+                if (v < 0.0f || u + v > 1.0f || at <= 0.0f || at >= best) continue;
+                if ((word & kTriCutout) != 0 && hole(i, u, v)) continue;
+                best = at;
+                hit = i;
+            }
+        }
+    }
+    return best;
+}
+
+// The light of a level is one direction for all of it, the game's own: right
+// for most views, but where a level turns the camera into it, all in view is
+// its dark side, in a room the ceiling takes it, and in 4-4 it comes from
+// below. So the sun is set by what the picture shows, a grid of its points:
+//   - it turns about the vertical when they face away from it, and back when
+//     they no longer do;
+//   - what is too far off stops shading when little of what faces the sun
+//     gets it (a ceiling; the things in the room still do);
+//   - and what light is missing then comes from all around.
+// All of it changes slowly, or fast in a new place (behind its wipe). On the builder
+// thread, frame by frame.
+struct SunAim {
+    bool set = false;
+    float eye[3] = {};
+    float turn = 0.0f, turn_goal = 0.0f;  // radians
+    int turned_away = 0;                  // frames
+    int here = 0;                         // frames in this place
+    float reach = 0.0f;                   // log2
+    float fill = 0.0f;
+    float sun_color[3] = {}, sky_color[3] = {};
+};
+
+// The game's light, not too low, turned about the vertical.
+void sun_turned(const pt::Frame& f, float by, float* out) {
+    constexpr float kLeastHeight = 0.55f;  // over the horizon (its sine)
+    float base[3] = {f.sun_dir[0], std::max(std::fabs(f.sun_dir[1]), kLeastHeight), f.sun_dir[2]};
+    const float length = std::sqrt(base[0] * base[0] + base[1] * base[1] + base[2] * base[2]);
+    for (float& c : base) c = std::isfinite(length) && length > 0.0f ? c / length : 0.57735f;
+    const float c = std::cos(by), s = std::sin(by);
+    out[0] = base[0] * c + base[2] * s, out[1] = base[1], out[2] = base[2] * c - base[0] * s;
+}
+
+void aim_sun(Scene& s, SunAim& aim) {
+    constexpr int kAcross = 20, kDown = 12;
+    constexpr float kPi = 3.14159265f;
+    constexpr float kAway = 0.35f, kTurned = 0.45f;  // the points' mean n.l: turn the sun under it, to at least this
+    constexpr float kNearest = 7.0f, kFarthest = 14.0f;  // the reach, log2 (128 to 16384; Kirby is about 30 wide)
+    constexpr float kSunny = 0.6f;                 // of what faces the sun, how much should get it
+    constexpr float kLeastLight = 0.45f, kMostFill = 0.4f;
+    const pt::Frame& f = *s.frame;
+
+    float moved = 0.0f;
+    for (int k = 0; k < 3; k++) moved += (f.camera_pos[k] - aim.eye[k]) * (f.camera_pos[k] - aim.eye[k]);
+    const bool fresh = !aim.set || !(moved < 300.0f * 300.0f);
+    std::memcpy(aim.eye, f.camera_pos, sizeof(aim.eye));
+    aim.here = fresh ? 0 : aim.here + 1;
+    const bool settled = aim.here > 60;
+    const float kTurnStep = settled ? 0.04f : 0.4f, kEase = settled ? 0.08f : 0.4f;
+    const int away_most = settled ? 20 : 3;
+
+    auto turned = [&](float by, float* out) { sun_turned(f, by, out); };
+
+    struct Point {
+        float at[3], normal[3], off;
+        bool two_sided;
+    };
+    std::vector<Point> points;
+    float from_clip[16];
+    invert(f.clip_from_world, from_clip);
+    const float front = front_winding(from_clip);
+    for (int i = 0; i < kAcross * kDown && !s.tris.empty(); i++) {
+        const float x = (float(i % kAcross) + 0.5f) / kAcross * 2.0f - 1.0f, y = (float(i / kAcross) + 0.5f) / kDown * 2.0f - 1.0f;
+        float ends[2][3];
+        for (int e = 0; e < 2; e++) {
+            const float z = e == 0 ? -1.0f : 1.0f;
+            float v[4];
+            for (int r = 0; r < 4; r++) v[r] = from_clip[r] * x + from_clip[4 + r] * y + from_clip[8 + r] * z + from_clip[12 + r];
+            for (int k = 0; k < 3; k++) ends[e][k] = v[k] / v[3];
+        }
+        float d[3] = {ends[1][0] - ends[0][0], ends[1][1] - ends[0][1], ends[1][2] - ends[0][2]};
+        const float dl = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (!(dl > 0.0f) || !std::isfinite(dl)) break;
+        for (float& c : d) c /= dl;
+        uint32_t tri;
+        const float at = cast(s, ends[0], d, false, front, tri);
+        if (tri == ~0u) continue;
+        const float* e1 = &s.tris[size_t(tri) * 12 + 4];
+        const float* e2 = &s.tris[size_t(tri) * 12 + 8];
+        const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+        const float side = n[0] * d[0] + n[1] * d[1] + n[2] * d[2] > 0.0f ? -1.0f : 1.0f;
+        const float nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) * side;
+        Point p;
+        for (int k = 0; k < 3; k++) p.at[k] = ends[0][k] + d[k] * at, p.normal[k] = n[k] / nl;
+        p.off = std::max(s.extent * 2e-5f, at * 2e-4f);
+        p.two_sided = (s.tri_info[size_t(tri) * 4 + 3] & kTriTwoSided) != 0;
+        points.push_back(p);
+    }
+    for (int k = 0; k < 3; k++) {
+        aim.sun_color[k] += (f.sun_color[k] - aim.sun_color[k]) * (fresh ? 1.0f : kEase);
+        aim.sky_color[k] += (f.sky_color[k] - aim.sky_color[k]) * (fresh ? 1.0f : kEase);
+    }
+    std::memcpy(s.sun_color, aim.sun_color, sizeof(s.sun_color));
+    std::memcpy(s.sky_color, aim.sky_color, sizeof(s.sky_color));
+    turned(aim.turn, s.sun);
+    s.sun_reach = std::exp2(aim.set ? aim.reach : kFarthest);
+    s.fill = aim.fill;
+    if (points.size() < 20) return;  // (a black screen, the sky)
+
+    auto cosine = [](const Point& p, const float* sun) {
+        const float c = p.normal[0] * sun[0] + p.normal[1] * sun[1] + p.normal[2] * sun[2];
+        return p.two_sided ? std::fabs(c) : std::max(c, 0.0f);
+    };
+    auto facing = [&](float turn) {
+        float sun[3], sum = 0.0f;
+        turned(turn, sun);
+        for (const Point& p : points) sum += cosine(p, sun);
+        return sum / float(points.size());
+    };
+    aim.turned_away = facing(aim.turn_goal) < kAway || (aim.turn_goal != 0.0f && facing(0.0f) > kTurned + 0.05f) ? aim.turned_away + 1 : 0;
+    if ((fresh || aim.turned_away > away_most) && facing(0.0f) >= kAway) {
+        aim.turn_goal = 0.0f;
+        aim.turned_away = 0;
+    } else if (fresh || aim.turned_away > away_most) {
+        // The least turn that lights it well enough, or the one that lights it best.
+        constexpr float kTurns[] = {0.25f, -0.25f, 0.5f, -0.5f, 0.75f, -0.75f, 1.0f};
+        float best = facing(0.0f);
+        aim.turn_goal = 0.0f;
+        for (const float turn : kTurns) {
+            if (best >= kTurned) break;
+            if (const float now = facing(turn * kPi); now > best) best = now, aim.turn_goal = turn * kPi;
+        }
+        aim.turned_away = 0;
+    }
+    const float left = std::remainder(aim.turn_goal - aim.turn, 2.0f * kPi);
+    aim.turn = fresh ? aim.turn_goal : aim.turn + std::clamp(left, -kTurnStep, kTurnStep);
+    turned(aim.turn, s.sun);
+
+    // How far off each point's sun is blocked.
+    std::vector<std::pair<float, float>> blocked;  // the distance, n.l
+    float all = 0.0f;
+    for (const Point& p : points) {
+        const float c = cosine(p, s.sun);
+        if (!(c > 0.0f)) continue;
+        const float side = p.normal[0] * s.sun[0] + p.normal[1] * s.sun[1] + p.normal[2] * s.sun[2] < 0.0f ? -p.off : p.off;
+        float o[3];
+        for (int k = 0; k < 3; k++) o[k] = p.at[k] + p.normal[k] * side;
+        uint32_t tri;
+        blocked.emplace_back(cast(s, o, s.sun, true, front, tri), c);
+        all += c;
+    }
+    auto sunny = [&](float reach) {
+        float sum = 0.0f;
+        for (const auto& [at, c] : blocked) sum += at >= reach ? c : 0.0f;  // (1e30: nothing is in the way)
+        return sum;
+    };
+    float goal = kFarthest;
+    while (goal > kNearest && sunny(std::exp2(goal)) < kSunny * all) goal -= 0.5f;
+    aim.reach = fresh ? goal : aim.reach + (goal - aim.reach) * kEase;
+    s.sun_reach = aim.reach > kFarthest - 0.25f ? 1e30f : std::exp2(aim.reach);
+    const float fill = std::clamp(kLeastLight - sunny(s.sun_reach) / float(points.size()), 0.0f, kMostFill);
+    aim.fill = fresh ? fill : aim.fill + (fill - aim.fill) * kEase;
+    s.fill = aim.fill;
+    aim.set = true;
+}
+
+// The surfaces the game does not light have no normals of their own, and come
+// with their triangles' (path_trace_capture.cpp): a round one would be lit
+// as facets. Theirs are the mean of the triangles that meet at a corner and
+// do not turn from one another by more than kRound.
+void round_normals(const pt::Frame& f, std::vector<float>& normals) {
+    constexpr float kRound = 0.42f;  // cos 65 degrees: a tree's eight sides, not a block's four
+    constexpr size_t kMost = 32;     // triangles at a corner
+    struct Corner {
+        uint64_t key;
+        uint32_t vertex;
+        float cross[3], length;
+    };
+    std::vector<Corner> corners;
+    corners.reserve(f.triangles.size() * 3);
+    for (const pt::Triangle& t : f.triangles) {
+        if (t.v[0] >= f.vertices.size() || t.v[1] >= f.vertices.size() || t.v[2] >= f.vertices.size()) continue;
+        if (t.material < f.materials.size() && (f.materials[t.material].flags & (pt::kLit | pt::kLayer)) != 0) continue;
+        const float *a = f.vertices[t.v[0]].pos, *b = f.vertices[t.v[1]].pos, *c = f.vertices[t.v[2]].pos;
+        const float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+        const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (!(length > 0.0f) || !std::isfinite(length)) continue;
+        for (const uint32_t v : t.v) {
+            uint32_t bits[3];
+            for (int k = 0; k < 3; k++) {
+                const float p = f.vertices[v].pos[k] + 0.0f;  // (-0 is 0)
+                std::memcpy(&bits[k], &p, 4);
+            }
+            uint64_t key = 0xCBF29CE484222325ull;
+            for (const uint32_t x : bits) key = (key ^ x) * 0x100000001B3ull, key ^= key >> 29;
+            corners.push_back({key, v, {n[0], n[1], n[2]}, length});
+        }
+    }
+    std::sort(corners.begin(), corners.end(), [](const Corner& a, const Corner& b) { return a.key != b.key ? a.key < b.key : a.vertex < b.vertex; });
+    for (size_t from = 0, to; from < corners.size(); from = to) {
+        to = from + 1;
+        while (to < corners.size() && corners[to].key == corners[from].key) to++;
+        if (to - from < 2 || to - from > kMost) continue;
+        for (size_t i = from; i < to; i++) {
+            const Corner& c = corners[i];
+            float sum[3] = {};
+            for (size_t j = from; j < to; j++) {
+                const Corner& o = corners[j];
+                const float dot = c.cross[0] * o.cross[0] + c.cross[1] * o.cross[1] + c.cross[2] * o.cross[2];
+                if (dot < kRound * c.length * o.length) continue;
+                for (int k = 0; k < 3; k++) sum[k] += o.cross[k];
+            }
+            const float length = std::sqrt(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
+            for (int k = 0; k < 3 && length > 0.0f; k++) normals[size_t(c.vertex) * 3 + k] = sum[k] / length;
+        }
+    }
+}
+
+// The game's sprites (enemies, stars, flowers): cut-out pictures on a flat
+// piece turned to the camera. Seen from the sun one would be a line, so what
+// casts its shadow is the same piece turned to the sun; and it is lit as
+// what it is a picture of, from the camera's side and the sun's.
+struct Sprite {
+    uint32_t triangle;
+    float size;      // of its piece: a ray to the sun starts this far from it (its own shadow is not on it)
+    float at[3][3];  // turned to the sun
+};
+void find_sprites(const pt::Frame& f, const SunAim& aim, std::vector<float>& normals, std::vector<Sprite>& sprites) {
+    constexpr float kMostSize = 600.0f, kFacing = 0.985f;
+    constexpr size_t kMostTriangles = 8;
+    float ahead[3] = {f.clip_from_world[3], f.clip_from_world[7], f.clip_from_world[11]};  // (w grows ahead)
+    const float al = std::sqrt(ahead[0] * ahead[0] + ahead[1] * ahead[1] + ahead[2] * ahead[2]);
+    const float ah = std::sqrt(ahead[0] * ahead[0] + ahead[2] * ahead[2]);
+    float sun[3];
+    sun_turned(f, aim.turn, sun);
+    const float sh = std::sqrt(sun[0] * sun[0] + sun[2] * sun[2]);
+    if (!(al > 0.0f) || !(ah > 1e-3f * al) || !(sh > 1e-3f)) return;
+    // A cut-out triangle turned to the camera, all of it or about the vertical.
+    auto faces = [&](const pt::Triangle& t) {
+        if (t.material >= f.materials.size() || f.materials[t.material].texture < 0) return false;
+        if ((f.materials[t.material].flags & (pt::kCutout | pt::kLayer)) != pt::kCutout) return false;
+        for (const uint32_t v : t.v) {
+            if (v >= f.vertices.size()) return false;
+        }
+        const float *a = f.vertices[t.v[0]].pos, *b = f.vertices[t.v[1]].pos, *c = f.vertices[t.v[2]].pos;
+        const float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+        const float nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), nh = std::sqrt(n[0] * n[0] + n[2] * n[2]);
+        if (!(nl > 0.0f) || !std::isfinite(nl)) return false;
+        const float across = std::fabs(n[0] * ahead[0] + n[2] * ahead[2]);
+        return std::fabs(n[0] * ahead[0] + n[1] * ahead[1] + n[2] * ahead[2]) > kFacing * nl * al ||
+               (std::fabs(n[1]) < 0.05f * nl && across > kFacing * nh * ah);
+    };
+    auto same = [&](uint32_t a, uint32_t b) {
+        return std::memcmp(f.vertices[a].pos, f.vertices[b].pos, sizeof(f.vertices[a].pos)) == 0;
+    };
+    const uint32_t count = uint32_t(f.triangles.size());
+    for (uint32_t from = 0, to; from < count; from = to) {
+        to = from + 1;
+        if (!faces(f.triangles[from])) continue;
+        while (to < count && f.triangles[to].material == f.triangles[from].material && faces(f.triangles[to])) {  // one piece
+            bool joined = false;
+            for (const uint32_t v : f.triangles[to].v) {
+                for (const uint32_t o : f.triangles[to - 1].v) joined = joined || same(v, o);
+            }
+            if (!joined) break;
+            to++;
+        }
+        Box box;
+        for (uint32_t i = from; i < to; i++) {
+            for (const uint32_t v : f.triangles[i].v) box.grow(f.vertices[v].pos);
+        }
+        const float x = (box.lo[0] + box.hi[0]) * 0.5f, z = (box.lo[2] + box.hi[2]) * 0.5f;
+        const float size = std::max({box.hi[0] - box.lo[0], box.hi[1] - box.lo[1], box.hi[2] - box.lo[2]});
+        if (to - from > kMostTriangles || !(size > 0.0f) || size > kMostSize) continue;
+        // About the vertical, from the way to the camera to the way to the sun.
+        const float c = (-ahead[0] * sun[0] - ahead[2] * sun[2]) / (ah * sh), s = (-ahead[2] * sun[0] + ahead[0] * sun[2]) / (ah * sh);
+        float lit[3];
+        for (int k = 0; k < 3; k++) lit[k] = sun[k] - ahead[k] / al;
+        const float ll = std::max(std::sqrt(lit[0] * lit[0] + lit[1] * lit[1] + lit[2] * lit[2]), 1e-3f);
+        for (uint32_t i = from; i < to; i++) {
+            Sprite p;
+            p.triangle = i;
+            p.size = size * 0.6f;
+            for (int k = 0; k < 3; k++) {
+                const float* at = f.vertices[f.triangles[i].v[k]].pos;
+                const float dx = at[0] - x, dz = at[2] - z;
+                p.at[k][0] = x + dx * c + dz * s;
+                p.at[k][1] = at[1];
+                p.at[k][2] = z + dz * c - dx * s;
+                for (int j = 0; j < 3; j++) normals[size_t(f.triangles[i].v[k]) * 3 + j] = lit[j] / ll;
+            }
+            sprites.push_back(p);
+        }
+    }
+}
+
+std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame, SunAim& aim) {
     const Clock::time_point start = Clock::now();
     auto scene = std::make_shared<Scene>();
     scene->frame = frame;
@@ -334,6 +766,12 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame) {
         scene->materials.insert(scene->materials.end(), {0xFFFFFFFFu, 0u, 0u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u, 0u});
     }
 
+    std::vector<float> normals(size_t(nv) * 3);
+    for (uint32_t i = 0; i < nv; i++) std::memcpy(&normals[size_t(i) * 3], f.vertices[i].normal, sizeof(f.vertices[i].normal));
+    round_normals(f, normals);
+    std::vector<Sprite> sprites;
+    find_sprites(f, aim, normals, sprites);
+
     scene->verts.resize(size_t(nv) * 12);
     std::vector<bool> moved(nv, false);
     for (uint32_t i = 0; i < nv; i++) {
@@ -341,9 +779,7 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame) {
         float* d = &scene->verts[size_t(i) * 12];
         float color;
         std::memcpy(&color, &v.color, 4);
-        d[0] = v.normal[0];
-        d[1] = v.normal[1];
-        d[2] = v.normal[2];
+        std::memcpy(d, &normals[size_t(i) * 3], 3 * sizeof(float));
         d[3] = color;
         d[4] = v.uv[0];
         d[5] = v.uv[1];
@@ -361,9 +797,10 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame) {
 
     // Triangles worth tracing: valid indices, finite, with an area.
     std::vector<uint32_t> refs;
-    std::vector<Box> boxes(f.triangles.size());
-    std::vector<float> centres(f.triangles.size() * 3);
-    refs.reserve(f.triangles.size());
+    std::vector<Box> boxes(f.triangles.size() + sprites.size());
+    std::vector<float> centres(boxes.size() * 3);
+    refs.reserve(boxes.size());
+    std::vector<float> sprite_of(f.triangles.size(), 0.0f);  // a sprite's: its size
     for (uint32_t i = 0; i < f.triangles.size(); i++) {
         const pt::Triangle& t = f.triangles[i];
         if (t.v[0] >= nv || t.v[1] >= nv || t.v[2] >= nv || (nm != 0 && t.material >= nm)) {
@@ -390,6 +827,17 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame) {
         }
         refs.push_back(i);
     }
+    // The sprites once more, turned to the sun: what casts their shadows.
+    for (uint32_t i = 0; i < sprites.size(); i++) {
+        const uint32_t id = uint32_t(f.triangles.size()) + i;
+        const Sprite& s = sprites[i];
+        sprite_of[s.triangle] = s.size;
+        for (int c = 0; c < 3; c++) {
+            boxes[id].grow(s.at[c]);
+            for (int k = 0; k < 3; k++) centres[id * 3 + k] += s.at[c][k] * (1.0f / 3.0f);
+        }
+        refs.push_back(id);
+    }
 
     std::vector<BuildNode> nodes;
     if (!refs.empty()) {
@@ -405,18 +853,26 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame) {
     scene->tris.resize(refs.size() * 12);
     scene->tri_info.resize(refs.size() * 4);
     for (size_t i = 0; i < refs.size(); i++) {
-        const pt::Triangle& t = f.triangles[refs[i]];
-        const float* a = f.vertices[t.v[0]].pos;
-        const float* b = f.vertices[t.v[1]].pos;
-        const float* c = f.vertices[t.v[2]].pos;
-        const uint32_t word = (nm != 0 ? mat_word[t.material] : 0u) |
-                              ((moved[t.v[0]] || moved[t.v[1]] || moved[t.v[2]]) ? kTriMoving : 0u);
+        const Sprite* sprite = refs[i] >= f.triangles.size() ? &sprites[refs[i] - f.triangles.size()] : nullptr;
+        const uint32_t number = sprite != nullptr ? sprite->triangle : refs[i];
+        const pt::Triangle& t = f.triangles[number];
+        const float* a = sprite != nullptr ? sprite->at[0] : f.vertices[t.v[0]].pos;
+        const float* b = sprite != nullptr ? sprite->at[1] : f.vertices[t.v[1]].pos;
+        const float* c = sprite != nullptr ? sprite->at[2] : f.vertices[t.v[2]].pos;
+        uint32_t word = (nm != 0 ? mat_word[t.material] : 0u) |
+                        ((moved[t.v[0]] || moved[t.v[1]] || moved[t.v[2]]) ? kTriMoving : 0u);
+        if (sprite != nullptr) {
+            word |= kTriShadowOnly;
+        } else if (sprite_of[number] > 0.0f) {
+            word |= kTriNoShadow;
+        }
         float wf;
         std::memcpy(&wf, &word, 4);
         float* d = &scene->tris[i * 12];
         d[0] = a[0], d[1] = a[1], d[2] = a[2], d[3] = wf;
-        d[4] = b[0] - a[0], d[5] = b[1] - a[1], d[6] = b[2] - a[2], d[7] = as_float(refs[i]);  // drawing order
-        d[8] = c[0] - a[0], d[9] = c[1] - a[1], d[10] = c[2] - a[2], d[11] = 0.0f;
+        d[4] = b[0] - a[0], d[5] = b[1] - a[1], d[6] = b[2] - a[2], d[7] = as_float(number);  // drawing order
+        d[8] = c[0] - a[0], d[9] = c[1] - a[1], d[10] = c[2] - a[2];
+        d[11] = sprite == nullptr ? sprite_of[number] : 0.0f;
         uint32_t* info = &scene->tri_info[i * 4];
         info[0] = t.v[0], info[1] = t.v[1], info[2] = t.v[2], info[3] = word;
     }
@@ -464,11 +920,9 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame) {
     }
 
     if (f.fb_width != 0 && f.fb_height != 0 && f.overlay.size() == size_t(f.fb_width) * f.fb_height) {
-        scene->overlay.assign((f.overlay.size() + 3) / 4, 0u);
-        for (size_t i = 0; i < f.overlay.size(); i++) {
-            scene->overlay[i / 4] |= uint32_t(f.overlay[i]) << ((i % 4) * 8);
-        }
+        scene->overlay = f.overlay;
     }
+    aim_sun(*scene, aim);
     scene->build_ms = ms_since(start);
     return scene;
 }
@@ -550,7 +1004,7 @@ private:
                 if (f->number <= built) {
                     continue;
                 }
-                std::shared_ptr<Scene> s = prepare(f);
+                std::shared_ptr<Scene> s = prepare(f, aim_);
                 built = f->number;
                 {
                     std::lock_guard lock(mutex_);
@@ -570,6 +1024,7 @@ private:
     std::mutex mutex_;
     std::condition_variable cv_;
     std::deque<std::shared_ptr<Scene>> done_;
+    SunAim aim_;            // (the thread's)
     uint64_t skipped_ = 0;  // every frame up to this one is built or passed over
 };
 
@@ -624,6 +1079,13 @@ struct Mapping {
     float to_overlay[4]; // window -> framebuffer for 2D (not widened)
 };
 
+// How RT64 paces the pictures of a frame (pace_frame).
+struct Pace {
+    uint64_t workload = 0;
+    uint32_t target = 0, original = 0, rest = 0, count = 1;
+    int counters = 0;  // of RT64's two sets
+};
+
 struct Gpu {
     RT64::Application* app = nullptr;
     plume::RenderDevice* device = nullptr;
@@ -660,9 +1122,9 @@ struct Gpu {
     // draws several, in between the frame before and this one): the light
     // traced for the frame is carried to each through its camera.
     bool traced = false;
-    bool camera_before_valid = false;
     uint64_t traced_workload = 0;
     int picture_index = 0;
+    Pace pace;
     float camera_before[16] = {};  // the frame before the traced one
     float camera_now[16] = {};
     Params last_params = {};
@@ -681,11 +1143,11 @@ struct Gpu {
     // The look: the light the legacy RT64 puts on a sunny level as sm64rt
     // sets it up (sun 0.8, ambient 0.2, eye light 0.1, sky 0.35 of the
     // backdrop, bounce 0.7 lit by 0.3 of ambient besides the sun), in the
-    // picture's own units; here a softer sun, less bounce (the game's
-    // picture is bright already), a curve for contrast and eased
-    // brightening, chosen against a path-traced picture of 1-2.
-    float sun = 0.8f, sun_radius = 4.0f, ambient = 0.2f, eye = 0.1f, sky = 0.35f, bounce = 0.5f,
-          bounce_ambient = 0.3f, tint = 0.15f, sky_tint = 0.3f, exposure = 0.95f, curve = 1.3f, highlights = 0.5f,
+    // picture's own units; here a wider sun and more light in the shade (soft
+    // shadows, the game's bright colours), a curve for contrast and eased
+    // brightening.
+    float sun = 0.8f, sun_radius = 8.0f, ambient = 0.27f, eye = 0.1f, sky = 0.4f, bounce = 0.7f,
+          bounce_ambient = 0.3f, tint = 0.25f, sky_tint = 0.5f, exposure = 0.95f, curve = 1.2f, highlights = 0.5f,
           factor_floor = 0.0f,
           max_factor = 2.0f, sky_length = 0.35f;
     double stat_ms[kQueryCount] = {};
@@ -750,7 +1212,7 @@ bool create_pipelines(Gpu& g) {
     plume::RenderDescriptorSetBuilder& cb = g.compose_builder;
     cb.begin();
     cb.addConstantBuffer(1);
-    for (uint32_t i = 2; i <= 6; i++) {
+    for (uint32_t i = 2; i <= 9; i++) {
         cb.addStructuredBuffer(i);
     }
     cb.end();
@@ -930,35 +1392,11 @@ void update_sets(Gpu& g) {
     structured(c, 3, g.tris, 16);
     structured(c, 4, g.tri_info, 16);
     structured(c, 5, g.verts, 16);
+    structured(c, 6, g.materials, 16);
+    structured(c, 7, g.tex_info, 16);
+    structured(c, 8, g.texels, 4);
 }
 
-void invert(const float* m, float* out) {
-    double a[16], inv[16];
-    for (int i = 0; i < 16; i++) {
-        a[i] = m[i];
-    }
-    inv[0] = a[5] * a[10] * a[15] - a[5] * a[11] * a[14] - a[9] * a[6] * a[15] + a[9] * a[7] * a[14] + a[13] * a[6] * a[11] - a[13] * a[7] * a[10];
-    inv[4] = -a[4] * a[10] * a[15] + a[4] * a[11] * a[14] + a[8] * a[6] * a[15] - a[8] * a[7] * a[14] - a[12] * a[6] * a[11] + a[12] * a[7] * a[10];
-    inv[8] = a[4] * a[9] * a[15] - a[4] * a[11] * a[13] - a[8] * a[5] * a[15] + a[8] * a[7] * a[13] + a[12] * a[5] * a[11] - a[12] * a[7] * a[9];
-    inv[12] = -a[4] * a[9] * a[14] + a[4] * a[10] * a[13] + a[8] * a[5] * a[14] - a[8] * a[6] * a[13] - a[12] * a[5] * a[10] + a[12] * a[6] * a[9];
-    inv[1] = -a[1] * a[10] * a[15] + a[1] * a[11] * a[14] + a[9] * a[2] * a[15] - a[9] * a[3] * a[14] - a[13] * a[2] * a[11] + a[13] * a[3] * a[10];
-    inv[5] = a[0] * a[10] * a[15] - a[0] * a[11] * a[14] - a[8] * a[2] * a[15] + a[8] * a[3] * a[14] + a[12] * a[2] * a[11] - a[12] * a[3] * a[10];
-    inv[9] = -a[0] * a[9] * a[15] + a[0] * a[11] * a[13] + a[8] * a[1] * a[15] - a[8] * a[3] * a[13] - a[12] * a[1] * a[11] + a[12] * a[3] * a[9];
-    inv[13] = a[0] * a[9] * a[14] - a[0] * a[10] * a[13] - a[8] * a[1] * a[14] + a[8] * a[2] * a[13] + a[12] * a[1] * a[10] - a[12] * a[2] * a[9];
-    inv[2] = a[1] * a[6] * a[15] - a[1] * a[7] * a[14] - a[5] * a[2] * a[15] + a[5] * a[3] * a[14] + a[13] * a[2] * a[7] - a[13] * a[3] * a[6];
-    inv[6] = -a[0] * a[6] * a[15] + a[0] * a[7] * a[14] + a[4] * a[2] * a[15] - a[4] * a[3] * a[14] - a[12] * a[2] * a[7] + a[12] * a[3] * a[6];
-    inv[10] = a[0] * a[5] * a[15] - a[0] * a[7] * a[13] - a[4] * a[1] * a[15] + a[4] * a[3] * a[13] + a[12] * a[1] * a[7] - a[12] * a[3] * a[5];
-    inv[14] = -a[0] * a[5] * a[14] + a[0] * a[6] * a[13] + a[4] * a[1] * a[14] - a[4] * a[2] * a[13] - a[12] * a[1] * a[6] + a[12] * a[2] * a[5];
-    inv[3] = -a[1] * a[6] * a[11] + a[1] * a[7] * a[10] + a[5] * a[2] * a[11] - a[5] * a[3] * a[10] - a[9] * a[2] * a[7] + a[9] * a[3] * a[6];
-    inv[7] = a[0] * a[6] * a[11] - a[0] * a[7] * a[10] - a[4] * a[2] * a[11] + a[4] * a[3] * a[10] + a[8] * a[2] * a[7] - a[8] * a[3] * a[6];
-    inv[11] = -a[0] * a[5] * a[11] + a[0] * a[7] * a[9] + a[4] * a[1] * a[11] - a[4] * a[3] * a[9] - a[8] * a[1] * a[7] + a[8] * a[3] * a[5];
-    inv[15] = a[0] * a[5] * a[10] - a[0] * a[6] * a[9] - a[4] * a[1] * a[10] + a[4] * a[2] * a[9] + a[8] * a[1] * a[6] - a[8] * a[2] * a[5];
-    double det = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12];
-    det = (det != 0.0) ? 1.0 / det : 0.0;
-    for (int i = 0; i < 16; i++) {
-        out[i] = float(inv[i] * det);
-    }
-}
 
 
 bool compute_mapping(Gpu& g, const RT64::VI& vi, const pt::Frame& f, plume::RenderFramebuffer* framebuffer, Mapping& m) {
@@ -1035,31 +1473,6 @@ bool compute_mapping(Gpu& g, const RT64::VI& vi, const pt::Frame& f, plume::Rend
     return true;
 }
 
-// Which winding a front face has as seen through `clip_from_world` (the
-// game culls back faces on screen, counter-clockwise front, y up).
-float front_winding(const float* world_from_clip) {
-    auto unproject = [&](float x, float y, float z, float* out) {
-        float v[4];
-        for (int r = 0; r < 4; r++) {
-            v[r] = world_from_clip[r] * x + world_from_clip[4 + r] * y + world_from_clip[8 + r] * z + world_from_clip[12 + r];
-        }
-        for (int r = 0; r < 3; r++) {
-            out[r] = v[r] / v[3];
-        }
-    };
-    float o[3], px[3], py[3], far_point[3];
-    unproject(0, 0, 0, o);
-    unproject(0.1f, 0, 0, px);
-    unproject(0, 0.1f, 0, py);
-    unproject(0, 0, 1, far_point);
-    const float e1[3] = {px[0] - o[0], px[1] - o[1], px[2] - o[2]};
-    const float e2[3] = {py[0] - o[0], py[1] - o[1], py[2] - o[2]};
-    const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
-    const float fwd[3] = {far_point[0] - o[0], far_point[1] - o[1], far_point[2] - o[2]};
-    // A counter-clockwise screen triangle faces the camera: its normal points back along the view.
-    return (n[0] * fwd[0] + n[1] * fwd[1] + n[2] * fwd[2]) < 0.0f ? 1.0f : -1.0f;
-}
-
 // The GPU time of the traced frames (timestamps of our own passes only),
 // against the budget: a step down when the median of 32 is over it by a
 // quarter (a median: a frame that waited on RT64's own work counts once),
@@ -1094,24 +1507,72 @@ void step_quality(Gpu& g, double gpu_ms) {
     }
 }
 
-// Where the picture RT64 is about to show stands between the frame before
-// the traced one (0) and the traced one (1). Above the game's frame rate
-// RT64 draws `target / original` pictures a frame, each a step further
-// toward it, the last one it (workload queue: curFrameWeight); at the
-// game's rate every picture is the frame itself.
-float picture_weight(Gpu& g) {
+// Where the pictures of a game frame stand between the frame before (0) and
+// it (1). Above the game's frame rate RT64 draws a frame as `count` pictures,
+// one every `original` of `target` ticks (its workload queue: displayTicks
+// runs after logicalTicks), and the last falls `rest` ticks short of the
+// frame, less than one step: 144 pictures a second are 5, 5, 5, 5 and 4 for
+// the game's 30, none of them quite at a frame. `rest` is in the weight of
+// the picture RT64 drew last, which may be the next frame's already; from
+// one frame to the next it is the last one's and `target`, less whole steps,
+// so the one can be told from the other.
+void pace_frame(Gpu& g, Pace& pace, uint64_t workload) {
+    RT64::SharedQueueResources& shared = *g.app->sharedQueueResources;
     uint32_t target, original;
     {
-        RT64::SharedQueueResources& shared = *g.app->sharedQueueResources;
         std::lock_guard lock(shared.configurationMutex);
         target = shared.targetRate;
         original = shared.viOriginalRate;
     }
-    if (!g.camera_before_valid || original == 0 || target <= original) {
-        return 1.0f;
+    int counters = int(shared.interpolatedFramesIndex & 1);
+    if (original == 0 || target <= original) {
+        pace = {workload, target, original, 0, 1, counters};
+        return;
     }
-    const float count = float(target) / float(original);
-    return std::clamp(float(g.picture_index + 1) / count, 0.0f, 1.0f);
+    const float drawn = g.app->workloadQueue->rspProcessor->processCB.curFrameWeight;
+    const uint32_t seen = uint32_t(std::lround(std::clamp(1.0f - drawn, 0.0f, 1.0f) * float(target))) % original;
+    uint32_t rest = seen, count = 0;
+    if (workload > pace.workload && target == pace.target && original == pace.original) {
+        const uint32_t before = uint32_t((pace.rest + (workload - pace.workload - 1) * target) % original);
+        const uint32_t next = (before + target) % original, after = (next + target) % original;
+        if (seen == next || seen == after) {
+            rest = next;
+            count = (before + target - next) / original;
+        }
+        // The next frame is drawn already: its set of counters is the other one.
+        if (seen == after && seen != next) counters ^= 1;
+    }
+    uint32_t counted;
+    {
+        std::lock_guard lock(shared.interpolatedMutex);
+        counted = shared.interpolatedFrames[counters].count;
+    }
+    // (One less than there should be: RT64 leaves one out when it is behind.)
+    if (count == 0 || counted + 1 == count) count = std::max(counted, 1u);
+    pace = {workload, target, original, rest, count, counters};
+}
+
+float picture_weight(Gpu& g, const Pace& pace) {
+    if (pace.original == 0 || pace.target <= pace.original) return 1.0f;
+    const auto weight = [&](uint32_t picture) {
+        const float left = float((pace.count - 1 - std::min(picture, pace.count - 1)) * pace.original + pace.rest);
+        return std::clamp(1.0f - left / float(pace.target), 0.0f, 1.0f);
+    };
+    const uint32_t picture = uint32_t(g.picture_index);
+    if (picture == 0) return weight(0);
+    uint32_t available;
+    bool skipped;
+    {
+        RT64::SharedQueueResources& shared = *g.app->sharedQueueResources;
+        std::lock_guard lock(shared.interpolatedMutex);
+        available = shared.interpolatedFrames[pace.counters].available;
+        skipped = shared.interpolatedFrames[pace.counters].skipped;
+    }
+    // The GPU was behind and RT64 left some out: which is not told.
+    if (skipped && available >= picture && available + 1 < pace.count) {
+        return weight(0) + (weight(pace.count - 1) - weight(0)) * float(picture) / float(available);
+    }
+    return weight(picture);
 }
 
 // Lights the picture in RT64's list, over the 3D area: the traced light
@@ -1119,7 +1580,7 @@ float picture_weight(Gpu& g) {
 // (PathTraceComposePS).
 void composite(Gpu& g, plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer, const Mapping& map) {
     Params p = g.last_params;
-    const float weight = picture_weight(g);
+    const float weight = picture_weight(g, g.pace);
     float camera[16];
     for (int i = 0; i < 16; i++) {
         camera[i] = g.camera_before[i] + (g.camera_now[i] - g.camera_before[i]) * weight;
@@ -1193,13 +1654,19 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
     // workload to its capture, within a frame, which the framebuffer
     // address settles.
     RT64::PresentQueue& queue = *app->presentQueue;
+    const size_t presents = queue.presents.size();
+    const uint64_t workload = queue.presents[(size_t(queue.threadCursor) + presents - 1) % presents].workloadId;
+    if (workload != g.pace.workload) {
+        g.picture_index = 0;
+        pace_frame(g, g.pace, workload);
+    } else {
+        g.picture_index++;
+    }
     const RT64::VI& vi = queue.viHistory.top().vi;
     if (!vi.visible()) {
         skipped(g, "the VI shows nothing");
         return;
     }
-    const size_t presents = queue.presents.size();
-    const uint64_t workload = queue.presents[(size_t(queue.threadCursor) + presents - 1) % presents].workloadId;
     const uint64_t newest_workload = app->state->workloadId;
     const std::shared_ptr<const Frame> newest = latest();
     const std::vector<std::shared_ptr<const Frame>> drawn = drawn_into(vi.fbAddress());
@@ -1245,7 +1712,6 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
     // before, above the game's frame rate): the light is carried to it.
     if (g.traced && workload == g.traced_workload && scene == g.scene &&
         std::memcmp(&map, &g.last_map, sizeof(map)) == 0) {
-        g.picture_index++;
         g.stat_between++;
         composite(g, list, framebuffer, map);
         return;
@@ -1290,14 +1756,9 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
     invert(f.clip_from_world, p.world_from_clip);
     const bool continuous = g.history_valid;
     std::memcpy(p.prev_clip_from_world, continuous ? g.prev_clip_from_world : f.clip_from_world, sizeof(p.prev_clip_from_world));
-    float sun[3] = {f.sun_dir[0], f.sun_dir[1], f.sun_dir[2]};
-    const float sl = std::sqrt(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
-    if (!(sl > 1e-6f)) {
-        sun[0] = 0.3f, sun[1] = 0.8f, sun[2] = 0.5f;
-    }
-    const float sn = 1.0f / std::sqrt(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
     const float sun_radius = g.sun_radius * 3.14159265f / 180.0f;
-    p.sun_dir[0] = sun[0] * sn, p.sun_dir[1] = sun[1] * sn, p.sun_dir[2] = sun[2] * sn;
+    std::memcpy(p.sun_dir, scene->sun, sizeof(scene->sun));
+    p.picture[3] = scene->sun_reach;
     p.sun_dir[3] = std::tan(sun_radius);
     // The sun has the hue of the game's own light, warmed as the legacy
     // RT64's sun (0.8, 0.75, 0.65); the sky is the backdrop's colour, and
@@ -1308,15 +1769,15 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
         for (int i = 0; i < 3; i++) out[i] = c[i] / l;
     };
     float sun_hue[3], sky_hue[3];
-    hue(f.sun_color, sun_hue);
-    hue(f.sky_color, sky_hue);
+    hue(scene->sun_color, sun_hue);
+    hue(scene->sky_color, sky_hue);
     const float warm[3] = {1.062f, 0.995f, 0.862f};
-    const float sky_luma = luma(f.sky_color);
+    const float sky_luma = luma(scene->sky_color);
     for (int i = 0; i < 3; i++) {
         const float tinted = 1.0f + (std::min(sky_hue[i], 2.0f) - 1.0f) * g.tint;
         p.sun_color[i] = g.sun * sun_hue[i] * warm[i];
-        p.sky_color[i] = g.sky * (sky_luma + (f.sky_color[i] - sky_luma) * g.sky_tint);
-        p.ambient[i] = g.ambient * tinted;
+        p.sky_color[i] = g.sky * (sky_luma + (scene->sky_color[i] - sky_luma) * g.sky_tint);
+        p.ambient[i] = (g.ambient + scene->fill) * tinted;
         p.bounce_light[i] = g.bounce_ambient * tinted;
     }
     p.ambient[3] = g.eye;
@@ -1343,7 +1804,10 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
     p.size[0] = w, p.size[1] = h, p.size[2] = uint32_t(g.frame_index), p.size[3] = continuous ? 1u : 0u;
     p.counts[0] = uint32_t(scene->nodes.size() / 16);
     p.counts[1] = uint32_t(scene->tris.size() / 12);
-    p.counts[2] = (g.fixed_scale > 0.0f || level.bounce_shadow) ? 1u : 0u;
+    const halberd::Settings& settings = halberd::settings();
+    p.counts[2] = ((g.fixed_scale > 0.0f || level.bounce_shadow) ? 1u : 0u) |
+                  (halberd::texture_filter_active() ? 0u : settings.texture_filter == halberd::TextureFilter::Nearest ? 2u
+                   : settings.texture_filter == halberd::TextureFilter::N64 ? 4u : 0u);
     p.counts[3] = g.parity;
     std::memcpy(p.window_rect, map.rect, sizeof(p.window_rect));
     std::memcpy(p.overlay_map, map.to_overlay, sizeof(p.overlay_map));
@@ -1412,14 +1876,12 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
     g.parity ^= 1u;
     g.frame_index++;
 
-    g.camera_before_valid = continuous;
-    std::memcpy(g.camera_before, continuous ? p.prev_clip_from_world : f.clip_from_world, sizeof(g.camera_before));
+    std::memcpy(g.camera_before, f.prev_clip_from_world, sizeof(g.camera_before));
     std::memcpy(g.camera_now, f.clip_from_world, sizeof(g.camera_now));
     g.last_params = p;
     g.last_map = map;
     g.traced = true;
     g.traced_workload = workload;
-    g.picture_index = 0;
     composite(g, list, framebuffer, map);
 
     step_quality(g, gpu_ms);
@@ -1435,12 +1897,13 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
                     "[halberd] path tracing: %ux%u (scale %.2f), %zu triangles, %zu nodes, %zu textures; GPU ms: upload "
                     "%.2f, trace %.2f, temporal %.2f, filter %.2f; render() %.2f ms, waited %.2f ms for the scene, "
                     "built in %.2f ms (builder thread); %d presents without a scene, %d with an older one, %d told apart "
-                    "by workload, %d in-between pictures; %.1f pictures/s lit\n",
+                    "by workload, %d in-between pictures; %.1f pictures/s lit; sun %.2f %.2f %.2f, reach %.0f, fill %.2f\n",
                     w, h, g.fixed_scale > 0.0f ? g.fixed_scale : kLevels[g.level].scale, scene->tris.size() / 12,
                     scene->nodes.size() / 16, scene->tex_info.size() / 4, g.stat_ms[kQueryUpload] / n,
                     g.stat_ms[kQueryTrace] / n, g.stat_ms[kQueryTemporal] / n, g.stat_ms[kQueryFilter] / n,
                     g.stat_wall / n, g.stat_wait / n, g.stat_build / n, g.stat_missed, g.stat_older,
-                    g.stat_ambiguous, g.stat_between, (n + g.stat_between) / std::max(ms_since(g.stat_since) / 1000.0, 1e-3));
+                    g.stat_ambiguous, g.stat_between, (n + g.stat_between) / std::max(ms_since(g.stat_since) / 1000.0, 1e-3), scene->sun[0], scene->sun[1], scene->sun[2],
+                    std::min(scene->sun_reach, 99999.0f), scene->fill);
             fflush(stdout);
             std::fill(std::begin(g.stat_ms), std::end(g.stat_ms), 0.0);
             g.stat_wall = g.stat_wait = g.stat_build = 0.0;

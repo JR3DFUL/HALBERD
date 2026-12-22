@@ -78,10 +78,12 @@ struct Frame {
     std::vector<Material> materials;
     std::vector<Texture> textures;
     float clip_from_world[16] = {};    // column-major: clip = M * (x, y, z, 1), the main view
+    float prev_clip_from_world[16] = {};  // the frame before's (this one's after a frame without a scene)
     float camera_pos[3] = {};          // world space
     float viewport[4] = {};            // N64 viewport: scale x, y and translate x, y, framebuffer pixels
     uint16_t fb_width = 320, fb_height = 240;  // the game's framebuffer as the VI shows it
-    std::vector<uint8_t> overlay;      // fb_width * fb_height: 255 where 2D (or another view) is drawn over the scene
+    std::vector<uint32_t> overlay;     // fb_width * fb_height: where 2D (or another view) is drawn, how many of
+                                       // `triangles` were drawn before it: it covers those, not the later ones
     float sun_dir[3] = {0.3f, 0.8f, 0.5f};  // world space, toward the sun, unit
     float sun_color[3] = {1.0f, 0.95f, 0.85f};   // the hue of the game's own light (its directional light)
     float sky_color[3] = {0.55f, 0.65f, 0.8f};   // the hue of the backdrop (2D drawn behind the scene), gamma

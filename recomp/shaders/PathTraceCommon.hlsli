@@ -18,7 +18,8 @@
 #define PT_TRI_TWOSIDED  0x20000000u
 #define PT_TRI_MOVING    0x10000000u  // a vertex moved since the frame before (characters)
 #define PT_TRI_LAYER     0x08000000u  // a dark see-through layer (a round shadow): only primary rays note it
-#define PT_TRI_MATERIAL  0x07FFFFFFu
+#define PT_TRI_SHADOWONLY 0x04000000u // a sprite turned to the sun: only shadow rays meet it
+#define PT_TRI_MATERIAL  0x03FFFFFFu
 
 #define PT_MAT_LIT 4u                 // Material::flags kLit
 
@@ -36,13 +37,13 @@ struct Params {
     float4 ambient;               // light every surface gets, unshadowed; w: eye light (n.v)
     float4 bounceLight;           // what lights a bounce surface besides the sun; w: bounce strength
     float4 pictureWorldFromClip[4];  // the camera of the picture being lit (in between the last frame and this one)
-    float4 picture;               // x: where the picture stands between the last frame (0) and this one (1); y: upsampling on; z: how much of a factor above 1 is kept
+    float4 picture;               // x: where the picture stands between the last frame (0) and this one (1); y: upsampling on; z: how much of a factor above 1 is kept; w: how far off something still shades
     float4 viewport;              // N64 viewport: scale x, y, translate x, y (framebuffer pixels)
     float4 gameFromPixel;         // internal pixel centre -> framebuffer: x = .x + .z * px, y = .y + .w * py
     float4 tuning;                // darkest factor, exposure, sun history alpha, sky history alpha
     float4 tuning2;               // front-face sign, depth tolerance, normal power, sky history alpha of moving surfaces
     uint4 size;                   // internal width, height, frame index, history valid
-    uint4 counts;                 // nodes, triangles, bounce shadow rays, parity (current half of the ping-pong buffers)
+    uint4 counts;                 // nodes, triangles, 1 bounce shadow rays + how the picture's textures are filtered (2 nearest, 4 as the N64), parity (current half of the ping-pong buffers)
     float4 windowRect;            // the internal grid in window pixels: x, y, width, height
     float4 overlayMap;            // window pixel -> framebuffer pixel for the overlay: x = .x + .z * wx, y = .y + .w * wy
     uint4 overlaySize;            // framebuffer width, height, mask present, debug view
@@ -184,7 +185,7 @@ struct PassCB {
 [[vk::push_constant]] ConstantBuffer<PassCB> gPass : register(b0);
 ConstantBuffer<Params> gParams : register(b1);
 StructuredBuffer<float4> gNodes : register(t2);     // 4 per node: left min + ref, left max + count, right min + ref, right max + count
-StructuredBuffer<float4> gTris : register(t3);      // 3 per triangle: v0 + material word, edge 1 + capture order, edge 2
+StructuredBuffer<float4> gTris : register(t3);      // 3 per triangle: v0 + material word, edge 1 + capture order, edge 2 + a sprite's size
 StructuredBuffer<uint4> gTriInfo : register(t4);    // vertex indices, material word
 StructuredBuffer<float4> gVerts : register(t5);     // 3 per vertex: normal + colour, uv, position the frame before
 StructuredBuffer<uint4> gMaterials : register(t6);  // 2 per material: texture, flags, alpha_ref, colour; shade
@@ -196,6 +197,17 @@ RWStructuredBuffer<float4> gHistory : register(u11); // 2 halves x pixels x (sun
 RWStructuredBuffer<float4> gFilter : register(u12);  // 2 halves x pixels
 RWStructuredBuffer<float4> gOutput : register(u13);  // pixels: factor (or the debug view), the primary hit's triangle (-1: none)
 RWStructuredBuffer<float4> gAux : register(u14);     // 2 x pixels: the primary hit's place the frame before; its triangle, colour factor
+
+#else  // PT_COMPOSE
+
+ConstantBuffer<Params> gParams : register(b1);
+StructuredBuffer<uint4> gTriInfo : register(t5);
+StructuredBuffer<float4> gVerts : register(t6);
+StructuredBuffer<uint4> gMaterials : register(t7);
+StructuredBuffer<uint4> gTexInfo : register(t8);
+StructuredBuffer<uint> gTexels : register(t9);
+
+#endif
 
 int wrapCoord(int x, int n, uint mode) {
     if (mode == 2u) {
@@ -229,8 +241,28 @@ float4 sampleTexture(uint tex, float2 uv) {
     const float4 b = fetchTexel(info, i + int2(1, 0));
     const float4 c = fetchTexel(info, i + int2(0, 1));
     const float4 d = fetchTexel(info, i + int2(1, 1));
+    if ((gParams.counts.z & 4u) != 0u) {  // the N64's: three of them
+        return (f.x + f.y < 1.0f) ? a + (b - a) * f.x + (c - a) * f.y : d + (c - d) * (1.0f - f.x) + (b - d) * (1.0f - f.y);
+    }
     return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
 }
+
+// Alpha-tested texels below the material's threshold let rays through.
+bool isHole(uint tri, float u, float v) {
+    const uint4 info = gTriInfo[tri];
+    const uint4 mat = gMaterials[(info.w & PT_TRI_MATERIAL) * 2];
+    if (mat.x == 0xFFFFFFFFu) {
+        return false;
+    }
+    const float w = 1.0f - u - v;
+    const float2 uv = gVerts[info.x * 3 + 1].xy * w + gVerts[info.y * 3 + 1].xy * u + gVerts[info.z * 3 + 1].xy * v;
+    const uint4 info2 = gTexInfo[mat.x];
+    const float alpha = (((gParams.counts.z & 2u) != 0u) ? fetchTexel(info2, int2(floor(uv * float2(info2.y & 0xFFFFu, info2.y >> 16)))).a
+                                                         : sampleTexture(mat.x, uv).a) * unpackColor(mat.w).a;
+    return alpha < asfloat(mat.z);
+}
+
+#ifndef PT_COMPOSE
 
 struct Attributes {
     float3 normal;
@@ -250,19 +282,6 @@ Attributes triangleAttributes(uint tri, float u, float v) {
     r.color = unpackColor(asuint(a0.w)) * w + unpackColor(asuint(a1.w)) * u + unpackColor(asuint(a2.w)) * v;
     r.material = info.w & PT_TRI_MATERIAL;
     return r;
-}
-
-// Alpha-tested texels below the material's threshold let rays through.
-bool isHole(uint tri, float u, float v) {
-    const uint4 info = gTriInfo[tri];
-    const uint4 mat = gMaterials[(info.w & PT_TRI_MATERIAL) * 2];
-    if (mat.x == 0xFFFFFFFFu) {
-        return false;
-    }
-    const float w = 1.0f - u - v;
-    const float2 uv = gVerts[info.x * 3 + 1].xy * w + gVerts[info.y * 3 + 1].xy * u + gVerts[info.z * 3 + 1].xy * v;
-    const float alpha = sampleTexture(mat.x, uv).a * unpackColor(mat.w).a;
-    return alpha < asfloat(mat.z);
 }
 
 // The primary hit's place the frame before (the vertices' own motion).
@@ -328,6 +347,7 @@ float2 slab(float3 bmin, float3 bmax, float3 origin, float3 invDir, float tmax) 
 
 #define PT_RAY_PRIMARY 1u  // closest hit, culls the back of one-sided triangles as the game does
 #define PT_RAY_SHADOW 2u   // any hit, skips triangles that cast no shadow
+#define PT_RAY_BLOCKER 3u  // the same, but the closest hit (how far off it is)
 
 // Hits this close (relative) are one surface drawn twice (a path over the
 // grass): the one drawn later wins, as on the game's screen.
@@ -380,10 +400,13 @@ Hit traceRay(float3 origin, float3 dir, float tmax, uint kind) {
                 const uint tri = leafFirst[side] + k;
                 const float4 v0 = gTris[tri * 3 + 0];
                 const uint word = asuint(v0.w);
-                if ((kind == PT_RAY_SHADOW) && ((word & PT_TRI_NOSHADOW) != 0u)) {
+                if ((kind >= PT_RAY_SHADOW) && ((word & PT_TRI_NOSHADOW) != 0u)) {
                     continue;
                 }
                 if (((word & PT_TRI_LAYER) != 0u) && (kind != PT_RAY_PRIMARY)) {
+                    continue;
+                }
+                if (((word & PT_TRI_SHADOWONLY) != 0u) && (kind < PT_RAY_SHADOW)) {
                     continue;
                 }
                 const float4 e1w = gTris[tri * 3 + 1];

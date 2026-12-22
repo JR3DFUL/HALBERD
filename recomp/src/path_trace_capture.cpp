@@ -438,6 +438,10 @@ struct TriRecord {  // every frame triangle that may end up in the overlay
     float xy[6];
     bool valid;
     uint16_t sc[4];  // the scissor, framebuffer pixels
+    uint32_t before;        // scene triangles drawn before it
+    int32_t slot;           // as RectRecord's
+    float ak, ac;
+    float st[6], iw[3];     // texels, 1 / w
 };
 
 struct RectRecord {
@@ -448,6 +452,7 @@ struct RectRecord {
     float s0, t0, dsdx, dtdy;  // texels
     bool flip;
     float ak, ac;           // coverage alpha = ak * texel alpha + ac
+    uint32_t before;        // scene triangles drawn before it
 };
 
 struct Backdrop {  // what is drawn behind the scene before it starts (a level's sky)
@@ -502,11 +507,18 @@ private:
               bool textured);
     void s2dex_object(uint8_t op, uint32_t addr);
     const float* texture_mean(int slot);
+    struct Coverage {  // as RectRecord's
+        int32_t slot = -1;
+        float ak = 0.0f, ac = 1.0f;
+    };
+    Coverage coverage(int tile, bool textured);
+    Coverage cover_;               // of the triangles drawn, for cover_key_
+    uint32_t cover_key_ = 0;
     void backdrop_rect(float area, int tile, bool textured);
     void backdrop_triangle(const float xy[6], VtxSlot* const v[3]);
     uint32_t lit_material();
     bool dark_layer(bool two);
-    void raster_overlay(int main_view, uint32_t scene_start);
+    void raster_overlay(int main_view, const std::vector<uint32_t>& kept_before);
     std::shared_ptr<Frame> take_frame();
 
     uint8_t* rdram_ = nullptr;
@@ -577,6 +589,8 @@ private:
     std::unordered_map<uint32_t, uint32_t> load_count_;
     std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> loads_, prev_loads_;  // key -> offset, count
     std::vector<float> load_pos_, prev_load_pos_;
+    float prev_clip_[16] = {};  // the last frame's clip_from_world
+    bool prev_clip_set_ = false;
     uint64_t material_hash_ = 0;  // the drawn material's key in materials_
     uint32_t lit_from_ = UINT32_MAX, lit_shade_ = 0, lit_result_ = 0;  // lit_material()'s last answer
     std::unordered_map<uint64_t, uint32_t> materials_;
@@ -1079,6 +1093,21 @@ void Capturer::triangle(int ia, int ib, int ic) {
         r.xy[k * 2] = cv.vp[2] + cv.vp[0] * v[k]->clip[0] / w;
         r.xy[k * 2 + 1] = cv.vp[3] - cv.vp[1] * v[k]->clip[1] / w;
     }
+    r.before = uint32_t(frame_->triangles.size());
+    r.slot = -1, r.ak = 0.0f, r.ac = 1.0f;
+    if (r.valid && r.kind != 2) {
+        if (cover_key_ != material_key_) {
+            cover_key_ = material_key_;
+            cover_ = coverage(tex_tile_, tex_on_);
+        }
+        r.slot = cover_.slot, r.ak = cover_.ak, r.ac = cover_.ac;
+        const Tile& t = tiles_[tex_tile_];
+        for (int k = 0; k < 3 && r.ak != 0.0f; k++) {
+            r.st[k * 2] = tex_shift(v[k]->st[0], t.shifts) / 32.0f - float(t.uls) / 4.0f;
+            r.st[k * 2 + 1] = tex_shift(v[k]->st[1], t.shiftt) / 32.0f - float(t.ult) / 4.0f;
+            r.iw[k] = 1.0f / v[k]->clip[3];
+        }
+    }
     tris_.push_back(r);
     if (!scene_started_ && tri_kind_ == 1 && r.valid) backdrop_triangle(r.xy, v);
 
@@ -1256,12 +1285,32 @@ void Capturer::rect(float x0, float y0, float x1, float y1, int tile, float s0, 
     r.slot = -1;
     r.ak = 0.0f;
     r.ac = 1.0f;
+    r.before = uint32_t(frame_->triangles.size());
     const uint32_t cycle = (om_h_ >> 20) & 3;
     if (cycle == 3) {  // fill
         rects_.push_back(r);
         return;
     }
-    // Coverage by alpha where the blender or the alpha compare uses it.
+    const Coverage cover = coverage(tile, textured);
+    r.ak = cover.ak, r.ac = cover.ac, r.slot = cover.slot;
+    if (r.ak != 0.0f) {
+        const Tile& t = tiles_[tile & 7];
+        r.s0 = tex_shift(s0, t.shifts) / 32.0f - float(t.uls) / 4.0f;
+        r.t0 = tex_shift(t0, t.shiftt) / 32.0f - float(t.ult) / 4.0f;
+        r.dsdx = tex_shift(dsdx, t.shifts);
+        r.dtdy = tex_shift(dtdy, t.shiftt);
+        r.flip = flip;
+    } else if (r.ac < 0.5f) {
+        return;  // see-through: a translucent effect
+    }
+    rects_.push_back(r);
+}
+
+// Where what is drawn covers what is under it: by alpha, where the blender or
+// the alpha compare uses it.
+Capturer::Coverage Capturer::coverage(int tile, bool textured) {
+    Coverage r;
+    const uint32_t cycle = (om_h_ >> 20) & 3;
     const uint32_t sh = cycle == 1 ? 0 : 2;
     const uint32_t p = (om_l_ >> (28 + sh)) & 3, a = (om_l_ >> (24 + sh)) & 3, m = (om_l_ >> (20 + sh)) & 3,
                    b = (om_l_ >> (16 + sh)) & 3;
@@ -1283,18 +1332,8 @@ void Capturer::rect(float x0, float y0, float x1, float y1, int tile, float s0, 
         r.ak = textured ? a1 - a0 : 0.0f;
         if (!textured) r.ac = a1;
     }
-    if (r.ak != 0.0f) {
-        r.slot = texture_slot(tile, false);
-        const Tile& t = tiles_[tile & 7];
-        r.s0 = tex_shift(s0, t.shifts) / 32.0f - float(t.uls) / 4.0f;
-        r.t0 = tex_shift(t0, t.shiftt) / 32.0f - float(t.ult) / 4.0f;
-        r.dsdx = tex_shift(dsdx, t.shifts);
-        r.dtdy = tex_shift(dtdy, t.shiftt);
-        r.flip = flip;
-    } else if (r.ac < 0.5f) {
-        return;  // see-through: a translucent effect
-    }
-    rects_.push_back(r);
+    if (r.ak != 0.0f) r.slot = texture_slot(tile, false);
+    return r;
 }
 
 // A texture's average texel (colour weighted by alpha, and alpha).
@@ -1738,12 +1777,16 @@ inline uint32_t sample(const Texture& t, float u, float v) {
     return t.rgba[size_t(y) * t.width + size_t(x)];
 }
 
-void Capturer::raster_overlay(int main_view, uint32_t start) {
+// `kept_before`: of the first n triangles captured, how many are in the frame.
+void Capturer::raster_overlay(int main_view, const std::vector<uint32_t>& kept_before) {
     Frame& f = *frame_;
     const int w = f.fb_width, h = f.fb_height;
-    uint8_t* mask = f.overlay.data();
+    uint32_t* mask = f.overlay.data();
+    const auto before = [&](uint32_t n) { return kept_before.empty() ? n : kept_before[std::min<size_t>(n, kept_before.size() - 1)]; };
     for (const TriRecord& r : tris_) {
-        if (!r.valid || r.seq <= start) continue;
+        if (!r.valid || (r.ak == 0.0f && r.ac < 0.5f)) continue;
+        const uint32_t n = before(r.before);
+        if (n == 0) continue;
         if (!(r.kind == 1 || (r.kind == 0 && r.view != main_view))) continue;
         const float* p = r.xy;
         const float area = (p[2] - p[0]) * (p[5] - p[1]) - (p[3] - p[1]) * (p[4] - p[0]);
@@ -1760,7 +1803,15 @@ void Capturer::raster_overlay(int main_view, uint32_t start) {
                 const float e0 = ((p[2] - p[0]) * (py - p[1]) - (p[3] - p[1]) * (px - p[0])) * sgn;
                 const float e1 = ((p[4] - p[2]) * (py - p[3]) - (p[5] - p[3]) * (px - p[2])) * sgn;
                 const float e2 = ((p[0] - p[4]) * (py - p[5]) - (p[1] - p[5]) * (px - p[4])) * sgn;
-                if (e0 >= 0 && e1 >= 0 && e2 >= 0) mask[y * w + x] = 255;
+                if (e0 < 0 || e1 < 0 || e2 < 0) continue;
+                if (r.slot >= 0) {
+                    // (e1, e2, e0 are the first, second and third corner's shares)
+                    const float a = e1 * r.iw[0], b = e2 * r.iw[1], c = e0 * r.iw[2], sum = a + b + c;
+                    const float s = (a * r.st[0] + b * r.st[2] + c * r.st[4]) / sum, v = (a * r.st[1] + b * r.st[3] + c * r.st[5]) / sum;
+                    if (!std::isfinite(s + v) || std::fabs(s) > 1e6f || std::fabs(v) > 1e6f) continue;
+                    if (r.ak * (float(sample(cache_[r.slot].tex, s, v) >> 24) / 255.0f) + r.ac < 0.5f) continue;
+                }
+                mask[y * w + x] = std::max(mask[y * w + x], n);
             }
         }
     }
@@ -1772,7 +1823,8 @@ void Capturer::raster_overlay(int main_view, uint32_t start) {
     const float widen = halberd::widescreen_factor();
     const float shift = 0.5f * float(w) * (widen - 1.0f);
     for (const RectRecord& r : rects_) {
-        if (r.seq <= start) continue;
+        const uint32_t n = before(r.before);
+        if (n == 0) continue;
         const bool stretched = widen > 1.001f && r.x0 <= float(frame_sc_[0]) / 4.0f && r.x1 >= float(frame_sc_[2]) / 4.0f;
         int x0 = std::max(0, int(std::floor(r.cx0))), x1 = std::min(w, int(std::ceil(r.cx1)));
         if (stretched) {
@@ -1791,7 +1843,7 @@ void Capturer::raster_overlay(int main_view, uint32_t start) {
                     const float a = float(sample(*t, s, tt) >> 24) / 255.0f;
                     if (r.ak * a + r.ac < 0.5f) continue;
                 }
-                mask[y * w + x] = 255;
+                mask[y * w + x] = std::max(mask[y * w + x], n);
             }
         }
     }
@@ -1813,6 +1865,7 @@ void Capturer::finish() {
     }
     f.color_image = task_cimg_ & 0x3FFFFFF;
     if (main_view < 0) {
+        prev_clip_set_ = false;
         f.vertices.clear();
         f.triangles.clear();
         return;
@@ -1823,6 +1876,9 @@ void Capturer::finish() {
     for (int r = 0; r < 4; r++) {
         for (int c = 0; c < 4; c++) f.clip_from_world[r * 4 + c] = vw.clip_from_world.m[r][c];
     }
+    std::memcpy(f.prev_clip_from_world, prev_clip_set_ ? prev_clip_ : f.clip_from_world, sizeof(f.prev_clip_from_world));
+    std::memcpy(prev_clip_, f.clip_from_world, sizeof(prev_clip_));
+    prev_clip_set_ = true;
     std::memcpy(f.viewport, vw.vp, sizeof(f.viewport));
     M4 inv;
     if (invert(vw.clip_from_world, inv)) {
@@ -1849,11 +1905,14 @@ void Capturer::finish() {
     std::memcpy(main_scissor_, vw.scissor, sizeof(main_scissor_));
 
     // Only the main view's triangles stay.
+    std::vector<uint32_t> kept_before;
     if (vw.scene_tris != f.triangles.size()) {
         size_t out = 0;
         for (size_t i = 0; i < f.triangles.size(); i++) {
+            kept_before.push_back(uint32_t(out));
             if (tri_view_[i] == main_view) f.triangles[out++] = f.triangles[i];
         }
+        kept_before.push_back(uint32_t(out));
         f.triangles.resize(out);
         remap_.assign(f.vertices.size(), UINT32_MAX);
         kept_.clear();
@@ -1868,7 +1927,7 @@ void Capturer::finish() {
         }
         f.vertices.swap(kept_);
     }
-    raster_overlay(main_view, vw.first_seq);
+    raster_overlay(main_view, kept_before);
 }
 
 // -------------------------------------------------------------------- self-check

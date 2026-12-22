@@ -90,7 +90,8 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
                 float w = kernel[dx + 1] * kernel[dy + 1];
                 w *= exp(-abs(ns.depth - s.depth) / max(depthTol, 1e-6f));
                 w *= pow(saturate(dot(ns.normal, s.normal)), gParams.tuning2.z);
-                const float ws = w * exp(-abs(v.x - center.x) * 3.0f);
+                // (The first pass smooths the sun's grain whatever it is; the others keep its edges.)
+                const float ws = w * ((step == 1) ? 1.0f : exp(-abs(v.x - center.x) * 3.0f));
                 sunSum += v.x * ws;
                 sunWeight += ws;
                 skySum += v.yzw * w;

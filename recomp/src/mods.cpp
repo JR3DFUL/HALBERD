@@ -204,6 +204,47 @@ std::string with_option_lists(const std::string& ours, const std::string& id, co
     return j.dump(4) + "\n";
 }
 
+bool ends_in_bps(std::string file) {
+    std::transform(file.begin(), file.end(), file.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return file.size() > 4 && file.ends_with(".bps");
+}
+
+// "whispys_trials.bps" -> "Whispys Trials", as the menu has the others...
+std::string patch_name(const std::string& file) {
+    std::string name;
+    for (char c : file.substr(0, file.size() - (ends_in_bps(file) ? 4 : 0))) {
+        const bool first = name.empty() || name.back() == ' ';
+        if (c != '_' && c != '-' && c != ' ') {
+            name += first ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : c;
+        } else if (!first) {
+            name += ' ';
+        }
+    }
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+    return name.empty() ? file : name;
+}
+// ... -> "whispys-trials", as their folders are.
+std::string patch_folder(const std::string& file) {
+    std::string folder = patch_name(file);
+    for (char& c : folder) c = c == ' ' ? '-' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return folder;
+}
+
+// Whether the ROM hack at `from` (a .bps, or a mod's folder with one) is in
+// the mods folder already, under any name.
+bool has_patch(const fs::path& from) {
+    std::error_code ec;
+    const fs::path file = fs::is_directory(from, ec) ? from / kPatchFile : from;
+    if (!ends_in_bps(file.filename().string()) || !fs::exists(file, ec)) return false;
+    const auto size = fs::file_size(file, ec);
+    for (const auto& entry : fs::directory_iterator(mods_dir(), ec)) {
+        const fs::path other = entry.path() / kPatchFile;
+        std::error_code none;
+        if (fs::exists(other, none) && fs::file_size(other, none) == size && file_text(other) == file_text(file)) return true;
+    }
+    return false;
+}
+
 // An included mod's folder: its files as this program has them; a text file
 // as the player left it, unless it is still as HALBERD put it there (a copy
 // of that is kept in cache/mods).
@@ -262,34 +303,9 @@ void place_included() {
         const fs::path to = mods_dir() / entry.path().filename();
         std::error_code copy_ec;
         if (entry.path().filename() == kRenamedFolder) continue;  // (left there by an older HALBERD)
+        if (has_patch(entry.path())) continue;
         if (!fs::exists(to, copy_ec)) fs::copy(entry.path(), to, fs::copy_options::recursive, copy_ec);
     }
-}
-
-bool ends_in_bps(std::string file) {
-    std::transform(file.begin(), file.end(), file.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return file.size() > 4 && file.ends_with(".bps");
-}
-
-// "whispys_trials.bps" -> "Whispys Trials", as the menu has the others...
-std::string patch_name(const std::string& file) {
-    std::string name;
-    for (char c : file.substr(0, file.size() - (ends_in_bps(file) ? 4 : 0))) {
-        const bool first = name.empty() || name.back() == ' ';
-        if (c != '_' && c != '-' && c != ' ') {
-            name += first ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : c;
-        } else if (!first) {
-            name += ' ';
-        }
-    }
-    while (!name.empty() && name.back() == ' ') name.pop_back();
-    return name.empty() ? file : name;
-}
-// ... -> "whispys-trials", as their folders are.
-std::string patch_folder(const std::string& file) {
-    std::string folder = patch_name(file);
-    for (char& c : folder) c = c == ' ' ? '-' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return folder;
 }
 
 std::string patch_id(const std::string& stem) {
@@ -339,6 +355,38 @@ void tidy_patch(const fs::path& folder) {
     }
     const fs::path to = mods_dir() / patch_folder(folder.filename().string());
     if (to != folder && (!fs::exists(to, ec) || fs::equivalent(to, folder, ec))) fs::rename(folder, to, ec);
+}
+
+// The same hack twice, each a mod adopt_patch made (an older HALBERD copied
+// it in again as its folder's name changed): one goes, not one with a save.
+void drop_twice() {
+    struct Hack {
+        fs::path folder;
+        std::string id;
+        bool save;
+    };
+    std::vector<Hack> hacks;
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(mods_dir(), ec)) {
+        const nlohmann::json j = nlohmann::json::parse(manifest(entry.path()), nullptr, false);
+        if (!j.is_object() || j.value("description", "") != kPatchSays || !fs::exists(entry.path() / kPatchFile, ec)) continue;
+        const std::string id = j.value("id", "");
+        if (id.starts_with("patch_")) hacks.push_back({entry.path(), id, fs::exists(halberd::options().data_dir / "saves" / id, ec)});
+    }
+    // First the ones to keep: with a save, then with the name tidy_patch gives.
+    std::sort(hacks.begin(), hacks.end(), [](const Hack& a, const Hack& b) {
+        const bool ta = patch_folder(a.folder.filename().string()) == a.folder.filename().string();
+        const bool tb = patch_folder(b.folder.filename().string()) == b.folder.filename().string();
+        return a.save != b.save ? a.save : ta != tb ? ta : a.folder < b.folder;
+    });
+    for (size_t i = 0; i < hacks.size(); i++) {
+        for (size_t k = hacks.size() - 1; k > i; k--) {
+            if ((hacks[k].save && hacks[k].id != hacks[i].id) || file_text(hacks[k].folder / kPatchFile) != file_text(hacks[i].folder / kPatchFile)) continue;
+            fprintf(stdout, "[halberd] mods: %s is %s again: removed\n", hacks[k].folder.filename().string().c_str(), hacks[i].folder.filename().string().c_str());
+            fs::remove_all(hacks[k].folder, ec);
+            hacks.erase(hacks.begin() + static_cast<std::ptrdiff_t>(k));
+        }
+    }
 }
 
 void adopt_patches() {
@@ -482,6 +530,7 @@ void list_mods() {
 void halberd::mods_prepare() {
     place_included();
     adopt_patches();
+    drop_twice();
 }
 
 // Main thread, before the game code and the audio microcode are made from

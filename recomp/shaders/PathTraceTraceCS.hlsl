@@ -54,6 +54,11 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     float3 bounceAlbedo = 0.0f;
     float bounceLight = 0.0f;  // n.l at the bounce
 
+    // What is further off than this shades less and less, and then not at all.
+    const float sunReach = gParams.picture.w;
+    const bool sunLimited = sunReach < 1e20f;
+    const float sunFar = sunLimited ? sunReach * 1.4f : PT_INF;
+
     uint stage = STAGE_PRIMARY;
     [loop]
     while (stage != STAGE_DONE) {
@@ -80,7 +85,9 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             factor = colourFactor(at);
             // A dark see-through layer on it (the game's round shadow of a
             // character, whose traced shadow stands in): lightened back.
-            if ((h.layerTri != 0xFFFFFFFFu) && (h.layerT <= h.t * (1.0f + PT_LAYER_DEPTH))) {
+            // Only what it lies on: not the feet just in front of it.
+            if ((h.layerTri != 0xFFFFFFFFu) && (h.layerT <= h.t * (1.0f + PT_LAYER_DEPTH)) &&
+                (abs(dot(geometricNormal(h.layerTri), ng)) > 0.8f)) {
                 const float4 layer = surfaceAlbedo(triangleAttributes(h.layerTri, h.layerU, h.layerV));
                 factor /= max(1.0f - saturate(layer.a) * (1.0f - luminance(layer.rgb)), 0.25f);
             }
@@ -96,18 +103,18 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             const float phi = 6.28318530718f * rng.next();
             const float3 l = normalize(sunDir + (t * cos(phi) + b * sin(phi)) * r);
             const float3 sunSide = (s.twoSided && (dot(ng, sunDir) < 0.0f)) ? -ng : ng;
-            origin = pos + sunSide * offset;
+            origin = pos + sunSide * offset + l * gTris[h.tri * 3 + 2].w;  // (a sprite's shadow is not on itself)
             if ((sunCosine(s, sunDir) > 0.0f) && (dot(sunSide, l) > 0.0f)) {
                 dir = l;
-                tmax = PT_INF;
-                kind = PT_RAY_SHADOW;
+                tmax = sunFar;
+                kind = sunLimited ? PT_RAY_BLOCKER : PT_RAY_SHADOW;
                 stage = STAGE_SUN;
                 continue;
             }
             stage = STAGE_SUN;  // falls through to set up the sky ray
         }
         else if (stage == STAGE_SUN) {
-            sunVis = hit ? 0.0f : 1.0f;
+            sunVis = !hit ? 1.0f : (sunLimited ? saturate((h.t / sunReach - 0.6f) / 0.8f) : 0.0f);
         }
         else if (stage == STAGE_SKY) {
             if (!hit) {
@@ -121,10 +128,10 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             bounceAlbedo = surfaceAlbedo(bt).rgb * gParams.bounceLight.w;
             bounceLight = max(dot(bn, sunDir), 0.0f);
             indirect = bounceAlbedo * (gParams.sunColor.rgb * bounceLight + gParams.bounceLight.rgb);
-            if ((bounceLight > 0.0f) && (gParams.counts.z != 0u)) {
-                origin = origin + dir * h.t + bg * max(gParams.skyColor.w, h.t * 2e-4f);
+            if ((bounceLight > 0.0f) && ((gParams.counts.z & 1u) != 0u)) {
+                origin = origin + dir * h.t + bg * max(gParams.skyColor.w, h.t * 2e-4f) + sunDir * gTris[h.tri * 3 + 2].w;
                 dir = sunDir;
-                tmax = PT_INF;
+                tmax = sunFar;
                 kind = PT_RAY_SHADOW;
                 stage = STAGE_BOUNCE_SUN;
                 continue;

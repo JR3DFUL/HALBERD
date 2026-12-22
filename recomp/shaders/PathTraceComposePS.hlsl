@@ -22,12 +22,9 @@ struct ComposeCB {
     uint4 mode;  // pass (0 darken, 1 brighten, 2 debug)
 };
 [[vk::push_constant]] ConstantBuffer<ComposeCB> gCompose : register(b0);
-ConstantBuffer<Params> gParams : register(b1);
 StructuredBuffer<float4> gOutput : register(t2);    // internal pixels: factor, the primary hit's triangle (-1: none)
 StructuredBuffer<uint> gOverlay : register(t3);
 StructuredBuffer<float4> gTris : register(t4);      // as in PathTraceCommon.hlsli
-StructuredBuffer<uint4> gTriInfo : register(t5);
-StructuredBuffer<float4> gVerts : register(t6);
 
 #define PT_NO_TRI 0xFFFFFFFFu
 
@@ -110,8 +107,10 @@ float bilinearWeight(float2 f, int k) {
 }
 
 // The factor at window pixel w: see the top of the file. Alpha: 1 where the
-// scene is, 0 where the picture shows what is behind it.
-float4 upsampled(float2 w) {
+// scene is, 0 where the picture shows what is behind it. `seen`: the
+// triangle there.
+float4 upsampled(float2 w, out uint seen) {
+    seen = PT_NO_TRI;
     const float2 ip = (w - gParams.windowRect.xy) / gParams.windowRect.zw * float2(gParams.size.xy);
     const float2 g0 = ip - 0.5f;
     const int2 b0 = int2(floor(g0));
@@ -160,6 +159,9 @@ float4 upsampled(float2 w) {
         if (r.outside > spread * r.t) {
             continue;
         }
+        if (((gTriInfo[tri].w & PT_TRI_CUTOUT) != 0u) && (!inside || isHole(tri, r.u, r.v))) {
+            continue;  // the picture shows what is behind it here
+        }
         if ((inside && !bestInside) || ((inside == bestInside) && (r.t < bestT))) {
             bestTri = tri;
             bestPixel = c;
@@ -180,6 +182,8 @@ float4 upsampled(float2 w) {
         }
         return float4(sum, 1.0f);
     }
+
+    seen = bestTri;
 
     // That point in the traced frame, and the traced pixels around it that
     // saw the same surface (the same triangle, or one the ray meets at the
@@ -219,19 +223,21 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     if (w.x >= gParams.compose.z) {
         discard;  // the split debug view's unlit half
     }
+    uint seen;
+    const float4 v = upsampled(w, seen);
     if (gParams.overlaySize.z != 0u) {
         // Left and right of the 4:3 columns ("expand") the edge columns hold:
         // a 2D rectangle across the whole frame is stretched to the sides.
         int2 fb = int2(floor(gParams.overlayMap.xy + gParams.overlayMap.zw * w));
         fb.x = clamp(fb.x, 0, int(gParams.overlaySize.x) - 1);
         if ((fb.y >= 0) && (fb.y < int(gParams.overlaySize.y))) {
-            const uint i = uint(fb.y) * gParams.overlaySize.x + uint(fb.x);
-            if (((gOverlay[i >> 2] >> ((i & 3u) * 8u)) & 0xFFu) >= 128u) {
+            // Drawn over the scene here: over what was drawn before it.
+            const uint before = gOverlay[uint(fb.y) * gParams.overlaySize.x + uint(fb.x)];
+            if ((before != 0u) && ((seen == PT_NO_TRI) || (asuint(gTris[seen * 3 + 1].w) < before))) {
                 discard;
             }
         }
     }
-    const float4 v = upsampled(w);
     const uint mode = gCompose.mode.x;
     if (mode == 2u) {
         return float4(v.rgb, v.a * gParams.compose.y);
