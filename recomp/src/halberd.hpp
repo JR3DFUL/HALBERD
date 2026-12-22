@@ -384,7 +384,7 @@ namespace halberd {
     void crystal_tracker_around_lives(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 
     // ------------------------------------------------------------ boss_battles.cpp
-    // [enhancements] boss_battles_extended: three more bosses in Boss Battles.
+    // Boss Battles Extended: three more bosses, a random order.
     void boss_battles_around_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);      // func_800A34C8
     void boss_battles_around_crystal(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801D447C_ovl8
 

@@ -168,7 +168,10 @@ void apply_included() {
     s.kirby_max_health = on(kTweaks) ? static_cast<int>(std::clamp(std::lround(number(kTweaks, "max_health", d.kirby_max_health)), 1l, 6l))
                                      : d.kirby_max_health;
     s.crystal_tracker = on(kCrystals);
-    s.boss_battles_extended = on(kBosses);
+    s.boss_battles_more = !on(kBosses) ? 0
+                                       : (flag(kBosses, "waddle_dee", true) ? 1 : 0) + (flag(kBosses, "adeleine", true) ? 2 : 0) +
+                                             (flag(kBosses, "dedede", true) ? 4 : 0);
+    s.boss_battles_random = on(kBosses) && flag(kBosses, "random_order", false);
 }
 
 // Settings written before the included mods were mods ([enhancements]).

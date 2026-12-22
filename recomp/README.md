@@ -925,11 +925,13 @@ supported yet.
   Being part of the HUD's picture, the tracker shows and hides with the
   HUD (cutscenes, the goal room, boss intros), in widescreen and beside
   co-op's split HUD alike.
-- Boss Battles Extended (`src/boss_battles.cpp`, default off): Waddle Doo
+- Boss Battles Extended (`src/boss_battles.cpp`, default off). Include Waddle Dee,
+  Include Adeleine, Include Dedede (on): the possessed Waddle Dee, a Waddle Doo
   (1-1), Adeleine (1-2) and the possessed King Dedede (1-3), whose fights are
   rooms of their own in the story, come first in Boss Battles' list
   (`D_800BE438`), and the crystal shard each leaves ends its fight as the
-  bosses' crystals do there.
+  bosses' crystals do there. Random Order (off): the whole list is shuffled
+  for every run.
 - Co-op (`coop`, default false). **Experimental: a large and still buggy
   feature set** -- the game was made for one Kirby, and what follows is
   how each part of it was taught about up to four, with what was and
