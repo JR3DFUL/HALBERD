@@ -125,13 +125,13 @@ void halberd::texture_filter_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_d
                 // RT64 is set to always take depth branches (f3dex.forceBranch).
                 if (!s2dex) {
                     const uint32_t target = resolve(half1);
-                    if (target >= 0x00800000) return;
+                    if (!halberd::game_ram(target)) return;
                     pc = target;
                 }
                 break;
             case kOpDl: {
                 const uint32_t target = resolve(w1);
-                if (target >= 0x00800000) break;  // HALBERD's own lists (fix_bg_copy): nothing to set there
+                if (!halberd::game_ram(target)) break;  // HALBERD's own lists (fix_bg_copy): nothing to set there
                 if (((w0 >> 16) & 0xFF) == 0) {
                     if (sp == 32) goto done;
                     stack[sp++] = pc;

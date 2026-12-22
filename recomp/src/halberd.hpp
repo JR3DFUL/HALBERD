@@ -427,7 +427,18 @@ namespace halberd {
     void coop_around_request_track(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // request_track_general
     void coop_around_goal_hit(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_801F0EC8_ovl10
     void coop_around_sleep(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // ohSleep
-    void coop_around_aobj_pop(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // HS64_AObjPop
+    void coop_around_pool_pop(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // HS64_AObjPop, HS64_DObjPop, ...
+    void coop_around_last_boss_made(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801E0A74_ovl17
+    void coop_around_last_boss_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801DBA8C_ovl17
+    void coop_around_hud(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);           // func_800BDD08
+    void coop_around_heap_reset(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // gtlResetHeap
+    void coop_around_heap_check(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // gtlCheckBuffers
+    // Whether an address (physical or 0x80......) is the game's memory: its
+    // 8 MB, or what co-op adds to its pools and frames (coop.cpp).
+    inline bool game_ram(uint32_t a) {
+        a &= 0x00FFFFFF;
+        return a < 0x00800000 || (a >= 0x00810000 && a < 0x00A00000);
+    }
     void coop_around_om_init(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);      // HS64_omInit
     void coop_around_down_skip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // (see coop.cpp)
     void coop_around_bgm_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // auSetBGMVolume

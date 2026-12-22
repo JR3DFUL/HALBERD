@@ -532,6 +532,7 @@ bool dedede_together(int a, int b);
 bool dedede_seat_at(uint8_t* rdram, int i, float out[3]);
 void dedede_seated(int i);
 bool lead_boards(uint8_t* rdram);
+bool lead_watches(uint8_t* rdram);
 void dedede_pad(uint8_t* rdram);
 bool dedede_swap(uint8_t* rdram, int i);
 void dedede_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_t gobj);
@@ -997,7 +998,7 @@ void despawn(uint8_t* rdram, recomp_context* ctx, int i, const char* why) {
 // stale copy) would be read past them (a NULL node: a crash).
 constexpr uint32_t kTrackTable = 0x80129114;
 bool in_kseg0(uint32_t a) {
-    return (a >> 24) == 0x80 && (a & 0x00FFFFFF) < 0x00800000;
+    return (a >> 24) == 0x80 && halberd::game_ram(a);
 }
 bool node_ok(uint8_t* rdram, uint32_t node) {
     const uint32_t table = word(rdram, kTrackTable);
@@ -1355,6 +1356,45 @@ bool is_body_palette(uint32_t pal) {
     return false;
 }
 
+// Ribbon's reds (her bow and dress) in a copy of the model of her carrying
+// Kirby (the last boss's fight), in the colour of the player she carries, a
+// little stronger than the Kirby beside it; player 1's stay red. They are
+// the colours of vertices drawn without lights (of a lit one those bytes
+// are its normal). The model is told by the colour of her hair.
+void colour_ribbon(uint8_t* rdram, uint32_t model, int person) {
+    constexpr uint32_t kHair = 0xFF847DFF, kLighting = 0x00020000;
+    const Rgb& k = kPlayerColour[person];
+    const float hi = std::max({k.r, k.g, k.b}), lo = std::min({k.r, k.g, k.b});
+    if (hi - lo < 0.01f) return;
+    std::vector<uint32_t> reds;
+    bool hair = false;
+    uint32_t mode = kLighting;
+    for (uint32_t o = 0; o + 8 <= kKeebyModelBytes; o += 8) {
+        const uint32_t w0 = word(rdram, model + o), w1 = word(rdram, model + o + 4);
+        if ((w0 >> 24) == 0xD9) {  // G_GEOMETRYMODE
+            mode = (mode & w0) | w1;
+        } else if ((w0 >> 24) == 0x01 && (w1 >> 24) == 0x04 && (mode & kLighting) == 0) {  // G_VTX, from the model
+            const uint32_t count = (w0 >> 12) & 0xFF, at = w1 & 0x00FFFFFF;
+            for (uint32_t v = 0; v < count && at + 16 * v + 16 <= kKeebyModelBytes; v++) {
+                const uint32_t a = model + at + 16 * v + 12, c = word(rdram, a);
+                hair = hair || c == kHair;
+                if ((c >> 24) >= 0xC0 && ((c >> 16) & 0xFF) <= 0x30 && ((c >> 8) & 0xFF) <= 0x30) reds.push_back(a);
+            }
+        }
+    }
+    if (!hair) return;
+    std::sort(reds.begin(), reds.end());
+    reds.erase(std::unique(reds.begin(), reds.end()), reds.end());
+    for (uint32_t a : reds) {
+        const uint32_t c = word(rdram, a);
+        const float bright = (c >> 24) / 255.0f, least = 0.10f + ((c >> 16) & 0xFF) / 255.0f;  // (0xFF2828: a paler red)
+        auto part = [&](float v) {
+            return static_cast<uint32_t>(std::lround(std::min(1.0f, least + (v - lo) / (hi - lo) * (1.0f - least)) * bright * 255.0f));
+        };
+        word(rdram, a) = (part(k.r) << 24) | (part(k.g) << 16) | (part(k.b) << 8) | (c & 0xFF);
+    }
+}
+
 // A player's copy of a model (whatever is drawn through segment 4): body
 // palette loads (G_SETTIMG of a 16-colour TLUT holding skin colours)
 // pointed at recoloured palettes, skin coloured primitive and environment
@@ -1407,6 +1447,7 @@ uint32_t keeby_copy(uint8_t* rdram, uint32_t src, bool own, int person) {
             word(rdram, dst + o + 4) = recolour_rgba8(w1, person);
         }
     }
+    if (own) colour_ribbon(rdram, dst, person);
     g.models[slot] = {src, sum, ++g.model_tick, true, person};
     // Slots drawn from what this copy held go back to their own models.
     for (uint32_t i = 0; i < kSlots; i++) {
@@ -1431,7 +1472,7 @@ void keeby_slot(uint8_t* rdram, uint32_t slot, bool own, int person) {
         word(rdram, kModelOf + 4 * slot) = g.slot_model[slot];  // another player's copy: from its source again
     }
     const uint32_t src = word(rdram, kModelOf + 4 * slot);
-    if ((src & 0x00FFFFFF) >= 0x00800000 || (src & 7) != 0) return;
+    if (!halberd::game_ram(src) || (src & 7) != 0) return;
     const uint32_t copy = keeby_copy(rdram, src, own, person);
     if (copy == 0) return;
     g.slot_model[slot] = src;
@@ -1990,6 +2031,52 @@ void flight_target(uint8_t* rdram, int i, float out[3]) {
 
 void end_return(uint8_t* rdram, const recomp_context* ctx, int i, bool arrived);
 
+// ---- the last boss (ovl17)
+//
+// There Kirby, carried by Ribbon, flies round the boss: no path, but three
+// angles of his own (per slot) that his place comes from every frame
+// (func_801DBDA8, func_801DC2D0), and the camera's from the lead's.
+constexpr uint32_t kObjectTick = 0x800DF150;    // D_800DF150, per slot: what the object runs every frame
+constexpr uint32_t kFlyingTick = 0x801DBA8C;    // func_801DBA8C_ovl17: Kirby's there
+constexpr uint32_t kFlyAngle[3] = {0x800EA6E0, 0x800EA8A0, 0x800EAA60};
+constexpr uint32_t kFlyTurn[3] = {0x800EAC20, 0x800EADE0, 0x800EAFA0};  // its turning, per frame
+constexpr float kFlyBeside = 0.09f;             // (radians) a partner starts this far from the lead: about a Kirby
+
+bool last_boss(uint8_t* rdram, uint32_t slot) {
+    constexpr uint32_t kWorldNow = 0x800BE500;  // D_800BE500: 6 Dark Star
+    return word(rdram, kWorldNow) == 6 && word(rdram, kObjectTick + 4 * slot) == kFlyingTick;
+}
+
+// The Kirby in `slot`, at place i, beside the one in `lead`: to its left,
+// its right or above it, as the lead sees it. The turn is the game's
+// (func_801DBDA8: HS64_MkRotationMtxF of the turn, times that of the angles).
+void fly_beside(uint8_t* rdram, uint32_t slot, uint32_t lead, int i) {
+    using Matrix = std::array<std::array<float, 3>, 3>;
+    const auto rotation = [](float r, float p, float h) {
+        const float sr = std::sin(r), cr = std::cos(r), sp = std::sin(p), cp = std::cos(p), sh = std::sin(h), ch = std::cos(h);
+        return Matrix{{{cp * ch, cp * sh, -sp},
+                       {sr * sp * ch - cr * sh, sr * sp * sh + cr * ch, sr * cp},
+                       {cr * sp * ch + sr * sh, cr * sp * sh - sr * ch, cr * cp}}};
+    };
+    const Matrix turn = rotation(i == 3 ? kFlyBeside : 0.0f, i == 1 ? -kFlyBeside : i == 2 ? kFlyBeside : 0.0f, 0.0f);
+    const Matrix at = rotation(word_float(rdram, kFlyAngle[0] + 4 * lead), word_float(rdram, kFlyAngle[1] + 4 * lead),
+                               word_float(rdram, kFlyAngle[2] + 4 * lead));
+    Matrix m{};
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) {
+            for (int k = 0; k < 3; k++) m[r][c] += turn[r][k] * at[k][c];
+        }
+    }
+    const float angle[3] = {std::atan2(m[1][2], m[2][2]), std::asin(std::clamp(-m[0][2], -1.0f, 1.0f)), std::atan2(m[0][1], m[0][0])};
+    for (int k = 0; k < 3; k++) {
+        if (!std::isfinite(angle[k])) return;
+    }
+    for (int k = 0; k < 3; k++) {
+        word(rdram, kFlyAngle[k] + 4 * slot) = float_bits(angle[k]);
+        word(rdram, kFlyTurn[k] + 4 * slot) = 0;
+    }
+}
+
 // Kirby i (the lead too) is moved as a star, never in a blink: hidden and
 // held while the sparkles and its star travel from where it is to place
 // `to` (set down by it, as it is when they arrive), or with `to` -1 to the
@@ -2097,6 +2184,7 @@ void end_return(uint8_t* rdram, const recomp_context* ctx, int i, bool arrived) 
         if (alive(rdram, done.to)) lead_to_partner(rdram, done.to);  // (by the partner, a pit)
     } else {
         catch_up(rdram, i);
+        if (last_boss(rdram, 0) && last_boss(rdram, slot)) fly_beside(rdram, slot, 0, i);
         g.k[i].stacked = false;  // it stays with the Kirby it flew to (the ground there may move: 5-3's lift)
     }
     show_partner(rdram, i, true);
@@ -2881,6 +2969,28 @@ void lead_to_partner(uint8_t* rdram, int i) {
 
 // A boss's health for `players` playing Kirbys: its own, and
 // coop_boss_scale percent of it more for each after the first.
+// Miracle Matter (ovl16) counts the hits each of its seven elements can
+// still take, besides its health: 3, 3, 3, 3, 3, 3 and 2, the 20 of its
+// health. An element without any is gone, and with the last one the fight
+// ends, whatever the health. fresh_elements() tells it by them;
+// scale_elements() returns what is left in all.
+constexpr uint32_t kElementHits = 0x801F0120, kElements = 7;
+bool fresh_elements(uint8_t* rdram) {
+    for (uint32_t i = 0; i < kElements; i++) {
+        if (word(rdram, kElementHits + 4 * i) != (i == kElements - 1 ? 2u : 3u)) return false;
+    }
+    return true;
+}
+float scale_elements(uint8_t* rdram, float factor) {
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < kElements; i++) {
+        uint32_t& hits = word(rdram, kElementHits + 4 * i);
+        hits = static_cast<uint32_t>(std::round(static_cast<float>(hits) * factor));
+        sum += hits;
+    }
+    return static_cast<float>(sum);
+}
+
 float boss_health_factor(int players) {
     return 1.0f + static_cast<float>(halberd::settings().coop_boss_scale) / 100.0f * static_cast<float>(std::max(0, players - 1));
 }
@@ -4771,6 +4881,7 @@ bool retarget_flight(uint8_t* rdram, int i) {
 struct BossJoin {
     uint32_t gobj = 0, slot = 0;
     int players = 0;  // its health is for this many
+    bool elements = false;  // Miracle Matter: its elements' hits are its health (scale_elements)
 };
 BossJoin g_boss_join;
 
@@ -4799,10 +4910,12 @@ void update_boss_join(uint8_t* rdram) {
     for (uint32_t a : sources) {
         const float f = word_float(rdram, a);
         if (!(f > 0.0f) || std::fabs(f - shown) >= 0.5f) continue;
-        word(rdram, a) = float_bits(std::round(f * ratio));
+        const float now = b.elements ? scale_elements(rdram, ratio) : std::round(f * ratio);
+        const float grown = f > 0.0f ? now / f : ratio;
+        word(rdram, a) = float_bits(now);
         if (g.boss_gobj == b.gobj) g.boss_hp_bits = word(rdram, a);  // (its made-more health)
-        word(rdram, kBossHp) = float_bits(word_float(rdram, kBossHp) * ratio);
-        word(rdram, kBossHpMost) = float_bits(word_float(rdram, kBossHpMost) * ratio);
+        word(rdram, kBossHp) = float_bits(word_float(rdram, kBossHp) * grown);
+        word(rdram, kBossHpMost) = float_bits(word_float(rdram, kBossHpMost) * grown);
         if (g_trace) {
             fprintf(stdout, "[halberd] co-op trace: boss join: health %.0f -> %.0f, bar %.0f of %.0f (%d players, was %d)\n", f,
                     word_float(rdram, a), word_float(rdram, kBossHp), word_float(rdram, kBossHpMost), players, b.players);
@@ -4991,6 +5104,22 @@ void halberd::around_change_hp(uint8_t* rdram, recomp_context* ctx, recomp_func_
 void halberd::coop_around_hud_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     original(rdram, ctx);
     if (settings().coop && !g.swapped) tick_partner_pips(rdram, ctx);
+}
+
+// func_800BDD08: the HUD's tick in a level. The level's thread runs it, now
+// and then while a partner's object waits for something in its own window (a
+// model being read, in the last boss's fight): the HUD's words are the
+// partner's copy then, whose boss bar is empty, and the bar was painted out.
+// It waits a frame.
+void halberd::coop_around_hud(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (settings().coop && g.swapped) {
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: HUD tick in a partner's window, left out (frame %d)\n", g.frames);
+            fflush(stdout);
+        }
+        return;
+    }
+    original(rdram, ctx);
 }
 
 void halberd::coop_around_hud_power(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
@@ -5878,7 +6007,7 @@ void halberd::coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_
 }
 
 // func_80176490_ovl3: Kirby's death process, for the action out of health
-// ends in. While another Kirby plays on it runs as a down (see "lives"):
+// ends in (func_801DC460_ovl17 in the last boss's fight). While another Kirby plays on it runs as a down (see "lives"):
 // the wraps below leave out what would end the level.
 void halberd::coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const int i = g.swapped ? g.in : 0;
@@ -5887,6 +6016,32 @@ void halberd::coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func
         begin_down(rdram, ctx, i, word(rdram, kOmCurrentObj), true);
     } else if ((any_down() || g.song_pending) && !going_down(i)) {
         g.final_down = true;  // with the others down too: the level ends
+    }
+    original(rdram, ctx);
+}
+
+// func_801E0A74_ovl17: the last boss is made, by Kirby's own start in its
+// fight (func_801DB1E0_ovl17). A partner's start would make one more.
+void halberd::coop_around_last_boss_made(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (settings().coop && g.swapped) return;
+    original(rdram, ctx);
+}
+
+// func_801DBA8C_ovl17: Kirby's frame in that fight. A partner's first one
+// (it came in, or came back) puts it beside the lead.
+void halberd::coop_around_last_boss_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (settings().coop && g.swapped && g.in > 0) {
+        const uint32_t self = word(rdram, kOmCurrentObj);
+        static uint32_t beside[kPlayers] = {};
+        static int seen[kPlayers] = {};
+        if (beside[g.in] != self || g.frames < seen[g.in] || g.frames > seen[g.in] + 60) {
+            if (last_boss(rdram, kSlotOf[g.in])) fly_beside(rdram, 0, kSlotOf[g.in], g.in);
+        }
+        beside[g.in] = self;
+        seen[g.in] = g.frames;
+        // Nothing there sets a Kirby's light (kLight): the room's, the lead's.
+        const long light = globals_at(kLight, kLightSize);
+        for (uint32_t b = 0; b < kLightSize && light >= 0; b++) byte_at(rdram, kLight + b) = g.k[g.in].globals[light + b];
     }
     original(rdram, ctx);
 }
@@ -6004,6 +6159,7 @@ void halberd::coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recom
     }
     const int players = 1 + playing_count(rdram);
     boss_bar_started(rdram, cur, players);  // ("boss join")
+    if (hp == 20 && fresh_elements(rdram)) g_boss_join.elements = true;
     if (settings().coop && settings().coop_boss_scale > 0 && players > 1 && hp > 0 && cur != 0 && !g.swapped) {
         constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
         constexpr uint32_t kWhispyHp = 0x800D70D8;  // Whispy Woods keeps its own
@@ -6017,12 +6173,12 @@ void halberd::coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recom
                 const float f = word_float(rdram, a);
                 if (!(f > 0.0f) || static_cast<int32_t>(f) != hp) continue;
                 if (!(cur == g.boss_gobj && word(rdram, a) == g.boss_hp_bits)) {  // not this boss's made-more health again
-                    word(rdram, a) = float_bits(std::round(f * factor));
+                    word(rdram, a) = float_bits(g_boss_join.elements ? scale_elements(rdram, factor) : std::round(f * factor));
                     g.boss_gobj = cur;
                     g.boss_hp_bits = word(rdram, a);
                     if (g_trace) {
-                        fprintf(stdout, "[halberd] co-op trace: boss health %d -> %.0f (%d players)\n", hp,
-                                std::round(f * factor), players);
+                        fprintf(stdout, "[halberd] co-op trace: boss health %d -> %.0f (%d players)%s\n", hp,
+                                word_float(rdram, a), players, g_boss_join.elements ? ", its elements too" : "");
                         fflush(stdout);
                     }
                 }
@@ -6060,7 +6216,7 @@ namespace {
 // func_800F8560: D_801290D8->unk16, 3 as func_8011C720 reads it).
 bool goal_room(uint8_t* rdram) {
     const uint32_t area = word(rdram, 0x801290D8);
-    return area != 0 && (area & 0x00FFFFFF) < 0x00800000 && half(rdram, area + 0x16) == 3;
+    return area != 0 && halberd::game_ram(area) && half(rdram, area + 0x16) == 3;
 }
 
 // The place of the goal Kirby running now (in its turn it is slot 0); -1
@@ -6338,47 +6494,104 @@ void halberd::coop_around_sleep(uint8_t* rdram, recomp_context* ctx, recomp_func
     if (wheel) goal_camera_wait(rdram, ctx);
 }
 
-// ---- the game's AObj pool, for more Kirbys
+// ---- the game's object pools, for more Kirbys
 //
-// Animation tracks (AObjs, 0x24 bytes) come from a pool the scene sizes
-// (gtl's AObjCount, HS64_omInit) for one Kirby. Four Kirbys in the goal
-// room's game took the last one as the third partner came in, and the game
-// stopped for good (HS64_AObjPop: fatal_printf "om : couldn't get AObj",
-// waiting on the fault screen). When the pool is empty it gets a batch more
-// from RAM above the game's 8 MB (kSpareAObjs); they go back to the pool
-// as any other, and the pool's next init (a new scene) leaves them out.
+// Animation tracks (AObjs), model parts (DObjs), their materials (MObjs)
+// and matrices (OMMtx), and the objects' processes, threads and stacks come
+// from pools the scene sizes for one Kirby (gtl, HS64_omInit). When one is
+// empty the game stops for good (HS64_DObjPop: fatal_printf "om : couldn't
+// get DObj", waiting on the fault screen): four Kirbys in the goal room's
+// game took the last AObj, two in the last boss's fight (each with a Ribbon
+// and shots) the last DObj. An empty pool gets a batch more from RAM above
+// the game's 8 MB; they go back to the pool as any other, and the pools'
+// next init (a new scene) leaves them out.
 
 namespace {
-constexpr uint32_t kAObjHead = 0x8004A79C;   // gAObjHead: the pool's free list (AObj.next at 0)
-constexpr uint32_t kAObjSize = 0x24;
-constexpr uint32_t kSpareAObjs = 0x80A26000;  // after border_zoom's depth buffer (0x80A00000, 0x25800 bytes)
-constexpr uint32_t kSpareAObjsEnd = 0x80A30000;  // 1137 AObjs; game_code.cpp's sky ring follows (to 0x80A3E000)
-constexpr uint32_t kAObjBatch = 64;
-uint32_t g_spare_aobjs = 0;  // given to the pool since its init
+struct SparePool {
+    const char* name;
+    uint32_t head;         // the pool's free list (its elements' next at 0)
+    uint32_t base, end;    // where the spare ones are
+    uint32_t batch;
+    uint32_t size = 0;     // an element's, read from the list HS64_omInit makes
+    uint32_t given = 0;    // since that init
+};
+SparePool g_pools[] = {
+    // nothing else is at 0x80880000..0x80A00000
+    {"AObj", 0x8004A79C, 0x80880000, 0x80900000, 128},
+    {"DObj", 0x8004A7AC, 0x80900000, 0x80930000, 64},
+    {"MObj", 0x8004A7A4, 0x80930000, 0x80960000, 32},
+    {"OMMtx", 0x8004A790, 0x80960000, 0x80990000, 64},
+    {"GObjProcess", 0x8004A55C, 0x80990000, 0x809A0000, 32},
+    {"GObjThread", 0x8004A540, 0x809A0000, 0x809C0000, 16},
+    {"GObjThreadStack", 0x8004A554, 0x809C0000, 0x80A00000, 16},
+};
+
+void fill_pool(uint8_t* rdram, SparePool& p) {
+    if (word(rdram, p.head) != 0 || p.size == 0 || !halberd::settings().coop) return;
+    uint32_t n = 0;
+    for (; n < p.batch && p.base + (p.given + 1) * p.size <= p.end; n++, p.given++) {
+        const uint32_t a = p.base + p.given * p.size;
+        for (uint32_t o = 0; o < p.size; o += 4) word(rdram, a + o) = 0;
+        word(rdram, a) = word(rdram, p.head);
+        word(rdram, p.head) = a;
+    }
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: %s pool empty: %u more (%u in all)\n", p.name, n, p.given);
+        fflush(stdout);
+    }
+}
 }  // namespace
 
-// HS64_AObjPop: an AObj from the pool.
-void halberd::coop_around_aobj_pop(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    if (word(rdram, kAObjHead) == 0 && settings().coop) {
-        uint32_t n = 0;
-        for (; n < kAObjBatch && kSpareAObjs + (g_spare_aobjs + 1) * kAObjSize <= kSpareAObjsEnd; n++, g_spare_aobjs++) {
-            const uint32_t a = kSpareAObjs + g_spare_aobjs * kAObjSize;
-            for (uint32_t o = 0; o < kAObjSize; o += 4) word(rdram, a + o) = 0;
-            word(rdram, a) = word(rdram, kAObjHead);
-            word(rdram, kAObjHead) = a;
-        }
-        if (g_trace) {
-            fprintf(stdout, "[halberd] co-op trace: AObj pool empty: %u more (%u in all)\n", n, g_spare_aobjs);
+// HS64_AObjPop and the other pools' own.
+void halberd::coop_around_pool_pop(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    for (SparePool& p : g_pools) fill_pool(rdram, p);
+    original(rdram, ctx);
+}
+
+// gtlResetHeap: a frame's drawing memory (gDynamicBuffer1: matrices and
+// material lists) starts empty. The scene sizes it for one Kirby; the last
+// boss's fight with four needs more in every frame, and the game stops
+// ("gtl : DynamicBuffer over flow"). With partners playing it is this
+// larger one, one for each of the game's two frames in turn.
+void halberd::coop_around_heap_reset(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    original(rdram, ctx);
+    constexpr uint32_t kHeap = 0x8004A3F8;     // gDynamicBuffer1: id, poolStart, poolEnd, top
+    constexpr uint32_t kContext = 0x8004A450;  // gtlCurrentContextID
+    constexpr uint32_t kSpareHeaps = 0x80810000, kSpareHeapBytes = 0x38000;  // (to the pools' at 0x80880000)
+    const uint32_t frame = word(rdram, kContext);
+    if (!settings().coop || word(rdram, kGameState) != kStateInLevel || playing_count(rdram) == 0 || frame > 1) return;
+    if (word(rdram, kHeap + 8) - word(rdram, kHeap + 4) >= kSpareHeapBytes) return;
+    word(rdram, kHeap + 4) = word(rdram, kHeap + 12) = kSpareHeaps + frame * kSpareHeapBytes;
+    word(rdram, kHeap + 8) = word(rdram, kHeap + 4) + kSpareHeapBytes;
+}
+
+// gtlCheckBuffers (trace only): how much of a frame's memory was used.
+void halberd::coop_around_heap_check(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (g_trace) {
+        static uint32_t most[5] = {};
+        const uint32_t frame = word(rdram, 0x8004A450) & 1;
+        for (uint32_t i = 0; i < 5; i++) {
+            const uint32_t list = 0x8004A390 + 0x20 * frame + 8 * i;  // gDLBuffers[frame][i]: start, length
+            const uint32_t used = i < 4 ? word(rdram, 0x8004A3D0 + 4 * i) - word(rdram, list) : word(rdram, 0x8004A404) - word(rdram, 0x8004A3FC);
+            const uint32_t size = i < 4 ? word(rdram, list + 4) : word(rdram, 0x8004A400) - word(rdram, 0x8004A3FC);
+            if (used <= most[i] + 0x800 || used > 0x100000) continue;
+            most[i] = used;
+            fprintf(stdout, "[halberd] co-op trace: frame memory %u: 0x%X of 0x%X\n", i, used, size);
             fflush(stdout);
         }
     }
     original(rdram, ctx);
 }
 
-// HS64_omInit: the object manager's pools are made anew.
+// HS64_omInit: the object manager's pools are made anew, each a list of
+// elements one after the other.
 void halberd::coop_around_om_init(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    g_spare_aobjs = 0;
     original(rdram, ctx);
+    for (SparePool& p : g_pools) {
+        const uint32_t first = word(rdram, p.head), second = first != 0 ? word(rdram, first) : 0;
+        p.given = 0;
+        p.size = second > first ? second - first : 0;
+    }
 }
 
 // func_80156050_ovl3: Kirby's action 0x46, going into a door. In a
@@ -6766,7 +6979,7 @@ struct FreshMatrices {
             const uint32_t n = std::min<uint32_t>(byte_at(rdram, d + kDObjMatrixCount), 5);
             for (uint32_t i = 0; i < n; i++) {
                 const uint32_t m = word(rdram, d + kDObjMatrices + 4 * i);
-                if (m == 0 || (m & 0x00FFFFFF) >= 0x00800000) continue;
+                if (m == 0 || (m >> 24) != 0x80) continue;
                 const uint8_t keep = byte_at(rdram, m + kMtxKeep);
                 if (keep == 0 || keep == 4 || (d == root && (keep == 1 || keep == 2))) {
                     saved.emplace_back(m, keep);
@@ -6793,7 +7006,7 @@ void draw_copy(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_
     if (dobj == 0 || slot >= kSlots || !std::isfinite(dx + dz)) return;
     const uint32_t current = word(rdram, kModelOf + 4 * slot);
     const uint32_t src = is_copy(current) ? g.slot_model[slot] : current;  // (players 2-4 lead: Kirby's own)
-    if (src == 0 || (src & 0x00FFFFFF) >= 0x00800000) return;
+    if (src == 0 || !halberd::game_ram(src)) return;
     uint32_t model = src;
     if (person > 0) {
         const auto body = g.body_palettes;  // (not a partner's own: its palettes stay as they were)
@@ -6909,7 +7122,7 @@ void scene_frame(uint8_t* rdram) {
     if (g.door_in == 1 && lead_in_scene(rdram)) g.door_in = 2;
     if (g.door_in == 2 && !lead_in_scene(rdram) && word(rdram, kLevelEndKindAt) == 1) g.door_in = 0;  // (no room change after all)
     const bool scene = in_level && scenes_on() && word(rdram, kJobKind) == kKirbyJob && !going_down(0) && lead_in_scene(rdram) &&
-                       g.door_in == 0 && !lead_boards(rdram);  // (getting on a helper's ride: the partners stay out, "dedede")
+                       g.door_in == 0 && !lead_boards(rdram) && !lead_watches(rdram);  // (getting on a helper's ride, or watching one: the partners stay out, "dedede")
     for_partners([&](int i) {
         Kirby& p = g.k[i];
         if (scene && alive(rdram, i) && !going_down(i) && !p.ret.active && !held(i) && riding(i)) {  // on a head: drawn there ("ride")
@@ -7115,7 +7328,7 @@ void scene_partner_left(int person) {
 void halberd::coop_around_scene_model(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t step = word(rdram, kSceneCommand);
     uint32_t slot = 0, spec = 0;
-    if (step != 0 && (step & 0x00FFFFFF) < 0x00800000) {
+    if (step != 0 && halberd::game_ram(step)) {
         slot = byte_at(rdram, step + 3);
         spec = word(rdram, step + 4);
     }
@@ -7152,7 +7365,7 @@ void halberd::coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_f
 void halberd::coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     original(rdram, ctx);
-    if (gobj == 0 || (gobj & 0x00FFFFFF) >= 0x00800000) return;
+    if (gobj == 0 || !halberd::game_ram(gobj)) return;
     const uint32_t slot = word(rdram, gobj + kGObjObjId);
     if (slot >= kSlots || !scenes_on() || !is_kirby_model(g_scene.model[slot])) return;
     int people[kPlayers - 1], n = 0;
@@ -7169,7 +7382,7 @@ void halberd::coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp
     // The picture's depth and right on the ground, from the cutscene's camera.
     const uint32_t camera = word(rdram, kSceneCamera);
     const uint32_t cam = camera != 0 ? word(rdram, camera + kGObjDObj) : 0;
-    if (cam == 0 || (cam & 0x00FFFFFF) >= 0x00800000) return;
+    if (cam == 0 || !halberd::game_ram(cam)) return;
     float away[2] = {word_float(rdram, cam + kCameraAt) - word_float(rdram, cam + kCameraEye),
                      word_float(rdram, cam + kCameraAt + 8) - word_float(rdram, cam + kCameraEye + 8)};
     if (!unit(away[0], away[1])) return;
@@ -7236,7 +7449,7 @@ int pose_parts(uint8_t* rdram, uint32_t root, uint32_t out[kPoseDObjs]) {
     stack[depth++] = root;
     while (depth > 0 && n < kPoseDObjs) {
         const uint32_t d = stack[--depth];
-        if (d == 0 || (d & 0x00FFFFFF) >= 0x00800000) continue;
+        if (d == 0 || !halberd::game_ram(d)) continue;
         out[n++] = d;
         const uint32_t child = word(rdram, d + kDObjFirstChild), next = word(rdram, d + kDObjNext);
         if (next != 0 && depth < 64 && d != root) stack[depth++] = next;
@@ -7288,11 +7501,11 @@ void halberd::coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     original(rdram, ctx);
     select_draw(rdram, ctx, original, gobj);  // (the stage select's Kirby: "start")
-    if (!g_title.on || !settings().coop || gobj == 0 || (gobj & 0x00FFFFFF) >= 0x00800000) return;
+    if (!g_title.on || !settings().coop || gobj == 0 || !halberd::game_ram(gobj)) return;
     const uint32_t slot = word(rdram, gobj + kGObjObjId);
     if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kTitleKirby) return;
     const uint32_t root = word(rdram, gobj + kGObjDObj);
-    if (root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
+    if (root == 0 || !halberd::game_ram(root)) return;
     uint32_t parts[kPoseDObjs];
     const int n = pose_parts(rdram, root, parts);
     if (root != g_title.root) {
@@ -7355,7 +7568,7 @@ bool game_over_screen(uint8_t* rdram) {
 void halberd::coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     original(rdram, ctx);
-    if (!settings().coop || gobj == 0 || (gobj & 0x00FFFFFF) >= 0x00800000) return;
+    if (!settings().coop || gobj == 0 || !halberd::game_ram(gobj)) return;
     const uint32_t slot = word(rdram, gobj + kGObjObjId);
     if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kGameOverCast || !game_over_screen(rdram)) return;
     int people[kPlayers - 1], n = 0;
@@ -7363,10 +7576,10 @@ void halberd::coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, rec
         if (g_scene.seen[p] || p <= g_scene_test_partners || start_shows(rdram, p)) people[n++] = p;
     }
     const uint32_t root = word(rdram, gobj + kGObjDObj);
-    if (n == 0 || root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
+    if (n == 0 || root == 0 || !halberd::game_ram(root)) return;
     uint32_t kirby = word(rdram, root + kDObjFirstChild);
     for (uint32_t k = 0; k < kGameOverKirbyPart && kirby != 0; k++) kirby = word(rdram, kirby + kDObjNext);
-    if (kirby == 0 || (kirby & 0x00FFFFFF) >= 0x00800000) return;
+    if (kirby == 0 || !halberd::game_ram(kirby)) return;
     // All but Kirby's parts left out of the copies' draws.
     uint32_t hidden[64][2];
     int n_hidden = 0;
@@ -7375,7 +7588,7 @@ void halberd::coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, rec
     stack[depth++] = {root, false};
     while (depth > 0) {
         const auto [d, parent_kirby] = stack[--depth];
-        if (d == 0 || (d & 0x00FFFFFF) >= 0x00800000) continue;
+        if (d == 0 || !halberd::game_ram(d)) continue;
         const bool his = parent_kirby || d == kirby;
         const uint32_t dl = word(rdram, d + kDObjDisplayList);
         if (!his && dl != 0 && n_hidden < 64) {
@@ -7618,11 +7831,11 @@ struct Select {
 
 void select_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj) {
     if (!halberd::settings().coop || word(rdram, kGameState) != kStateStageSelect || gobj == 0 ||
-        (gobj & 0x00FFFFFF) >= 0x00800000) return;
+        !halberd::game_ram(gobj)) return;
     const uint32_t slot = word(rdram, gobj + kGObjObjId);
     if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kSelectKirby) return;
     const uint32_t root = word(rdram, gobj + kGObjDObj);
-    if (root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
+    if (root == 0 || !halberd::game_ram(root)) return;
     if (root != g_select.root) {  // a new stage select: its models are new memory
         g_select.root = root;
         g_select.frames = 0;
@@ -7646,8 +7859,8 @@ void select_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, u
         fflush(stdout);
     }
     const uint32_t camera = word(rdram, kCurrentCamera);
-    const uint32_t cam = camera != 0 && (camera & 0x00FFFFFF) < 0x00800000 ? word(rdram, camera + kGObjDObj) : 0;
-    if (shown == 0 || cam == 0 || (cam & 0x00FFFFFF) >= 0x00800000) return;
+    const uint32_t cam = camera != 0 && halberd::game_ram(camera) ? word(rdram, camera + kGObjDObj) : 0;
+    if (shown == 0 || cam == 0 || !halberd::game_ram(cam)) return;
     float away[2] = {word_float(rdram, cam + kCameraAt) - word_float(rdram, cam + kCameraEye),
                      word_float(rdram, cam + kCameraAt + 8) - word_float(rdram, cam + kCameraEye + 8)};
     const float down = word_float(rdram, cam + kCameraEye + 4) - word_float(rdram, cam + kCameraAt + 4);
@@ -7986,12 +8199,13 @@ void spot_frame(uint8_t* rdram, const recomp_context* ctx) {
         if (s.watch > 0 && !s.pending && k.fresh_windows == 0 && --s.watch > 0 && in_air(rdram, i) && !in_air(rdram, 0) &&
             word_float(rdram, kPosY + 4 * kSlotOf[i]) < s.put_y - kSpotDrop && !g.people[std::max(0, k.person)].own && !k.ret.active &&
             !held(i)) {
-            // put over a gap the path crosses: by the lead, stepping out
+            // put over a gap the path crosses (6-2's second room, a platform
+            // over a drop): back to the lead as a star
             s.watch = 0;
             s.side = 0.0f;
-            catch_up(rdram, i);
+            start_flight(rdram, ctx, i, 0);
             if (g_trace) {
-                fprintf(stdout, "[halberd] co-op trace: player %d falls from its spot: by the lead\n", k.person + 1);
+                fprintf(stdout, "[halberd] co-op trace: player %d falls from its spot: back to the lead\n", k.person + 1);
                 fflush(stdout);
             }
         }
@@ -8553,6 +8767,25 @@ void star_test_aids(uint8_t* rdram, const recomp_context* ctx, bool in_level) {
                 for (uint32_t a : {kAbility, kCarriedPower, kHudPower}) ks_set(rdram, i, a, 4, power);
                 p = *end == ',' ? end + 1 : end;
             }
+        }
+    }
+    // Test aid: HALBERD_COOP_TEST_AT=<frame>:<piece>:<along, 0-1>:<height above it>: the lead
+    // is put on that piece of the room's path then.
+    if (const char* t = std::getenv("HALBERD_COOP_TEST_AT"); t != nullptr && g.frames == std::atoi(t)) {
+        int at_frame = 0, piece = 0;
+        float along = 0.0f, up = 0.0f, pos[3];
+        if (std::sscanf(t, "%d:%d:%f:%f", &at_frame, &piece, &along, &up) == 4 &&
+            path_point(rdram, ctx, static_cast<uint32_t>(piece), along, pos)) {
+            const float d[3] = {pos[0] - word_float(rdram, kPosX), pos[1] + up - word_float(rdram, kPosY), pos[2] - word_float(rdram, kPosZ)};
+            word(rdram, kRailArrays[0]) = word(rdram, kRailArrays[1]) = static_cast<uint32_t>(piece);
+            word(rdram, kRailArrays[2]) = word(rdram, kRailArrays[3]) = float_bits(along);
+            for (int k = 0; k < 3; k++) {
+                word(rdram, kPosOf[k]) = word(rdram, kPosOf[k] + (kCurPosX - kPosX)) = float_bits(word_float(rdram, kPosOf[k]) + d[k]);
+            }
+            auto shift = [&](uint32_t o, float by) { word(rdram, kPositionState + o) = float_bits(word_float(rdram, kPositionState + o) + by); };
+            for (uint32_t o : {0x04u, 0x28u}) shift(o, d[0]), shift(o + 4, d[1]), shift(o + 8, d[2]);
+            for (uint32_t o : {0x34u, 0x3Cu}) shift(o, d[0]), shift(o + 4, d[2]);
+            shift(0x44, d[1]), shift(0x48, d[1]);
         }
     }
     // Test aid: HALBERD_COOP_TEST_SPOT=<frame>:<units>: player 2 is put that far
@@ -9248,7 +9481,7 @@ float ride_height(uint8_t* rdram, uint32_t gobj) {
     }
     auto at = [&](uint32_t d, uint32_t off) {
         const uint32_t v = d != 0 ? word(rdram, d + off) : 0;
-        return v != 0 && (v & 0x00FFFFFF) < 0x00800000 ? v : 0u;
+        return v != 0 && halberd::game_ram(v) ? v : 0u;
     };
     const uint32_t root = at(gobj, kGObjDObj), pivot = at(at(root, kDObjFirstChild), kDObjFirstChild);
     const uint32_t middle = at(at(pivot, kDObjFirstChild), kDObjNext), body = at(middle, kDObjFirstChild);
@@ -9675,7 +9908,7 @@ void ride_pad(uint8_t* rdram, int p) {
 void ride_draw_pose(uint8_t* rdram, uint32_t dobj, const float feet[3]) {
     auto at = [&](uint32_t d, uint32_t off) {
         const uint32_t v = d != 0 ? word(rdram, d + off) : 0;
-        return v != 0 && (v & 0x00FFFFFF) < 0x00800000 ? v : 0u;
+        return v != 0 && halberd::game_ram(v) ? v : 0u;
     };
     const uint32_t n1 = at(dobj, kDObjFirstChild), n2 = at(n1, kDObjFirstChild), n3 = at(n2, kDObjFirstChild);
     const uint32_t kirby = at(at(n3, kDObjFirstChild), kDObjNext);  // node 5
@@ -10028,6 +10261,7 @@ constexpr uint32_t kGetOnLast = 0x4E;           // to 0x4E: onto the log raft, m
 // node: func_8021F0A4 / 80222038 / 80222CE0_ovl19), onto Dedede's launch
 // platform (3-3's fourth area) and the like, to the next area.
 constexpr uint32_t kHelperSceneFirst = 0x4F, kHelperSceneLast = 0x51;  // func_80159164 / 80159BA0 / 8015A144_ovl3
+constexpr uint32_t kHelperWatched = 0x50;  // (of them) the one where Kirby stays in the room: 6-2's rock
 constexpr uint32_t kSeatSlot = 2, kSeatHelper = 0;  // the vehicle's Kirby (func_80227690_ovl19)
 // The vehicles (minecart, sled, log raft: func_80223200 / 802248C0 / 802260FC_ovl19).
 constexpr uint32_t kVehicleModels[] = {0x20064, 0x20065, 0x20066};
@@ -10159,6 +10393,13 @@ bool boards_another(uint8_t* rdram, uint32_t node) {
     return true;
 }
 
+// The lead only stands and watches a helper at work (6-2: King Dedede
+// breaks the rock in the way): nobody rides, the others play on.
+bool lead_watches(uint8_t* rdram) {
+    return halberd::settings().coop && !g.swapped && word(rdram, kGameState) == kStateInLevel && word(rdram, kJobKind) == kKirbyJob &&
+           word(rdram, kFuncOf) == kHelperWatched;
+}
+
 // The lead getting on a helper's ride: Kirby's own move ("Kirby gets on";
 // Dedede's object is the lead's from when he runs in).
 bool lead_boards(uint8_t* rdram) {
@@ -10255,7 +10496,7 @@ bool stack_foot(uint8_t* rdram, float out[3]) {
     for (int k = 0; k < 3; k++) out[k] = word_float(rdram, kPosOf[k]);
     const uint32_t seat = word(rdram, kGObjOf + 4 * kSeatSlot);
     const uint32_t root = d.mode == kVehicleActions && helper_is(rdram, kSeatSlot, seat, kSeatHelper) ? word(rdram, seat + kGObjDObj) : 0;
-    if (root != 0 && (root & 0x00FFFFFF) < 0x00800000) {
+    if (root != 0 && halberd::game_ram(root)) {
         for (uint32_t k = 0; k < 3; k++) out[k] = word_float(rdram, root + kDObjPosX + 4 * k);
     } else if (!d.boarding) {
         out[1] += kRiderBase;
@@ -10296,7 +10537,7 @@ void update_dedede(uint8_t* rdram, const recomp_context* ctx) {
                       word(rdram, kJobKind) == kKirbyJob;
     const uint32_t action = word(rdram, kFuncOf);
     const bool boarding = free && ((half(rdram, kHelperMode) == kDededeArea && action == kGetOn) ||
-                                   (action >= kHelperSceneFirst && action <= kHelperSceneLast));
+                                   (action >= kHelperSceneFirst && action <= kHelperSceneLast && action != kHelperWatched));
     // A helper claims the lead (helper.c: gKirbyState.unk17 and the move
     // to make) while it rode on a partner's head: it hangs there, scripted,
     // and never starts the move (3-3's launch platform; Waddle Dee's raft and
@@ -10437,7 +10678,7 @@ bool dedede_swap(uint8_t* rdram, int i) {
 // rider_offset, in the rider's colours and light.
 void draw_riders(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_t gobj, uint32_t slot) {
     const uint32_t root = word(rdram, gobj + kGObjDObj);
-    if (root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
+    if (root == 0 || !halberd::game_ram(root)) return;
     uint32_t pos[3];
     for (uint32_t k = 0; k < 3; k++) pos[k] = word(rdram, root + kDObjPosX + 4 * k);
     for_partners([&](int i) {
@@ -10469,7 +10710,7 @@ struct Throw {
 
 void draw_thrown(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_t gobj) {
     const uint32_t root = word(rdram, gobj + kGObjDObj);
-    if (root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
+    if (root == 0 || !halberd::game_ram(root)) return;
     Throw& t = g_throw;
     if (t.gobj != gobj || g.frames < t.last || g.frames > t.last + 10) t = {gobj, -1, 0, {}};
     float now[3];
@@ -10510,7 +10751,7 @@ void dedede_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint3
         return;
     }
     const uint32_t root = word(rdram, gobj + kGObjDObj);
-    if (model != kDededeModel || root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
+    if (model != kDededeModel || root == 0 || !halberd::game_ram(root)) return;
     if (helper_is(rdram, kThrownSlot, word(rdram, kGObjOf + 4 * kThrownSlot), kThrownHelper)) return;  // thrown: no longer on him
     uint32_t parts[kPoseDObjs];
     const int n = pose_parts(rdram, root, parts);

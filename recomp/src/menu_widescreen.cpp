@@ -546,7 +546,7 @@ void halberd::menu_widescreen(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) 
                     break;
                 case kOpDl: {
                     const uint32_t target = resolve(w1) & 0x00FFFFF8;
-                    if (target >= 0x00800000) break;  // HALBERD's own lists: nothing of the game's there
+                    if (!halberd::game_ram(target)) break;  // HALBERD's own lists: nothing of the game's there
                     if (((w0 >> 16) & 0xFF) == 0) {
                         if (sp == 32) return;
                         stack[sp++] = pc;

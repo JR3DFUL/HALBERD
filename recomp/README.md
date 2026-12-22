@@ -1152,8 +1152,18 @@ supported yet.
   on the lead's spot (the game walks it in) nor brought back from off
   screen (the room has its own camera); with four Kirbys the game's
   animation pool (AObjs, sized for one Kirby) ran out and the game stopped
-  on its fault screen, so an empty pool gets 64 more from RAM above the
-  game's 8 MB (`HS64_AObjPop`; a game `fatal_printf` now shows in the log).
+  on its fault screen, so each of the game's object pools (AObjs, model
+  parts, materials, matrices, processes, threads) gets more from RAM above
+  the game's 8 MB when it is empty (`coop_around_pool_pop`; a game
+  `fatal_printf` now shows in the log), and a frame's drawing memory is
+  larger while partners play (`gtlResetHeap`).
+  The last boss's fight (7-1, `ovl17`) has its own flying controls and its
+  own death: Kirby's start there makes the boss, so only the lead's does
+  (`func_801E0A74_ovl17`; there was a boss for every player); partners
+  start, and come back, beside the lead; one going down leaves the others
+  playing (`func_801DC460_ovl17` runs as any death); and each player's
+  Ribbon has her bow and dress in that player's colour (`colour_ribbon`),
+  player 1's in red.
   Taking a boss's crystal, both hold it up and dance, side by side
   (`func_8011E438`, run again for the other at the lead's place; the
   crystal runs as player 2's once player 2 touches it, so then the lead
@@ -1183,7 +1193,8 @@ supported yet.
   the boss bar) starts with its health plus that percent of it for each
   player after the first while a partner plays (`func_800BC1FC`, the boss
   bar's start, and the health it was read from; Whispy Woods keeps its
-  own, `D_800D70D8`); a player joining during the fight adds its share
+  own, `D_800D70D8`; Miracle Matter's seven elements each have a count of
+  hits besides, which grows with it: `scale_elements`); a player joining during the fight adds its share
   then (the boss's health and the bar's, the bar kept as full as it was),
   while one leaving or going down takes nothing away and coming back adds
   nothing again. `coop_friendly_fire` (default false, "Friendly

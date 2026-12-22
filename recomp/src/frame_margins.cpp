@@ -88,7 +88,7 @@ bool halberd::fix_frame_margins(uint8_t* rdram, uint32_t dl) {
                 break;
             case kOpDl: {
                 const uint32_t target = (seg[(w1 >> 24) & 0xF] + (w1 & 0x00FFFFFF)) & 0x00FFFFF8;
-                if (target >= 0x00800000) break;
+                if (!halberd::game_ram(target)) break;
                 if (((w0 >> 16) & 0xFF) == 0) {
                     if (sp == 16) return false;
                     stack[sp++] = pc;

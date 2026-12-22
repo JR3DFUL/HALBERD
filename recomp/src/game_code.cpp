@@ -272,10 +272,14 @@ constexpr Wrap kWraps[] = {
     {"func_80222CE0_ovl19", nullptr, around_boarding<5>},
     {"draw_hp_segment", nullptr, halberd::coop_around_hud_pip},
     {"func_800BDAA8", nullptr, halberd::coop_around_hud_power},
+    {"func_800BDD08", nullptr, halberd::coop_around_hud},  // the HUD's tick
     {"func_800BD6E0", nullptr, halberd::coop_around_hud_tick},  // the HUD's health tick
     {"func_8011D40C", nullptr, halberd::coop_around_lost},
     {"func_801212A4", nullptr, halberd::coop_around_crush},  // Kirby squeezed between two walls
     {"func_80176490_ovl3", nullptr, halberd::coop_around_death},   // Kirby's death in a level
+    {"func_801DC460_ovl17", nullptr, halberd::coop_around_death},  // and in the last boss's fight
+    {"func_801E0A74_ovl17", nullptr, halberd::coop_around_last_boss_made},
+    {"func_801DBA8C_ovl17", nullptr, halberd::coop_around_last_boss_tick},  // Kirby's frame there
     {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},
     {"func_800FA92C", nullptr, halberd::coop_around_camera_limits},  // the camera's eye and look-at point
     {"func_80156050_ovl3", nullptr, halberd::coop_around_door},  // Kirby going into a door
@@ -287,8 +291,16 @@ constexpr Wrap kWraps[] = {
     {"request_track_general", nullptr, halberd::coop_around_request_track},
     {"func_801F0EC8_ovl10", nullptr, halberd::coop_around_goal_hit},  // the goal game's prize under a Kirby
     {"ohSleep", nullptr, halberd::coop_around_sleep},
-    {"HS64_AObjPop", nullptr, halberd::coop_around_aobj_pop},  // (more AObjs for more Kirbys)
+    {"HS64_AObjPop", nullptr, halberd::coop_around_pool_pop},  // (larger pools for more Kirbys)
+    {"HS64_DObjPop", nullptr, halberd::coop_around_pool_pop},
+    {"HS64_MObjPop", nullptr, halberd::coop_around_pool_pop},
+    {"HS64_OMMtxPop", nullptr, halberd::coop_around_pool_pop},
+    {"HS64_GObjProcessPop", nullptr, halberd::coop_around_pool_pop},
+    {"HS64_GObjThreadPop", nullptr, halberd::coop_around_pool_pop},
+    {"HS64_GetGObjThreadStack", nullptr, halberd::coop_around_pool_pop},
     {"HS64_omInit", nullptr, halberd::coop_around_om_init},
+    {"gtlResetHeap", nullptr, halberd::coop_around_heap_reset},
+    {"gtlCheckBuffers", nullptr, halberd::coop_around_heap_check},
     {"func_8011DA34", nullptr, halberd::coop_around_down_skip},
     {"func_800A7EB4", nullptr, halberd::coop_around_down_skip},
     {"auFunc80020C88", nullptr, halberd::coop_around_down_skip},

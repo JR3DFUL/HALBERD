@@ -75,6 +75,8 @@ inline void wr32(uint8_t* rdram, uint32_t a, uint32_t v) {
 // ---------------------------------------------------------------- GBI (F3DEX2 / S2DEX2 numbering)
 constexpr uint8_t kOpBgCopy = 0x0A;      // S2DEX2 G_BG_COPY
 constexpr uint8_t kOpBg1Cyc = 0x09;      // S2DEX2 G_BG_1CYC
+constexpr uint8_t kOpObjLoadTxtr = 0x05; // S2DEX2 G_OBJ_LOADTXTR (the game loads a picture's palette with it)
+constexpr uint32_t kSetTextureLut = 0xE3001001, kLutRgba16 = 0x8000;  // G_SETOTHERMODE_H, G_MDSFT_TEXTLUT
 constexpr uint8_t kOpMoveWord = 0xDB;    // G_MOVEWORD (index G_MW_SEGMENT = 6)
 constexpr uint8_t kOpLoadUcode = 0xDD;   // G_LOAD_UCODE (data address in the preceding RDPHALF_1)
 constexpr uint8_t kOpDl = 0xDE;          // G_DL
@@ -131,7 +133,8 @@ BgCopy read_bg(const uint8_t* rdram, uint32_t a) {
 // ---------------------------------------------------------------- scratch ring
 constexpr uint32_t kScratchBase = 0x00F00000;  // physical; 1 MB below librecomp's heap
 constexpr uint32_t kSlotBytes = 0x10000;
-constexpr uint32_t kSlotCount = 16;
+constexpr uint32_t kSlotCount = 8;
+constexpr uint32_t kPictures = kScratchBase + kSlotCount * kSlotBytes, kPicturesEnd = 0x01000000;  // (below)
 uint32_t g_slot = 0;
 
 struct Emitter {
@@ -254,7 +257,104 @@ bool smoothed_2d() {
     return halberd::settings().upscale_2d == halberd::Upscale2D::All || !halberd::settings().texture_filter_preset.empty();
 }
 
-uint32_t build_bg_blocks(Emitter& e, const BgCopy& b, const BgScaled& s, const Scissor& sc) {
+// A picture with see-through texels (the credits' drawings), smoothed: the
+// texels at its edges take in the colour the see-through ones have, a pure
+// red there. So it is drawn from a 16-bit copy whose see-through texels have
+// the colour of the picture beside them. The copies are kept while their
+// picture is drawn, above the lists; RT64 reads them while send_dl runs.
+struct Picture {
+    uint64_t key = 0;
+    uint32_t at = 0, bytes = 0;
+    uint32_t task = 0;      // drawn last
+    bool see_through = false;
+};
+std::vector<Picture> g_pictures;
+uint32_t g_picture_end = kPictures, g_task = 0;
+
+inline uint16_t* half_at(uint8_t* rdram, uint32_t a) {
+    return reinterpret_cast<uint16_t*>(rdram + ((a & 0x00FFFFFE) ^ 2));
+}
+
+uint64_t hash_words(const uint8_t* rdram, uint32_t at, uint32_t bytes, uint64_t h) {
+    for (uint32_t i = 0; i < bytes; i += 4) h = (h ^ rd32(rdram, at + i)) * 0x100000001B3ull;
+    return h;
+}
+
+// The copy's address, or 0: none is needed, or there is no room.
+uint32_t clean_picture(uint8_t* rdram, const BgCopy& b, uint32_t palette) {
+    if (b.imageFmt != kFmtCI || b.imageSiz > kSiz8b || palette == 0) return 0;
+    const int W = b.imageW >> 2, H = b.imageH >> 2;
+    const uint32_t row = static_cast<uint32_t>((W << b.imageSiz) >> 1), bytes = static_cast<uint32_t>(W * H * 2);
+    const uint32_t image = b.imagePtr & 0x00FFFFFF;
+    const int first = b.imageSiz == kSiz4b ? (b.imagePal & 0xF) * 16 : 0, colours = b.imageSiz == kSiz4b ? 16 : 256;
+    if ((row & 7) != 0 || (W & 3) != 0 || image + row * H > 0x00800000 || palette + 512 > 0x00800000) return 0;
+    uint64_t key = hash_words(rdram, image, row * H, 0xCBF29CE484222325ull ^ (uint64_t(W) << 32 | uint32_t(H)));
+    key = hash_words(rdram, (palette + 2 * first) & ~3u, colours * 2, key ^ b.imageSiz);
+    for (Picture& p : g_pictures) {
+        if (p.key == key) {
+            p.task = g_task;
+            return p.see_through ? p.at : 0;
+        }
+    }
+    auto colour = [&](int x, int y) {
+        const uint8_t v = rd8(rdram, image + row * y + (b.imageSiz == kSiz4b ? x / 2 : x));
+        const int index = b.imageSiz == kSiz4b ? ((x & 1) != 0 ? v & 0xF : v >> 4) : v;
+        return *half_at(rdram, palette + 2 * (first + index));
+    };
+    std::vector<uint16_t> texels(static_cast<size_t>(W) * H);
+    bool see_through = false;
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) see_through |= ((texels[y * W + x] = colour(x, y)) & 1) == 0;
+    }
+    Picture made{key, 0, 0, g_task, see_through};
+    if (see_through) {
+        if (g_picture_end + bytes > kPicturesEnd) {  // full: from the start again, unless this task draws from there
+            for (const Picture& p : g_pictures) {
+                if (p.see_through && p.task == g_task) return 0;
+            }
+            g_pictures.clear();
+            g_picture_end = kPictures;
+            if (g_picture_end + bytes > kPicturesEnd) return 0;
+        }
+        std::vector<uint8_t> has(texels.size());
+        for (size_t i = 0; i < texels.size(); i++) has[i] = texels[i] & 1;
+        for (int pass = 0; pass < kMargin; pass++) {  // outward, a texel at a time
+            std::vector<uint8_t> next = has;
+            for (int y = 0; y < H; y++) {
+                for (int x = 0; x < W; x++) {
+                    if (has[y * W + x] != 0) continue;
+                    int n = 0, c[3] = {};
+                    for (int dy = -1; dy <= 1; dy++) {
+                        for (int dx = -1; dx <= 1; dx++) {
+                            const int u = x + dx, v = y + dy;
+                            if (u < 0 || v < 0 || u >= W || v >= H || has[v * W + u] == 0) continue;
+                            const uint16_t t = texels[v * W + u];
+                            c[0] += t >> 11, c[1] += (t >> 6) & 31, c[2] += (t >> 1) & 31, n++;
+                        }
+                    }
+                    if (n == 0) continue;
+                    texels[y * W + x] = static_cast<uint16_t>((c[0] / n) << 11 | (c[1] / n) << 6 | (c[2] / n) << 1);  // (still see-through)
+                    next[y * W + x] = 1;
+                }
+            }
+            has.swap(next);
+        }
+        for (size_t i = 0; i < texels.size(); i++) {
+            if (has[i] == 0) texels[i] = 0;
+        }
+        made.at = g_picture_end;
+        made.bytes = bytes;
+        g_picture_end += (bytes + 63) & ~63u;
+        for (size_t i = 0; i < texels.size(); i++) *half_at(rdram, made.at + 2 * static_cast<uint32_t>(i)) = texels[i];
+    }
+    if (g_pictures.size() >= 256) {
+        std::erase_if(g_pictures, [](const Picture& p) { return !p.see_through; });
+    }
+    g_pictures.push_back(made);
+    return made.at;
+}
+
+uint32_t build_bg_blocks(Emitter& e, BgCopy b, const BgScaled& s, const Scissor& sc, uint32_t palette) {
     if (s.scaleW != 0x400 || s.scaleH != 0x400 || b.imageSiz > kSiz8b || (b.imageX & 31) != 0 || (b.imageY & 31) != 0 ||
         ((b.frameX | b.frameY) & 3) != 0) {
         return 0;
@@ -262,8 +362,14 @@ uint32_t build_bg_blocks(Emitter& e, const BgCopy& b, const BgScaled& s, const S
     const int W = b.imageW >> 2, H = b.imageH >> 2;
     const int row_bytes = (W << b.imageSiz) >> 1;  // the picture's
     if (W == 0 || H == 0 || (row_bytes & 7) != 0) return 0;
+    const uint32_t clean = clean_picture(e.rdram, b, palette);
+    if (clean != 0) {
+        b.imageFmt = 0;  // RGBA
+        b.imageSiz = kSiz16b;
+        b.imagePtr = clean;
+    }
     const int tmem = b.imageFmt == kFmtCI ? 2048 : 4096;
-    if (row_bytes * H <= tmem) return 0;  // one strip
+    if (clean == 0 && row_bytes * H <= tmem) return 0;  // one strip
     const int bw = 64, bh = std::min(64, tmem / ((bw << b.imageSiz) >> 1));
     const int ix = b.imageX >> 5, iy = b.imageY >> 5;
     // The microcode draws a whole picture without its last column and row.
@@ -282,8 +388,12 @@ uint32_t build_bg_blocks(Emitter& e, const BgCopy& b, const BgScaled& s, const S
     // The columns and rows shown.
     const int c0 = s.flip ? ix + (fx + fw - x1) : ix + (x0 - fx), c1 = c0 + (x1 - x0);
     const int r0 = iy + (y0 - fy), r1 = r0 + (y1 - y0);
-    const uint8_t load_siz = kSiz8b;
+    const uint8_t load_siz = std::max(b.imageSiz, kSiz8b);
     const int half = b.imageSiz == kSiz4b ? 2 : 1;  // texels in a byte
+    if (clean != 0) {
+        e.cmd(uint32_t(kOpPipeSync) << 24, 0);
+        e.cmd(kSetTextureLut, 0);  // no palette
+    }
     // Blocks start every (size - 2 margins) texels; one shows what is past its
     // first margin (the picture's first block all) up to the next one's.
     const int step_x = bw - 2 * kMargin, step_y = bh - 2 * kMargin;
@@ -325,6 +435,10 @@ uint32_t build_bg_blocks(Emitter& e, const BgCopy& b, const BgScaled& s, const S
             if (right == W) break;
         }
         if (bottom == H) break;
+    }
+    if (clean != 0) {
+        e.cmd(uint32_t(kOpPipeSync) << 24, 0);
+        e.cmd(kSetTextureLut, kLutRgba16);
     }
     e.cmd(uint32_t(kOpPipeSync) << 24, 0);
     e.cmd(uint32_t(kOpEndDl) << 24, 0);
@@ -394,6 +508,8 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
     uint32_t pc = dl & 0x00FFFFF8;
     bool s2dex = is_s2dex(rdram, ucode_data);
     uint32_t half1 = 0;
+    uint32_t palette = 0;  // the colours loaded last (physical)
+    g_task++;
     Scissor sc;
     Emitter e{rdram, 0, 0, 0};
     bool slot_taken = false;
@@ -411,7 +527,7 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
                 const uint32_t target = resolve(w1);
                 // Not game memory: nothing of the game's to fix there, but for
                 // menu_widescreen.cpp's lists (a cutscene's border goes there).
-                if (target >= 0x00800000 && (target < 0x00A3E000 || target >= 0x00A40000)) break;
+                if (!halberd::game_ram(target) && (target < 0x00A3E000 || target >= 0x00A40000)) break;
                 if (((w0 >> 16) & 0xFF) == 0) {
                     if (sp == 32) return;
                     stack[sp++] = pc;
@@ -435,6 +551,13 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
                 sc.lrx = int((w1 >> 12) & 0xFFF) >> 2;
                 sc.lry = int(w1 & 0xFFF) >> 2;
                 break;
+            case kOpObjLoadTxtr: {
+                if (!s2dex) break;  // (F3DEX2: a triangle)
+                const uint32_t at = resolve(w1);
+                constexpr uint32_t kTlut = 0x30;  // uObjTxtr type G_OBJLT_TLUT: then the colours' address, first << 16 | count - 1
+                if (rd32(rdram, at) == kTlut) palette = (rd32(rdram, at + 8) >> 16) == 0x100 ? resolve(rd32(rdram, at + 4)) : 0;
+                break;
+            }
             case kOpBg1Cyc: {
                 if (!s2dex || !smoothed_2d()) break;
                 const uint32_t at = resolve(w1);
@@ -445,7 +568,7 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
                     slot_taken = true;
                 }
                 e.start = e.cur;
-                const uint32_t list = build_bg_blocks(e, read_bg(rdram, at), bs, sc);
+                const uint32_t list = build_bg_blocks(e, read_bg(rdram, at), bs, sc, palette);
                 if (list == 0) {
                     e.cur = e.start;
                     e.overflow = false;
