@@ -542,6 +542,7 @@ bool helper_stays(uint8_t* rdram, uint32_t slot);
 bool boards_another(uint8_t* rdram, uint32_t node);
 void helper_colours(uint8_t* rdram, uint32_t gobj);
 void start_frame(uint8_t* rdram, recomp_context* ctx);  // start, below
+bool ring_node(uint8_t* rdram, uint32_t node);  // a ring arena's path ("the camera's focus")
 void start_out(int person, bool out);
 void start_down(uint8_t* rdram, int person);  // the player went down
 bool start_lost(uint8_t* rdram, int person);  // and stays out (the Boss Battles)
@@ -4937,10 +4938,59 @@ bool retarget_flight(uint8_t* rdram, int i) {
 // the one it had. A player leaving or going down takes nothing away, and
 // coming back adds nothing again: the boss keeps the most players it saw.
 
+//
+// Whispy Woods (1-4) keeps his health in a word of his own (kWhispyHp). In
+// his first half it is that of his three small trees together (2 each): each
+// hit that leaves a tree standing takes 1 off his, one that fells it what the tree
+// had left. So there the trees grow (scale_whispy), and a hit takes off his what it took
+// off the tree (coop_around_small_tree_hit): else he would be left with health and no
+// tree to hit.
+constexpr uint32_t kHpArray = 0x800E7B20;      // D_800E7B20: health by slot
+constexpr uint32_t kWhispyHp = 0x800D70D8;     // D_800D70D8
+bool whispy(uint8_t* rdram) {
+    return word(rdram, 0x800BE500) == 0 && word(rdram, 0x800BE504) == 3;
+}
+// His small trees standing (`slot` is his), and their health together.
+int small_trees(uint8_t* rdram, uint32_t slot, uint32_t trees[3], float& sum) {
+    constexpr uint32_t kParentOf = 0x800EA520, kKind = 0x800E7730, kSort = 0x800E7880;  // (bytes; func_801DB34C_ovl11 makes them)
+    int n = 0;
+    sum = 0.0f;
+    for (uint32_t t = 1; t < kSlots && n < 3; t++) {
+        const float hp = word_float(rdram, kHpArray + 4 * t);
+        if (t == slot || word(rdram, kGObjOf + 4 * t) == 0 || word(rdram, kParentOf + 4 * t) != slot || byte_at(rdram, kKind + t) != 2 ||
+            byte_at(rdram, kSort + t) != 2 || !(hp > 0.0f)) {
+            continue;
+        }
+        trees[n++] = t;
+        sum += hp;
+    }
+    return n;
+}
+// False: none, or one is falling (its last health still to come off his).
+bool scale_whispy(uint8_t* rdram, uint32_t slot, float factor) {
+    uint32_t trees[3];
+    float sum = 0.0f;
+    const int n = small_trees(rdram, slot, trees, sum);
+    if (n == 0 || std::fabs(sum - word_float(rdram, kWhispyHp)) > 0.01f) return false;
+    sum = 0.0f;
+    for (int k = 0; k < n; k++) {
+        const float hp = std::max(1.0f, std::round(word_float(rdram, kHpArray + 4 * trees[k]) * factor));
+        word(rdram, kHpArray + 4 * trees[k]) = float_bits(hp);
+        sum += hp;
+    }
+    word(rdram, kWhispyHp) = float_bits(sum);
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: Whispy Woods' %d small trees now have %.0f together\n", n, sum);
+        fflush(stdout);
+    }
+    return true;
+}
+
 struct BossJoin {
     uint32_t gobj = 0, slot = 0;
     int players = 0;  // its health is for this many
     bool elements = false;  // Miracle Matter: its elements' hits are its health (scale_elements)
+    bool trees = false;     // Whispy Woods' first half (scale_whispy)
 };
 BossJoin g_boss_join;
 
@@ -4948,6 +4998,9 @@ void boss_bar_started(uint8_t* rdram, uint32_t gobj, int players) {
     const uint32_t slot = gobj != 0 ? word(rdram, gobj + kGObjObjId) : kSlots;
     g_boss_join = {};
     if (slot < kSlots && !g.swapped) g_boss_join = {gobj, slot, players};
+    uint32_t trees[3];
+    float sum = 0.0f;
+    g_boss_join.trees = g_boss_join.gobj != 0 && whispy(rdram) && small_trees(rdram, slot, trees, sum) != 0;
 }
 
 void update_boss_join(uint8_t* rdram) {
@@ -4960,7 +5013,7 @@ void update_boss_join(uint8_t* rdram) {
     const int players = 1 + playing_count(rdram);
     if (players <= b.players) return;
     // where the boss keeps the health the bar shows (as coop_around_boss_health finds it)
-    constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520, kWhispyHp = 0x800D70D8;
+    constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
     const uint32_t link = word(rdram, kEntityLink + 4 * b.slot);
     const uint32_t sources[4] = {kEntityHp + 4 * b.slot, kEntityHp2 + 4 * b.slot,
                                  link < kSlots ? kEntityHp2 + 4 * link : kEntityHp + 4 * b.slot, kWhispyHp};
@@ -4968,8 +5021,10 @@ void update_boss_join(uint8_t* rdram) {
     const float ratio = boss_health_factor(players) / boss_health_factor(b.players);
     for (uint32_t a : sources) {
         const float f = word_float(rdram, a);
-        if (!(f > 0.0f) || std::fabs(f - shown) >= 0.5f) continue;
-        const float now = b.elements ? scale_elements(rdram, ratio) : std::round(f * ratio);
+        if (!(f > 0.0f) || std::fabs(f - shown) >= 0.5f || (a != kWhispyHp && whispy(rdram))) continue;
+        const float now = b.elements ? scale_elements(rdram, ratio)
+                          : b.trees ? (scale_whispy(rdram, b.slot, ratio) ? word_float(rdram, a) : 0.0f) : std::round(f * ratio);
+        if (!(now > 0.0f)) return;  // (a tree is falling: once it is down)
         const float grown = f > 0.0f ? now / f : ratio;
         word(rdram, a) = float_bits(now);
         if (g.boss_gobj == b.gobj) g.boss_hp_bits = word(rdram, a);  // (its made-more health)
@@ -5625,6 +5680,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
         if (boss) p.far_frames = 0;
         if (boss && !on_screen(rdram, 0)) p.offscreen_frames = 0;
         if (held(i) || holding(i) || word(rdram, kCaught + 4 * slot) != 0 || g.door_in != 0) p.far_frames = p.offscreen_frames = 0;
+        if (ring_node(rdram, word(rdram, kRailNode))) p.far_frames = p.offscreen_frames = 0;  // (the arenas of 1-4 and 2-5: across the ring is no reason)
         if (goal_room(rdram)) p.far_frames = p.offscreen_frames = 0;  // (its own camera; each walks in from off screen)
         if (lead_boards(rdram)) p.far_frames = p.offscreen_frames = 0;  // (it flies to its seat once the lead sits, "dedede")
         if ((p.far_frames > 15 || p.offscreen_frames > (boss ? kBossOffscreen : 15)) && !in_air(rdram, 0)) {  // either off screen, or far apart, for half a second (once the lead stands: not over a gap)
@@ -6543,6 +6599,25 @@ void update_camera_shift(uint8_t* rdram) {
     for (uint32_t k = 0; k < 3; k++) g.cam_target[k] = target[k];
 }
 
+// func_801DDBA4_ovl11: a small tree of Whispy Woods' takes its hits ("boss
+// join"): one that leaves it standing takes 1 off his health, whatever it took off the tree's.
+void halberd::coop_around_small_tree_hit(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t cur = word(rdram, kOmCurrentObj);
+    const uint32_t slot = cur != 0 ? word(rdram, cur + kGObjObjId) : kSlots;
+    const float tree = slot < kSlots ? word_float(rdram, kHpArray + 4 * slot) : 0.0f, his = word_float(rdram, kWhispyHp);
+    original(rdram, ctx);
+    if (!settings().coop || slot >= kSlots) return;
+    const float left = word_float(rdram, kHpArray + 4 * slot);
+    if (word_float(rdram, kWhispyHp) == his - 1.0f && left > 0.0f && tree > left) {
+        word(rdram, kWhispyHp) = float_bits(his - (tree - left));
+    }
+    if (g_trace && left != tree) {
+        fprintf(stdout, "[halberd] co-op trace: small tree %u: %.1f -> %.1f, Whispy Woods %.1f -> %.1f\n", slot, tree, left, his,
+                word_float(rdram, kWhispyHp));
+        fflush(stdout);
+    }
+}
+
 // func_800BC1FC(health): a boss's health bar starts (the HUD's boss row),
 // with the boss's own health, which the boss read from the entity health
 // array (D_800E7B20) or, for some, D_800EA6E0 (its own slot's or its
@@ -6564,7 +6639,6 @@ void halberd::coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recom
     if (hp == 20 && fresh_elements(rdram)) g_boss_join.elements = true;
     if (settings().coop && settings().coop_boss_scale > 0 && players > 1 && hp > 0 && cur != 0 && !g.swapped) {
         constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
-        constexpr uint32_t kWhispyHp = 0x800D70D8;  // Whispy Woods keeps its own
         const float factor = boss_health_factor(players);
         const uint32_t slot = word(rdram, cur + kGObjObjId);
         if (slot < kSlots) {
@@ -6573,9 +6647,11 @@ void halberd::coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recom
                                          link < kSlots ? kEntityHp2 + 4 * link : kEntityHp + 4 * slot, kWhispyHp};
             for (uint32_t a : sources) {
                 const float f = word_float(rdram, a);
-                if (!(f > 0.0f) || static_cast<int32_t>(f) != hp) continue;
+                if (!(f > 0.0f) || static_cast<int32_t>(f) != hp || (a != kWhispyHp && whispy(rdram))) continue;
                 if (!(cur == g.boss_gobj && word(rdram, a) == g.boss_hp_bits)) {  // not this boss's made-more health again
-                    word(rdram, a) = float_bits(g_boss_join.elements ? scale_elements(rdram, factor) : std::round(f * factor));
+                    if (!g_boss_join.trees || !scale_whispy(rdram, slot, factor)) {
+                        word(rdram, a) = float_bits(g_boss_join.elements ? scale_elements(rdram, factor) : std::round(f * factor));
+                    }
                     g.boss_gobj = cur;
                     g.boss_hp_bits = word(rdram, a);
                     if (g_trace) {
@@ -7927,6 +8003,7 @@ void halberd::coop_around_battle_results(uint8_t* rdram, recomp_context* ctx, re
 // func_800AB2C0(gobj): a model's draw; on the title screen, Kirby's with
 // the other players' beside him.
 void halberd::coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    halberd::skip_between_drawing(word(rdram, kDisplayListHead));
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     original(rdram, ctx);
     select_draw(rdram, ctx, original, gobj);  // (the stage select's Kirby: "start")
@@ -8001,6 +8078,7 @@ bool game_over_screen(uint8_t* rdram) {
 // func_800AB314(gobj): a model's draw; on the game over screen, the cast's
 // with the other players' Kirbys among them.
 void halberd::coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    halberd::skip_between_drawing(word(rdram, kDisplayListHead));
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     original(rdram, ctx);
     if (!settings().coop || gobj == 0 || !halberd::game_ram(gobj)) return;

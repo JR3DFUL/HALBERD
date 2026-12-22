@@ -19,14 +19,11 @@
 // send_dl): above it, it rebuilds the frame's matrices from the last frame's
 // match even with no in-between frame, which made the glow around Ripple Star
 // a flashing white sheet as Ribbon leaves the planet in the opening.
-
 //
-// The planet select goes without them for a few frames as a move from one
-// planet to the next starts (skip_between_frames). Its camera and its model of
-// space play one long animation, in which going past planet 7 back to 1 is a
-// turn of its own; the next move starts from the animation's beginning, which
-// looks the same as its end but lies elsewhere, and in-between frames halfway
-// from one to the other were flashes of space torn apart.
+// The planet select goes without them for one frame (skip_between_frame) where
+// its camera and its model of space jump together (game_code.cpp,
+// around_planet_move): the picture stays the same, but halfway between the two
+// places was a flash of space torn apart.
 
 #include <atomic>
 #include <cstdint>
@@ -46,10 +43,14 @@ constexpr uint32_t kHookEnable = 0x1;             // RT64_HOOK_OP_ENABLE
 constexpr uint32_t kExtendedOpcode = 0x64;        // RT64_EXTENDED_OPCODE
 constexpr uint32_t kExSetRefreshRate = 0x9;       // G_EX_SETREFRESHRATE_V1
 constexpr uint32_t kNoDisplayRate = 1000;         // an original rate above any display's
+constexpr uint32_t kSameFrame = 0x5000;
 constexpr uint32_t kListAddr = 0x00EF8000;        // physical, free space below frame_margins.cpp's lists
 
 std::atomic<bool> g_cutscene{false};
-std::atomic<int> g_skip{0};  // frames left without in-between frames
+// The one frame without in-between frames (skip_between_frame): asked for,
+// then drawn (where its list was then), then sent.
+std::atomic<bool> g_skip_asked{false};
+std::atomic<uint32_t> g_skip_list{0};
 
 } // namespace
 
@@ -61,12 +62,24 @@ bool halberd::cutscene_playing() {
     return g_cutscene.load(std::memory_order_relaxed);
 }
 
-void halberd::skip_between_frames(int frames) {
-    g_skip.store(frames, std::memory_order_relaxed);
+void halberd::skip_between_frame() {
+    g_skip_asked.store(true, std::memory_order_relaxed);
+}
+
+void halberd::skip_between_drawing(uint32_t list) {
+    if (g_skip_asked.load(std::memory_order_relaxed)) {
+        g_skip_asked.store(false, std::memory_order_relaxed);
+        g_skip_list.store(list & 0x00FFFFFF, std::memory_order_relaxed);
+    }
 }
 
 uint32_t halberd::interp_guard(uint8_t* rdram, uint32_t dl) {
-    const bool skip = g_skip.load(std::memory_order_relaxed) > 0 && g_skip.fetch_sub(1, std::memory_order_relaxed) > 0;
+    const uint32_t list = g_skip_list.load(std::memory_order_relaxed);
+    // The two frames' lists lie 0xA000 apart, each frame's parts close together:
+    // the one before may still wait to be sent.
+    const uint32_t apart = dl > list ? dl - list : list - dl;
+    const bool skip = list != 0 && apart < kSameFrame;
+    if (skip) g_skip_list.store(0, std::memory_order_relaxed);
     if (settings().refresh_rate == RefreshMode::Original || !(skip || g_cutscene.load(std::memory_order_relaxed))) {
         return 0;
     }

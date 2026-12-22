@@ -242,10 +242,21 @@ void around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origina
     halberd::coop_around_cutscene(rdram, ctx, original);  // (co-op: player 2 beside Kirby)
     halberd::set_cutscene_playing(false);
 }
-// func_80158E98_ovl4: the planet select starts a move to the next planet,
-// where its camera and its space may jump together (interp_guard.cpp).
+// The planet select's camera and space play one long animation: one planet
+// after another, on past the last to the first, then the same way back
+// (func_80158E98_ovl4(from, to, 2 on or 1 back), D_8015C368..D_8015C3BC). It passes
+// the first planet at its ends and in its middle, which look the same but lie
+// apart: a move that starts at the one it is not at jumps there, and in-between
+// frames would show it on the way (interp_guard.cpp). Only that frame goes without.
+bool g_planet_middle = false;  // at the first planet: at the middle, not an end
+void around_planets(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    g_planet_middle = false;  // (it starts at an end)
+    original(rdram, ctx);
+}
 void around_planet_move(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    halberd::skip_between_frames(3);
+    const bool first = ctx->r4 == 0, on = ctx->r6 == 2;
+    if (first && on == g_planet_middle) halberd::skip_between_frame();
+    g_planet_middle = ctx->r5 == 0 && on;
     original(rdram, ctx);
 }
 // The helpers that wait for Kirby on a node of the path (co-op: any player).
@@ -287,6 +298,7 @@ constexpr Wrap kWraps[] = {
     {"func_801E0A74_ovl17", nullptr, halberd::coop_around_last_boss_made},
     {"func_801DC98C_ovl17", nullptr, halberd::coop_around_last_boss_camera},
     {"func_801DBA8C_ovl17", nullptr, halberd::coop_around_last_boss_tick},  // Kirby's frame there
+    {"func_80159828_ovl4", nullptr, around_planets},  // the planet select starts
     {"func_80158E98_ovl4", nullptr, around_planet_move},  // the planet select: on to another planet
     {"func_800FBA98", nullptr, halberd::coop_around_camera},  // a level's camera
     {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},
@@ -295,6 +307,7 @@ constexpr Wrap kWraps[] = {
     {"func_8011E438", nullptr, halberd::coop_around_crystal_pose},  // a boss's crystal taken: the pose
     {"func_800F9438", nullptr, halberd::coop_around_door_target},  // where the door on Kirby's path leads
     {"func_800BC1FC", nullptr, halberd::coop_around_boss_health},  // a boss's health bar starts
+    {"func_801DDBA4_ovl11", nullptr, halberd::coop_around_small_tree_hit},  // hits on Whispy Woods' small trees
     {"func_801F0050_ovl10", nullptr, halberd::coop_around_goal_game},  // the goal room's game
     {"func_800AF27C", nullptr, halberd::coop_around_anim_wait},
     {"request_track_general", nullptr, halberd::coop_around_request_track},

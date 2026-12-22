@@ -211,8 +211,10 @@ namespace halberd {
     // without RT64's in-between frames (0: send `dl` as it is).
     uint32_t interp_guard(uint8_t* rdram, uint32_t dl_address);
     void set_cutscene_playing(bool playing);
-    // The next `frames` frames without in-between frames (the planet select's moves).
-    void skip_between_frames(int frames);
+    // The next frame drawn goes without in-between frames (the planet select's
+    // jumps); skip_between_drawing: a frame is being drawn, its list so far to `list`.
+    void skip_between_frame();
+    void skip_between_drawing(uint32_t list);
     bool cutscene_playing();  // (rt64_context.cpp: RT64 at the original refresh rate)
 
     // ------------------------------------------------------------ texture_upscale.cpp
@@ -425,6 +427,7 @@ namespace halberd {
     void coop_around_crystal_pose(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8011E438
     void coop_around_door_target(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800F9438
     void coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BC1FC
+    void coop_around_small_tree_hit(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801DDBA4_ovl11
     void coop_around_goal_game(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_801F0050_ovl10
     void coop_around_anim_wait(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_800AF27C
     void coop_around_request_track(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // request_track_general
