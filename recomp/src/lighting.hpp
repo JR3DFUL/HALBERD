@@ -64,9 +64,8 @@ std::string problem(const std::string& pack);
 bool has(const std::string& pack);
 // The dump: HALBERD's own file, to start one's own from.
 void write_defaults();
-void model_seen(uint32_t id, const std::string& level);
 
-// A texture's id is the name Dump Textures gives its picture: RT64's hash.
+// A texture's id is RT64's hash of it; a file can also have the name Dump Assets gives it.
 // `tmem`: TMEM's 4 KB in native words.
 uint64_t texture_id(const uint8_t* tmem, uint8_t fmt, uint8_t siz, uint16_t line, uint16_t at, uint8_t palette, uint16_t width, uint16_t height, uint32_t tlut);
 

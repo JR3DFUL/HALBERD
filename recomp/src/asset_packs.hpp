@@ -1,7 +1,7 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Texture packs and the texture dump (asset_packs.cpp). All but dumping()
+// Texture packs (asset_packs.cpp). All
 // on RT64's present thread, where the menu is drawn.
 
 #pragma once
@@ -39,8 +39,5 @@ bool add_under(RT64::TextureCache& cache, uint64_t hash, const std::string& file
 
 // A file of a pack or mod, a folder or an archive: the one nearest its top.
 bool read(const std::filesystem::path& pack, const char* file, std::string& text);
-
-bool dumping();
-void set_dumping(bool on);
 
 }  // namespace halberd::assets

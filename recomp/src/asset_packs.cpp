@@ -3,12 +3,12 @@
 //
 // halberd-recomp: [assets] packs, texture packs from <data dir>/asset_packs,
 // each a folder or a .zip / .rtz in it, loaded with RT64's own texture
-// replacements (RT64 unmodified). A pack is either one of RT64's (it has an
-// rt64.json) or just pictures named as Dump Textures names them
-// (<hash>.v5.png), in any subfolders: those are added to what RT64 found
-// here, so nothing is ever written into a pack. The texture filter's own
-// pack (texture_upscale.cpp) goes under all of them. The dump itself is
-// also RT64's (texture_upscale_gfx).
+// replacements (RT64 unmodified). A pack is one of RT64's (it has an
+// rt64.json), or its textures are named as Dump Assets names them
+// (asset_dump.cpp) or as RT64 does (<hash>.v5.png), in any subfolders: those
+// are added to what RT64 found here, so nothing is ever written into a pack.
+// Its whole pictures are picture_packs.cpp's. The texture filter's own pack
+// (texture_upscale.cpp) goes under all of them.
 
 #include <algorithm>
 #include <atomic>
@@ -29,9 +29,11 @@
 #include "hle/rt64_application.h"
 #include "json/json.hpp"
 
+#include "asset_dump.hpp"
 #include "asset_packs.hpp"
 #include "halberd.hpp"
 #include "lighting.hpp"
+#include "picture_packs.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -40,7 +42,6 @@ namespace fs = std::filesystem;
 
 constexpr const char* kNothing = "No textures or lighting found in it.";
 std::map<std::string, std::string> g_problems;  // by pack, from the last load
-std::atomic<bool> g_dumping{false};
 
 std::string lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -102,23 +103,45 @@ bool named_by_hash(const std::string& path, uint64_t& hash) {
     return (tail == ".png" || tail == ".dds") && sscanf(name.c_str(), "%16" SCNx64, &hash) == 1;
 }
 
-// The pictures of file system `i` that no rt64.json lists.
-void add_named(RT64::ReplacementMap& map, uint32_t i) {
+// "100DA_100DB_32x32.png": the name Dump Assets gives a texture.
+bool named_as_dumped(const std::string& path, std::string& name) {
+    name = path.substr(path.rfind('/') + 1);
+    if (name.size() < 8) return false;
+    const std::string tail = lower(name.substr(name.size() - 4));
+    if (tail != ".png" && tail != ".dds") return false;
+    name.resize(name.size() - 4);
+    const size_t size = name.find('x');
+    return size != std::string::npos && size > 0 && std::isdigit(static_cast<unsigned char>(name[size - 1])) != 0 && name.find('_') < size;
+}
+
+// The textures of file system `i` that no rt64.json lists: named by their
+// hash, or as Dump Assets names them. Returns all its files.
+std::vector<std::string> add_named(RT64::ReplacementMap& map, uint32_t i) {
     auto& found = map.fileSystemResolvedPaths[i];
-    if (found.empty()) {
+    std::vector<std::string> files;
+    for (const std::string& file : *map.fileSystems[i]) files.push_back(file);
+    for (const std::string& file : files) {
+        const std::string path = RT64::FileSystem::toForwardSlashes(file);
+        uint64_t hash = 0;
+        std::string name;
+        if (!named_by_hash(path, hash)) {
+            if (!named_as_dumped(path, name)) continue;
+            const auto& names = halberd::assets::texture_names();
+            const auto known = names.find(name);
+            if (known == names.end()) continue;
+            hash = known->second;
+        }
+        using Operation = RT64::ReplacementOperation;
+        using Shift = RT64::ReplacementShift;
+        found.try_emplace(hash, RT64::ReplacementResolvedPath{i, hash, path, Operation::Stream, Operation::Stream, Shift::None, Shift::None});
+    }
+    if (map.fileSystemHashVersions[i] == 0 && !found.empty()) {
         const uint32_t version = RT64::ReplacementConfiguration().hashVersion;
         map.fileSystemHashVersions[i] = version;
         auto& versions = map.resolvedHashVersions;
         if (std::find(versions.begin(), versions.end(), version) == versions.end()) versions.push_back(version);
     }
-    for (const std::string& file : *map.fileSystems[i]) {
-        const std::string path = RT64::FileSystem::toForwardSlashes(file);
-        uint64_t hash = 0;
-        if (!named_by_hash(path, hash)) continue;
-        using Operation = RT64::ReplacementOperation;
-        using Shift = RT64::ReplacementShift;
-        found.try_emplace(hash, RT64::ReplacementResolvedPath{i, hash, path, Operation::Stream, Operation::Stream, Shift::None, Shift::None});
-    }
+    return files;
 }
 
 // The packs in the folder, by name.
@@ -179,6 +202,7 @@ void swap(const std::string& a, const std::string& b) {
 
 void load(RT64::TextureCache& cache, const fs::path& under) {
     g_problems.clear();
+    pictures::clear();
     std::vector<RT64::ReplacementDirectory> dirs;
     std::vector<std::string> names;
     // RT64 takes the last one that has a texture: from the bottom up.
@@ -214,10 +238,10 @@ void load(RT64::TextureCache& cache, const fs::path& under) {
         RT64::ReplacementMap& map = cache.textureMap.replacementMap;
         for (uint32_t i = 0; i < dirs.size(); i++) {
             if (names[i].empty()) continue;
-            add_named(map, i);
-            const size_t count = map.fileSystemResolvedPaths[i].size();
-            if (count == 0) g_problems[names[i]] = kNothing;
-            fprintf(stdout, "[halberd] assets: %s, %zu textures\n", names[i].c_str(), count);
+            const std::vector<std::string> files = add_named(map, i);
+            const size_t count = map.fileSystemResolvedPaths[i].size(), whole = pictures::add_pack(map, i, files);
+            if (count + whole == 0) g_problems[names[i]] = kNothing;
+            fprintf(stdout, "[halberd] assets: %s, %zu textures and %zu pictures\n", names[i].c_str(), count, whole);
         }
         fflush(stdout);
         if (!under.empty()) {
@@ -275,12 +299,6 @@ bool read(const fs::path& pack, const char* file, std::string& text) {
     if (best.empty() || !zip->load(best, bytes)) return false;
     text.assign(bytes.begin(), bytes.end());
     return true;
-}
-
-bool dumping() { return g_dumping.load(); }
-void set_dumping(bool on) {
-    if (on) lighting::write_defaults();
-    g_dumping.store(on);
 }
 
 }  // namespace halberd::assets

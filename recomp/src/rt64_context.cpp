@@ -34,6 +34,7 @@
 #include "halberd.hpp"
 #include "menu.hpp"
 #include "path_trace.hpp"
+#include "picture_packs.hpp"
 #include "picture_tap.hpp"
 #include "settings.hpp"
 
@@ -564,7 +565,9 @@ public:
         }
         halberd::stats().last_ucode.store(task->t.ucode, std::memory_order_relaxed);
         halberd::menu_widescreen(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
+        halberd::pictures::find_pictures(rdram_);
         halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);  // (also in menu_widescreen's lists)
+        halberd::pictures::find_pieces(app_.get(), rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
         filter_undo_.clear();
         if (halberd::texture_filter_active()) {
             halberd::texture_filter_apply(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF,

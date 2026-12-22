@@ -84,6 +84,7 @@
 #include "menu.hpp"
 #include "native_mods.hpp"
 #include "path_trace.hpp"
+#include "picture_packs.hpp"
 #include "settings.hpp"
 
 #if defined(__linux__)
@@ -227,7 +228,12 @@ void hook_update(uint8_t* rdram, recomp_context* ctx) {
     halberd::kirby_draw_frame(rdram);
     halberd::menu_hold_game();
 }
+// dma_read(ROM address, address, size)
+void hook_dma_read(uint8_t*, recomp_context* ctx) {
+    halberd::pictures::read_from_rom(uint32_t(ctx->r4), uint32_t(ctx->r5), uint32_t(ctx->r6));
+}
 constexpr EntryHook kEntryHooks[] = {
+    {"dma_read", hook_dma_read},  // which pictures are in memory (picture_packs.cpp)
     {"dma_overlay_load", hook_dma_overlay_load},
     {"game_tick", hook_test_attach},  // HALBERD_TEST_* aids (test_aids.cpp)
     {"func_80003DC0", halberd::input_sync_game_ports},  // the game's players from its ports, each frame (input.cpp)

@@ -35,6 +35,9 @@
 #include "common/rt64_tmem_hasher.h"
 #include "toml++/toml.hpp"
 
+#include "librecomp/game.hpp"
+
+#include "asset_dump.hpp"
 #include "asset_packs.hpp"
 #include "halberd.hpp"
 #include "lighting.hpp"
@@ -164,7 +167,13 @@ private:
     void texture(const std::string& id, const toml::table& t) {
         const bool scrambled = id.starts_with("scrambled-");
         uint64_t hash = 0;
-        if (!hex(scrambled ? id.substr(10) : id, hash)) return wrong(t, "\"" + id + "\" is not a texture's id");
+        if (!hex(scrambled ? id.substr(10) : id, hash)) {
+            const auto& names = halberd::assets::texture_names();
+            if (names.empty()) return;  // (no ROM yet: poll() reads the files again)
+            const auto known = names.find(id);
+            if (known == names.end()) return wrong(t, "\"" + id + "\" is not a texture's name");
+            hash = known->second;
+        }
         Texture& to = (scrambled ? to_.scrambled : to_.textures)[hash];
         for (const auto& [key, node] : t) {
             const std::string_view name = key.str();
@@ -287,7 +296,7 @@ void halberd::lighting::poll() {
     if (Clock::now() - last < std::chrono::milliseconds(700)) return;
     last = Clock::now();
     const std::vector<Source> list = sources();
-    std::vector<std::pair<std::string, int64_t>> now;
+    std::vector<std::pair<std::string, int64_t>> now{{"ROM", recomp::get_rom().empty() ? 0 : 1}};
     for (const Source& s : list) now.emplace_back(s.name, changed(s));
     if (read && now == before) return;
     read = true;
@@ -310,16 +319,6 @@ void halberd::lighting::write_defaults() {
     std::error_code ec;
     fs::create_directories(assets::dump_folder(), ec);
     std::ofstream(assets::dump_folder() / kFile, std::ios::binary) << kDefaults;
-}
-
-void halberd::lighting::model_seen(uint32_t id, const std::string& level) {
-    static std::set<uint32_t> seen;
-    if (!seen.insert(id).second) return;
-    char line[64];
-    snprintf(line, sizeof(line), "%x  %s\n", id, level.c_str());
-    std::error_code ec;
-    fs::create_directories(assets::dump_folder(), ec);
-    std::ofstream(assets::dump_folder() / "models.txt", std::ios::binary | std::ios::app) << line;
 }
 
 uint64_t halberd::lighting::texture_id(const uint8_t* tmem, uint8_t fmt, uint8_t siz, uint16_t line, uint16_t at, uint8_t palette, uint16_t width,

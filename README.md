@@ -62,19 +62,19 @@ Esc > Controls has a page for each of the four players: keyboard or controller, 
   screen filters (CRT, LCD, ScaleFX, xBRZ) from RetroArch slang presets; add your own in
   the data folder's `filters/texture` and `filters/screen`.
 - **Effects:** ambient occlusion, bloom, depth of field, and motion blur.
-- **Path tracing (beta):** sun and sky shadows, bounced light, light from stars, flames, lava and
+- **Path tracing (experimental):** sun and sky shadows, bounced light, light from stars, flames, lava and
   lamps, and reflections on water, ice and crystals, on any GPU.
 - **Japanese version:** its title, text, HUD and rice ball in the USA game, from your own
   Japanese ROM (Esc > General).
 - **Mods:** Back to Main Menu, Boss Battles Extended, Co-Op, Crystal Tracker, Kirby Colors and
   Kirby Tweaks are included; add others, or `.bps` ROM hacks, to the `mods` folder
   ([making one](docs/mod-template)).
-- **Asset packs:** textures, and lighting for path tracing; switch them on and put them in order in
-  Esc > Assets, where the game's textures can also be saved to
-  [make one](recomp/README.md#asset-packs).
+- **Asset packs:** textures, pictures, and lighting for path tracing; switch them on and put them in
+  order in Esc > Assets. **Dump Assets** there saves the game's own, to
+  [make a pack](recomp/README.md#asset-packs) from.
 - **Cheats:** infinite health, lives and flight, any power, all stages and more; or paste
   GameShark codes for the USA version in Esc > Cheats.
-- **Audio and controls:** volume; keyboard, controller or both for each player, button remapping
+- **Audio and controls:** volume; keyboard and controller switched on for each player, button remapping
   with the names on Xbox, PlayStation and Switch controllers, stick deadzone, rumble.
 - **General:** portable mode, and an option to pause the game while the menu is open.
 - **RecompLauncher support:** setup, settings on the game page, save backups, logs in crash

@@ -135,7 +135,7 @@ show_fps = false
 effects = false
 # Path tracing: ray traced sun and sky shadows and bounce light on top of
 # the game's picture (any GPU; HALBERD's own, RT64 has none yet).
-path_tracing = true
+path_tracing = false
 # Effects on the 3D picture: on or off, and how much, in percent. Motion blur
 # needs a refresh rate above the game's own.
 ambient_occlusion_on = false

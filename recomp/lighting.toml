@@ -3,7 +3,7 @@
 # with only what it changes. How: docs/lighting.md.
 version = 1
 
-# Textures, by the name Dump Textures gives them.
+# Textures, by RT64's hash (the ones in the dump's rt64.json) or by the name Dump Assets gives them.
 
 [texture.fe38d47ec0e9aaad]
 name = "Lava"

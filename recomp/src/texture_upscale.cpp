@@ -53,6 +53,8 @@
 #include "stb/stb_image.h"
 #include "stb/stb_image_write.h"
 
+#include "librecomp/game.hpp"
+
 #include "asset_packs.hpp"
 #include "halberd.hpp"
 #include "lighting.hpp"
@@ -99,9 +101,8 @@ std::string g_seen_preset;         // present thread: the settings it was made f
 int g_seen_factor = -1;
 
 std::atomic<RT64::Application*> g_app{nullptr};
-// Display-list thread: what RT64 saves textures for, the filter or the
-// menu's Dump Textures (which the filter waits for).
-enum class Dump { Off, Filter, Assets };
+// Display-list thread: whether RT64 saves textures, for the filter.
+enum class Dump { Off, Filter };
 Dump g_dump = Dump::Off;
 std::mutex g_done_mutex;
 std::deque<Done> g_done;
@@ -538,24 +539,6 @@ void halberd::texture_upscale_init() {
     choose();
 }
 
-namespace {
-// Dump Textures keeps the pictures only: RT64's other files go, every few
-// seconds (`now`: at once).
-void tidy_assets(bool now) {
-    static Clock::time_point last{};
-    if (!now && Clock::now() - last < std::chrono::seconds(5)) return;
-    last = Clock::now();
-    std::error_code ec;
-    std::vector<fs::path> extras;
-    for (const auto& e : fs::directory_iterator(halberd::assets::dump_folder(), ec)) {
-        uint64_t hash = 0;
-        const std::string name = e.path().filename().string();
-        if (hash_of(name, hash) && !ends_with(name, ".png")) extras.push_back(e.path());
-    }
-    for (const fs::path& path : extras) fs::remove(path, ec);
-}
-}  // namespace
-
 // Display-list thread (send_dl), where RT64 decodes and dumps textures.
 void halberd::texture_upscale_gfx(RT64::Application* app) {
     g_app.store(app);
@@ -570,15 +553,14 @@ void halberd::texture_upscale_gfx(RT64::Application* app) {
         g_cache_gen.fetch_add(1);  // (before g_clearing: the worker starts its pack again)
         g_clearing.store(false);
     }
-    const Dump want = halberd::assets::dumping() ? Dump::Assets : g_on.load() ? Dump::Filter : Dump::Off;
-    if (g_dump == Dump::Assets) tidy_assets(want != Dump::Assets);
+    const Dump want = g_on.load() ? Dump::Filter : Dump::Off;
     if (want == g_dump) return;
     g_dump = want;
     if (want == Dump::Off) {
         app->state->dumpingTexturesDirectory.clear();
         return;
     }
-    const fs::path dir = want == Dump::Assets ? halberd::assets::dump_folder() : dump_dir();
+    const fs::path dir = dump_dir();
     std::error_code ec;
     fs::create_directories(dir, ec);
     // Those already saved are not saved again.
@@ -587,12 +569,12 @@ void halberd::texture_upscale_gfx(RT64::Application* app) {
     for (const auto& e : fs::directory_iterator(dir, ec)) {
         uint64_t hash = 0;
         const std::string name = e.path().filename().string();
-        if (ends_with(name, want == Dump::Assets ? ".png" : ".tile.json") && hash_of(name, hash)) known.insert(hash);
+        if (ends_with(name, ".tile.json") && hash_of(name, hash)) known.insert(hash);
     }
-    fprintf(stdout, "[halberd] texture %s: %zu textures already saved\n", want == Dump::Assets ? "dump" : "filter", known.size());
+    fprintf(stdout, "[halberd] texture filter: %zu textures already saved\n", known.size());
     fflush(stdout);
     app->state->dumpingTexturesDirectory = dir;
-    if (want == Dump::Filter && !g_worker.joinable()) g_worker = std::thread(worker);
+    if (!g_worker.joinable()) g_worker = std::thread(worker);
 }
 
 namespace {
@@ -662,7 +644,9 @@ void halberd::texture_upscale_present(RT64::Application* app) {
     const std::string want = current_choice().pack;
     RT64::TextureCache& cache = *app->textureCache;
     if (g_clear_asked.exchange(false)) clear_cache(cache);
-    if (const std::vector<std::string>& packs = halberd::settings().asset_packs; want != g_present_pack || packs != g_present_assets) {
+    // (Packs name their textures by the ROM's files: not before it is there.)
+    if (const std::vector<std::string>& packs = halberd::settings().asset_packs;
+        (want != g_present_pack || packs != g_present_assets) && !recomp::get_rom().empty()) {
         if (!g_present_pack.empty() && g_dirty) cache.saveReplacementDatabase();
         g_dirty = false;
         g_present_pack = want;
@@ -697,7 +681,6 @@ void halberd::texture_upscale_present(RT64::Application* app) {
 void halberd::texture_upscale_stop(RT64::Application* app) {
     g_stop.store(true);
     if (g_worker.joinable()) g_worker.join();
-    if (g_dump == Dump::Assets) tidy_assets(true);
     if (!g_present_pack.empty() && app != nullptr) {
         app->textureCache->saveReplacementDatabase();
     }

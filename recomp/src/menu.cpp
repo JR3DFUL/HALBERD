@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,6 +30,7 @@
 
 #include "librecomp/mods.hpp"
 
+#include "asset_dump.hpp"
 #include "asset_packs.hpp"
 #include "halberd.hpp"
 #include "settings.hpp"
@@ -851,7 +853,7 @@ void effect_rows(halberd::Settings& s) {
     ImGui::EndDisabled();
     effect("Depth of Field", s.depth_of_field);
     effect("Motion Blur", s.motion_blur);
-    sub_row("Path Tracing (Beta)", s.effects && s.path_tracing);
+    sub_row("Path Tracing (Experimental)", s.effects && s.path_tracing);
     ImGui::Checkbox("##rt", &s.path_tracing);
     ImGui::EndDisabled();
 }
@@ -969,6 +971,18 @@ bool group_row(const char* name, int count) {
     return open;
 }
 
+// At the end of an entry's row, the arrow that shows and hides what is under
+// it; true while shown (until HALBERD ends).
+bool fold(const std::string& id) {
+    static std::set<std::string> open;
+    const float size = ImGui::GetFrameHeight();
+    ImGui::TableSetColumnIndex(1);
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - size));
+    if (ImGui::ArrowButton("##fold", open.count(id) != 0 ? ImGuiDir_Up : ImGuiDir_Down) && open.erase(id) == 0) open.insert(id);
+    return open.count(id) != 0;
+}
+
 // A setting of the entry above, indented under its name; muted while off.
 void sub_row(const char* label, bool on, int depth) {
     focus_if_first();
@@ -1018,6 +1032,11 @@ std::string number_format(const std::string& mod, const std::string& option, con
     };
     if (auto it = kFormats.find({mod, option}); it != kFormats.end()) return it->second;
     return "%." + std::to_string(std::clamp(n.precision, 0, 6)) + "f" + (n.percent ? "%%" : "");
+}
+
+bool has_options(const std::string& id) {
+    const auto options = recomp::mods::get_mod_config_schema(id).options;
+    return std::any_of(options.begin(), options.end(), [](const auto& o) { return !o.hidden; });
 }
 
 // A mod's options from its mod.json's config_schema, by name.
@@ -1095,11 +1114,13 @@ void page_mods() {
             if (entry(m.name.c_str(), on, tag.empty() ? " " : tag.c_str(), m.usable, !m.live && !m.id.empty())) {
                 halberd::mod_set_enabled(m.id, on);
             }
+            const bool ordered = !m.live && !m.patch && order.size() > 1;
+            const bool shown = on && (ordered || has_options(m.id)) && fold(m.id);
             problem_line(on && m.on_at_start ? "" : m.problem);
             if (on) problem_line(m.note);
-            if (on) {
+            if (shown) {
                 mod_option_rows(m.id);
-                if (!m.live && !m.patch && order.size() > 1) {  // (whose changes to the game come first)
+                if (ordered) {  // (whose changes to the game come first)
                     const size_t at = static_cast<size_t>(std::find(order.begin(), order.end(), m.id) - order.begin());
                     sub_row("Load Order");
                     ImGui::BeginDisabled(at == 0);
@@ -1217,7 +1238,7 @@ void page_assets() {
     namespace ha = halberd::assets;
     const std::vector<ha::Pack> packs = ha::list();
     const auto on_count = static_cast<size_t>(std::count_if(packs.begin(), packs.end(), [](const auto& p) { return p.on; }));
-    if (packs.empty()) hint("No texture packs in the folder.");
+    if (packs.empty()) hint("No asset packs in the folder.");
     if (Rows rows{"##assets", 18.5f}) {
         for (size_t i = 0; i < packs.size(); i++) {
             const ha::Pack& p = packs[i];
@@ -1244,9 +1265,15 @@ void page_assets() {
     ImGui::Spacing();
     if (ImGui::Button("Packs Folder")) open_folder(ha::folder());
     ImGui::SameLine();
-    if (ImGui::Button(ha::dumping() ? "Stop Dumping###dump" : "Dump Textures###dump")) ha::set_dumping(!ha::dumping());
+    const int progress = ha::dump_progress();
+    char label[48] = "Dump Assets###dump";
+    if (progress >= 0) snprintf(label, sizeof(label), "Dumping: %d%%###dump", progress);
+    ImGui::BeginDisabled(progress >= 0);
+    if (ImGui::Button(label)) ha::dump();
+    ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Dump Folder")) open_folder(ha::dump_folder());
+    if (const std::string result = ha::dump_result(); progress < 0 && !result.empty()) hint(result.c_str());
 }
 
 void page_audio(halberd::Settings& s) {
@@ -1559,37 +1586,24 @@ std::string rebind_hint() {
     return g_rebind.pad ? back + " cancels \xc2\xb7 Backspace clears" : "Esc cancels \xc2\xb7 Backspace clears";
 }
 
-// Keyboard, Controller, Both or Off, side by side, the one in use lit.
-// (Player 1 is always in: the game needs one.)
-void device_switch(halberd::PlayerInput& player) {
+// Keyboard and Controller, a switch each: one, both or neither.
+void device_switches(halberd::PlayerInput& player) {
     using halberd::Device;
-    static constexpr std::pair<Device, const char*> kDevices[] = {
-        {Device::Keyboard, "Keyboard"}, {Device::Controller, "Controller"}, {Device::Both, "Both"}, {Device::Off, "Off"}};
-    const float gap = ImGui::GetStyle().ItemInnerSpacing.x * 0.5f;
-    const float width = (ImGui::GetContentRegionAvail().x - gap * 3.0f) * 0.25f;
-    for (const auto& [device, name] : kDevices) {
-        const bool on = player.device == device;
-        if (!on) {
-            ImGui::PushStyleColor(ImGuiCol_Button, kPlumMid);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kPlumHigh);
-            ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
-        }
-        if (device != Device::Keyboard) ImGui::SameLine(0.0f, gap);
-        ImGui::BeginDisabled(device == Device::Off && g_rebind.player == 0);
-        const bool pressed = ImGui::Button(name, ImVec2(width, 0.0f));
-        ImGui::EndDisabled();
-        if (!on) ImGui::PopStyleColor(3);
-        if (on && g_focus_first) {
-            g_focus_first = false;
-            g_focus_now = true;
-            focus_if_first();
-        }
-        if (pressed && !on) {
-            stop_rebinding();
-            player.device = device;
-            halberd::input_reassign_ports();
-        }
+    bool keyboard = player.keyboard(), controller = player.controller();
+    if (g_focus_first) {
+        g_focus_first = false;
+        g_focus_now = true;
     }
+    const float half = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x * 0.5f;
+    bool changed = ImGui::Checkbox("Keyboard", &keyboard);
+    focus_if_first();
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(half);
+    changed = ImGui::Checkbox("Controller", &controller) || changed;
+    if (!changed) return;
+    stop_rebinding();
+    player.device = keyboard && controller ? Device::Both : keyboard ? Device::Keyboard : controller ? Device::Controller : Device::Off;
+    halberd::input_reassign_ports();
 }
 
 // Other keyboard players with a key of this one's: both would move.
@@ -1667,7 +1681,7 @@ void page_controls(halberd::Settings& s) {
     }
     halberd::PlayerInput& player = s.players[g_rebind.player];
     ImGui::PushID(g_rebind.player);
-    device_switch(player);
+    device_switches(player);
     const bool both = player.device == halberd::Device::Both;
     if (player.keyboard()) {
         ImGui::PushID("keyboard");

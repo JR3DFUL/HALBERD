@@ -193,7 +193,7 @@ int connected_mask() {
     for (int p = 0; p < kPorts; p++) {
         if (halberd::settings().players[p].device == halberd::Device::Off) least &= ~(1 << p);
     }
-    return least | boot | now;
+    return least | boot | now | 1;  // (player 1's port always: the game stops without it)
 }
 
 void open_pad(int device_index) {

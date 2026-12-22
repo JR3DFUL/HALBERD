@@ -53,6 +53,7 @@
 #include <vector>
 
 #include "halberd.hpp"
+#include "picture_packs.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -163,10 +164,33 @@ void tilecmd(Emitter& e, uint8_t op, uint8_t tile, uint32_t uls, uint32_t ult, u
           (uint32_t(tile & 7) << 24) | ((lrs & 0xFFF) << 12) | (lrt & 0xFFF));
 }
 
+// A picture of an asset pack's is replaced piece by piece, each found by a hash of
+// its texels (picture_packs.cpp), and pieces of one colour are all the same. So
+// one more row goes under a piece, never shown: `number` and the picture's,
+// a bit in each byte (0 and 1: colours every palette has).
+void emit_mark(Emitter& e, uint8_t fmt, uint8_t siz, uint32_t line, int rows, uint32_t picture, uint32_t number) {
+    const uint32_t bytes = line << 3;
+    e.end -= bytes;
+    for (uint32_t i = 0; i < bytes; i += 4) wr32(e.rdram, e.end + i, 0);
+    for (uint32_t i = 0; i < 40 && i < bytes; i++) e.rdram[(e.end + i) ^ 3] = uint8_t((i < 10 ? number >> i : picture >> (i - 10)) & 1);
+    const uint32_t texels = siz == kSiz16b ? bytes / 2 : bytes;  // (4-bit ones are loaded as 8-bit)
+    e.cmd(uint32_t(kOpPipeSync) << 24, 0);
+    e.cmd(settimg(fmt, std::max(siz, kSiz8b), texels), e.end);
+    settile(e, kLoadTile, fmt, std::max(siz, kSiz8b), line, line * uint32_t(rows), 0);
+    e.cmd(uint32_t(kOpLoadSync) << 24, 0);
+    tilecmd(e, kOpLoadTile, kLoadTile, 0, 0, (texels - 1) << 2, 0);
+}
+
+// The image rows in a band, and those of them drawn.
+struct Band {
+    int from, count, r0, n;
+};
+
 // Draws image rows [r0, r0 + n) and image columns [c0, c0 + w) at frame
 // pixel (x, y), all in whole pixels, in copy mode.
-void emit_band(Emitter& e, const BgCopy& b, uint32_t W, uint32_t line, int r0, int n, int c0, int w, int x, int y,
-               bool loaded) {
+void emit_band(Emitter& e, const BgCopy& b, uint32_t W, uint32_t line, const Band& band, int c0, int w, int x, int y,
+               bool loaded, uint32_t replaced) {
+    const auto [from, count, r0, n] = band;
     if (!loaded) {
         // 4-bit images are moved as 8-bit (LoadTile cannot move 4-bit texels);
         // the texels land in TMEM the same way.
@@ -177,10 +201,12 @@ void emit_band(Emitter& e, const BgCopy& b, uint32_t W, uint32_t line, int r0, i
         e.cmd(settimg(b.imageFmt, loadSiz, loadW), b.imagePtr);
         settile(e, kLoadTile, b.imageFmt, loadSiz, line, 0, 0);
         e.cmd(uint32_t(kOpLoadSync) << 24, 0);
-        tilecmd(e, kOpLoadTile, kLoadTile, 0, uint32_t(r0) << 2, (loadW - 1) << 2, uint32_t(r0 + n - 1) << 2);
+        tilecmd(e, kOpLoadTile, kLoadTile, 0, uint32_t(from) << 2, (loadW - 1) << 2, uint32_t(from + count - 1) << 2);
+        const bool mark = replaced != halberd::pictures::kNone;
+        if (mark) emit_mark(e, b.imageFmt, b.imageSiz, line, count, replaced, uint32_t(from));
         e.cmd(uint32_t(kOpPipeSync) << 24, 0);
         settile(e, kRenderTile, b.imageFmt, b.imageSiz, line, 0, b.imagePal);
-        tilecmd(e, kOpSetTileSize, kRenderTile, 0, uint32_t(r0) << 2, (W - 1) << 2, uint32_t(r0 + n - 1) << 2);
+        tilecmd(e, kOpSetTileSize, kRenderTile, 0, uint32_t(from) << 2, (W - 1) << 2, uint32_t(from + count - (mark ? 0 : 1)) << 2);
         e.cmd(uint32_t(kOpTileSync) << 24, 0);
     }
     // Copy-mode texture rectangle: lower-right inclusive, dsdx 4.0 (four texels per clock), dtdy 1.0.
@@ -198,7 +224,7 @@ struct Scissor {
 
 // Returns the address of the generated list, or 0 when nothing was written
 // (the command is then left to RT64).
-uint32_t build_bg_copy(Emitter& e, const BgCopy& b, const Scissor& sc) {
+uint32_t build_bg_copy(Emitter& e, const BgCopy& b, const Scissor& sc, uint32_t replaced) {
     const uint32_t W = b.imageW >> 2, H = b.imageH >> 2;
     if (W == 0 || H == 0) return 0;
     if (b.imageSiz == kSiz4b && (W & 1)) return 0;
@@ -207,8 +233,10 @@ uint32_t build_bg_copy(Emitter& e, const BgCopy& b, const Scissor& sc) {
     const uint32_t rowBytes = (W << b.imageSiz) >> 1;
     const uint32_t line = (rowBytes + 7) >> 3;
     const uint32_t tmemBytes = (b.imageFmt == kFmtCI) ? 2048 : 4096;
-    const uint32_t linesPerBand = tmemBytes / (line << 3);
-    if (line == 0 || line > 0x1FF || linesPerBand == 0) return 0;
+    if (line == 0 || line > 0x1FF || line << 3 > tmemBytes) return 0;
+    uint32_t linesPerBand = tmemBytes / (line << 3);
+    if (linesPerBand == 1) replaced = halberd::pictures::kNone;
+    if (replaced != halberd::pictures::kNone) linesPerBand--;
 
     // Frame rectangle in pixels, clipped to the scissor.
     const int fx = b.frameX >> 2, fy = b.frameY >> 2;
@@ -224,12 +252,15 @@ uint32_t build_bg_copy(Emitter& e, const BgCopy& b, const Scissor& sc) {
     const int sy = int(((b.imageY >> 5) + uint32_t(y0 - fy)) % H);
 
     for (int y = y0, r = sy; y < y1;) {
-        const int n = std::min<int>({int(linesPerBand), int(H) - r, y1 - y});
+        // (A pack's: always the same bands, however the picture is scrolled.)
+        const int from = replaced == halberd::pictures::kNone ? r : r - r % int(linesPerBand);
+        const int last = std::min<int>(from + int(linesPerBand), int(H)), n = std::min(last - r, y1 - y);
+        const Band band{from, replaced == halberd::pictures::kNone ? n : last - from, r, n};
         bool loaded = false;
         for (int x = x0, c = sx; x < x1;) {
             const int w = std::min<int>(int(W) - c, x1 - x);
-            if (!e.room(14)) return 0;
-            emit_band(e, b, W, line, r, n, c, w, x, y, loaded);
+            if (!e.room(20 + line)) return 0;
+            emit_band(e, b, W, line, band, c, w, x, y, loaded, replaced);
             loaded = true;
             x += w;
             c = 0;
@@ -360,8 +391,9 @@ uint32_t clean_picture(uint8_t* rdram, const BgCopy& b, uint32_t palette) {
 constexpr uint32_t kSetOtherModeL = 0xE2, kRenderModeBits = 0xE200001C;  // (all of the low word but its alpha compare and Z source)
 constexpr uint32_t kSolid = 0x0F0A4000, kBlended = 0x00504240;           // render modes: the picture as it is, G_RM_XLU_SURF
 
-uint32_t build_bg_blocks(Emitter& e, BgCopy b, const BgScaled& s, const Scissor& sc, uint32_t palette, uint32_t mode) {
-    if (s.scaleW != 0x400 || s.scaleH != 0x400 || b.imageSiz > kSiz8b || (b.imageX & 31) != 0 || (b.imageY & 31) != 0 ||
+uint32_t build_bg_blocks(Emitter& e, BgCopy b, const BgScaled& s, const Scissor& sc, uint32_t palette, uint32_t mode, uint32_t replacement) {
+    const bool replaced = replacement != halberd::pictures::kNone;
+    if (s.scaleW != 0x400 || s.scaleH != 0x400 || (b.imageSiz > kSiz8b && !(replaced && b.imageSiz == kSiz16b)) || (b.imageX & 31) != 0 || (b.imageY & 31) != 0 ||
         ((b.frameX | b.frameY) & 3) != 0) {
         return 0;
     }
@@ -375,8 +407,8 @@ uint32_t build_bg_blocks(Emitter& e, BgCopy b, const BgScaled& s, const Scissor&
         b.imagePtr = clean;
     }
     const int tmem = b.imageFmt == kFmtCI ? 2048 : 4096;
-    if (clean == 0 && row_bytes * H <= tmem) return 0;  // one strip
-    const int bw = 64, bh = std::min(64, tmem / ((bw << b.imageSiz) >> 1));
+    if (clean == 0 && row_bytes * H <= tmem && !replaced) return 0;  // one strip
+    const int bw = 64, bh = std::min(64, tmem / ((bw << b.imageSiz) >> 1)) - (replaced ? 1 : 0);
     const int ix = b.imageX >> 5, iy = b.imageY >> 5;
     // The microcode draws a whole picture without its last column and row.
     const int fw = std::min<int>(b.frameW, (b.imageW - 1) & ~3) >> 2, fh = std::min<int>(b.frameH, (b.imageH - 1) & ~3) >> 2;
@@ -413,23 +445,25 @@ uint32_t build_bg_blocks(Emitter& e, BgCopy b, const BgScaled& s, const Scissor&
         }
         const int rows = std::min(bh, H - ty);
         for (int tx = 0; tx == 0 || tx + kMargin < W; tx += step_x) {
+            const uint32_t number = uint32_t(ty / step_y * 16 + tx / step_x);
             const int left = tx == 0 ? 0 : tx + kMargin, right = tx + bw >= W ? W : tx + bw - kMargin;
             const int ca = std::max(left, c0), cb = std::min(right, c1);
             if (ca < cb) {
-                if (!e.room(14)) return 0;
                 const int cols = std::min(bw, W - tx);
                 const uint32_t line = uint32_t(((cols << b.imageSiz) >> 1) + 7) >> 3;
+                if (!e.room(20 + line)) return 0;
                 e.cmd(uint32_t(kOpPipeSync) << 24, 0);
                 e.cmd(settimg(b.imageFmt, load_siz, uint32_t(W / half)), b.imagePtr);
                 settile(e, kLoadTile, b.imageFmt, load_siz, line, 0, 0);
                 e.cmd(uint32_t(kOpLoadSync) << 24, 0);
                 tilecmd(e, kOpLoadTile, kLoadTile, uint32_t(tx / half) << 2, uint32_t(ty) << 2, uint32_t((tx + cols) / half - 1) << 2,
                         uint32_t(ty + rows - 1) << 2);
+                if (replaced) emit_mark(e, b.imageFmt, b.imageSiz, line, rows, replacement, number);
                 e.cmd(uint32_t(kOpPipeSync) << 24, 0);
                 e.cmd((uint32_t(kOpSetTile) << 24) | (uint32_t(b.imageFmt & 7) << 21) | (uint32_t(b.imageSiz & 3) << 19) | (line << 9),
                       (uint32_t(kRenderTile) << 24) | ((b.imagePal & 0xFu) << 20) | (2u << 18) | (2u << 8));  // clamped
                 tilecmd(e, kOpSetTileSize, kRenderTile, 0, 0, uint32_t(std::min(cols, seen_w - tx) - 1) << 2,
-                        uint32_t(std::min(rows, seen_h - ty) - 1) << 2);
+                        uint32_t(replaced ? rows : std::min(rows, seen_h - ty) - 1) << 2);
                 e.cmd(uint32_t(kOpTileSync) << 24, 0);
                 const int xa = s.flip ? fx + fw - (cb - ix) : fx + (ca - ix), xb = xa + (cb - ca);
                 const int ya = fy + (ra - iy), yb = ya + (rb - ra);
@@ -576,8 +610,11 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
                 mode = w1;
                 break;
             case kOpBg1Cyc: {
-                if (!s2dex || !smoothed_2d()) break;
                 const uint32_t at = resolve(w1);
+                if (!s2dex) break;
+                const uint32_t replaced = halberd::pictures::replaced(resolve(rd32(rdram, at + 0x10)));  // (by an asset pack's)
+                const bool ours = replaced != halberd::pictures::kNone;
+                if (!smoothed_2d() && !ours) break;
                 const BgScaled bs{rd16(rdram, at + 0x1C), rd16(rdram, at + 0x1E), (rd16(rdram, at + 0x1A) & 1) != 0};
                 if (!slot_taken) {
                     const uint32_t base = kScratchBase + (g_slot++ % kSlotCount) * kSlotBytes;
@@ -585,7 +622,7 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
                     slot_taken = true;
                 }
                 e.start = e.cur;
-                const uint32_t list = build_bg_blocks(e, read_bg(rdram, at), bs, sc, palette, mode & ~7u);
+                const uint32_t list = build_bg_blocks(e, read_bg(rdram, at), bs, sc, ours ? 0 : palette, mode & ~7u, replaced);
                 if (list == 0) {
                     e.cur = e.start;
                     e.overflow = false;
@@ -604,14 +641,15 @@ void halberd::fix_bg_copy(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
                 // With remove_black_border every copy is done here, as texture
                 // rectangles border_zoom.cpp can scale.
                 const bool zoom16 = (b.imageSiz == kSiz16b) && halberd::settings().remove_black_border;
-                if (!small_texels && !scrolled16 && !zoom16) break;
+                const uint32_t replaced = halberd::pictures::replaced(resolve(b.imagePtr));  // (by an asset pack's)
+                if (!small_texels && !scrolled16 && !zoom16 && replaced == halberd::pictures::kNone) break;
                 if (!slot_taken) {
                     const uint32_t base = kScratchBase + (g_slot++ % kSlotCount) * kSlotBytes;
                     e = Emitter{rdram, base, base, base + kSlotBytes};
                     slot_taken = true;
                 }
                 e.start = e.cur;
-                const uint32_t list = build_bg_copy(e, b, sc);
+                const uint32_t list = build_bg_copy(e, b, sc, replaced);
                 if (list == 0) {
                     e.cur = e.start;
                     e.overflow = false;

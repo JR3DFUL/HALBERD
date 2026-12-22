@@ -94,18 +94,38 @@ Co-Op is written in C++ instead: its `src` is compiled into the program when HAL
 
 ## Asset packs
 
-An asset pack has textures, lighting for path tracing, or both. It is a folder, or a `.zip` or `.rtz` file, in the data folder's `asset_packs`. Esc > Assets
-turns packs on and off and sets their order: where two change the same thing, the upper one is used.
+An asset pack changes textures, pictures and the lighting of path tracing. It is a folder, or a `.zip` or
+`.rtz` file, in the data folder's `asset_packs`. Esc > Assets turns packs on and off and sets their order:
+where two change the same thing, the upper one is used.
 
-To make one, press **Dump Textures** there and play. Each texture the game draws is saved in `asset_dump`
-as a `.png`. Copy the ones you want to change into a folder of your own in `asset_packs`, keep their names,
-and edit them. They can be any size, and in subfolders. Turn the pack off and on to see your changes.
+**Dump Assets** on that page saves everything there is to change in `asset_dump`, in a few seconds and
+without playing:
 
-Packs made with RT64's own tools (with an `rt64.json`) work too.
+| In `asset_dump` | |
+| --- | --- |
+| `textures/` | What models and particles are drawn with, by where they are used: `Levels/1-1/M11PLAIN01`, `Characters/100CB` |
+| `pictures/` | Whole pictures: skies, menus, the HUD, text, cutscenes |
+| `lighting.toml` | HALBERD's own lighting: [`docs/lighting.md`](../docs/lighting.md) |
+| `rt64.json` | RT64's list of the textures |
 
-Lighting is a `lighting.toml` file in the pack: [`docs/lighting.md`](../docs/lighting.md). Mods can have one too.
+To make a pack:
 
-Don't share the dumped textures themselves: they are the game's.
+1. Make a folder in `asset_packs`.
+2. Copy the files you want to change into it. Keep their names, and `pictures` in a folder of that name.
+   Other subfolders don't matter.
+3. Edit them. They stay `.png` files, but can be any size.
+4. Turn the pack on, or off and on again to see new changes.
+
+The names are the game's own file numbers, as its other modding tools have them: `100DA_100DB_32x32.png`
+is file DA of bank 1 with the colors of file DB. `10067-A10_16x16.png` is inside the model 10067, and
+`P10002-D20_32x32.png` is a particle's.
+
+The digits, health, stars and ability names in the HUD are pictures of their own, which the game puts into
+the HUD's.
+
+Packs made with RT64's tools (with an `rt64.json`, or files named by hash) work too.
+
+Don't share the dumped files themselves: they are the game's.
 
 ## Cheats
 
@@ -184,7 +204,8 @@ Each file in `src/` starts with a comment that explains how it works.
 | `picture_tap.cpp` | Lets the two below draw inside RT64's own frame, RT64 unchanged |
 | `path_trace_capture.cpp`, `path_trace_render.cpp` | Path tracing: the scene from the game's display lists; tracing and lighting it |
 | `picture_effects.cpp` | The effects, and reflections with path tracing |
-| `asset_packs.cpp` | Asset packs and the texture dump |
+| `asset_packs.cpp`, `picture_packs.cpp` | Asset packs: textures, and whole pictures |
+| `asset_dump.cpp`, `model_files.cpp` | Dump Assets, straight from the ROM |
 | `lighting.cpp` | `lighting.toml` files, for path tracing |
 | `japanese.cpp` | Pictures of the Japanese game, from the player's ROM of it |
 | `input.cpp`, `audio.cpp` | Controllers and sound |

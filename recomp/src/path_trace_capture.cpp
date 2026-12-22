@@ -1503,7 +1503,6 @@ void Capturer::object_drawn(uint32_t model) {
             object_.shapes = it->second.effect_light.value_or(object_.shapes);
             object_.color = it->second.color;
         }
-        if (halberd::assets::dumping()) halberd::lighting::model_seen(id, level_name());
         return;
     }
 }

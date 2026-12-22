@@ -107,11 +107,10 @@ planet select) and `map` (the level select).
 
 ## Finding the IDs
 
-Press **Dump Textures** in Esc > Assets with path tracing on, and play the part you want to change. In
-`asset_dump` you get:
+Press **Dump Assets** in Esc > Assets. In `asset_dump` you get:
 
-- a picture of each texture. Its ID is the first 16 characters of its name: `fe38d47ec0e9aaad.v5.png` is
-  `[texture.fe38d47ec0e9aaad]`. The same names work for texture packs, and a replaced texture keeps its ID.
-- `models.txt`: the ID of each model and where it was first seen. To find out which is which, give one a
-  `light` of 10 and look.
+- `textures`: every texture, in folders by level and model. Its ID is its name: `7003E_32x32.png` is
+  `[texture.7003E_32x32]`. RT64's hash of it, from `rt64.json`, works too, and a replaced texture keeps its ID.
+  A model's ID is the name of its folder: what is in `Characters/100CB` is on `[model.100CB]`. To find out
+  which model is which, give one a `light` of 10 and look.
 - `lighting.toml`: HALBERD's own file, to copy entries from.
