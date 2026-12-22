@@ -220,7 +220,6 @@ void backend_new_frame() {
 // RT64's present thread, every presented frame, after the game's image.
 void draw_hook(plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer) {
     halberd::stats().presented_frames.fetch_add(1, std::memory_order_relaxed);
-    halberd::pt::render(g_r.app, list, framebuffer);  // lights the game's picture (path_trace_render.cpp)
     if (g_r.app != nullptr) {
         halberd::texture_upscale_present(g_r.app);                   // (texture_upscale.cpp)
         halberd::filters::screen_present(g_r.app, list, framebuffer);  // before the menu (shader_filters.cpp)

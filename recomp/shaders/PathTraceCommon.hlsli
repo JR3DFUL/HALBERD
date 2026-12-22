@@ -37,21 +37,16 @@ struct Params {
     float4 skyColor;              // light from the sky (a ray that leaves the scene); w: ray offset (world units)
     float4 ambient;               // light every surface gets, unshadowed; w: eye light (n.v)
     float4 bounceLight;           // what lights a bounce surface besides the sun; w: bounce strength
-    float4 pictureWorldFromClip[4];  // the camera of the picture being lit (in between the last frame and this one)
-    float4 picture;               // x: how many of the game's frames after the last trace this one is (compute), or after the trace the picture is (compose); y: upsampling on; z: how much of a factor above 1 is kept; w: how far off something still shades
+    float4 picture;               // x: how many of the game's frames after the last trace this one is; z: how much of a factor above 1 is kept; w: how far off something still shades
     float4 viewport;              // N64 viewport: scale x, y, translate x, y (framebuffer pixels)
     float4 gameFromPixel;         // internal pixel centre -> framebuffer: x = .x + .z * px, y = .y + .w * py
     float4 tuning;                // darkest factor, exposure, sun history alpha, sky history alpha
     float4 tuning2;               // front-face sign, depth tolerance, normal power, sky history alpha of moving surfaces
     uint4 size;                   // internal width, height, frame index, history valid
     uint4 counts;                 // nodes, triangles, 1 bounce shadow rays + how the picture's textures are filtered (2 nearest, 4 as the N64), parity (current half of the ping-pong buffers)
-    float4 windowRect;            // the internal grid in window pixels: x, y, width, height
-    float4 overlayMap;            // window pixel -> framebuffer pixel for the overlay: x = .x + .z * wx, y = .y + .w * wy
-    uint4 overlaySize;            // framebuffer width, height, mask present, debug view
-    float4 compose;               // light curve (exponent), debug blend, lit left of this window x, largest factor
-    float4 grid;                  // RT64's picture in the window: x, y, its texels in one window pixel
+    uint4 debug;                  // x: debug view
+    float4 compose;               // light curve (exponent), -, -, largest factor
     float4 colour;                // how much of its hue bounced light keeps (1: all, more: deeper), how many glows, how strong they are, light a glowing surface has of its own
-    uint4 taps;                   // x: how the VI samples it: 0 the nearest, 1 the four around, 2 pixel edges only; y: how much of the light there is (a float, 1: all)
 };
 
 float4 mulCols(float4 m[4], float4 v) {
@@ -180,8 +175,6 @@ float3 pixelFromWorld(Params p, float4 m[4], float3 world) {
     return float3((game - p.gameFromPixel.xy) / p.gameFromPixel.zw, clip.w);
 }
 
-#ifndef PT_COMPOSE
-
 // The compute passes' bindings (one descriptor set for all of them).
 struct PassCB {
     uint4 pass;  // filter: step, source half, destination half, last pass
@@ -200,19 +193,9 @@ RWStructuredBuffer<uint4> gGBuffer : register(u9);   // 2 halves x pixels
 RWStructuredBuffer<float4> gNoisy : register(u10);   // pixels: sun visibility, sky + bounce
 RWStructuredBuffer<float4> gHistory : register(u11); // 2 halves x pixels x (sun visibility + sky, history lengths)
 RWStructuredBuffer<float4> gFilter : register(u12);  // 2 halves x pixels
-RWStructuredBuffer<float4> gOutput : register(u13);  // 2 x pixels: factor (or the debug view), the primary hit's triangle (-1: none); the picture's colour there
-RWStructuredBuffer<float4> gAux : register(u14);     // 2 x pixels: the primary hit's place the frame before; its triangle, colour factor
+RWStructuredBuffer<float4> gOutput : register(u13);  // 3 x pixels: factor (or the debug view), -1 nothing there, 0 still, 1 moving; the primary hit's place, which way it faces; how far it goes in one of the game's frames
+RWStructuredBuffer<float4> gAux : register(u14);     // 2 x pixels: the primary hit's place the frame before; colour factor
 
-#else  // PT_COMPOSE
-
-ConstantBuffer<Params> gParams : register(b1);
-StructuredBuffer<uint4> gTriInfo : register(t5);
-StructuredBuffer<float4> gVerts : register(t6);
-StructuredBuffer<uint4> gMaterials : register(t7);
-StructuredBuffer<uint4> gTexInfo : register(t8);
-StructuredBuffer<uint> gTexels : register(t9);
-
-#endif
 
 int wrapCoord(int x, int n, uint mode) {
     if (mode == 2u) {
@@ -267,8 +250,6 @@ bool isHole(uint tri, float u, float v) {
     return alpha < asfloat(mat.z);
 }
 
-#ifndef PT_COMPOSE
-
 struct Attributes {
     float3 normal;
     float2 uv;
@@ -289,11 +270,11 @@ Attributes triangleAttributes(uint tri, float u, float v) {
     return r;
 }
 
-// How far the primary hit went since the last trace (the vertices' own motion).
+// How far a hit goes in one of the game's frames (the vertices' own motion).
 float3 motion(uint tri, float u, float v) {
     const uint4 info = gTriInfo[tri];
     const float w = 1.0f - u - v;
-    return (gVerts[info.x * 3 + 2].xyz * w + gVerts[info.y * 3 + 2].xyz * u + gVerts[info.z * 3 + 2].xyz * v) * gParams.picture.x;
+    return (gVerts[info.x * 3 + 2].xyz * w + gVerts[info.y * 3 + 2].xyz * u + gVerts[info.z * 3 + 2].xyz * v);
 }
 
 bool glows(uint material) {
@@ -526,5 +507,3 @@ uint pixelIndex(uint2 c) {
 uint pixelCount() {
     return gParams.size.x * gParams.size.y;
 }
-
-#endif

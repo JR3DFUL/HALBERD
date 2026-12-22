@@ -7,9 +7,9 @@
 //   - path_trace_capture.cpp, on the display-list thread (send_dl): walks the
 //     frame's display lists as the RSP would (F3DEX2, S2DEX2) and rebuilds
 //     its 3D scene in world space: triangles, materials, textures, camera;
-//   - path_trace_render.cpp, on RT64's present thread (the draw hook): traces
-//     that scene on the GPU (compute shaders, any GPU) and lights the
-//     picture RT64 drew with the result: sun and sky shadows, bounce light.
+//   - path_trace_render.cpp: traces that scene on the GPU (compute shaders,
+//     any GPU) and lights the picture with the result, sun and sky shadows
+//     and bounce light, while RT64 draws it (picture_tap.hpp).
 // This header is what the two share.
 
 #pragma once
@@ -20,12 +20,8 @@
 #include <mutex>
 #include <vector>
 
-namespace RT64 {
-struct Application;
-}
-namespace plume {
-struct RenderCommandList;
-struct RenderFramebuffer;
+namespace halberd::tap {
+struct Picture;
 }
 
 namespace halberd::pt {
@@ -92,6 +88,7 @@ struct Glow {
 
 struct Frame {
     uint64_t number = 0;               // counts captured frames
+    uint64_t workload = 0;             // RT64's number of it
     uint32_t color_image = 0;          // physical address (& 0x3FFFFFF) of the colour image (G_SETCIMG) the scene is drawn into
     std::vector<Vertex> vertices;
     std::vector<Triangle> triangles;   // the main view's z-buffered 3D scene
@@ -114,18 +111,17 @@ struct Frame {
 };
 
 // Display-list thread (send_dl), before RT64 reads the task: capture it.
-void capture(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data);
-// Present thread (menu_render.cpp's draw hook), after RT64 drew the picture.
-void render(RT64::Application* app, plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer);
-// Present thread, as RT64 ends (the draw hook's deinit): frees what render() made.
+// `workload`: the number RT64 will give it.
+void capture(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data, uint64_t workload);
+// RT64's workload thread (picture_tap.cpp), in the middle of a picture.
+void light(const tap::Picture& picture);
+// As RT64 ends (the draw hook's deinit), its threads done: frees what light() made.
 void shutdown();
 
 bool enabled();  // [graphics] path_tracing
 
-// The last whole frames captured (newest first), handed from the display-list
-// thread to the present thread. The display-list thread may be several
-// frames ahead of the picture RT64 presents: render() picks the one drawn
-// into the colour image shown (drawn_into()).
+// The last whole frames captured (newest first), handed on by the
+// display-list thread, which may be a few frames ahead of the drawing.
 inline constexpr int kFrameHistory = 8;
 inline std::mutex g_frame_mutex;
 inline std::condition_variable g_frame_cv;  // notified by publish()
@@ -152,16 +148,4 @@ inline std::shared_ptr<const Frame> kept_frame(uint64_t number) {
     }
     return nullptr;
 }
-// The kept frames drawn into colour image `address` (& 0x3FFFFFF), newest first.
-inline std::vector<std::shared_ptr<const Frame>> drawn_into(uint32_t address) {
-    std::lock_guard lock(g_frame_mutex);
-    std::vector<std::shared_ptr<const Frame>> found;
-    for (const auto& f : g_frames) {
-        if (f != nullptr && f->color_image == (address & 0x3FFFFFF)) {
-            found.push_back(f);
-        }
-    }
-    return found;
-}
-
 }  // namespace halberd::pt

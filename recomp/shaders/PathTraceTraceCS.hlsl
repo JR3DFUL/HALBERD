@@ -75,7 +75,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     float3 origin0 = 0.0f;     // on it
     float3 prevPos = 0.0f;
     float3 factor = 1.0f;
-    uint primaryTri = 0xFFFFFFFFu;
+    float3 way = 0.0f;
     float sunVis = 0.0f;
     float3 indirect = gParams.skyColor.rgb;
     float3 bounceAlbedo = 0.0f;
@@ -120,8 +120,8 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
                 const float4 layer = surfaceAlbedo(triangleAttributes(h.layerTri, h.layerU, h.layerV));
                 factor /= max(1.0f - saturate(layer.a) * (1.0f - luminance(layer.rgb)), 0.25f);
             }
-            prevPos = pos - motion(h.tri, h.u, h.v);
-            primaryTri = h.tri;
+            way = motion(h.tri, h.u, h.v);
+            prevPos = pos - way * gParams.picture.x;
             const float offset = max(gParams.skyColor.w, h.t * 2e-4f);
             p = pos + ng * offset;
             origin0 = pos;
@@ -229,5 +229,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     gGBuffer[cur * pixelCount() + idx] = packSurface(s);
     gNoisy[idx] = s.hit ? float4(sunVis, halved ? -1.0f : indirect) : float4(1.0f, gParams.skyColor.rgb);
     gAux[idx] = float4(prevPos, 0.0f);
-    gAux[pixelCount() + idx] = float4(s.hit ? float(primaryTri) : -1.0f, factor);
+    gAux[pixelCount() + idx] = float4(0.0f, factor);
+    gOutput[pixelCount() + idx] = float4(origin0, asfloat(packNormal(ng)));
+    gOutput[pixelCount() * 2u + idx] = float4(way, 0.0f);
 }

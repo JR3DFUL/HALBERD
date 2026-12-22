@@ -34,6 +34,7 @@
 #include "halberd.hpp"
 #include "menu.hpp"
 #include "path_trace.hpp"
+#include "picture_tap.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -458,6 +459,8 @@ public:
             return;
         }
 
+        halberd::tap::attach(app_.get());
+
         // Window mode is SDL's alone (create_window, halberd::toggle_fullscreen):
         // RT64's setFullScreen restyles the window itself on Windows and keeps
         // the size it had then as the one to return to, behind SDL's back,
@@ -586,7 +589,7 @@ public:
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         uint32_t start = zoomed != 0 ? zoomed : dl;
         if (halberd::pt::enabled()) {
-            halberd::pt::capture(rdram_, start, task->t.ucode_data & 0x3FFFFFF);  // (path_trace_capture.cpp)
+            halberd::pt::capture(rdram_, start, task->t.ucode_data & 0x3FFFFFF, app_->state->workloadId + 1);  // (path_trace_capture.cpp)
         }
         const uint32_t guarded = halberd::interp_guard(rdram_, start, dl);  // (interp_guard.cpp)
         halberd::texture_upscale_gfx(app_.get());                        // (texture_upscale.cpp)

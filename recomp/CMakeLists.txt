@@ -268,6 +268,7 @@ add_executable(halberd-recomp
     src/menu.cpp
     src/menu_render.cpp
     src/path_trace_render.cpp
+    src/picture_tap.cpp
     src/shader_filters.cpp
     src/audio.cpp
     src/rsp_ucode.cpp
@@ -313,17 +314,18 @@ function(halberd_shader name)
     build_shader(halberd-recomp "shaders/${name}.hlsl" "${ARGN}" "halberd_shaders/${name}.hlsl")
     # build_shader() only knows the .hlsl itself.
     set(out "${CMAKE_BINARY_DIR}/halberd_shaders/${name}.hlsl")
-    set(common "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PathTraceCommon.hlsli")
-    add_custom_command(OUTPUT "${out}.spv" APPEND DEPENDS "${common}")
+    set(common "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PathTraceCommon.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PathTraceLightPS.hlsl")
+    add_custom_command(OUTPUT "${out}.spv" APPEND DEPENDS ${common})
     if (WIN32)
-        add_custom_command(OUTPUT "${out}.dxil" APPEND DEPENDS "${common}")
+        add_custom_command(OUTPUT "${out}.dxil" APPEND DEPENDS ${common})
     endif()
 endfunction()
 halberd_shader(PathTraceTraceCS ${HALBERD_DXC_CS_OPTS})
 halberd_shader(PathTraceTemporalCS ${HALBERD_DXC_CS_OPTS})
 halberd_shader(PathTraceFilterCS ${HALBERD_DXC_CS_OPTS})
-halberd_shader(PathTraceComposeVS ${HALBERD_DXC_VS_OPTS})
-halberd_shader(PathTraceComposePS ${HALBERD_DXC_PS_OPTS})
+halberd_shader(PathTraceLightVS ${HALBERD_DXC_VS_OPTS})
+halberd_shader(PathTraceLightPS ${HALBERD_DXC_PS_OPTS})
+halberd_shader(PathTraceLightMSPS ${HALBERD_DXC_PS_OPTS})
 # The screen filter's source image (src/shader_filters.cpp).
 halberd_shader(FilterSourceVS ${HALBERD_DXC_VS_OPTS})
 halberd_shader(FilterSourcePS ${HALBERD_DXC_PS_OPTS})

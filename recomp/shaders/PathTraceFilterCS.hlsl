@@ -110,15 +110,12 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     if (s.hit) {
         factor = pictureFactor(totalLight(s, result, id), gAux[pixelCount() + idx].yzw);
     }
-    // With the primary hit's triangle, for the composite's upsampling.
-    const float tri = gAux[n + idx].x;
-    const uint mode = gParams.overlaySize.w;
-    // And the colour the picture has there, for its edges.
-    gOutput[n + idx] = float4(s.hit ? s.albedo.rgb / max(gAux[n + idx].yzw, 0.25f) : 0.6f, 0.0f);
+    const float there = !s.hit ? -1.0f : s.moving ? 1.0f : 0.0f;
+    const uint mode = gParams.debug.x;
     if (mode != 0u) {
-        gOutput[idx] = float4(debugView(mode, s, result, factor, idx, id), tri);
+        gOutput[idx] = float4(debugView(mode, s, result, factor, idx, id), there);
     }
     else {
-        gOutput[idx] = float4(factor, tri);
+        gOutput[idx] = float4(factor, there);
     }
 }

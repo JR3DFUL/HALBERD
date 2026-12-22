@@ -76,21 +76,24 @@
 #include "render/rt64_vi_renderer.h"
 #include "plume_render_interface_builders.h"
 
-#include "halberd_shaders/PathTraceComposePS.hlsl.spirv.h"
-#include "halberd_shaders/PathTraceComposeVS.hlsl.spirv.h"
+#include "halberd_shaders/PathTraceLightMSPS.hlsl.spirv.h"
+#include "halberd_shaders/PathTraceLightPS.hlsl.spirv.h"
+#include "halberd_shaders/PathTraceLightVS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceFilterCS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceTemporalCS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceTraceCS.hlsl.spirv.h"
 #if defined(_WIN32)
-#include "halberd_shaders/PathTraceComposePS.hlsl.dxil.h"
-#include "halberd_shaders/PathTraceComposeVS.hlsl.dxil.h"
+#include "halberd_shaders/PathTraceLightMSPS.hlsl.dxil.h"
+#include "halberd_shaders/PathTraceLightPS.hlsl.dxil.h"
+#include "halberd_shaders/PathTraceLightVS.hlsl.dxil.h"
 #include "halberd_shaders/PathTraceFilterCS.hlsl.dxil.h"
 #include "halberd_shaders/PathTraceTemporalCS.hlsl.dxil.h"
 #include "halberd_shaders/PathTraceTraceCS.hlsl.dxil.h"
 #endif
 #if defined(__APPLE__)
-#include "halberd_shaders/PathTraceComposePS.hlsl.metal.h"
-#include "halberd_shaders/PathTraceComposeVS.hlsl.metal.h"
+#include "halberd_shaders/PathTraceLightMSPS.hlsl.metal.h"
+#include "halberd_shaders/PathTraceLightPS.hlsl.metal.h"
+#include "halberd_shaders/PathTraceLightVS.hlsl.metal.h"
 #include "halberd_shaders/PathTraceFilterCS.hlsl.metal.h"
 #include "halberd_shaders/PathTraceTemporalCS.hlsl.metal.h"
 #include "halberd_shaders/PathTraceTraceCS.hlsl.metal.h"
@@ -98,15 +101,13 @@
 
 #include "halberd.hpp"
 #include "path_trace.hpp"
+#include "picture_tap.hpp"
 #include "settings.hpp"
 
 namespace {
 
 namespace pt = halberd::pt;
 using pt::Frame;
-using pt::drawn_into;
-using pt::latest;
-using pt::kept_frame;
 using Clock = std::chrono::steady_clock;
 
 double ms_since(Clock::time_point t) {
@@ -1114,7 +1115,6 @@ struct Params {
     float sky_color[4];
     float ambient[4];
     float bounce_light[4];
-    float picture_world_from_clip[16];
     float picture[4];
     float viewport[4];
     float game_from_pixel[4];
@@ -1122,13 +1122,19 @@ struct Params {
     float tuning2[4];
     uint32_t size[4];
     uint32_t counts[4];
-    float window_rect[4];
-    float overlay_map[4];
-    uint32_t overlay_size[4];
+    uint32_t debug[4];
     float compose[4];
-    float grid[4];
     float colour[4];
-    uint32_t taps[4];
+};
+
+// Must match PathTraceLightPS.hlsl's LightCB.
+struct LightParams {
+    float world_from_target[16];
+    float pixel_from_world[2][3][4];
+    uint32_t sizes[4];
+    float times[4];
+    float widths[4];
+    float target[4];
 };
 
 struct Buffer {
@@ -1148,29 +1154,19 @@ constexpr uint32_t kMaxPixels = 1280 * 720;
 
 enum Query { kQueryStart, kQueryUpload, kQueryTrace, kQueryTemporal, kQueryFilter, kQueryCount };
 
-// Where RT64 put the game's 3D area in the swap chain image, and how its
-// pixels map back to the game's framebuffer.
+// The game's 3D area in the picture RT64 draws, in its pixels, and how those
+// map back to the game's framebuffer.
 struct Mapping {
-    float rect[4];       // the 3D area in window pixels: x, y, width, height
-    float to_game[4];    // window -> framebuffer for the 3D: x = [0] + [2] * wx, y = [1] + [3] * wy
-    float to_overlay[4]; // window -> framebuffer for 2D (not widened)
+    float rect[4];     // x, y, width, height
+    float to_game[4];  // x = [0] + [2] * px, y = [1] + [3] * py
 };
 
-// How the VI shows the game's framebuffer in the window (present thread).
-struct VideoView {
-    plume::RenderViewport viewport;
-    plume::RenderRect scissor;
-    float sd_w = 0.0f, sd_h = 0.0f;  // the VI's own size
-    float widening = 1.0f;
-    float width = 0.0f, height = 0.0f;
-    float texels_x = 1.0f, texels_y = 1.0f;  // of RT64's picture, one window pixel
-};
-
-// How RT64 paces the pictures of a frame (pace_frame).
-struct Pace {
-    uint64_t workload = 0;
-    uint32_t target = 0, original = 0, rest = 0, count = 1;
-    int counters = 0;  // of RT64's two sets
+// The picture RT64 draws (picture_tap.hpp).
+struct Target {
+    float width = 0.0f, height = 0.0f;   // in its pixels
+    float scale_x = 1.0f, scale_y = 1.0f;  // its pixels to one of the game's
+    float game_width = 320.0f;
+    float shown_height = 0.0f;           // the window's
 };
 
 // A scene on the GPU: the same for every picture of its frame.
@@ -1186,73 +1182,12 @@ struct Result {
     double time = 0.0;
     std::shared_ptr<SceneGpu> gpu;
     Buffer tris, glows, output;  // the triangles and lights where they are then
-    std::unique_ptr<plume::RenderDescriptorSet> set, compose_set;
+    std::unique_ptr<plume::RenderDescriptorSet> set;
     Params params = {};
     Mapping map = {};
 };
-constexpr int kResults = 4;
-constexpr uint32_t kMostOverlay = 320 * 240;
-constexpr uint32_t kMostPlaces = 1u << 17;  // vertices of a scene
+constexpr int kResults = 6;
 static_assert(sizeof(pt::Glow) == 32);  // (two of the shader's float4)
-
-// Where RT64 draws the game's vertices (Frame::loads) in the pictures of the
-// frame shown: between two places. RT64 finds each model matrix's last one
-// itself, and does not blend one that starts, stops or turns suddenly.
-struct Places {
-    uint64_t of = 0;          // the frame
-    std::vector<float> from, to;  // 3 per load
-    // The vertices of the scene the light was traced in, among the shown frame's loads.
-    uint64_t link_from = 0, link_to = 0;
-    std::vector<int32_t> link;
-    std::vector<float> now;   // 4 per vertex of that scene: where the picture has it
-};
-
-// The place in the frame of every picture RT64 draws. When the GPU is behind
-// RT64 leaves pictures out and does not say which; the weight of the one it
-// is drawing can be read, so a thread reads it each time RT64 says that one
-// is done (it is the next one's then).
-struct Watch {
-    std::thread thread;
-    std::atomic<bool> stop{false};
-    std::atomic<float> weights[2][32];  // by RT64's set of counters and its picture in it, -1: not known
-    void start(RT64::Application* app) {
-        for (auto& set : weights) {
-            for (auto& w : set) w = -1.0f;
-        }
-        thread = std::thread([this, app] {
-            RT64::SharedQueueResources& shared = *app->sharedQueueResources;
-            uint32_t last_set = 0, last = 0;
-            while (!stop) {
-                uint32_t set, available;
-                {
-                    std::unique_lock lock(shared.interpolatedMutex);
-                    shared.interpolatedCondition.wait_for(lock, std::chrono::milliseconds(pt::enabled() ? 2 : 50));
-                    set = shared.interpolatedFramesIndex & 1;
-                    available = shared.interpolatedFrames[set].available;
-                }
-                if (set != last_set || available < last) {
-                    for (auto& w : weights[set]) w = -1.0f;
-                }
-                const bool same = set == last_set && available == last;
-                last_set = set, last = available;
-                if (available >= 32) continue;
-                // (It may not have begun the next one yet.)
-                const float before = available > 0 ? weights[set][available - 1].load() : -1.0f;
-                const Clock::time_point since = Clock::now();
-                do {
-                    const float w = app->workloadQueue->rspProcessor->processCB.curFrameWeight;
-                    weights[set][available] = w;
-                    if (same || w != before) break;
-                    std::this_thread::yield();
-                } while (ms_since(since) < 0.4);
-            }
-        });
-    }
-    void end() {
-        stop = true;
-        if (thread.joinable()) thread.join();
-    }
-};
 
 struct Gpu {
     RT64::Application* app = nullptr;
@@ -1264,19 +1199,17 @@ struct Gpu {
     plume::RenderDescriptorSetBuilder set_builder;
     std::unique_ptr<plume::RenderPipelineLayout> layout;
     std::unique_ptr<plume::RenderPipeline> trace, temporal, filter;
-    plume::RenderDescriptorSetBuilder compose_builder;
-    std::unique_ptr<plume::RenderPipelineLayout> compose_layout;
-    std::unique_ptr<plume::RenderPipeline> light, debug;
 
-    std::unique_ptr<plume::RenderQueryPool> compose_queries;  // around composite()'s draw
-    bool compose_timed = false;
-    Buffer overlay;  // where the picture shown has 2D (Frame::overlay), kMostOverlay texels
-    std::unique_ptr<plume::RenderBuffer> overlay_upload;
-    uint64_t overlay_of = 0;  // the frame it is
-    Places places;
-    Buffer places_now;  // Places::now
-    std::unique_ptr<plume::RenderBuffer> places_upload;
-    std::unique_ptr<plume::RenderBuffer> compose_params;  // upload heap (present thread)
+    // The last pass, in RT64's own list (its workload thread).
+    plume::RenderDescriptorSetBuilder light_builder;
+    std::unique_ptr<plume::RenderPipelineLayout> light_layout;
+    std::unique_ptr<plume::RenderDescriptorSet> light_set;
+    std::unique_ptr<plume::RenderPipeline> light, debug;  // for the targets RT64 has now
+    plume::RenderFormat light_format = plume::RenderFormat::UNKNOWN;
+    uint32_t light_samples = 0;
+    std::unique_ptr<plume::RenderBuffer> light_params;  // upload heap
+    std::unique_ptr<plume::RenderQueryPool> light_queries;
+    bool light_timed = false;
 
     // The tracer's own (tracer thread).
     Buffer upload;
@@ -1293,7 +1226,6 @@ struct Gpu {
 
     Builder builder;
     std::thread tracer;
-    Watch watch;
 
     // What the two threads share.
     std::mutex mutex;
@@ -1301,20 +1233,19 @@ struct Gpu {
     std::condition_variable traced;  // the present thread: a result is ready
     bool stop = false;
     Result results[kResults];
-    int showing = -1;     // the result the present thread's last picture reads
-    double now = -1.0;    // the time of the picture shown last (-1: none)
-    double step = 1.0;    // from one picture to the next
-    double period_ms = 16.0;
-    double exact = -1.0;  // a time the present thread waits for
-    double spacing_ms = 1000.0 / 75.0;  // the least time from one trace to the next (render() keeps the display's rate)
+    int showing[2] = {-1, -1};  // the results the last picture reads
+    double now = -1.0;    // the time of the picture drawn last (-1: none)
+    double exact = -1.0;  // a time the drawing thread waits for
+    int per_frame = 2;    // how many moments of a game frame are traced
+    int pictures = 1;     // how many pictures RT64 draws of one
+    double game_ms = 33.3;  // from one game frame to the next
     bool forget = false;  // start the history anew
-    VideoView window;
+    Target target;
 
-    // The present thread's.
-    Clock::time_point last_picture = Clock::now();
-    int picture_index = 0;
-    float fade = 1.0f;  // after pictures left without light it does not come at once
-    Pace pace;
+    // The drawing thread's.
+    uint64_t drawn = 0;   // the game frame drawn last
+    Clock::time_point drawn_at = Clock::now();  // and when its first picture was begun
+    float first_weight = 0.0f;
     bool wait = false;  // HALBERD_PT_WAIT
 
     int level = kStartLevel;
@@ -1337,10 +1268,8 @@ struct Gpu {
           factor_floor = 0.0f,
           max_factor = 2.0f, sky_length = 0.35f, bounce_hue = 1.3f, glow = 1.0f, glow_own = 1.2f;
     double stat_ms[kQueryCount] = {};
-    double stat_build = 0.0, stat_wall = 0.0, stat_wait = 0.0, stat_off = 0.0, stat_worst = 0.0, stat_longest = 0.0, stat_compose = 0.0;
-    int stat_traced = 0, stat_shown = 0, stat_missed = 0, stat_waited = 0, stat_matrices = 0, stat_unknown = 0;
-    bool upsample = true;  // HALBERD_PT_UPSAMPLE
-    Clock::time_point stat_since = Clock::now();
+    double stat_build = 0.0, stat_wall = 0.0, stat_wait = 0.0, stat_off = 0.0, stat_worst = 0.0, stat_longest = 0.0, stat_light = 0.0;
+    int stat_traced = 0, stat_shown = 0, stat_missed = 0, stat_waited = 0, stat_between = 0;
 };
 
 Gpu* g_gpu = nullptr;
@@ -1396,50 +1325,62 @@ bool create_pipelines(Gpu& g) {
     g.temporal = compute(PT_SHADER(device, format, PathTraceTemporalCS, "CSMain"));
     g.filter = compute(PT_SHADER(device, format, PathTraceFilterCS, "CSMain"));
 
-    plume::RenderDescriptorSetBuilder& cb = g.compose_builder;
-    cb.begin();
-    cb.addConstantBuffer(1);
-    for (uint32_t i = 2; i <= 10; i++) {
-        cb.addStructuredBuffer(i);
-    }
-    cb.end();
     for (Result& r : g.results) {
         r.set = b.create(device);
-        r.compose_set = cb.create(device);
     }
-    lb.begin();
-    lb.addPushConstant(0, 0, sizeof(uint32_t) * 4, plume::RenderShaderStageFlag::PIXEL);
-    lb.addDescriptorSet(cb);
-    lb.end();
-    g.compose_layout = lb.create(device);
 
-    std::unique_ptr<plume::RenderShader> vs = PT_SHADER(device, format, PathTraceComposeVS, "VSMain");
-    std::unique_ptr<plume::RenderShader> ps = PT_SHADER(device, format, PathTraceComposePS, "PSMain");
-    if (vs == nullptr || ps == nullptr) {
-        return false;
-    }
-    auto graphics = [&](plume::RenderBlend src, plume::RenderBlend dst, plume::RenderBlend src_alpha,
-                        plume::RenderBlend dst_alpha) {
+    plume::RenderDescriptorSetBuilder& lsb = g.light_builder;
+    lsb.begin();
+    lsb.addConstantBuffer(1);
+    lsb.addStructuredBuffer(2);
+    lsb.addStructuredBuffer(3);
+    lsb.addTexture(4);
+    lsb.end();
+    g.light_set = lsb.create(device);
+    lb.begin();
+    lb.addDescriptorSet(lsb);
+    lb.end();
+    g.light_layout = lb.create(device);
+    return g.trace && g.temporal && g.filter && g.light_layout;
+}
+
+// The last pass's pipelines, for the kind of target RT64 draws into.
+bool light_pipelines(Gpu& g, plume::RenderFormat format, const plume::RenderMultisampling& samples) {
+    if (g.light != nullptr && format == g.light_format && samples.sampleCount == g.light_samples) return true;
+    plume::RenderDevice* device = g.device;
+    const plume::RenderShaderFormat shader_format = g.app->renderInterface->getCapabilities().shaderFormat;
+    std::unique_ptr<plume::RenderShader> vs = PT_SHADER(device, shader_format, PathTraceLightVS, "VSMain");
+    std::unique_ptr<plume::RenderShader> ps = samples.sampleCount > 1 ? PT_SHADER(device, shader_format, PathTraceLightMSPS, "PSMain")
+                                                                      : PT_SHADER(device, shader_format, PathTraceLightPS, "PSMain");
+    if (vs == nullptr || ps == nullptr) return false;
+    auto graphics = [&](plume::RenderBlend src, plume::RenderBlend dst) {
         plume::RenderGraphicsPipelineDesc desc;
-        desc.pipelineLayout = g.compose_layout.get();
+        desc.pipelineLayout = g.light_layout.get();
         desc.vertexShader = vs.get();
         desc.pixelShader = ps.get();
-        desc.renderTargetFormat[0] = plume::RenderFormat::B8G8R8A8_UNORM;  // RT64's swap chain
+        desc.renderTargetFormat[0] = format;
         desc.renderTargetCount = 1;
+        desc.multisampling = samples;
+        // Where the scene is: nearer than the far plane the triangle is at.
+        desc.depthTargetFormat = RT64::RenderTarget::depthBufferFormat();
+        desc.depthEnabled = true;
+        desc.depthFunction = plume::RenderComparisonFunction::GREATER;
         plume::RenderBlendDesc& blend = desc.renderTargetBlend[0];
         blend.blendEnabled = true;
         blend.srcBlend = src;
         blend.dstBlend = dst;
         blend.blendOp = plume::RenderBlendOperation::ADD;
-        blend.srcBlendAlpha = src_alpha;
-        blend.dstBlendAlpha = dst_alpha;
+        blend.srcBlendAlpha = plume::RenderBlend::ZERO;
+        blend.dstBlendAlpha = plume::RenderBlend::ONE;
         blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
         return device->createGraphicsPipeline(desc);
     };
     using B = plume::RenderBlend;
-    g.light = graphics(B::DEST_COLOR, B::SRC_COLOR, B::ZERO, B::ONE);  // twice their product
-    g.debug = graphics(B::SRC_ALPHA, B::INV_SRC_ALPHA, B::ZERO, B::ONE);
-    return g.trace && g.temporal && g.filter && g.light && g.debug;
+    g.light = graphics(B::DEST_COLOR, B::SRC_COLOR);  // twice their product
+    g.debug = graphics(B::ONE, B::ZERO);
+    g.light_format = format;
+    g.light_samples = samples.sampleCount;
+    return g.light && g.debug;
 }
 
 void trace_loop(Gpu& g);
@@ -1452,15 +1393,9 @@ bool init(RT64::Application* app) {
     // A compute queue: the GPU traces beside RT64's drawing.
     g->worker = std::make_unique<RT64::RenderWorker>(g->device, "HALBERD path tracing", plume::RenderCommandListType::COMPUTE);
     g->queries = g->device->createQueryPool(kQueryCount);
-    g->overlay.size = kMostOverlay * 4;
-    g->overlay.buffer = g->device->createBuffer(plume::RenderBufferDesc::DefaultBuffer(g->overlay.size, plume::RenderBufferFlag::STORAGE));
-    g->overlay_upload = g->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(g->overlay.size));
-    g->places_now.size = uint64_t(kMostPlaces) * 16;
-    g->places_now.buffer = g->device->createBuffer(plume::RenderBufferDesc::DefaultBuffer(g->places_now.size, plume::RenderBufferFlag::STORAGE));
-    g->places_upload = g->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(g->places_now.size));
-    g->compose_queries = g->device->createQueryPool(2);
+    g->light_queries = g->device->createQueryPool(2);
     g->params = g->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(sizeof(Params), plume::RenderBufferFlag::CONSTANT));
-    g->compose_params = g->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(sizeof(Params), plume::RenderBufferFlag::CONSTANT));
+    g->light_params = g->device->createBuffer(plume::RenderBufferDesc::UploadBuffer(sizeof(LightParams), plume::RenderBufferFlag::CONSTANT));
     if (!create_pipelines(*g)) {
         fprintf(stderr, "[halberd] path tracing: could not create the shaders' pipelines; off\n");
         return false;
@@ -1471,7 +1406,6 @@ bool init(RT64::Application* app) {
     g->fixed_scale = float(std::clamp(env_number("HALBERD_PT_SCALE", 0), 0.0, 1.0));
     g->budget_ms = std::max(env_number("HALBERD_PT_BUDGET_MS", 3.0), 0.5);
     g->front_sign = float(std::clamp(env_number("HALBERD_PT_FRONT", 1), -1.0, 1.0));
-    g->upsample = env_number("HALBERD_PT_UPSAMPLE", 1) != 0;
     auto knob = [](const char* name, float& v) { v = float(env_number(name, v)); };
     knob("HALBERD_PT_SUN", g->sun);
     knob("HALBERD_PT_SUN_RADIUS", g->sun_radius);
@@ -1495,7 +1429,6 @@ bool init(RT64::Application* app) {
     g_gpu = g.release();
     g_gpu->builder.start([] { g_gpu->wake.notify_all(); });
     g_gpu->tracer = std::thread([] { trace_loop(*g_gpu); });
-    g_gpu->watch.start(app);
     fprintf(stdout, "[halberd] path tracing: on (%s)\n", g_gpu->vulkan ? "Vulkan" : "D3D12/Metal");
     fflush(stdout);
     return true;
@@ -1598,88 +1531,32 @@ void bind(Gpu& g, Result& r) {
     structured(set, 12, r.output, 16);
     structured(set, 13, g.aux, 16);
     structured(set, 14, r.glows, 16);
-    plume::RenderDescriptorSet* c = r.compose_set.get();
-    c->setBuffer(0, g.compose_params.get(), sizeof(Params));
-    structured(c, 1, r.output, 16);
-    structured(c, 2, g.overlay, 4);
-    structured(c, 3, r.tris, 16);
-    structured(c, 4, s.tri_info, 16);
-    structured(c, 5, s.verts, 16);
-    structured(c, 6, s.materials, 16);
-    structured(c, 7, s.tex_info, 16);
-    structured(c, 8, s.texels, 4);
-    structured(c, 9, g.places_now, 16);
 }
 
-VideoView video_view(Gpu& g, const RT64::VI& vi, plume::RenderFramebuffer* framebuffer) {
-    VideoView w;
-    hlslpp::float2 res_scale;
-    bool remove_borders;
-    {
-        RT64::SharedQueueResources& shared = *g.app->sharedQueueResources;
-        std::lock_guard lock(shared.configurationMutex);
-        res_scale = shared.resolutionScale;
-        remove_borders = shared.enhancementConfig.presentation.removeBlackBorders;
-    }
-    RT64::VIRenderer::getViewportAndScissor(g.app->swapChain.get(), vi, res_scale, 1, remove_borders, w.viewport, w.scissor);
-    const hlslpp::uint2 fb_size = vi.fbSize();
-    w.sd_w = remove_borders ? float(fb_size.x) : 320.0f;
-    w.sd_h = remove_borders ? float(fb_size.y) : 240.0f;
-    w.widening = float(res_scale.y) > 0.0f ? float(res_scale.x) / float(res_scale.y) : 1.0f;
-    w.width = float(framebuffer->getWidth());
-    w.height = float(framebuffer->getHeight());
-    if (w.viewport.width > 0.0f && w.viewport.height > 0.0f) {
-        w.texels_x = float(fb_size.x) * float(res_scale.x) / w.viewport.width;
-        w.texels_y = float(fb_size.y) * float(res_scale.y) / w.viewport.height;
-    }
-    return w;
-}
-
-bool compute_mapping(const VideoView& w, const pt::Frame& f, Mapping& m) {
-    const plume::RenderViewport& vp = w.viewport;
-    const plume::RenderRect& sc = w.scissor;
-    if (vp.width <= 0.0f || vp.height <= 0.0f || w.sd_w <= 0.0f || w.sd_h <= 0.0f) {
-        return false;
-    }
-    const float ar = w.widening;
+bool compute_mapping(const Target& t, const pt::Frame& f, Mapping& m) {
     const float sx = std::fabs(f.viewport[0]), sy = std::fabs(f.viewport[1]);
     const float tx = f.viewport[2], ty = f.viewport[3];
-    const float fbw = float(f.fb_width), fbh = float(f.fb_height);
-    if (sx <= 0.0f || sy <= 0.0f || fbw <= 0.0f || fbh <= 0.0f) {
+    if (sx <= 0.0f || sy <= 0.0f || t.width <= 0.0f || t.height <= 0.0f || t.scale_x <= 0.0f || t.scale_y <= 0.0f) {
         return false;
     }
     // "expand": a projection whose viewport spans the picture's width is
     // widened (RT64's projection processor); anything else keeps its 4:3 place.
-    const bool widened = ar > 1.001f && tx - sx <= 12.0f && tx + sx >= fbw - 12.0f && sx > sy;
-    const float centre = widened ? tx : fbw * 0.5f;
-    // window -> SD: sd = (w - vp.x) * sd_w / vp.width; game = centre + (sd - centre) * ar
-    const float kx = w.sd_w / vp.width, ky = w.sd_h / vp.height;
-    m.to_game[2] = kx * ar;
-    m.to_game[0] = centre + (-vp.x * kx - centre) * ar;
-    m.to_game[3] = ky;
-    m.to_game[1] = -vp.y * ky;
+    const float widening = t.scale_x / t.scale_y;
+    const bool widened = widening > 1.001f && tx - sx <= 12.0f && tx + sx >= t.game_width - 12.0f && sx > sy;
+    const float centre = widened ? tx : t.game_width * 0.5f;
+    m.to_game[2] = m.to_game[3] = 1.0f / t.scale_y;
+    m.to_game[0] = centre - centre * widening;
+    m.to_game[1] = 0.0f;
     // RT64 draws triangles half a pixel of its picture to the right and down
     // (halfPixelOffset, rt64_framebuffer_renderer.cpp).
-    m.to_game[0] -= m.to_game[2] * 0.5f / w.texels_x;
-    m.to_game[1] -= m.to_game[3] * 0.5f / w.texels_y;
-    const float oc = fbw * 0.5f;
-    m.to_overlay[2] = kx * ar;
-    m.to_overlay[0] = oc + (-vp.x * kx - oc) * ar;
-    m.to_overlay[3] = ky;
-    m.to_overlay[1] = -vp.y * ky;
-    // The viewport's area, in window pixels (a widened one reaches the
-    // sides of the wider picture), cut by the VI's scissor and the image.
-    const float span = widened ? sx * ar : sx;
-    const float gx0 = std::max(tx - span, widened ? -1e9f : 0.0f), gx1 = std::min(tx + span, widened ? 1e9f : fbw);
-    const float gy0 = std::max(ty - sy, 0.0f), gy1 = std::min(ty + sy, fbh);
-    float x0 = (gx0 - m.to_game[0]) / m.to_game[2], x1 = (gx1 - m.to_game[0]) / m.to_game[2];
-    float y0 = (gy0 - m.to_game[1]) / m.to_game[3], y1 = (gy1 - m.to_game[1]) / m.to_game[3];
-    x0 = std::max(x0, vp.x), x1 = std::min(x1, vp.x + vp.width);
-    x0 = std::max({x0, float(sc.left), 0.0f});
-    y0 = std::max({y0, float(sc.top), 0.0f});
-    x1 = std::min({x1, float(sc.right), w.width});
-    y1 = std::min({y1, float(sc.bottom), w.height});
-    x0 = std::floor(x0), y0 = std::floor(y0), x1 = std::ceil(x1), y1 = std::ceil(y1);
+    m.to_game[0] -= m.to_game[2] * 0.5f;
+    m.to_game[1] -= m.to_game[3] * 0.5f;
+    // The viewport's area, cut by the picture.
+    const float span = widened ? sx * widening : sx;
+    const float x0 = std::floor(std::max((tx - span - m.to_game[0]) / m.to_game[2], 0.0f));
+    const float x1 = std::ceil(std::min((tx + span - m.to_game[0]) / m.to_game[2], t.width));
+    const float y0 = std::floor(std::max((ty - sy - m.to_game[1]) / m.to_game[3], 0.0f));
+    const float y1 = std::ceil(std::min((ty + sy - m.to_game[1]) / m.to_game[3], t.height));
     if (x1 - x0 < 8.0f || y1 - y0 < 8.0f) {
         return false;
     }
@@ -1730,14 +1607,16 @@ void camera_at(const pt::Frame& f, double time, float* out) {
 
 // Traces the light at `time`, in between the scene's frame and the one
 // before it, into `r` (tracer thread). Returns the GPU's milliseconds, or -1.
-double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time, const VideoView& window) {
+double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time, const Target& target) {
     const Frame& f = *scene->frame;
     Mapping map;
-    if (!compute_mapping(window, f, map)) {
+    if (!compute_mapping(target, f, map)) {
         return -1.0;
     }
     const Level& level = kLevels[g.level];
-    const float scale = g.fixed_scale > 0.0f ? g.fixed_scale : level.scale;
+    // (Of what is shown: a supersampled picture needs no more.)
+    const float shown = target.shown_height > 0.0f ? std::min(target.shown_height / target.height, 1.0f) : 1.0f;
+    const float scale = (g.fixed_scale > 0.0f ? g.fixed_scale : level.scale) * shown;
     uint32_t w = std::max(8u, uint32_t(std::lround(map.rect[2] * scale)));
     uint32_t h = std::max(8u, uint32_t(std::lround(map.rect[3] * scale)));
     if (uint64_t(w) * h > kMaxPixels) {
@@ -1756,7 +1635,7 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
         g.height = h;
         g.history_valid = false;
     }
-    ensure(g, r.output, n * 2 * 16, plume::RenderBufferDesc::DefaultBuffer, writable);
+    ensure(g, r.output, n * 3 * 16, plume::RenderBufferDesc::DefaultBuffer, writable);
 
     plume::RenderCommandList* cl = g.worker->commandList.get();
     cl->begin();
@@ -1867,16 +1746,12 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
                   (halberd::texture_filter_active() ? 0u : settings.texture_filter == halberd::TextureFilter::Nearest ? 2u
                    : settings.texture_filter == halberd::TextureFilter::N64 ? 4u : 0u);
     p.counts[3] = g.parity;
-    std::memcpy(p.window_rect, map.rect, sizeof(p.window_rect));
-    std::memcpy(p.overlay_map, map.to_overlay, sizeof(p.overlay_map));
-    p.overlay_size[3] = g.debug_view == 9 ? 0u : g.debug_view;
+    p.debug[0] = g.debug_view == 9 ? 0u : g.debug_view;
     p.colour[0] = g.bounce_hue;
     p.colour[1] = float(glows.size());
     p.colour[2] = g.glow;
     p.colour[3] = g.glow_own;
     p.compose[0] = g.curve;
-    p.compose[1] = g.debug_view == 8 ? 0.5f : 1.0f;
-    p.compose[2] = g.debug_view == 9 ? map.rect[0] + map.rect[2] * 0.5f : 1e9f;
     p.compose[3] = g.max_factor;
     void* mapped = g.params->map();
     std::memcpy(mapped, &p, sizeof(p));
@@ -1913,7 +1788,7 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
         cl->setComputePushConstants(0, pass);
         cl->dispatch(gx, gy, 1);
     }
-    // (The present queue reads it once this list is done, which the tracer waits for.)
+    // (RT64's queue reads it once this list is done, which the tracer waits for.)
     cl->barriers(plume::RenderBarrierStage::COMPUTE, plume::RenderBufferBarrier(r.output.buffer.get(), plume::RenderBufferAccess::READ));
     cl->writeTimestamp(g.queries.get(), kQueryFilter);
     cl->end();
@@ -1944,13 +1819,12 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
     return gpu_ms;
 }
 
-// The tracer: light for the picture that will be shown when it is done, one
-// after the other, so the present thread (render()) finds it there and never
-// waits for it.
+// The tracer: the light of a few moments of each game frame, evenly spaced,
+// one after the other. A frame's first picture is in the making as soon as
+// it is captured, so each trace starts as soon as its scene is built.
 void trace_loop(Gpu& g) {
     double last = -1.0;       // the time traced last
-    double took_ms = 4.0;     // from start to end
-    Clock::time_point next = Clock::now();
+    double cost_ms = 3.0;     // of the GPU, a trace
     std::unique_lock lock(g.mutex);
     while (!g.stop) {
         // What to trace.
@@ -1964,15 +1838,15 @@ void trace_loop(Gpu& g) {
         const bool asked = g.exact >= 0.0;
         if (asked) {
             time = g.exact;
-        } else if (g.now >= 0.0 && newest > 0.0 && Clock::now() >= next) {
-            if (last > g.now + 4.0) last = -1.0;
-            // (In the middle of the pictures that will be shown with it.)
-            const double ahead = std::ceil(std::clamp((took_ms + g.spacing_ms * 0.5) / std::max(g.period_ms, 1.0) - 0.5, 0.2, 4.0));
-            time = g.now + g.step * ahead;
-            if (time < last + g.step * 0.5) time = last + g.step;  // (that one is done)
-            if (time > g.now + g.step * (ahead + 1.5)) time = -1.0;
-            if (time > newest) time = newest;
-            if (time <= last + 1e-3) time = -1.0;
+        } else if (g.now >= 0.0 && newest > 0.0) {
+            // At most a good third of the GPU's time, and no more moments than pictures.
+            const double fit = std::min(g.game_ms * 0.4 / std::max(cost_ms, 0.1), g.game_ms / 13.0);
+            if (fit > g.per_frame + 1.25 || fit < g.per_frame - 0.25) g.per_frame = int(std::clamp(fit, 1.0, 4.0));
+            const int m = std::min(g.per_frame, std::max(g.pictures, 1));
+            // (Those the pictures are past of no use any more, but for the last of them.)
+            const double from = std::max(last, std::max(g.now, newest - 1.0) - 1.0 / m);
+            time = (std::floor(from * m + 1e-3) + 1.0) / m;
+            if (time > newest + 1e-6) time = -1.0;
         }
         std::shared_ptr<Scene> scene;
         if (time >= 0.0) {
@@ -1988,7 +1862,7 @@ void trace_loop(Gpu& g) {
         double oldest = 0.0;
         for (int i = 0; i < kResults && scene != nullptr; i++) {
             const Result& r = g.results[i];
-            if (i == g.showing || (r.ready && !asked && r.time > g.now)) continue;
+            if (i == g.showing[0] || i == g.showing[1]) continue;
             const double age = r.ready ? std::fabs(g.now - r.time) + 1.0 : 1e30;
             if (age > oldest) oldest = age, slot = i;
         }
@@ -1998,105 +1872,16 @@ void trace_loop(Gpu& g) {
         }
         Result& r = g.results[slot];
         r.ready = false;
-        const VideoView window = g.window;
+        const Target target = g.target;
         lock.unlock();
-        const Clock::time_point start = Clock::now();
-        const double gpu_ms = trace(g, r, scene, time, window);
-        const double ms = ms_since(start);
-        took_ms += (ms - took_ms) * 0.2;
+        const double gpu_ms = trace(g, r, scene, time, target);
         lock.lock();
-        // At most a third of the GPU's time, however slow it is.
-        next = start + std::chrono::microseconds(int64_t(std::max(std::max(gpu_ms, 0.0) * 3.0, g.spacing_ms - 1.0) * 1000.0));
+        if (gpu_ms >= 0.0) cost_ms += (gpu_ms - cost_ms) * 0.1;
         r.ready = gpu_ms >= 0.0;
         last = time;
         if (asked && g.exact == time) g.exact = -1.0;
         g.traced.notify_all();
     }
-}
-
-// Where the pictures of a game frame stand between the frame before (0) and
-// it (1). Above the game's frame rate RT64 draws a frame as `count` pictures,
-// one every `original` of `target` ticks (its workload queue: displayTicks
-// runs after logicalTicks), and the last falls `rest` ticks short of the
-// frame, less than one step: 144 pictures a second are 5, 5, 5, 5 and 4 for
-// the game's 30, none of them quite at a frame. `rest` is in the weight of
-// the picture RT64 drew last, which may be the next frame's already; from
-// one frame to the next it is the last one's and `target`, less whole steps,
-// so the one can be told from the other.
-void pace_frame(Gpu& g, Pace& pace, uint64_t workload) {
-    RT64::SharedQueueResources& shared = *g.app->sharedQueueResources;
-    uint32_t target, original;
-    {
-        std::lock_guard lock(shared.configurationMutex);
-        target = shared.targetRate;
-        original = shared.viOriginalRate;
-    }
-    int counters = int(shared.interpolatedFramesIndex & 1);
-    if (original == 0 || target <= original) {
-        pace = {workload, target, original, 0, 1, counters};
-        return;
-    }
-    const float drawn = g.app->workloadQueue->rspProcessor->processCB.curFrameWeight;
-    const uint32_t seen = uint32_t(std::lround(std::clamp(1.0f - drawn, 0.0f, 1.0f) * float(target))) % original;
-    uint32_t rest = seen, count = 0;
-    if (workload > pace.workload && target == pace.target && original == pace.original) {
-        const uint32_t before = uint32_t((pace.rest + (workload - pace.workload - 1) * target) % original);
-        const uint32_t next = (before + target) % original, after = (next + target) % original;
-        if (seen == next || seen == after) {
-            rest = next;
-            count = (before + target - next) / original;
-        }
-        // The next frame is drawn already: its set of counters is the other one.
-        if (seen == after && seen != next) counters ^= 1;
-    }
-    uint32_t counted;
-    {
-        std::lock_guard lock(shared.interpolatedMutex);
-        counted = shared.interpolatedFrames[counters].count;
-    }
-    // (One less than there should be: RT64 leaves one out when it is behind.)
-    if (count == 0 || counted + 1 == count) count = std::max(counted, 1u);
-    // (Frames whose rate RT64 does not know, for one after the game was late, are one picture.)
-    if (counted == 1 && drawn > 0.9999f) rest = 0, count = 1;
-    pace = {workload, target, original, rest, count, counters};
-}
-
-float picture_weight(Gpu& g, const Pace& pace) {
-    if (pace.original == 0 || pace.target <= pace.original) return 1.0f;
-    const auto weight = [&](uint32_t picture) {
-        const float left = float((pace.count - 1 - std::min(picture, pace.count - 1)) * pace.original + pace.rest);
-        return std::clamp(1.0f - left / float(pace.target), 0.0f, 1.0f);
-    };
-    const uint32_t picture = uint32_t(g.picture_index);
-    if (picture == 0) return weight(0);
-    // The one RT64 drew it with, if that is one it can be.
-    const bool msaa = g.app->sharedQueueResources->renderTargetManager.multisampling.sampleCount > 1;
-    const uint32_t target = msaa ? picture : picture - 1;
-    if (target < 32) {
-        const float drawn = g.watch.weights[pace.counters][target];
-        for (uint32_t i = picture; i < pace.count && drawn >= 0.0f; i++) {
-            if (std::fabs(weight(i) - drawn) < 1e-3f) return drawn;
-        }
-    }
-    uint32_t available;
-    bool skipped;
-    {
-        RT64::SharedQueueResources& shared = *g.app->sharedQueueResources;
-        std::lock_guard lock(shared.interpolatedMutex);
-        available = shared.interpolatedFrames[pace.counters].available;
-        skipped = shared.interpolatedFrames[pace.counters].skipped;
-    }
-    if (skipped && available >= picture && available + 1 < pace.count) {
-        // The GPU was behind and RT64 left some out. The last it drew is
-        // known, the others are taken to be spread evenly.
-        const float drawn = g.app->workloadQueue->rspProcessor->processCB.curFrameWeight;
-        float last = weight(pace.count - 1);
-        for (uint32_t i = available; i < pace.count; i++) {
-            if (std::fabs(weight(i) - drawn) < 1e-3f) last = drawn;
-        }
-        return weight(0) + (last - weight(0)) * float(picture) / float(available);
-    }
-    return weight(picture);
 }
 
 // Whether frame b's picture shows frame a's place (no cut, no new room): the
@@ -2123,245 +1908,66 @@ bool same_place(const Frame& a, const Frame& b) {
     return count > 0 && moved / count < 0.6;
 }
 
-// RT64's own blending of the frame shown (Places): read at its first
-// picture, while the next frame waits for that one to be shown.
-void read_places(Gpu& g, const Frame& f, uint64_t workload) {
-    Places& p = g.places;
-    p.of = f.number;
-    const size_t loads = f.loads.size(), count = f.matrices.size() / 16;
-    p.from.resize(loads * 3);
-    p.to.resize(loads * 3);
-    std::vector<float> first(f.matrices);  // each matrix at the frame's start
-    RT64::WorkloadQueue& queue = *g.app->workloadQueue;
-    const RT64::GameFrame& shown = queue.gameFrames[queue.curFrameIndex & 1];
-    size_t found = 0;
-    if (shown.workloads.size() == 1 && shown.workloads[0] < queue.workloads.size() &&
-        queue.workloads[shown.workloads[0]].workloadId == workload && shown.workloads[0] < shown.frameMap.workloads.size()) {
-        const uint32_t slot = shown.workloads[0];
-        const RT64::GameFrameMap::WorkloadMap& map = shown.frameMap.workloads[slot];
-        const auto& now = queue.workloads[slot].drawData.worldTransforms;
-        if (map.mapped && map.prevWorkloadIndex < queue.workloads.size() && map.transforms.size() == now.size()) {
-            const auto& last = queue.workloads[map.prevWorkloadIndex].drawData.worldTransforms;
-            // Both are in the order the game loads them.
-            size_t at = 0;
-            for (size_t i = 0; i < count; i++) {
-                const float* m = &f.matrices[i * 16];
-                auto same = [&](size_t t) {
-                    for (int r = 0; r < 4; r++) {
-                        for (int c = 0; c < 4; c++) {
-                            const float a = m[r * 4 + c], b = now[t][r][c];
-                            if (std::fabs(a - b) > 1e-3f + 1e-5f * std::fabs(a)) return false;
-                        }
-                    }
-                    return true;
-                };
-                size_t t = at;
-                while (t < now.size() && !same(t)) t++;
-                if (t == now.size()) {
-                    t = 0;
-                    while (t < at && !same(t)) t++;
-                    if (t == at) continue;
-                }
-                at = t;
-                found++;
-                const RT64::GameFrameMap::TransformMap& transform = map.transforms[t];
-                if (!transform.mapped || transform.prevTransformIndex >= last.size()) continue;
-                const interop::float4x4 start = transform.rigidBody.lerp(0.0f, last[transform.prevTransformIndex], now[t], true);
-                for (int r = 0; r < 4; r++) {
-                    for (int c = 0; c < 4; c++) first[i * 16 + size_t(r * 4 + c)] = start[r][c];
-                }
-            }
-        }
+// The world -> a traced pixel's x * w, y * w and w.
+void traced_pixels(const Result& r, float (&rows)[3][4], float& width) {
+    const Params& p = r.params;
+    const float* m = p.clip_from_world;
+    for (int c = 0; c < 4; c++) {
+        const float x = m[c * 4], y = m[c * 4 + 1], w = m[c * 4 + 3];
+        rows[0][c] = (p.viewport[0] * x + (p.viewport[2] - p.game_from_pixel[0]) * w) / p.game_from_pixel[2];
+        rows[1][c] = (-p.viewport[1] * y + (p.viewport[3] - p.game_from_pixel[1]) * w) / p.game_from_pixel[3];
+        rows[2][c] = w;
     }
-    for (size_t i = 0; i < loads; i++) {
-        const pt::Load& v = f.loads[i];
-        for (int k = 0; k < 3; k++) {
-            const float *a = &first[size_t(v.matrix) * 16], *b = &f.matrices[size_t(v.matrix) * 16];
-            p.from[i * 3 + k] = v.local[0] * a[k] + v.local[1] * a[4 + k] + v.local[2] * a[8 + k] + a[12 + k];
-            p.to[i * 3 + k] = v.local[0] * b[k] + v.local[1] * b[4 + k] + v.local[2] * b[8 + k] + b[12 + k];
-        }
-    }
-    g.stat_matrices += int(count);
-    g.stat_unknown += int(count - found);
+    const float across = std::sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
+    width = std::fabs(p.game_from_pixel[2] / p.viewport[0]) / std::max(across, 1e-6f);
 }
 
-// Where the picture at `time` in frame `f` has the vertices of the scene
-// `traced` (the same frame, or one next to it).
-void place_vertices(Gpu& g, const Frame& traced, const Frame& f, double time) {
-    Places& p = g.places;
-    const size_t count = std::min<size_t>(traced.vertices.size(), kMostPlaces);
-    if (p.link_from != traced.number || p.link_to != f.number) {
-        p.link_from = traced.number;
-        p.link_to = f.number;
-        // Each load of the traced frame, followed to the shown one.
-        std::vector<int32_t> to(traced.loads.size());
-        for (size_t i = 0; i < to.size(); i++) to[i] = int32_t(i);
-        for (uint64_t n = traced.number; n != f.number;) {
-            const bool on = n < f.number;
-            const std::shared_ptr<const Frame> step = kept_frame(on ? n + 1 : n);  // the later of the two
-            if (step == nullptr) {
-                std::fill(to.begin(), to.end(), -1);
-                break;
-            }
-            if (on) {
-                std::vector<int32_t> next;
-                for (size_t i = 0; i < step->loads.size(); i++) {
-                    const int32_t b = step->loads[i].before;
-                    if (b < 0) continue;
-                    if (size_t(b) >= next.size()) next.resize(size_t(b) + 1, -1);
-                    next[size_t(b)] = int32_t(i);
-                }
-                for (int32_t& t : to) t = t >= 0 && size_t(t) < next.size() ? next[size_t(t)] : -1;
-                n++;
-            } else {
-                for (int32_t& t : to) t = t >= 0 && size_t(t) < step->loads.size() ? step->loads[size_t(t)].before : -1;
-                n--;
-            }
-        }
-        p.link.resize(count);
-        for (size_t i = 0; i < count; i++) {
-            const uint32_t load = traced.vertices[i].load;
-            p.link[i] = load < to.size() && to[load] >= 0 && size_t(to[load]) * 3 < p.to.size() ? to[load] : -1;
-        }
-    }
-    const float weight = float(std::clamp(time - double(f.number) + 1.0, 0.0, 1.0));
-    const float own = float(std::clamp(time - double(traced.number), -2.0, 2.0));
-    p.now.resize(count * 4);
-    for (size_t i = 0; i < count; i++) {
-        float* out = &p.now[i * 4];
-        out[3] = 1.0f;
-        if (const int32_t l = p.link[i]; l >= 0) {
-            const float *a = &p.from[size_t(l) * 3], *b = &p.to[size_t(l) * 3];
-            for (int k = 0; k < 3; k++) out[k] = a[k] + (b[k] - a[k]) * weight;
-        } else {
-            const pt::Vertex& v = traced.vertices[i];
-            for (int k = 0; k < 3; k++) {
-                const float way = std::isfinite(v.prev[k]) ? v.pos[k] - v.prev[k] : 0.0f;
-                out[k] = v.pos[k] + way * own;
-            }
-        }
-    }
-}
-
-// Lights the picture in RT64's list, over the 3D area: the light of `r`
-// carried to the picture's camera and time, upsampled along the scene's
-// triangles (PathTraceComposePS).
-void composite(Gpu& g, plume::RenderCommandList* list, const Result& r, const Frame& f, double time, const VideoView& window) {
-    Params p = r.params;
-    float camera[16];
-    camera_at(f, time, camera);
-    invert(camera, p.picture_world_from_clip);
-    p.picture[0] = float(std::clamp(time - r.time, -2.0, 2.0));
-    p.picture[1] = g.upsample ? 1.0f : 0.0f;
-    Mapping map;
-    if (!compute_mapping(window, f, map)) map = r.map;
-    std::memcpy(p.window_rect, map.rect, sizeof(p.window_rect));
-    std::memcpy(p.overlay_map, map.to_overlay, sizeof(p.overlay_map));
-    // Where the game drew 2D over the scene: the shown frame's own (a wipe
-    // opens and closes), which counts its own triangles.
-    p.overlay_size[0] = f.fb_width, p.overlay_size[1] = f.fb_height;
-    const size_t cells = size_t(f.fb_width) * f.fb_height;
-    p.overlay_size[2] = cells != 0 && cells <= kMostOverlay && f.overlay.size() == cells ? 1u : 0u;
-    if (p.overlay_size[2] != 0 && g.overlay_of != f.number) {
-        uint32_t* to = static_cast<uint32_t*>(g.overlay_upload->map());
-        for (size_t i = 0; i < cells; i++) to[i] = f.overlay[i] >= f.triangles.size() && f.overlay[i] != 0 ? ~0u : f.overlay[i];
-        const plume::RenderRange cells_written(0, cells * 4);
-        g.overlay_upload->unmap(0, &cells_written);
-        list->barriers(plume::RenderBarrierStage::COPY, plume::RenderBufferBarrier(g.overlay.buffer.get(), plume::RenderBufferAccess::WRITE));
-        list->copyBufferRegion(plume::RenderBufferReference(g.overlay.buffer.get()), plume::RenderBufferReference(g.overlay_upload.get()), cells * 4);
-        list->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderBufferBarrier(g.overlay.buffer.get(), plume::RenderBufferAccess::READ));
-        g.overlay_of = f.number;
-    }
-    if (!g.places.now.empty()) {
-        const uint64_t bytes = g.places.now.size() * sizeof(float);
-        std::memcpy(g.places_upload->map(), g.places.now.data(), bytes);
-        const plume::RenderRange places_written(0, bytes);
-        g.places_upload->unmap(0, &places_written);
-        list->barriers(plume::RenderBarrierStage::COPY, plume::RenderBufferBarrier(g.places_now.buffer.get(), plume::RenderBufferAccess::WRITE));
-        list->copyBufferRegion(plume::RenderBufferReference(g.places_now.buffer.get()), plume::RenderBufferReference(g.places_upload.get()), bytes);
-        list->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderBufferBarrier(g.places_now.buffer.get(), plume::RenderBufferAccess::READ));
-    }
-    if (g.debug_view == 9) p.compose[2] = map.rect[0] + map.rect[2] * 0.5f;
-    // How the VI samples RT64's picture (VideoInterfacePS).
-    uint32_t filtering;
-    {
-        RT64::SharedQueueResources& shared = *g.app->sharedQueueResources;
-        std::lock_guard lock(shared.configurationMutex);
-        using Filtering = RT64::UserConfiguration::Filtering;
-        filtering = shared.userConfig.filtering == Filtering::Nearest ? 0u : shared.userConfig.filtering == Filtering::Linear ? 1u : 2u;
-    }
-    p.grid[0] = window.viewport.x, p.grid[1] = window.viewport.y;
-    p.grid[2] = window.texels_x, p.grid[3] = window.texels_y;
-    p.taps[0] = filtering;
-    std::memcpy(&p.taps[1], &g.fade, sizeof(float));
-    void* mapped = g.compose_params->map();
-    std::memcpy(mapped, &p, sizeof(p));
-    const plume::RenderRange written(0, sizeof(p));
-    g.compose_params->unmap(0, &written);
+// Lights the picture with the light of `a` and `b` (the moments around it;
+// the same one twice: that one's).
+void light_picture(Gpu& g, const halberd::tap::Picture& p, const Result& a, const Result& b, double time) {
+    LightParams l = {};
+    std::memcpy(l.world_from_target, p.world_from_target, sizeof(l.world_from_target));
+    traced_pixels(a, l.pixel_from_world[0], l.widths[0]);
+    traced_pixels(b, l.pixel_from_world[1], l.widths[1]);
+    l.sizes[0] = a.params.size[0], l.sizes[1] = a.params.size[1];
+    l.sizes[2] = b.params.size[0], l.sizes[3] = b.params.size[1];
+    l.times[0] = float(time - a.time), l.times[1] = float(time - b.time);
+    l.times[2] = &a == &b ? 0.0f : float(std::clamp((time - a.time) / std::max(b.time - a.time, 1e-6), 0.0, 1.0));
+    l.times[3] = 1.0f;
+    l.widths[2] = g.debug_view == 9 ? p.width * 0.5f : 1e9f;
+    const bool debug = g.debug_view != 0 && g.debug_view != 9;
+    l.widths[3] = debug ? 1.0f : 0.0f;
+    l.target[0] = p.width, l.target[1] = p.height;
+    std::memcpy(g.light_params->map(), &l, sizeof(l));
+    const plume::RenderRange written(0, sizeof(l));
+    g.light_params->unmap(0, &written);
 
     // (The last picture's list is done: RT64 waits for each.)
-    if (g.compose_timed) {
-        g.compose_queries->queryResults();
-        const uint64_t* t = g.compose_queries->getResults();
-        g.stat_compose += double(t[1] - t[0]) / 1e6;
+    if (g.light_timed) {
+        g.light_queries->queryResults();
+        const uint64_t* t = g.light_queries->getResults();
+        g.stat_light += double(t[1] - t[0]) / 1e6;
     }
-    list->barriers(plume::RenderBarrierStage::COMPUTE | plume::RenderBarrierStage::GRAPHICS,
-                   plume::RenderBufferBarrier(g.compose_params.get(), plume::RenderBufferAccess::READ));  // (ends the render pass)
-    list->resetQueryPool(g.compose_queries.get(), 0, 2);
-    list->writeTimestamp(g.compose_queries.get(), 0);
-    g.compose_timed = true;
-    const plume::RenderViewport viewport(0.0f, 0.0f, window.width, window.height);
-    const plume::RenderRect scissor(int32_t(map.rect[0]), int32_t(map.rect[1]), int32_t(map.rect[0] + map.rect[2]),
-                                    int32_t(map.rect[1] + map.rect[3]));
-    list->setViewports(viewport);
-    list->setScissors(scissor);
-    list->setGraphicsPipelineLayout(g.compose_layout.get());
-    list->setGraphicsDescriptorSet(r.compose_set.get(), 0);
-    list->setVertexBuffers(0, nullptr, 0, nullptr);
-    uint32_t mode[4] = {0, 0, 0, 0};
-    if (g.debug_view != 0 && g.debug_view != 9) {
-        mode[0] = 2;
-        list->setPipeline(g.debug.get());
-        list->setGraphicsPushConstants(0, mode);
-        list->drawInstanced(3, 1, 0, 0);
-    } else {
-        list->setPipeline(g.light.get());
-        list->setGraphicsPushConstants(0, mode);
-        list->drawInstanced(3, 1, 0, 0);
-    }
-    list->writeTimestamp(g.compose_queries.get(), 1);
-    // Leave the full image as RT64's VI draw had it (the menu sets its own).
-    list->setScissors(plume::RenderRect(0, 0, int32_t(window.width), int32_t(window.height)));
-}
+    const plume::RenderBufferStructuredView view(16);
+    g.light_set->setBuffer(0, g.light_params.get(), sizeof(LightParams));
+    g.light_set->setBuffer(1, a.output.buffer.get(), a.output.size, &view);
+    g.light_set->setBuffer(2, b.output.buffer.get(), b.output.size, &view);
+    g.light_set->setTexture(3, p.depth->texture.get(), plume::RenderTextureLayout::DEPTH_READ, p.depth->textureView.get());
 
-// The captured frame of the picture shown: one drawn into the framebuffer
-// the VI points at. The display-list thread runs ahead, so several kept
-// frames may have drawn there (the game cycles through its framebuffers).
-// RT64's workload ids count the frames as the captures do: the newest
-// capture's number less the newest workload id (read first; RT64 makes the
-// workload after the capture) maps the shown workload to its capture, within
-// a frame, which the framebuffer address settles.
-std::shared_ptr<const Frame> shown_frame(RT64::Application* app, uint32_t address, uint64_t workload) {
-    const uint64_t newest_workload = app->state->workloadId;
-    const std::shared_ptr<const Frame> newest = latest();
-    const std::vector<std::shared_ptr<const Frame>> drawn = drawn_into(address);
-    if (drawn.size() == 1) {
-        return drawn[0];
-    }
-    if (drawn.empty() || newest == nullptr) {
-        return newest != nullptr && newest->color_image == 0 ? newest : nullptr;  // (a capture that does not say where it drew)
-    }
-    const double want = double(workload) + (double(newest->number) - double(newest_workload)) - 0.5;
-    std::shared_ptr<const Frame> frame;
-    double best = 1e30;
-    for (const auto& d : drawn) {
-        const double dist = std::fabs(double(d->number) - want);
-        if (dist < best) {
-            best = dist;
-            frame = d;
-        }
-    }
-    return frame;
+    plume::RenderCommandList* list = p.list;
+    list->resetQueryPool(g.light_queries.get(), 0, 2);
+    list->writeTimestamp(g.light_queries.get(), 0);
+    g.light_timed = true;
+    list->setViewports(plume::RenderViewport(0.0f, 0.0f, p.width, p.height));
+    // (What the game's own 3D area is: a black border is not the scene's.)
+    list->setScissors(plume::RenderRect(0, 0, int32_t(std::ceil(p.width)), int32_t(std::ceil(p.height))));
+    list->setGraphicsPipelineLayout(g.light_layout.get());
+    list->setGraphicsDescriptorSet(g.light_set.get(), 0);
+    list->setVertexBuffers(0, nullptr, 0, nullptr);
+    list->setIndexBuffer(nullptr);
+    list->setPipeline(debug ? g.debug.get() : g.light.get());
+    list->drawInstanced(3, 1, 0, 0);
+    list->writeTimestamp(g.light_queries.get(), 1);
 }
 
 void log_stats(Gpu& g) {
@@ -2372,23 +1978,23 @@ void log_stats(Gpu& g) {
     std::lock_guard lock(g.mutex);
     const double n = std::max(g.stat_traced, 1), m = std::max(g.stat_shown, 1), seconds = ms_since(since) / 1000.0;
     fprintf(stdout,
-            "[halberd] path tracing: %ux%u (scale %.2f); %.1f traces/s, GPU ms: upload %.2f, trace %.2f, temporal %.2f, "
-            "filter %.2f, scenes built in %.2f ms a trace; %.1f pictures/s lit (%.2f ms each), render() %.2f ms (longest %.2f), light "
-            "%.3f frames away (furthest %.2f); %d waited for (%.1f ms), %d left as they are; %d of %d matrices not RT64's\n",
+            "[halberd] path tracing: %ux%u (scale %.2f); %.1f traces/s (%d a frame), GPU ms: upload %.2f, trace %.2f, temporal %.2f, "
+            "filter %.2f, scenes built in %.2f ms a trace; %.1f pictures/s lit (%.2f ms each), %d of %d between two traces, light "
+            "%.3f frames away (furthest %.2f), %d waited for (%.1f ms, longest %.1f), %d left as they are\n",
             g.width, g.height, g.fixed_scale > 0.0f ? g.fixed_scale : kLevels[g.level].scale, g.stat_traced / seconds,
-            g.stat_ms[kQueryUpload] / n, g.stat_ms[kQueryTrace] / n, g.stat_ms[kQueryTemporal] / n,
-            g.stat_ms[kQueryFilter] / n, g.stat_build / n, g.stat_shown / seconds, g.stat_compose / m, g.stat_wall / m, g.stat_longest,
-            g.stat_off / m, g.stat_worst, g.stat_waited, g.stat_wait, g.stat_missed, g.stat_unknown, g.stat_matrices);
+            std::min(g.per_frame, std::max(g.pictures, 1)), g.stat_ms[kQueryUpload] / n, g.stat_ms[kQueryTrace] / n,
+            g.stat_ms[kQueryTemporal] / n, g.stat_ms[kQueryFilter] / n, g.stat_build / n, g.stat_shown / seconds, g.stat_light / m,
+            g.stat_between, g.stat_shown, g.stat_off / m, g.stat_worst, g.stat_waited, g.stat_wait, g.stat_longest, g.stat_missed);
     fflush(stdout);
     std::fill(std::begin(g.stat_ms), std::end(g.stat_ms), 0.0);
-    g.stat_build = g.stat_wall = g.stat_wait = g.stat_off = g.stat_worst = g.stat_longest = g.stat_compose = 0.0;
-    g.stat_traced = g.stat_shown = g.stat_missed = g.stat_waited = g.stat_matrices = g.stat_unknown = 0;
+    g.stat_build = g.stat_wait = g.stat_off = g.stat_worst = g.stat_longest = g.stat_light = 0.0;
+    g.stat_traced = g.stat_shown = g.stat_missed = g.stat_waited = g.stat_between = 0;
     since = Clock::now();
 }
 
 }  // namespace
 
-void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer) {
+void halberd::pt::light(const halberd::tap::Picture& p) {
     if (!enabled()) {
         if (g_gpu != nullptr && g_gpu->now >= 0.0) {
             std::lock_guard lock(g_gpu->mutex);
@@ -2398,108 +2004,115 @@ void halberd::pt::render(RT64::Application* app, plume::RenderCommandList* list,
         }
         return;
     }
-    if (g_failed || app == nullptr || list == nullptr || framebuffer == nullptr) {
+    if (g_failed) {
         return;
     }
-    if (g_gpu == nullptr && !init(app)) {
+    if (g_gpu == nullptr && !init(p.app)) {
         g_failed = true;
         return;
     }
     Gpu& g = *g_gpu;
-    const Clock::time_point wall = Clock::now();
     log_stats(g);
-
-    RT64::PresentQueue& queue = *app->presentQueue;
-    const size_t presents = queue.presents.size();
-    const uint64_t workload = queue.presents[(size_t(queue.threadCursor) + presents - 1) % presents].workloadId;
-    if (workload != g.pace.workload) {
-        g.picture_index = 0;
-        pace_frame(g, g.pace, workload);
-    } else {
-        g.picture_index++;
-    }
-    const RT64::VI& vi = queue.viHistory.top().vi;
-    if (!vi.visible()) {
-        skipped(g, "the VI shows nothing");
+    if (!light_pipelines(g, p.color->format, p.color->multisampling)) {
+        fprintf(stderr, "[halberd] path tracing: could not create the last pass's pipelines; off\n");
+        g_failed = true;
         return;
     }
-    const std::shared_ptr<const Frame> frame = shown_frame(app, vi.fbAddress(), workload);
-    if (frame == nullptr) {
-        skipped(g, "no captured frame drew the framebuffer shown");
+    std::shared_ptr<const Frame> frame;
+    {
+        std::lock_guard lock(g_frame_mutex);
+        for (const auto& f : g_frames) {
+            if (f != nullptr && f->workload == p.workload) frame = f;
+        }
+    }
+    if (frame == nullptr || frame->triangles.empty()) {
+        skipped(g, frame == nullptr ? "its frame was not captured" : "no scene was captured");
         return;
     }
-    if (g.places.of != frame->number) {
-        read_places(g, *frame, workload);
-    }
-    const float weight = picture_weight(g, g.pace);
-    const double time = double(frame->number) - 1.0 + double(weight);
-    const VideoView window = video_view(g, vi, framebuffer);
-    Mapping map;
-    if (frame->triangles.empty() || !compute_mapping(window, *frame, map)) {
-        skipped(g, "no 3D area (viewport) to light");
-        return;
-    }
+    Target target;
+    target.width = p.width, target.height = p.height;
+    target.scale_x = p.scale_x, target.scale_y = p.scale_y;
+    target.game_width = float(p.game_width);
+    target.shown_height = float(p.app->sharedQueueResources->swapChainHeight);
+    const double time = double(frame->number) - 1.0 + double(p.weight);
+    const bool between = p.rate > p.original_rate && p.original_rate > 0;
+    const double step_ms = between ? 1000.0 / p.rate : p.original_rate > 0 ? 1000.0 / p.original_rate : 33.3;
+    const Clock::time_point start = Clock::now();
 
     std::unique_lock lock(g.mutex);
-    g.now = time;
-    g.step = g.pace.original != 0 && g.pace.target > g.pace.original ? double(g.pace.original) / double(g.pace.target) : 1.0;
-    const double since = std::chrono::duration<double, std::milli>(wall - g.last_picture).count();
-    g.last_picture = wall;
-    g.period_ms += (std::min(since, 100.0) - g.period_ms) * 0.05;
-    // The display's rate comes first: when pictures come later than they
-    // should, light is traced less often (and carried to the pictures in
-    // between), and more often again when they do not.
-    if (g.pace.target > g.pace.original && g.pace.original != 0) {
-        const double late = g.period_ms * double(g.pace.target) / 1000.0;
-        g.spacing_ms = std::clamp(g.spacing_ms * (late > 1.12 ? 1.01 : late < 1.05 ? 0.998 : 1.0), 1000.0 / 75.0, 1000.0 / 30.0);
+    if (g.drawn != frame->number) {
+        const double ms = std::chrono::duration<double, std::milli>(start - g.drawn_at).count();
+        if (frame->number == g.drawn + 1 && ms < 150.0) g.game_ms += (ms - g.game_ms) * 0.05;
+        g.drawn = frame->number;
+        g.drawn_at = start;
+        g.first_weight = p.weight;
     }
-    g.window = window;
-    auto nearest = [&] {
-        int found = -1;
+    g.now = time;
+    g.target = target;
+    g.pictures = between ? int(std::ceil(double(p.rate) / p.original_rate - 1e-3)) : 1;
+    // The traced moments around the picture's.
+    int found[2];
+    auto look = [&] {
+        found[0] = found[1] = -1;
         for (int i = 0; i < kResults; i++) {
             const Result& r = g.results[i];
-            if (!r.ready || (found >= 0 && std::fabs(g.results[found].time - time) <= std::fabs(r.time - time))) continue;
-            if (std::fabs(r.time - time) < (g.wait ? 1e-3 : 3.0)) found = i;
+            if (!r.ready || std::fabs(r.time - time) > 3.0) continue;
+            const int side = r.time <= time + 1e-4 ? 0 : 1;
+            int& f = found[side];
+            if (f >= 0 && std::fabs(g.results[f].time - time) <= std::fabs(r.time - time)) continue;
+            // (Light of another place is none for this one.)
+            if (same_place(*r.gpu->scene->frame, *frame)) f = i;
         }
-        // (Light of another place is none for this one.)
-        if (found >= 0 && !same_place(*g.results[found].gpu->scene->frame, *frame)) found = -1;
-        return found;
     };
-    int found = nearest();
-    if (found < 0) {
-        const Clock::time_point t0 = Clock::now();
+    const auto exact = [&] { return found[0] >= 0 && std::fabs(g.results[found[0]].time - time) < 1e-3; };
+    look();
+    g.wake.notify_all();
+    bool waited = false;
+    if (g.wait ? !exact() : found[0] < 0 && found[1] < 0) {
+        // A new place (or HALBERD_PT_WAIT): its first picture waits for its light.
         g.exact = time;
         g.wake.notify_all();
-        g.traced.wait_for(lock, std::chrono::milliseconds(g.wait ? 2000 : 150), [&] { return g.exact < 0.0; });
+        g.traced.wait_for(lock, std::chrono::milliseconds(g.wait ? 3000 : 200), [&] { return g.exact < 0.0; });
         g.exact = -1.0;
-        g.stat_wait += ms_since(t0);
-        g.stat_waited++;
-        found = nearest();
+        waited = true;
+        look();
+    } else if (!g.wait && found[1] < 0 && !exact()) {
+        // The next moment's light is on its way: as long as RT64 has time
+        // for this picture (it leaves out the ones that come late).
+        const double turn = between ? std::round((p.weight - g.first_weight) * p.rate / p.original_rate) : 0.0;
+        const double until = std::min((turn + 0.55) * step_ms, turn * step_ms + 8.0);
+        const auto deadline = g.drawn_at + std::chrono::microseconds(int64_t(until * 1000.0));
+        while (found[1] < 0 && !exact() && Clock::now() < deadline) {
+            waited = true;
+            g.traced.wait_until(lock, deadline);
+            look();
+        }
     }
-    g.wake.notify_all();
-    if (found < 0) {
-        g.fade = 0.0f;
+    if (waited) {
+        const double ms = ms_since(start);
+        g.stat_waited++;
+        g.stat_wait += ms;
+        g.stat_longest = std::max(g.stat_longest, ms);
+    }
+    if (found[0] < 0) found[0] = found[1];
+    if (found[1] < 0 || exact()) found[1] = found[0];
+    if (found[0] < 0) {
         skipped(g, "its light is not there yet");
         return;
     }
-    g.showing = found;
-    g.fade = std::min(g.fade + float(since) / 250.0f, 1.0f);
-    const Result& r = g.results[found];
-    const double off = std::fabs(r.time - time);
+    g.showing[0] = found[0], g.showing[1] = found[1];
+    const Result &a = g.results[found[0]], &b = g.results[found[1]];
+    const double off = std::min(std::fabs(a.time - time), std::fabs(b.time - time));
     g.stat_off += off;
     g.stat_worst = std::max(g.stat_worst, off);
+    g.stat_between += &a != &b ? 1 : 0;
     g.stat_shown++;
     lock.unlock();
-    place_vertices(g, *r.gpu->scene->frame, *frame, time);
     if (g.log) {
-        fprintf(stdout, "pt: picture %d/%u of workload %llu, frame %llu: %.3f lit with %.3f (%d Hz of %d), %.1f ms after the last\n",
-                g.picture_index, g.pace.count, (unsigned long long)workload, (unsigned long long)frame->number, time, r.time,
-                int(g.pace.original), int(g.pace.target), since);
+        fprintf(stdout, "pt: frame %llu: %.3f lit with %.3f and %.3f, %.1f ms into it\n", (unsigned long long)frame->number, time, a.time, b.time,
+                std::chrono::duration<double, std::milli>(Clock::now() - g.drawn_at).count());
     }
-    composite(g, list, r, *frame, time, window);
-    const double ms = ms_since(wall);
-    g.stat_wall += ms;
-    g.stat_longest = std::max(g.stat_longest, ms);
+    light_picture(g, p, a, b, time);
 }
 
 void halberd::pt::shutdown() {
@@ -2514,7 +2127,6 @@ void halberd::pt::shutdown() {
     if (g_gpu->tracer.joinable()) {
         g_gpu->tracer.join();
     }
-    g_gpu->watch.end();
     g_gpu->builder.stop();
     delete g_gpu;
     g_gpu = nullptr;

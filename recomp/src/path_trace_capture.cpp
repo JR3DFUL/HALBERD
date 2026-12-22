@@ -482,7 +482,7 @@ struct Stats {
 
 class Capturer {
 public:
-    void run(uint8_t* rdram, uint32_t dl, uint32_t ucode_data);
+    void run(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, uint64_t workload);
 
 private:
     void reset_frame();
@@ -2444,7 +2444,7 @@ std::vector<uint64_t> dump_frames() {
     return out;
 }
 
-void Capturer::run(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
+void Capturer::run(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, uint64_t workload) {
     static const bool stats_on = [] {
         const char* v = std::getenv("HALBERD_PT_STATS");
         return v != nullptr && std::strcmp(v, "0") != 0;
@@ -2457,6 +2457,7 @@ void Capturer::run(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) {
     reset_frame();
     walk(dl, ucode_data);
     finish();
+    frame_->workload = workload;
     std::shared_ptr<const Frame> done = frame_;
     publish(done);
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
@@ -2502,6 +2503,6 @@ Capturer g_capturer;  // the display-list thread's
 
 } // namespace
 
-void halberd::pt::capture(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data) {
-    g_capturer.run(rdram, dl_address, ucode_data);
+void halberd::pt::capture(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data, uint64_t workload) {
+    g_capturer.run(rdram, dl_address, ucode_data, workload);
 }
