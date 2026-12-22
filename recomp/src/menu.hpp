@@ -31,6 +31,10 @@ namespace halberd {
 
 // ------------------------------------------------------------ main thread
 bool menu_open();
+// The game's loop, once per game update: with menu_pauses_game it waits here
+// while the menu is open.
+void menu_hold_game();
+bool menu_holds_game();  // it is waiting there now
 void menu_set_open(bool open);
 // Opens/closes the menu on its hotkey or a controller's Back button, and
 // while it is open hands keyboard, mouse and controller events to it.

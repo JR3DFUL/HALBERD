@@ -60,10 +60,12 @@ struct Hotkey {
     uint8_t mods = 0;
     int scancode = 0;
     std::string text;  // as written in the file, for messages
+    bool operator==(const Hotkey&) const = default;
 };
 
 struct Settings {
     // [window]
+    bool menu_pauses_game = false;  // the game waits while the menu is open (menu.cpp, menu_hold_game)
     int window_width = 960;
     int window_height = 720;
     bool fullscreen = false;
@@ -144,6 +146,8 @@ struct Settings {
     std::vector<Hotkey> hotkey_fullscreen;
     std::vector<Hotkey> hotkey_quit;
     std::vector<Hotkey> hotkey_menu;
+
+    bool operator==(const Settings&) const = default;
 };
 
 // The settings in effect. Filled once by load_settings() on the main thread

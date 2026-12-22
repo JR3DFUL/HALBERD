@@ -7,9 +7,11 @@
 #include "menu.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <thread>
 #include <cfloat>
 #include <cmath>
 #include <cstdio>
@@ -34,6 +36,8 @@
 namespace {
 
 std::atomic<bool> g_open{false};
+std::atomic<bool> g_holding{false};  // menu_hold_game has the game waiting
+std::atomic<uint32_t> g_settings_changes{0};  // settings changed while it was open (menu_hold_game)
 std::atomic<bool> g_popup_open{false};  // a drop-down list is open (present thread -> main thread)
 std::atomic<bool> g_typing{false};      // a text box has the keyboard (present thread -> main thread)
 std::atomic<bool> g_clipboard_wanted{false};  // "Paste": the main thread reads it (menu_main_thread)
@@ -919,6 +923,13 @@ void open_folder(const std::filesystem::path& folder) {
     SDL_OpenURL(url.c_str());
 }
 
+// Alphabetical, capitals or not.
+bool name_before(const std::string& a, const std::string& b) {
+    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](unsigned char x, unsigned char y) {
+        return std::tolower(x) < std::tolower(y);
+    });
+}
+
 // How a number option reads; the mods HALBERD comes with say more.
 std::string number_format(const std::string& mod, const std::string& option, const recomp::config::ConfigOptionNumber& n) {
     static const std::map<std::pair<std::string, std::string>, const char*> kFormats = {
@@ -930,11 +941,13 @@ std::string number_format(const std::string& mod, const std::string& option, con
     return "%." + std::to_string(std::clamp(n.precision, 0, 6)) + "f" + (n.percent ? "%%" : "");
 }
 
-// A mod's options, as its mod.json's config_schema has them.
+// A mod's options from its mod.json's config_schema, by name.
 void mod_option_rows(const std::string& id) {
     namespace rc = recomp::config;
     namespace rm = recomp::mods;
-    for (const rc::ConfigOption& o : rm::get_mod_config_schema(id).options) {
+    std::vector<rc::ConfigOption> options = rm::get_mod_config_schema(id).options;
+    std::stable_sort(options.begin(), options.end(), [](const auto& a, const auto& b) { return name_before(a.name, b.name); });
+    for (const rc::ConfigOption& o : options) {
         if (o.hidden) continue;
         const rc::ConfigValueVariant value = rm::get_mod_config_value(id, o.id);
         std::optional<rc::ConfigValueVariant> changed;
@@ -982,7 +995,8 @@ void mod_option_rows(const std::string& id) {
 }
 
 void page_mods() {
-    const std::vector<halberd::ModInfo> mods = halberd::mods_list();
+    std::vector<halberd::ModInfo> mods = halberd::mods_list();
+    std::stable_sort(mods.begin(), mods.end(), [](const auto& a, const auto& b) { return name_before(a.name, b.name); });
     const std::vector<std::string> order = halberd::mods_load_order();
     if (Rows rows{"##mods"}) {
         for (size_t i = 0; i < mods.size(); i++) {
@@ -1447,6 +1461,11 @@ void reset_settings(halberd::Settings& s) {
 
 void page_general(halberd::Settings& s) {
     page_audio(s);
+    section("Menu");
+    if (Rows rows{"##menu"}) {
+        row("Menu Pauses Game");
+        ImGui::Checkbox("##menupauses", &s.menu_pauses_game);
+    }
     section("HALBERD");
     const std::filesystem::path data = halberd::options().data_dir;
     if (Rows rows{"##about"}) {
@@ -1573,6 +1592,38 @@ bool restart_needed(const halberd::Settings& s) {
 
 bool halberd::menu_open() {
     return g_open.load();
+}
+
+// Held here nothing of the game runs, its sound included (its threads take
+// turns), while the last picture is shown again and again with the menu over
+// it (update_screen in rt64_context.cpp).
+// A changed setting is only seen in a new picture, so the game goes on for
+// kChangeUpdates after each change.
+void halberd::menu_hold_game() {
+    constexpr int kChangeUpdates = 4;
+    static int go_on = 0;
+    static uint32_t seen = 0;
+    auto changed = [] {
+        const uint32_t now = g_settings_changes.load();
+        if (now == seen) return false;
+        seen = now;
+        go_on = kChangeUpdates;
+        return true;
+    };
+    changed();
+    if (go_on > 0) {
+        go_on--;
+        return;
+    }
+    while (g_open.load() && settings().menu_pauses_game && !quit_requested() && !changed()) {
+        g_holding.store(true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    }
+    g_holding.store(false);
+}
+
+bool halberd::menu_holds_game() {
+    return g_holding.load();
 }
 
 void halberd::menu_set_open(bool open) {
@@ -1854,6 +1905,10 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         static const char* const kTabs[kTabCount] = {"Display", "Mods", "Cheats", "Controls", "General"};
         halberd::Settings& s = settings_for_menu();
         take_caught(s);
+        if (static halberd::Settings shown = s; !(shown == s)) {
+            shown = s;
+            g_settings_changes.fetch_add(1);
+        }
         const float footer = font * 2.6f;
         if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_FittingPolicyShrink)) {
             for (int i = 0; i < kTabCount; i++) {

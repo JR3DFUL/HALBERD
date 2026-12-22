@@ -78,6 +78,7 @@
 #include <setjmp.h>
 
 #include "halberd.hpp"
+#include "menu.hpp"
 #include "path_trace.hpp"
 #include "settings.hpp"
 
@@ -212,6 +213,10 @@ struct EntryHook {
     const char* func;
     HookFunc* hook;
 };
+void hook_update(uint8_t* rdram, recomp_context* ctx) {
+    halberd::achievements_frame(rdram, ctx);
+    halberd::menu_hold_game();
+}
 constexpr EntryHook kEntryHooks[] = {
     {"dma_overlay_load", hook_dma_overlay_load},
     {"game_tick", hook_test_attach},  // HALBERD_TEST_* aids (test_aids.cpp)
@@ -220,7 +225,7 @@ constexpr EntryHook kEntryHooks[] = {
     {"func_80003DC0", halberd::input_sync_game_ports},  // the game's players from its ports, each frame (input.cpp)
     {"func_80170D88_ovl3", hook_infinite_flight},       // puffed-up Kirby, each frame (above)
     {"fatal_printf", hook_fatal_printf},  // (above)
-    {"func_80000510", halberd::achievements_frame},  // gtlMain's stack check: once per game update (achievements.cpp)
+    {"func_80000510", hook_update},  // gtlMain's stack check: once per game update (achievements.cpp)
 };
 
 // Run a host function instead of a game function: `hook` (when it returns

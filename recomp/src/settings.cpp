@@ -54,6 +54,8 @@ fullscreen = false
 # never tears. false only takes effect where the driver offers an immediate
 # (unsynchronised) present mode.
 vsync = true
+# The game waits while HALBERD's menu (Esc) is open.
+menu_pauses_game = false
 
 [graphics]
 # Rendering API: "auto", "vulkan", "d3d12" (Windows only), "metal" (macOS
@@ -620,6 +622,7 @@ private:
         get_int("window", "height", s_.window_height, 120, 16384);
         get_bool("window", "fullscreen", s_.fullscreen);
         get_bool("window", "vsync", s_.vsync);
+        get_bool("window", "menu_pauses_game", s_.menu_pauses_game);
     }
 
     void graphics() {
@@ -1083,6 +1086,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     auto boolean = [](bool v) { return std::string(v ? "true" : "false"); };
     add(a.fullscreen != b.fullscreen, "window", "fullscreen", boolean(b.fullscreen));
     add(a.vsync != b.vsync, "window", "vsync", boolean(b.vsync));
+    add(a.menu_pauses_game != b.menu_pauses_game, "window", "menu_pauses_game", boolean(b.menu_pauses_game));
     add(a.api != b.api, "graphics", "api", quoted(enum_name(kApiNames, b.api)));
     add(a.resolution != b.resolution, "graphics", "resolution", quoted(enum_name(kResolutionNames, b.resolution)));
     add(a.resolution_scale != b.resolution_scale, "graphics", "resolution_scale", float_text(b.resolution_scale));

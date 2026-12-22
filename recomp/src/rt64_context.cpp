@@ -692,7 +692,13 @@ public:
         apply_menu_changes();
         update_vi_shadow();
         note_frame_length();
+        // RT64 shows a picture when the game sends one. With the game held by
+        // the menu none comes, so RT64 draws the last one again, as it does
+        // when its debugger pauses.
+        bool& paused = app_->state->debuggerInspector.paused;
+        paused = halberd::menu_holds_game();
         app_->updateScreen();
+        paused = false;
         log_frame_rates();
     }
 

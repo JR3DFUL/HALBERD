@@ -1517,7 +1517,10 @@ Mouse, keyboard (arrows, Enter or the game's A key to choose, its B key
 back, its L / R keys switch pages: X, C, A, S unless rebound) and
 controller (D-pad or stick, A, B, L / R) all work. While the menu is
 open the game keeps running but sees no keyboard or controller input, so
-pause the game first (START) if Kirby is in danger.
+pause the game first (START) if Kirby is in danger, or turn on Menu Pauses
+Game on the General page (`[window] menu_pauses_game`): the game, its sound
+too, then waits while the menu is open, but for a few frames after each
+change, so that it shows.
 
 How it is drawn: RT64 calls a host draw hook (`RT64::SetRenderHooks`) on
 its present thread after the game's image, and `src/menu_render.cpp`
