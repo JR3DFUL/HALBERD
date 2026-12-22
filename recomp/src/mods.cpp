@@ -707,6 +707,27 @@ std::vector<halberd::ModInfo> halberd::mods_list() {
     return g_mods;
 }
 
+bool halberd::mods_rom_patched() {
+    return !g_patch.empty();
+}
+
+std::vector<std::pair<std::string, fs::path>> halberd::mods_on() {
+    std::vector<std::string> ids;
+    const std::vector<std::string> ordered = mods_load_order();
+    for (const ModInfo& m : mods_list()) {
+        if (m.id.empty() || !mod_enabled(m.id) || std::find(ordered.begin(), ordered.end(), m.id) != ordered.end()) continue;
+        if (m.patch && m.id != g_patch) continue;
+        ids.insert(m.id == g_patch ? ids.begin() : ids.end(), m.id);
+    }
+    ids.insert(ids.end(), ordered.rbegin(), ordered.rend());
+    std::vector<std::pair<std::string, fs::path>> on;
+    for (std::string& id : ids) {
+        const fs::path path = rm::get_mod_filename(id);
+        on.emplace_back(std::move(id), path);
+    }
+    return on;
+}
+
 // The mods with code that are on, in the order they load.
 std::vector<std::string> halberd::mods_load_order() {
     std::vector<std::pair<size_t, std::string>> list;

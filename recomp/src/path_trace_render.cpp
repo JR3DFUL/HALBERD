@@ -558,6 +558,10 @@ void aim_sun(Scene& s, SunAim& aim) {
         float emission;
         std::memcpy(&emission, &m[6], 4);
         if (!(emission > 0.0f) || m[0] == ~0u) return;
+        if (m[7] != 0u) {
+            for (int k = 0; k < 3; k++) glare[k] += float((m[7] >> (8 * k)) & 0xFF) / 255.0f * emission;
+            return;
+        }
         std::array<float, 3>& mean = emitted[m[0]];
         if (mean[0] < 0.0f) {
             const uint32_t* t = &s.tex_info[size_t(m[0]) * 4];
@@ -602,7 +606,7 @@ void aim_sun(Scene& s, SunAim& aim) {
         p.off = std::max(s.extent * 2e-5f, at * 2e-4f);
         p.two_sided = (s.tri_info[size_t(tri) * 4 + 3] & kTriTwoSided) != 0;
         points.push_back(p);
-        whites += f.shiver_star && white(tri) ? 1 : 0;  // (elsewhere white is stone)
+        whites += f.snow && white(tri) ? 1 : 0;  // (elsewhere white is stone)
         shine(tri);
     }
     for (int k = 0; k < 3; k++) {
@@ -958,7 +962,7 @@ std::shared_ptr<Scene> prepare(std::shared_ptr<const pt::Frame> frame, SunAim& a
         std::memcpy(&alpha_ref, &m.alpha_ref, 4);
         std::memcpy(&emission, &m.emission, 4);
         scene->materials.insert(scene->materials.end(), {textured ? uint32_t(m.texture) : 0xFFFFFFFFu, m.flags, alpha_ref,
-                                                         m.color, m.shade, m.fog, emission, 0u});
+                                                         m.color, m.shade, m.fog, emission, m.emission_color});
         mat_word[i] = i | ((m.flags & pt::kCutout) ? kTriCutout : 0u) | ((m.flags & (pt::kNoShadow | pt::kCloud)) ? kTriNoShadow : 0u) |
                       ((m.flags & pt::kTwoSided) ? kTriTwoSided : 0u);
     }
@@ -1259,6 +1263,7 @@ struct LightParams {
     float times[4];
     float widths[4];
     float target[4];
+    float look[4];
 };
 
 // Must match PathTraceFarVS.hlsl's FarCB.
@@ -1852,12 +1857,13 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
     const float warm[3] = {1.0f - 0.1f * scene->snow, 1.0f - 0.03f * scene->snow, 1.0f + 0.1f * scene->snow};
     const float cold[3] = {1.0f - 0.3f * scene->snow, 1.0f - 0.05f * scene->snow, 1.0f + 0.3f * scene->snow};
     const float sky_luma = luma(scene->sky_color);
+    const halberd::lighting::Look& look = scene->frame->look;
     for (int i = 0; i < 3; i++) {
         const float tinted = 1.0f + (std::min(sky_hue[i], 2.0f) - 1.0f) * g.tint;
         p.sun_color[i] = g.sun * (1.0f + (sun_hue[i] - 1.0f) * 0.4f) * warm[i];
-        p.sky_color[i] = g.sky * (sky_luma + (scene->sky_color[i] - sky_luma) * g.sky_tint) * cold[i];
-        p.ambient[i] = (g.ambient + scene->fill) * tinted * cold[i] + scene->glare[i];
-        p.bounce_light[i] = g.bounce_ambient * tinted;
+        p.sky_color[i] = g.sky * look.sky * (sky_luma + (scene->sky_color[i] - sky_luma) * g.sky_tint) * cold[i];
+        p.ambient[i] = (g.ambient + scene->fill) * look.sky * tinted * cold[i] + scene->glare[i];
+        p.bounce_light[i] = g.bounce_ambient * look.bounce * tinted;
     }
     // The sun is as strong as it takes: what it shines on in full is as
     // bright as the game has it, whatever way it faces here.
@@ -1866,8 +1872,9 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
         const float gain = std::clamp((g.sunlit - rest) / (luma(p.sun_color) * scene->facing), 1.0f, g.most_sun);
         for (int i = 0; i < 3; i++) p.sun_color[i] *= gain;
     }
+    for (int i = 0; i < 3; i++) p.sun_color[i] *= look.sun;
     p.ambient[3] = g.eye;
-    p.bounce_light[3] = g.bounce;
+    p.bounce_light[3] = g.bounce * look.bounce;
     p.sun_color[3] = scene->extent * g.sky_length;
     p.sky_color[3] = scene->extent * 2e-5f;
     std::memcpy(p.viewport, f.viewport, sizeof(p.viewport));
@@ -1900,7 +1907,7 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
                    : settings.texture_filter == halberd::TextureFilter::N64 ? 4u : 0u);
     p.counts[3] = g.parity;
     p.debug[0] = g.debug_view == 9 ? 0u : g.debug_view;
-    p.colour[0] = g.bounce_hue;
+    p.colour[0] = g.bounce_hue * look.bounce_color;
     p.colour[1] = float(glows.size());
     p.colour[2] = g.glow;
     p.colour[3] = g.glow_own;
@@ -2143,6 +2150,7 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Frame& frame, c
     l.widths[2] = g.debug_view == 9 ? p.width * 0.5f : 1e9f;
     l.widths[3] = g.debug_view != 0 && g.debug_view != 9 ? 1.0f : 0.0f;
     l.target[0] = p.width, l.target[1] = p.height;
+    l.look[0] = frame.look.highlights, l.look[1] = frame.look.shade_color;
 
     // (The last picture's list is done: RT64 waits for each.)
     if (g.light_timed) {

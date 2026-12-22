@@ -232,6 +232,11 @@ endif()
 
 # Mods written in C++ (src/native_mods.hpp): a folder's code is in the program
 # if the folder is there.
+# HALBERD's own lighting.toml, built in (src/lighting.cpp).
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/lighting.toml")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/lighting.toml" HALBERD_LIGHTING)
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/lighting_defaults.hpp"
+     CONTENT "constexpr char kDefaults[] = R\"lighting(@HALBERD_LIGHTING@)lighting\";\n" @ONLY)
 file(GLOB HALBERD_MOD_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/mods/*/src/*.cpp")
 
 add_executable(halberd-recomp
@@ -248,6 +253,7 @@ add_executable(halberd-recomp
     src/s2dex_bg_copy.cpp
     src/texture_filter.cpp
     src/kirby_looks.cpp
+    src/lighting.cpp
     src/kirby_draw.cpp
     src/native_mods.cpp
     ${HALBERD_MOD_SOURCES}

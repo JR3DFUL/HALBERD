@@ -20,6 +20,7 @@ struct LightCB {
     float4 times;               // how many of the game's frames the picture is after either moment; how much of the second one's light; how much light there is
     float4 widths;              // how wide a traced pixel is at w = 1, for either moment; x to be lit up to; 1: a debug view, as it is
     float4 target;              // width, height; 1: some of the level's far side is lit too (gFar)
+    float4 look;                // how pale highlights go, how much colour the shade has (lighting.toml)
 };
 ConstantBuffer<LightCB> gLight : register(b1);
 StructuredBuffer<float4> gFirst : register(t2);   // 3 x pixels: factor + what is there (-1 nothing, 0 still, 1 moving); place + which way it faces; how far it goes in one of the game's frames
@@ -173,19 +174,20 @@ float3 lightOf(uint which, float3 p, float3 n) {
 }
 
 float3 toned(float3 colour, float3 factor) {
-    const float light = max(dot(factor, float3(0.299f, 0.587f, 0.114f)), 1e-3f);
+    float light = max(dot(factor, float3(0.299f, 0.587f, 0.114f)), 1e-3f);
+    float3 tint = factor / light;
+    light = (light > 1.0f) ? 1.0f + (light - 1.0f) * gLight.look.x : light;
     const float high = max(max(colour.r, max(colour.g, colour.b)), 1e-4f);
     const float over = saturate((light - 1.06f) * 4.0f), under = saturate(1.0f - light);
     // The weaker parts, next to the strongest: nearer to it in a highlight
     // (not a pure red's or green's: it would turn orange or yellow), further from it in the shade.
-    float3 hue = pow(max(colour / high, 1e-4f), 1.0f + 1.5f * under);
+    float3 hue = pow(max(colour / high, 1e-4f), 1.0f + 1.5f * under * gLight.look.y);
     hue += (1.0f - hue) * hue * hue * over;
     // Pink, skin and white have a rosy shade, not a grey one, nor much of the
     // yellow that comes off a path.
     const float3 own = colour / high;
     const float rosy = smoothstep(0.8f, 1.0f, own.r) * smoothstep(0.35f, 0.65f, own.b);
-    hue *= lerp(1.0f, float3(1.0f, 0.74f, 0.9f), rosy * saturate((1.15f - light) * 2.2f));
-    float3 tint = factor / light;
+    hue *= lerp(1.0f, float3(1.0f, 0.74f, 0.9f), rosy * saturate((1.15f - light) * 2.2f * gLight.look.y));
     tint.b = lerp(tint.b, max(tint.b, 1.0f), 0.7f * rosy * smoothstep(0.6f, 0.85f, tint.b));
     // The strongest: brighter up to where it is full, darker less than the light is.
     const float knee = 0.9f, rest = 1.0f - knee;

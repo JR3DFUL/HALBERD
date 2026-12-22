@@ -89,6 +89,7 @@ struct PlayerInput {
 struct Settings {
     // [window]
     bool menu_pauses_game = false;  // the game waits while the menu is open (menu.cpp, menu_hold_game)
+    int menu_scale = 100;           // percent
     int window_width = 960;
     int window_height = 720;
     bool fullscreen = false;

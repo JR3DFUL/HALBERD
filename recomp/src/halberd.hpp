@@ -395,6 +395,9 @@ namespace halberd {
     void mods_game_starts();   // game thread, the game's entry point
     // The menu's: a mod's options are librecomp's (get_mod_config).
     std::vector<ModInfo> mods_list();
+    // The mods that are on and where they are: a ROM hack first, then from the bottom of the menu's order to the top.
+    std::vector<std::pair<std::string, std::filesystem::path>> mods_on();
+    bool mods_rom_patched();   // a ROM hack is on
     bool mod_enabled(const std::string& id);
     std::string mod_option_line(const std::string& id, const std::string& option);  // (mods.cpp, "options_from")
     void mod_option_unread(const std::string& id, const std::string& option);

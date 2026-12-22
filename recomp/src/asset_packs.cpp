@@ -17,6 +17,8 @@
 #include <cinttypes>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -29,12 +31,14 @@
 
 #include "asset_packs.hpp"
 #include "halberd.hpp"
+#include "lighting.hpp"
 #include "settings.hpp"
 
 namespace {
 
 namespace fs = std::filesystem;
 
+constexpr const char* kNothing = "No textures or lighting found in it.";
 std::map<std::string, std::string> g_problems;  // by pack, from the last load
 std::atomic<bool> g_dumping{false};
 
@@ -152,7 +156,9 @@ std::vector<Pack> list() {
         const auto at = std::find(there.begin(), there.end(), name);
         if (at == there.end()) continue;  // (gone: its place is kept)
         const auto why = g_problems.find(name);
-        packs.push_back({name, true, why == g_problems.end() ? "" : why->second});
+        std::string problem = why == g_problems.end() ? "" : why->second;
+        if (lighting::has(name) && (problem.empty() || problem == kNothing)) problem = lighting::problem(name);
+        packs.push_back({name, true, std::move(problem)});
         there.erase(at);
     }
     for (const std::string& name : there) packs.push_back({name, false, ""});
@@ -210,7 +216,7 @@ void load(RT64::TextureCache& cache, const fs::path& under) {
             if (names[i].empty()) continue;
             add_named(map, i);
             const size_t count = map.fileSystemResolvedPaths[i].size();
-            if (count == 0) g_problems[names[i]] = "No textures found in it.";
+            if (count == 0) g_problems[names[i]] = kNothing;
             fprintf(stdout, "[halberd] assets: %s, %zu textures\n", names[i].c_str(), count);
         }
         fflush(stdout);
@@ -249,7 +255,32 @@ bool add_under(RT64::TextureCache& cache, uint64_t hash, const std::string& file
     return cache.addReplacement(hash, file, RT64::ReplacementShift::None);
 }
 
+bool read(const fs::path& pack, const char* file, std::string& text) {
+    std::error_code ec;
+    if (fs::is_directory(pack, ec)) {
+        std::ifstream in(pack / file, std::ios::binary);
+        if (!in) return false;
+        text.assign(std::istreambuf_iterator<char>(in), {});
+        return true;
+    }
+    if (!fs::is_regular_file(pack, ec)) return false;
+    const std::unique_ptr<RT64::FileSystem> zip = RT64::FileSystemZip::create(pack, "");
+    if (zip == nullptr) return false;
+    std::string best;
+    for (const std::string& path : *zip) {
+        const std::string in = RT64::FileSystem::toForwardSlashes(path);
+        if (in.substr(in.rfind('/') + 1) == file && (best.empty() || path.size() < best.size())) best = path;
+    }
+    std::vector<uint8_t> bytes;
+    if (best.empty() || !zip->load(best, bytes)) return false;
+    text.assign(bytes.begin(), bytes.end());
+    return true;
+}
+
 bool dumping() { return g_dumping.load(); }
-void set_dumping(bool on) { g_dumping.store(on); }
+void set_dumping(bool on) {
+    if (on) lighting::write_defaults();
+    g_dumping.store(on);
+}
 
 }  // namespace halberd::assets

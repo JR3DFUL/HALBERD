@@ -37,6 +37,9 @@ void load(RT64::TextureCache& cache, const std::filesystem::path& under);
 // A picture the filter made, for wherever no pack has the texture.
 bool add_under(RT64::TextureCache& cache, uint64_t hash, const std::string& file);
 
+// A file of a pack or mod, a folder or an archive: the one nearest its top.
+bool read(const std::filesystem::path& pack, const char* file, std::string& text);
+
 bool dumping();
 void set_dumping(bool on);
 

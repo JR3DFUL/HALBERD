@@ -1209,7 +1209,7 @@ void page_assets() {
             ImGui::PopID();
         }
     }
-    if (on_count > 1) hint("Where two packs have the same texture, the upper one is used.");
+    if (on_count > 1) hint("Where two packs change the same thing, the upper one is used.");
     ImGui::Spacing();
     if (ImGui::Button("Packs Folder")) open_folder(ha::folder());
     ImGui::SameLine();
@@ -1645,6 +1645,15 @@ void page_general(halberd::Settings& s) {
     if (Rows rows{"##menu"}) {
         row("Menu Pauses Game");
         ImGui::Checkbox("##menupauses", &s.menu_pauses_game);
+        row("Menu Scale");
+        // (Once it is let go: the slider would move under the mouse.)
+        static int scale = 0;
+        if (scale == 0) scale = s.menu_scale;
+        ImGui::SliderInt("##menuscale", &scale, 50, 150, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+        if (!ImGui::IsItemActive()) {
+            if (ImGui::IsItemDeactivatedAfterEdit()) s.menu_scale = scale;
+            scale = 0;
+        }
     }
     section("HALBERD");
     const std::filesystem::path data = halberd::options().data_dir;
@@ -2067,8 +2076,8 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         g_input.clear();
     }
 
-    // Everything scales with the window: the font is 1/30 of its height.
-    const float font = std::clamp(static_cast<float>(height) / 30.0f, 15.0f, 48.0f);
+    // Everything scales with the window: the font is 1/46 of its height, times Menu Scale.
+    const float font = std::clamp(static_cast<float>(height) / 46.0f * static_cast<float>(settings().menu_scale) / 100.0f, 13.0f, 64.0f);
     const float scale = font / 18.0f;
     if (std::fabs(scale - g_frame.applied_scale) > 0.01f) {
         apply_theme(scale);

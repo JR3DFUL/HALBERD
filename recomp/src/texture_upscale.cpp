@@ -55,6 +55,7 @@
 
 #include "asset_packs.hpp"
 #include "halberd.hpp"
+#include "lighting.hpp"
 #include "settings.hpp"
 #include "shader_filters.hpp"
 
@@ -656,6 +657,7 @@ void halberd::texture_cache_clear() {
 
 // RT64's present thread (menu_render.cpp's draw hook).
 void halberd::texture_upscale_present(RT64::Application* app) {
+    halberd::lighting::poll();
     choose();
     const std::string want = current_choice().pack;
     RT64::TextureCache& cache = *app->textureCache;

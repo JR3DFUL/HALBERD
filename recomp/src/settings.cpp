@@ -56,6 +56,8 @@ fullscreen = false
 vsync = true
 # The game waits while HALBERD's menu (Esc) is open.
 menu_pauses_game = false
+# Size of the menu in percent, 50 to 150. It grows with the window.
+menu_scale = 100
 
 [graphics]
 # Rendering API: "auto", "vulkan", "d3d12" (Windows only), "metal" (macOS
@@ -669,6 +671,7 @@ private:
         get_bool("window", "fullscreen", s_.fullscreen);
         get_bool("window", "vsync", s_.vsync);
         get_bool("window", "menu_pauses_game", s_.menu_pauses_game);
+        get_int("window", "menu_scale", s_.menu_scale, 50, 150);
     }
 
     // An effect's switch and strength; an older file has the strength alone, 0 for off.
@@ -1199,6 +1202,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.fullscreen != b.fullscreen, "window", "fullscreen", boolean(b.fullscreen));
     add(a.vsync != b.vsync, "window", "vsync", boolean(b.vsync));
     add(a.menu_pauses_game != b.menu_pauses_game, "window", "menu_pauses_game", boolean(b.menu_pauses_game));
+    add(a.menu_scale != b.menu_scale, "window", "menu_scale", std::to_string(b.menu_scale));
     add(a.api != b.api, "graphics", "api", quoted(enum_name(kApiNames, b.api)));
     add(a.resolution != b.resolution, "graphics", "resolution", quoted(enum_name(kResolutionNames, b.resolution)));
     add(a.resolution_scale != b.resolution_scale, "graphics", "resolution_scale", float_text(b.resolution_scale));
