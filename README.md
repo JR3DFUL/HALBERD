@@ -61,8 +61,8 @@ All N64 buttons can be remapped in Esc > Controls. Up to four controllers are su
   (interpolated), texture filtering, FPS counter, 2D texture filters (xBRZ, ScaleFX) and
   screen filters (CRT, LCD, ScaleFX, xBRZ) from RetroArch slang presets; add your own in
   the data folder's `filters/texture` and `filters/screen`.
-- **Mods:** co-op, Kirby tweaks (speed, max health) and a crystal tracker are included; add others to the `mods`
-  folder ([making one](docs/mod-template)).
+- **Mods:** co-op, Kirby Tweaks (speed, max health), Boss Battles Extended, Back to Main Menu and a
+  crystal tracker are included; add others to the `mods` folder ([making one](docs/mod-template)).
 - **Cheats:** infinite health, lives and flight, any power, all stages and more; or paste
   GameShark codes for the USA version in Esc > Cheats.
 - **Audio and controls:** volume, button remapping, stick deadzone, rumble.
