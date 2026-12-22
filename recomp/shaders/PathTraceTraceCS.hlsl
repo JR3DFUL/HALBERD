@@ -42,7 +42,7 @@ float3 glowAt(uint i, float3 p, float3 n, bool twoSided, out float3 l, out float
         return 0.0f;
     }
     const float nl = dot(n, l);
-    const float x = away / c.w, y = x / 0.3f;
+    const float x = away / c.w, y = x / 0.35f;
     const float fade = 1.0f - x * x;
     return c.rgb * (gParams.colour.z * (twoSided ? abs(nl) : max(nl, 0.0f)) * fade * fade / (1.0f + y * y));
 }
@@ -80,6 +80,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     float3 indirect = gParams.skyColor.rgb;
     float3 bounceAlbedo = 0.0f;
     float bounceLight = 0.0f;  // n.l at the bounce
+    bool halved = false;       // not this time
     float3 glow = 0.0f;        // what the glow picked gives, unless something is in the way
 
     // What is further off than this shades less and less, and then not at all.
@@ -209,7 +210,12 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             continue;
         }
 
-        // After the sun: the sky, or the surface its light bounces off.
+        // After the sun: the sky, or the surface its light bounces off. Every
+        // other pixel has it, and the others the next time.
+        if (((id.x + id.y + gParams.size.z) & 1u) != 0u) {
+            halved = true;
+            break;
+        }
         float3 d = cosineSample(s.normal, rng.next(), rng.next());
         const float dg = dot(d, ng);
         d = (dg <= 0.0f) ? normalize(d - ng * (2.0f * dg)) : d;
@@ -221,7 +227,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     }
 
     gGBuffer[cur * pixelCount() + idx] = packSurface(s);
-    gNoisy[idx] = s.hit ? float4(sunVis, indirect) : float4(1.0f, gParams.skyColor.rgb);
+    gNoisy[idx] = s.hit ? float4(sunVis, halved ? -1.0f : indirect) : float4(1.0f, gParams.skyColor.rgb);
     gAux[idx] = float4(prevPos, 0.0f);
     gAux[pixelCount() + idx] = float4(s.hit ? float(primaryTri) : -1.0f, factor);
 }

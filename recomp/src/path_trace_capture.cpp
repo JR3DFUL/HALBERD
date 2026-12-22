@@ -1463,7 +1463,7 @@ void Capturer::object_drawn(uint32_t model) {
         if (job >= 0x12 && job <= 0x1F) object_.shapes = 1.0f;  // (Kirby, helpers, enemies, items, effects)
         object_.sprites = id == kSpace;
         if (id == kStar || job == 0x1F) {
-            object_.solid = 0.9f;
+            object_.solid = 0.35f;
         } else if (id == kCrystal || id == kPopStar) {
             object_.solid = 1.0f;
         } else if (id == kPix) {
@@ -1570,7 +1570,7 @@ void Capturer::finish_glows(int main_view) {
         Glow out;
         for (int k = 0; k < 3; k++) out.pos[k] = g.pos[k] / g.weight, out.color[k] = g.color[k] / g.weight * std::min(strength, 1.2f);
         out.body = size * 0.45f;
-        out.reach = std::clamp(size * 5.0f, 90.0f, 1500.0f);
+        out.reach = std::clamp(size * 10.0f, 160.0f, 2000.0f);
         f.glows.push_back(out);
     }
 }

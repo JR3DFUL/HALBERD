@@ -5,14 +5,13 @@
 // image. Each pixel of the picture casts its own ray (through the picture's
 // camera: an in-between picture's lies between the traced frame's and the
 // one before) and finds which of the nearest traced pixels saw the same
-// surface: their triangles (3x3) are tested against the ray, the nearest one hit
+// surface: their triangles are tested against the ray, the nearest one hit
 // is the pixel's surface, its point is found in the traced frame and the
 // factor is interpolated there from the traced pixels on that surface only.
 // So the light keeps the picture's edges (no halo from a lower internal
 // resolution) and follows the camera from the moment it was traced for. At an
 // edge, where the picture blends two surfaces, it is the blend's (blended()). The blend state
-// does the multiply: pass 0 (destination x source) darkens with min(f, 1),
-// pass 1 (destination x source + destination) brightens with max(f - 1, 0).
+// does the multiply: twice the picture times half the factor (up to 2).
 // Pixels the game drew 2D over (the overlay mask) are left alone; a debug
 // view is blended over the picture instead.
 
@@ -20,7 +19,7 @@
 #include "PathTraceCommon.hlsli"
 
 struct ComposeCB {
-    uint4 mode;  // pass (0 darken, 1 brighten, 2 debug)
+    uint4 mode;  // 0 light, 2 debug
 };
 [[vk::push_constant]] ConstantBuffer<ComposeCB> gCompose : register(b0);
 StructuredBuffer<float4> gOutput : register(t2);    // internal pixels: factor, the primary hit's triangle (-1: none); then: the picture's colour
@@ -142,21 +141,41 @@ float4 upsampled(float2 w, out uint seen, out float3 colour) {
     const float spread = length(dir2 - dir) * 1.5f;
     const float later = gParams.picture.x;
 
-    // Its surface: the nearest of the 3x3 traced pixels' triangles it hits
-    // inside, else the nearest within the room of a traced pixel.
-    const int2 c0 = int2(floor(ip));
+    // Its surface: the nearest of the triangles the four traced pixels around
+    // it saw that it hits inside, else (a thin one, or one the camera has
+    // moved to) of those further out, else the nearest within the room of a
+    // traced pixel.
+    uint tris[4];
+    float ts[4];
     uint bestTri = PT_NO_TRI;
-    int2 bestPixel = c0;
+    int2 bestPixel = b0;
     float bestT = PT_INF;
     float bestU = 0.0f, bestV = 0.0f;
     bool bestInside = false;
     uint misses = 0u;
-    [unroll]
-    for (int k = 0; k < 9; k++) {
-        const int2 c = c0 + int2(k % 3 - 1, k / 3 - 1);
+    [loop]
+    for (int k = 0; (k < 8) && ((k < 4) || !bestInside); k++) {
+        const int2 side = int2(k & 1, (k >> 1) & 1);
+        const int2 c = b0 + side + ((k >= 4) ? (side * 2 - 1) * 2 : 0);
         const uint tri = triangleAt(c);
+        if (k < 4) {
+            tris[k] = tri;
+            ts[k] = -1.0f;
+        }
         if (tri == PT_NO_TRI) {
             misses++;
+            continue;
+        }
+        if ((k > 0) && (tri == tris[0])) {
+            if (k < 4) ts[k] = ts[0];
+            continue;
+        }
+        if ((k > 1) && (tri == tris[1])) {
+            if (k < 4) ts[k] = ts[1];
+            continue;
+        }
+        if ((k > 2) && (tri == tris[2])) {
+            if (k < 4) ts[k] = ts[2];
             continue;
         }
         const Test r = testTriangle(tri, origin, dir, later);
@@ -164,6 +183,7 @@ float4 upsampled(float2 w, out uint seen, out float3 colour) {
         if (r.outside > spread * r.t) {
             continue;
         }
+        if (k < 4) ts[k] = r.t;
         if (((gTriInfo[tri].w & PT_TRI_CUTOUT) != 0u) && (!inside || isHole(tri, r.u, r.v))) {
             continue;  // the picture shows what is behind it here
         }
@@ -197,22 +217,20 @@ float4 upsampled(float2 w, out uint seen, out float3 colour) {
     const float2 g1 = pixelFromWorld(gParams, gParams.clipFromWorld, traced).xy - 0.5f;
     const int2 b1 = int2(floor(g1));
     const float2 f1 = clamp(g1 - float2(b1), 0.0f, 1.0f);
+    const float room = max(bestT * 0.01f, spread * bestT);
     float3 sum = 0.0f, tint = 0.0f;
     float total = 0.0f;
     [unroll]
-    for (int k = 0; k < 4; k++) {
-        const int2 c = b1 + int2(k & 1, k >> 1);
+    for (int n = 0; n < 4; n++) {
+        const int2 c = b1 + int2(n & 1, n >> 1);
         const uint tri = triangleAt(c);
-        if (tri == PT_NO_TRI) {
-            continue;
-        }
         bool match = tri == bestTri;
-        if (!match) {
-            const Test r = testTriangle(tri, origin, dir, later);
-            match = (r.outside <= spread * r.t) && (abs(r.t - bestT) <= max(bestT * 0.01f, spread * bestT));
+        [unroll]
+        for (int m = 0; m < 4; m++) {
+            match = match || ((tri == tris[m]) && (ts[m] >= 0.0f) && (abs(ts[m] - bestT) <= room));
         }
         if (match) {
-            const float wk = max(bilinearWeight(f1, k), 1e-3f);
+            const float wk = max(bilinearWeight(f1, n), 1e-3f);
             sum += fetchOutput(c).rgb * wk;
             tint += fetchColour(c) * wk;
             total += wk;
@@ -259,49 +277,75 @@ int2 tracedPixel(float2 w) {
 // where the edge is a hair off, the brighter surface keeps its light and the
 // error is on the darker one, where it does not show.
 float4 blended(float2 w, out uint seen) {
+    // Where the light is the same all around (most of a picture), there is
+    // nothing to find out.
+    const float2 g0 = (w - gParams.windowRect.xy) / gParams.windowRect.zw * float2(gParams.size.xy) - 0.5f;
+    const int2 b0 = int2(floor(g0));
+    const float2 f0 = g0 - float2(b0);
+    const int stride = (gParams.picture.x != 0.0f) ? 2 : 1;
+    float3 low = 1e9f, high = -1e9f, sum = 0.0f;
+    uint hits = 0u;
+    [unroll]
+    for (int k = 0; k < 4; k++) {
+        const int2 side = int2(k & 1, k >> 1);
+        const float4 near = fetchOutput(b0 + side);
+        const float4 wide = fetchOutput(b0 + side + (side * 2 - 1) * stride);
+        low = min(low, min(near.rgb, wide.rgb));
+        high = max(high, max(near.rgb, wide.rgb));
+        sum += near.rgb * bilinearWeight(f0, k);
+        hits += ((near.w >= 0.0f) ? 1u : 0u) + ((wide.w >= 0.0f) ? 1u : 0u);
+    }
+    seen = triangleAt(int2(floor(g0 + 0.5f)));
+    if (hits == 0u) {
+        return float4(1.0f, 1.0f, 1.0f, 0.0f);
+    }
+    const float3 spread = high - low;
+    if ((hits == 8u) && (max(spread.r, max(spread.g, spread.b)) < 0.06f)) {
+        return float4(sum, 1.0f);
+    }
+
     float3 colour;
-    const float4 middle = upsampled(w, seen, colour);
     if (gParams.picture.y == 0.0f) {
-        return middle;
+        return upsampled(w, seen, colour);
     }
     int2 base;
     const float2 f = textureTaps(w, base);
     // All of it the same surface?
-    const int2 c0 = tracedPixel(w);
-    const uint first = triangleAt(c0);
+    const uint first = triangleAt(b0);
     bool edge = false;
     [unroll]
-    for (int k = 0; k < 9; k++) {
-        edge = edge || (triangleAt(c0 + int2(k % 3 - 1, k / 3 - 1)) != first);
+    for (int n = 1; n < 4; n++) {
+        edge = edge || (triangleAt(b0 + int2(n & 1, n >> 1)) != first);
     }
     [unroll]
     for (int j = 0; j < 4; j++) {
         edge = edge || (triangleAt(tracedPixel(texelToWindow(float2(base + int2(j & 1, j >> 1)) + 0.5f))) != first);
     }
     if (!edge) {
-        return middle;
+        return upsampled(w, seen, colour);
     }
+    // Four looks: one in each of the texels that are blended, or all in the
+    // one that is shown.
     const float2 offsets[4] = { float2(-0.2f, -0.55f), float2(0.55f, -0.2f), float2(-0.55f, 0.2f), float2(0.2f, 0.55f) };
+    const int2 most = int2((f.x > 0.5f) ? 1 : 0, (f.y > 0.5f) ? 1 : 0);
+    const bool one = max(bilinearWeight(f, 0), max(bilinearWeight(f, 1), max(bilinearWeight(f, 2), bilinearWeight(f, 3)))) > 0.85f;
     float3 lit = 0.0f, shown = 0.0f;
-    float cover = 0.0f, total = 0.0f;
+    float cover = 0.0f;
     [loop]
     for (int i = 0; i < 4; i++) {
-        const float share = bilinearWeight(f, i);
-        if (share < 0.01f) {
+        const float share = one ? 0.25f : bilinearWeight(f, i);
+        if (share < 0.02f) {
             continue;
         }
-        [loop]
-        for (int m = 0; m < 4; m++) {
-            const float2 texel = float2(base + int2(i & 1, i >> 1)) + 0.5f + offsets[m];
-            uint tri;
-            float3 c;
-            const float4 v = upsampled(texelToWindow(texel), tri, c);
-            c = max(c, 0.02f) * share;
-            lit += c * lerp(1.0f, v.rgb, v.a);
-            shown += c;
-            cover += v.a * share;
-            total += share;
-        }
+        const float2 texel = float2(base + (one ? most : int2(i & 1, i >> 1))) + 0.5f + offsets[i];
+        uint tri;
+        float3 c;
+        const float4 v = upsampled(texelToWindow(texel), tri, c);
+        seen = (tri == PT_NO_TRI) ? seen : tri;
+        c = max(c, 0.02f) * share;
+        lit += c * lerp(1.0f, v.rgb, v.a);
+        shown += c;
+        cover += v.a * share;
     }
     return float4(lit / max(shown, 1e-4f), (cover > 0.0f) ? 1.0f : 0.0f);
 }
@@ -310,11 +354,11 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     float2 w = pos.xy;
     const uint view = gParams.overlaySize.w;
     if (view == 14u) {  // the right half: what the tracer has for the left one
-        const float middle = gParams.windowRect.x + gParams.windowRect.z * 0.5f;
+        const float middle = gParams.windowRect.x + floor(gParams.windowRect.z * 0.5f);
         if (w.x < middle) {
             discard;
         }
-        w.x -= gParams.windowRect.z * 0.5f;
+        w.x -= floor(gParams.windowRect.z * 0.5f);
         uint tri;
         float3 colour;
         return float4(upsampled(w, tri, colour).rgb, 1.0f);
@@ -344,6 +388,5 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     if (v.a <= 1e-3f) {
         discard;
     }
-    const float3 r = lerp(1.0f, max(v.rgb, 0.0f), saturate(v.a));
-    return (mode == 0u) ? float4(min(r, 1.0f), 1.0f) : float4(max(r - 1.0f, 0.0f), 0.0f);
+    return float4(lerp(1.0f, max(v.rgb, 0.0f), saturate(v.a) * asfloat(gParams.taps.y)) * 0.5f, 1.0f);
 }

@@ -22,7 +22,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     const uint cur = gParams.counts.w;
     const uint prev = cur ^ 1u;
     const Surface s = unpackSurface(gGBuffer[cur * n + idx]);
-    const float4 noisy = gNoisy[idx];
+    float4 noisy = gNoisy[idx];
     if (!s.hit) {
         gHistory[(cur * n + idx) * 2 + 0] = noisy;
         gHistory[(cur * n + idx) * 2 + 1] = float4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -45,13 +45,17 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             const float4 v = gNoisy[pixelIndex(uint2(c))];
             sunMin = min(sunMin, v.x);
             sunMax = max(sunMax, v.x);
-            skySum += v.yzw;
-            skySq += v.yzw * v.yzw;
-            count += 1.0f;
+            if (v.y >= 0.0f) {  // (every other pixel has light from the sky and bounces)
+                skySum += v.yzw;
+                skySq += v.yzw * v.yzw;
+                count += 1.0f;
+            }
         }
     }
-    const float3 skyMean = skySum / count;
-    const float3 skyDev = sqrt(max(skySq / count - skyMean * skyMean, 0.0f));
+    const float3 skyMean = skySum / max(count, 1.0f);
+    const float3 skyDev = sqrt(max(skySq / max(count, 1.0f) - skyMean * skyMean, 0.0f));
+    const bool given = noisy.y >= 0.0f;
+    noisy.yzw = given ? noisy.yzw : skyMean;
 
     // No history (just uncovered, or a moving object): start from the
     // neighbours' mean, not the single noisy sample.
@@ -92,11 +96,11 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     history.x = clamp(history.x, sunMin, sunMax);
     history.yzw = clamp(history.yzw, skyMean - skyDev * 1.5f - 0.02f, skyMean + skyDev * 1.5f + 0.02f);
     const float aSun = max(1.0f / (lengths.x + 1.0f), gParams.tuning.z);
-    const float aSky = (lengths.y < 0.5f) ? 0.0f : max(1.0f / (lengths.y + 1.0f), s.moving ? gParams.tuning2.w : gParams.tuning.w);
+    const float aSky = (!given || (lengths.y < 0.5f)) ? 0.0f : max(1.0f / (lengths.y + 1.0f), s.moving ? gParams.tuning2.w : gParams.tuning.w);
     float4 acc;
     acc.x = lerp(history.x, noisy.x, aSun);
     acc.yzw = lerp(history.yzw, noisy.yzw, aSky);
     gHistory[(cur * n + idx) * 2 + 0] = acc;
-    gHistory[(cur * n + idx) * 2 + 1] = float4(min(lengths + 1.0f, 255.0f), 0.0f, 0.0f);
+    gHistory[(cur * n + idx) * 2 + 1] = float4(min(lengths + float2(1.0f, given ? 1.0f : 0.0f), 255.0f), 0.0f, 0.0f);
     gFilter[idx] = acc;
 }

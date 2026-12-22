@@ -51,7 +51,7 @@ struct Params {
     float4 compose;               // light curve (exponent), debug blend, lit left of this window x, largest factor
     float4 grid;                  // RT64's picture in the window: x, y, its texels in one window pixel
     float4 colour;                // how much of its hue bounced light keeps (1: all, more: deeper), how many glows, how strong they are, light a glowing surface has of its own
-    uint4 taps;                   // x: how the VI samples it: 0 the nearest, 1 the four around, 2 pixel edges only
+    uint4 taps;                   // x: how the VI samples it: 0 the nearest, 1 the four around, 2 pixel edges only; y: how much of the light there is (a float, 1: all)
 };
 
 float4 mulCols(float4 m[4], float4 v) {
