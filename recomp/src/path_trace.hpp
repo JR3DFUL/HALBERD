@@ -122,8 +122,6 @@ struct Frame {
     float camera_pos[3] = {};          // world space
     float viewport[4] = {};            // N64 viewport: scale x, y and translate x, y, framebuffer pixels
     uint16_t fb_width = 320, fb_height = 240;  // the game's framebuffer as the VI shows it
-    std::vector<uint32_t> overlay;     // fb_width * fb_height: where 2D (or another view) is drawn, how many of
-                                       // `triangles` were drawn before it: it covers those, not the later ones
     float sun_dir[3] = {0.3f, 0.8f, 0.5f};  // world space, toward the sun, unit
     float sun_color[3] = {1.0f, 0.95f, 0.85f};   // the hue of the game's own light (its directional light)
     float sky_color[3] = {0.5f, 0.5f, 0.5f};   // the hue of the backdrop (2D drawn behind the scene), gamma
@@ -158,23 +156,11 @@ inline void publish(std::shared_ptr<const Frame> frame) {
     }
     g_frame_cv.notify_all();
 }
-inline std::shared_ptr<const Frame> latest() {
-    std::lock_guard lock(g_frame_mutex);
-    return g_frames[0];
-}
 // The frame RT64 numbers `workload`, or null.
 inline std::shared_ptr<const Frame> frame_of(uint64_t workload) {
     std::lock_guard lock(g_frame_mutex);
     for (const auto& f : g_frames) {
         if (f != nullptr && f->workload == workload) return f;
-    }
-    return nullptr;
-}
-// Kept frame `number`, or null.
-inline std::shared_ptr<const Frame> kept_frame(uint64_t number) {
-    std::lock_guard lock(g_frame_mutex);
-    for (const auto& f : g_frames) {
-        if (f != nullptr && f->number == number) return f;
     }
     return nullptr;
 }

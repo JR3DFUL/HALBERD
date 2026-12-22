@@ -39,20 +39,6 @@ int goal_kirby(uint8_t* rdram) {
     return g.swapped ? g.in : 0;
 }
 
-// Test aid: HALBERD_COOP_TEST_GOAL=<prize>[,<prize>...]: the Kirby in
-// place 0, 1, ... lands on that prize (0-6) as it starts to fall, if the
-// prize is there for it.
-int goal_test_prize(uint8_t* rdram, int me) {
-    const char* t = std::getenv("HALBERD_COOP_TEST_GOAL");
-    for (int i = 0; i < me && t != nullptr; i++) {
-        t = std::strchr(t, ',');
-        if (t != nullptr) t++;
-    }
-    if (t == nullptr || *t < '0' || *t > '6') return 8;
-    const uint32_t prize = static_cast<uint32_t>(*t - '0');
-    return word(rdram, kGoalPrizes + 4 * prize) != 0 ? static_cast<int>(prize) : 8;
-}
-
 void around_goal_game(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (g_options.on && g.swapped) {
         for (uint32_t i = 0; i < 7; i++) g.goal_prizes[i] = word(rdram, kGoalPrizes + 4 * i);
@@ -97,7 +83,6 @@ void around_goal_hit(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origina
         if (alias != 0 && static_cast<int32_t>(ctx->r2) == 0) ctx->r2 = alias;
     }
     if (out[0] != 0) word(rdram, kGoalPrizes) = 0;
-    if (static_cast<int32_t>(ctx->r2) == 8) ctx->r2 = goal_test_prize(rdram, me);
     for (uint32_t i = 0; i < 7; i++) {
         if (out[i] != 0) word(rdram, kGoalPrizes + 4 * i) = out[i];
     }

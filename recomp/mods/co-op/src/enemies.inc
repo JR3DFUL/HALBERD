@@ -387,14 +387,8 @@ void let_go(uint8_t* rdram, recomp_context* ctx, int i) {
     if (i != 0) leave(rdram);
 }
 
-// Once a level frame (level_frame): the safety net above. Test aid:
-// HALBERD_COOP_TEST_HIDE=<frame>: the first partner's model hidden then, for no reason.
+// Once a level frame (level_frame): the safety net above.
 void update_caught(uint8_t* rdram, recomp_context* ctx) {
-    static const int hide_at = [] {
-        const char* t = std::getenv("HALBERD_COOP_TEST_HIDE");
-        return t != nullptr ? std::atoi(t) : -1;
-    }();
-    if (g.frames == hide_at && playing(rdram, 1)) word(rdram, g.k[1].gobj + kGObjFlags) |= 1u;
     if (static_cast<int32_t>(word(rdram, kPauseObj)) > 0) return;  // (paused)
     for (int i = 0; i < kPlayers; i++) {
         Caught& c = g_caught[i];
@@ -589,19 +583,8 @@ void spat_seen(uint8_t* rdram, int i) {
     if (caught && by == p.by && by < kSlots && enemy_job(word(rdram, kJobKind + 4 * by))) spat_out(rdram, i, by);
 }
 
-// Once a level frame (level_frame): the held ones' turns. Test aid:
-// HALBERD_COOP_TEST_RETURN_CAUGHT=1: the partners fly back to the lead as
-// it is caught.
-void update_spat(uint8_t* rdram, const recomp_context* ctx) {
-    static const bool return_caught = std::getenv("HALBERD_COOP_TEST_RETURN_CAUGHT") != nullptr;
-    static bool lead_was_caught = false;
-    const bool lead_caught = caught_kirby(rdram, 0);
-    if (return_caught && lead_caught && !lead_was_caught) {
-        for_partners([&](int i) {
-            if (playing(rdram, i) && !g.k[i].ret.active && !held(i) && !caught_kirby(rdram, i)) start_return(rdram, ctx, i);
-        });
-    }
-    lead_was_caught = lead_caught;
+// Once a level frame (level_frame): the held ones' turns.
+void update_spat(uint8_t* rdram) {
     for (int i = 0; i < kPlayers; i++) {
         Spat& p = g_spat[i];
         if (p.hold == 0) continue;
@@ -837,25 +820,6 @@ void around_caught(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original)
                 kirby_name(kSlotOf[caught]), how, caught != live ? ", with its own globals" : "");
         fflush(stdout);
     }
-    // Test aid ("spat out"): HALBERD_COOP_TEST_CATCH_ALL=1: an enemy that
-    // catches a Kirby catches the others too, as if they all touched it.
-    static const bool catch_all = std::getenv("HALBERD_COOP_TEST_CATCH_ALL") != nullptr;
-    static bool catching_all = false;
-    if (!catch_all || catching_all || by >= kSlots) return;
-    catching_all = true;
-    const recomp_context after = *ctx;
-    for (int k = 0; k < kPlayers; k++) {
-        const uint32_t now = k == live ? 0 : k == 0 ? kSlotOf[live] : kSlotOf[k];  // (its slot as things are traded now)
-        const bool in = k == 0 ? !going_down(0) && !g.k[0].ret.active : playing(rdram, k) && !g.k[k].ret.active && !held(k);
-        if (k == caught || !in || word(rdram, kCaught + 4 * now) != 0) continue;
-        *ctx = after;
-        ctx->r4 = static_cast<gpr>(now);
-        ctx->r5 = static_cast<gpr>(0);
-        ctx->r7 = static_cast<gpr>(how);
-        around_caught(rdram, ctx, original);
-    }
-    *ctx = after;
-    catching_all = false;
 }
 
 // func_800AFBB4(shown, gobj): an object drawn or not. The gulp's stand-in
@@ -971,16 +935,6 @@ void join(uint8_t* rdram, recomp_context* ctx, int person, bool late) {
     set_partner_health(place, join_health(rdram, person, late));
     fprintf(stdout, "[halberd] co-op: player %d has %.0f health, lives %d\n", person + 1, health(rdram, place),
             static_cast<int>(word(rdram, kLives)));
-    // Test aids: HALBERD_COOP_P2_HP / HALBERD_COOP_LEAD_HP=<health> after a join.
-    if (const char* t = std::getenv("HALBERD_COOP_P2_HP"); t != nullptr) set_partner_health(place, std::strtof(t, nullptr));
-    // Test aid: HALBERD_COOP_TEST_P2_ABILITY=<power>: a partner joins with that ability.
-    if (const char* t = std::getenv("HALBERD_COOP_TEST_P2_ABILITY"); t != nullptr) {
-        set_word(place, kKirbyHp + 4, static_cast<uint32_t>(std::atoi(t)));
-        set_word(place, kHudPower, static_cast<uint32_t>(std::atoi(t)));
-    }
-    if (const char* t = std::getenv("HALBERD_COOP_LEAD_HP"); t != nullptr && g_change_hp != nullptr) {
-        call_f(rdram, ctx, g_change_hp, std::strtof(t, nullptr) - health(rdram, 0));
-    }
 }
 
 // A new room (or the level again): the game made its objects anew, the
@@ -1108,7 +1062,7 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
         if (p.cooldown > 0) p.cooldown--;
     }
     const bool in_level = level_played(rdram);
-    star_test_aids(rdram, ctx, in_level);
+    star_test_aids(rdram, in_level);
     const bool p1 = word(rdram, kJobKind) == kKirbyJob;
     if (g.stutter > 0) g.stutter--;
     if (g.final_down && word(rdram, kLevelEndKindAt) != 1) g.life_lost = true;
@@ -1205,14 +1159,14 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     update_gulp(rdram, ctx);
     update_caught(rdram, ctx);
-    update_spat(rdram, ctx);
+    update_spat(rdram);
     thrown_hits(rdram, ctx);
     update_boss_join(rdram);
     undo_level_end(rdram);
     for (int i = 0; i < kPlayers; i++) {
         if (going_down(i)) update_down(rdram, ctx, i);
     }
-    update_song(rdram, ctx);
+    update_song(rdram);
     keep_footing(rdram);
     if (g.lead_fell) {  // a pit for the lead with a partner playing: one health, back to the partner (as a star)
         g.lead_fell = false;
@@ -1253,10 +1207,6 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
         bool in = lead_person() == person;
         for_partners([&](int i) { in = in || (g.k[i].active && g.k[i].person == person); });
         if (in) continue;
-        // Test aid: HALBERD_COOP_TEST_JOIN_Y=<height>: player 2 joins once the lead is that high (once).
-        static bool test_joined = false;
-        const char* tj = person == 1 && !test_joined ? std::getenv("HALBERD_COOP_TEST_JOIN_Y") : nullptr;
-        const bool test_join = tj != nullptr && word_float(rdram, kPosY) >= std::strtof(tj, nullptr) && word_float(rdram, kPosY) < 9999.0f;
         if (start_lost(rdram, person)) {
             if ((who.pad.pressed & 0x1000) != 0) {
                 fprintf(stdout, "[halberd] co-op: START: player %d went down in this run of the Boss Battles: out until it ends\n", person + 1);
@@ -1264,8 +1214,7 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
             }
             continue;
         }
-        if (((who.pad.pressed & 0x1000) != 0 || test_join) && who.cooldown == 0) {
-            test_joined = test_joined || test_join;
+        if ((who.pad.pressed & 0x1000) != 0 && who.cooldown == 0) {
             join(rdram, ctx, person, true);
             start_out(person, false);
             who.start_held = 0;
@@ -1356,103 +1305,25 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
     pass_powers(rdram, ctx);
     draw_split_hud(rdram, ctx);
     g.frames++;
-    // Test aids: HALBERD_COOP_TEST_EAT=<frame>[:<place>][,...]: the lead (or
-    // that partner) gains 2 health then, as food would;
-    // HALBERD_COOP_TEST_CANDY (the same form): takes the invincibility candy
-    // then (as func_80121F14 does).
-    auto test_places = [&](const char* name, auto&& f) {
-        const char* t = std::getenv(name);
-        for (const char* p = t; p != nullptr && *p != '\0';) {
-            char* end = nullptr;
-            const long at = std::strtol(p, &end, 10);
-            const int i = *end == ':' ? std::clamp(std::atoi(end + 1), 0, kPlayers - 1) : 0;
-            if (at == g.frames && (i == 0 || playing(rdram, i))) f(i);
-            p = std::strchr(end, ',');
-            if (p != nullptr) p++;
+    // Test aid: HALBERD_COOP_TEST_KO=<frame>[:<place>][,...]: that Kirby is
+    // out of health then, as an enemy's last hit leaves it (func_801105E8).
+    for (const char* p = std::getenv("HALBERD_COOP_TEST_KO"); p != nullptr && *p != '\0';) {
+        char* end = nullptr;
+        const long at = std::strtol(p, &end, 10);
+        const int i = *end == ':' ? std::clamp(std::atoi(end + 1), 0, kPlayers - 1) : 0;
+        if (at == g.frames && (i == 0 || playing(rdram, i))) {
+            if (i != 0) enter(rdram, i);
+            word(rdram, kKirbyHp) = word(rdram, kHpOfSlot) = 0;
+            word(rdram, kHudHpTarget) = 0;
+            byte_at(rdram, kKsPrevAction) = byte_at(rdram, kKirbyAction);
+            word(rdram, kKsActionChange) = 0x16;
+            byte_at(rdram, kKirbyAction) = 0x17;
+            word(rdram, kKsHurt) |= 1u;
+            word(rdram, kKnockDir) = 1u;
+            if (i != 0) leave(rdram);
         }
-    };
-    test_places("HALBERD_COOP_TEST_EAT", [&](int i) {
-        if (i == 0) {
-            if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, 2.0f);
-        } else {
-            set_partner_health(i, std::min(full_health(), health(rdram, i) + 2.0f));
-        }
-    });
-    // HALBERD_COOP_TEST_HIT (the same form, the lead only): it loses 1 health.
-    test_places("HALBERD_COOP_TEST_HIT", [&](int i) {
-        if (i == 0 && g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, -1.0f);
-    });
-    // HALBERD_COOP_TEST_KO (the same form), or fly: the lead's death, ten
-    // frames into a partner's flight back: out of health as an enemy's last
-    // hit leaves Kirby (func_801105E8).
-    auto out_of_health = [&](int i) {
-        if (i != 0) enter(rdram, i);
-        word(rdram, kKirbyHp) = word(rdram, kHpOfSlot) = 0;
-        word(rdram, kHudHpTarget) = 0;
-        byte_at(rdram, kKsPrevAction) = byte_at(rdram, kKirbyAction);
-        word(rdram, kKsActionChange) = 0x16;
-        byte_at(rdram, kKirbyAction) = 0x17;
-        word(rdram, kKsHurt) |= 1u;
-        word(rdram, kKnockDir) = 1u;
-        if (i != 0) leave(rdram);
-    };
-    // flypit: the same as a pit takes it, 400 below where it stood.
-    const char* ko = std::getenv("HALBERD_COOP_TEST_KO");
-    if (const char* t = ko; t != nullptr && std::strncmp(t, "fly", 3) == 0) {
-        static bool done = false;
-        for_partners([&](int i) {
-            if (done || !g.k[i].ret.active || g.k[i].ret.frame != 10) return;
-            done = true;
-            if (std::strcmp(t, "flypit") != 0) {
-                out_of_health(0);
-                return;
-            }
-            word(rdram, kPosY) = float_bits(word_float(rdram, kPosY) - 400.0f);
-            byte_at(rdram, kPositionState + 3) = 0;
-            begin_down(rdram, ctx, 0, word(rdram, kGObjOf), false);
-        });
-    } else {
-        test_places("HALBERD_COOP_TEST_KO", out_of_health);
-    }
-    // HALBERD_COOP_TEST_PIT (the same form): that Kirby counts as fallen
-    // into a pit then (a partner: one health and the star to the lead; the
-    // lead: the star to the first partner).
-    test_places("HALBERD_COOP_TEST_PIT", [&](int i) {
-        if (i == 0) {
-            g.lead_fell = true;
-        } else {
-            g.k[i].fell = true;
-        }
-    });
-    test_places("HALBERD_COOP_TEST_CANDY", [&](int i) {
-        if ((ks_get(rdram, i, kKsCandyOn, 1) & 1) == 0) {
-            ks_set(rdram, i, kKsCandyOn, 1, ks_get(rdram, i, kKsCandyOn, 1) | 1);
-        } else {
-            ks_set(rdram, i, kKsCandyLeft, 2, kCandyFrames);
-        }
-        ks_set(rdram, i, kKsCandyTaken, 4, ks_get(rdram, i, kKsCandyTaken, 4) & ~1u);
-    });
-    // Test aid: HALBERD_COOP_TEST_RAIL=<frame>:<place>[,...]: that partner's
-    // piece of path one past the room's last then (rail_check puts it back).
-    test_places("HALBERD_COOP_TEST_RAIL", [&](int i) {
-        const uint32_t table = word(rdram, kTrackTable);
-        if (i != 0 && in_kseg0(table)) word(rdram, kRailNode + 4 * kSlotOf[i]) = word(rdram, table);
-    });
-    // Test aid: HALBERD_COOP_TEST_DOWN=<frame>:<place>[,...]: that partner
-    // loses its last health then, as a pit takes it (down at once); place
-    // 0, the lead: a pit with its last health.
-    if (const char* t = std::getenv("HALBERD_COOP_TEST_DOWN"); t != nullptr) {
-        for (const char* p = t; *p != '\0'; p += *p == ',') {
-            char* end = nullptr;
-            const long at = std::strtol(p, &end, 10);
-            const int i = *end == ':' ? std::clamp(static_cast<int>(std::strtol(end + 1, &end, 10)), 0, kPlayers - 1) : 1;
-            if (end == p) break;
-            p = end;
-            if (at == g.frames && (i == 0 ? first_playing(rdram) != 0 : playing(rdram, i)) && !going_down(i)) {
-                if (i != 0) set_partner_health(i, 0.0f);
-                begin_down(rdram, ctx, i, word(rdram, kGObjOf + 4 * kSlotOf[i]), false);
-            }
-        }
+        p = std::strchr(end, ',');
+        if (p != nullptr) p++;
     }
     if (g_trace && g.frames % 30 == 0) trace_frame(rdram);
 }
@@ -1954,13 +1825,6 @@ void around_last_boss_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t*
     for (uint32_t w = 0; w < kLeanWords; w++) cam.lean[w] = word(rdram, kLean + 4 * w);
     for (uint32_t w = 0; w < kViewWords; w++) cam.view[w] = word(rdram, kView + 4 * w);
     cam.on = true;
-    if (g_trace && std::getenv("HALBERD_COOP_TRACE_CAMERA") != nullptr) {
-        const uint32_t v = kViewProjection;
-        fprintf(stdout, "[halberd] co-op trace: camera frame %d ahead %.3f %.3f %.3f back %.0f wider %.3f lean %.0f %.0f view %.0f %.0f %.0f (%08X)\n",
-                g.frames, z[0], z[1], z[2], cam.back, cam.wider, word_float(rdram, kLean), word_float(rdram, kLean + 4),
-                word_float(rdram, kView + 12), word_float(rdram, kView + 16), word_float(rdram, kView + 20), word(rdram, v));
-        fflush(stdout);
-    }
 }
 
 // The arenas of the first two bosses (1-4, 2-5) are rings: one piece of path
@@ -2090,12 +1954,6 @@ void ring_fit(uint8_t* rdram, uint32_t state) {
     g_ring.wider += (std::min(width, 0.9f) - own - g_ring.wider) * kRingEase;
     word(rdram, state + 0xC) = float_bits(distance + g_ring.back);
     word(rdram, state + 0x10) = float_bits(2.0f * std::atan((own + g_ring.wider) / kWide) / kRad);
-    if (g_trace && std::getenv("HALBERD_COOP_TRACE_CAMERA") != nullptr) {
-        fprintf(stdout, "[halberd] co-op trace: ring camera frame %d at %.4f (%.4f %.4f) point %.0f %.0f %.0f distance %.0f + %.0f picture %.1f -> %.1f\n",
-                g.frames, g_ring.at, g_ring.last[0], g_ring.last[1], g_ring.point[0], g_ring.point[1], g_ring.point[2], distance, g_ring.back,
-                picture, word_float(rdram, state + 0x10));
-        fflush(stdout);
-    }
 }
 
 // func_800FBA98: a level's camera, once a tick, for slot 0's place on its

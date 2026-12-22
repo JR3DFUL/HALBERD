@@ -20,9 +20,7 @@
 //     texel and the shade are used at all (evaluated with them at 0 and 1);
 //   - the scene: z-buffered, opaque or alpha-tested triangles drawn into the
 //     320-wide frame by the perspective view (projection x, y, w rows and
-//     viewport) that draws the most of them. What another view, a texture or fill
-//     rectangle or an S2DEX object draws after the scene started goes into
-//     the overlay mask (texture rectangles by their texels' alpha);
+//     viewport) that draws the most of them;
 //   - each vertex's world position the frame before: a G_VTX load is matched
 //     with the same load (address, and how many loads of it came before) of
 //     the last frame;
@@ -30,10 +28,7 @@
 //     tracer's stand-in for the shading it divides out); the light's colour
 //     and the backdrop's (what is drawn behind the scene before it starts,
 //     rectangles or another view's triangles) go with the frame.
-// HALBERD_PT_STATS=1 logs counts and time every 60 frames;
-// HALBERD_PT_DUMP=<n>[,<n>...] ray-casts captured frame n on the CPU, mapped
-// to the window as RT64 maps the 4:3 picture, into HALBERD_PT_DUMP_DIR
-// (pt_<n>.ppm, its overlay pt_<n>_overlay.pgm): the alignment check.
+// HALBERD_PT_STATS=1 logs counts and time every 60 frames.
 
 #include <algorithm>
 #include <array>
@@ -45,7 +40,6 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -83,7 +77,7 @@ constexpr uint8_t kOpRdpHalf1 = 0xE1, kOpSetOtherModeL = 0xE2, kOpSetOtherModeH 
 constexpr uint8_t kOpSpecial1 = 0xD5;
 constexpr uint8_t kOpTexRect = 0xE4, kOpTexRectFlip = 0xE5, kOpSetScissor = 0xED, kOpRdpSetOtherMode = 0xEF;
 constexpr uint8_t kOpLoadTlut = 0xF0, kOpRdpHalf2 = 0xF1, kOpSetTileSize = 0xF2, kOpLoadBlock = 0xF3;
-constexpr uint8_t kOpLoadTile = 0xF4, kOpSetTile = 0xF5, kOpFillRect = 0xF6, kOpSetFogColor = 0xF8;
+constexpr uint8_t kOpLoadTile = 0xF4, kOpSetTile = 0xF5, kOpSetFogColor = 0xF8;
 constexpr uint8_t kOpSetBlendColor = 0xF9, kOpSetPrimColor = 0xFA, kOpSetEnvColor = 0xFB, kOpSetCombine = 0xFC;
 constexpr uint8_t kOpSetTImg = 0xFD, kOpSetZImg = 0xFE, kOpSetCImg = 0xFF;
 // S2DEX2 numbering (where it differs).
@@ -426,36 +420,10 @@ struct View {
     float vp[4];        // scale x, y, translate x, y (framebuffer pixels)
     bool perspective;
     uint32_t scene_tris = 0;
-    uint32_t first_seq = 0;
     uint32_t color_image = 0;
-    uint32_t scissor[4] = {};
     float sun[3] = {};
     float sun_col[3] = {};
     uint32_t sun_count = 0;
-};
-
-struct TriRecord {  // every frame triangle that may end up in the overlay
-    uint32_t seq;
-    uint16_t view;
-    uint8_t kind;   // 0 scene candidate, 1 opaque non-scene, 2 translucent / decal
-    float xy[6];
-    bool valid;
-    uint16_t sc[4];  // the scissor, framebuffer pixels
-    uint32_t before;        // scene triangles drawn before it
-    int32_t slot;           // as RectRecord's
-    float ak, ac;
-    float st[6], iw[3];     // texels, 1 / w
-};
-
-struct RectRecord {
-    uint32_t seq;
-    float x0, y0, x1, y1;   // framebuffer pixels, exclusive lower right
-    float cx0, cy0, cx1, cy1;  // cut by the scissor
-    int32_t slot;           // decoded texture (cache slot) for alpha, -1: covers the rectangle
-    float s0, t0, dsdx, dtdy;  // texels
-    bool flip;
-    float ak, ac;           // coverage alpha = ak * texel alpha + ac
-    uint32_t before;        // scene triangles drawn before it
 };
 
 struct Backdrop {  // what is drawn behind the scene before it starts (a level's sky)
@@ -538,12 +506,6 @@ private:
     void walk(uint32_t dl, uint32_t ucode_data);
     void finish();
 
-    void merge_scissor() {
-        frame_sc_[0] = std::min(frame_sc_[0], scissor_[0]);
-        frame_sc_[1] = std::min(frame_sc_[1], scissor_[1]);
-        frame_sc_[2] = std::max(frame_sc_[2], scissor_[2]);
-        frame_sc_[3] = std::max(frame_sc_[3], scissor_[3]);
-    }
     uint32_t resolve(uint32_t a) const { return (seg_[(a >> 24) & 0xF] + (a & 0x00FFFFFF)) & 0x00FFFFFF; }
     void load_vertices(uint32_t addr, int n, int v0);
     void update_matrices();
@@ -557,9 +519,7 @@ private:
     void load_block(uint32_t w0, uint32_t w1);
     void load_tile(uint32_t w0, uint32_t w1);
     void load_tlut(uint32_t w0, uint32_t w1);
-    void rect(float x0, float y0, float x1, float y1, int tile, float s0, float t0, float dsdx, float dtdy, bool flip,
-              bool textured);
-    void s2dex_object(uint8_t op, uint32_t addr);
+    void backdrop_rect(float x0, float y0, float x1, float y1, int tile);
     const float* texture_mean(int slot);
 
     C4 triangle_color(VtxSlot* const v[3]);
@@ -584,17 +544,8 @@ private:
     std::vector<GlowPart> glow_parts_;
     std::unordered_map<uint32_t, uint32_t> glow_materials_;
 
-    struct Coverage {  // as RectRecord's
-        int32_t slot = -1;
-        float ak = 0.0f, ac = 1.0f;
-    };
-    Coverage coverage(int tile, bool textured);
-    Coverage cover_;               // of the triangles drawn, for cover_key_
-    uint32_t cover_key_ = 0;
-    void backdrop_rect(float area, int tile, bool textured);
     void backdrop_triangle(const float xy[6], VtxSlot* const v[3]);
     uint32_t lit_material();
-    void raster_overlay(int main_view, const std::vector<uint32_t>& kept_before);
     std::shared_ptr<Frame> take_frame();
 
     uint8_t* rdram_ = nullptr;
@@ -630,7 +581,6 @@ private:
     uint32_t om_h_ = 0, om_l_ = 0;
     Combiner comb_{};
     uint32_t comb_w_[2] = {};
-    bool log_ = false;  // HALBERD_PT_LOG with HALBERD_PT_DUMP: the dumped frame's materials
     uint32_t prim_ = 0xFFFFFFFF, env_ = 0xFFFFFFFF, blend_ = 0, fog_ = 0;
     float prim_lod_ = 0;
     Tile tiles_[8];
@@ -639,7 +589,6 @@ private:
     uint8_t timg_siz_ = 0;
     uint32_t cimg_addr_ = 0, cimg_w_ = 0, zimg_addr_ = 0;
     uint32_t scissor_[4] = {};
-    float obj_mtx_[8] = {1, 0, 0, 1, 0, 0, 1024, 1024};  // S2DEX2: A B C D, X Y (s10.2), base scale x y (u5.10)
 
     // per frame
     bool material_valid_ = false;
@@ -665,11 +614,8 @@ private:
     TileShape mat_shape_;
     bool view_valid_ = false;
     int view_ = -1;
-    uint32_t seq_ = 0;
     std::vector<View> views_;
     std::vector<uint16_t> tri_view_;
-    std::vector<TriRecord> tris_;
-    std::vector<RectRecord> rects_;
     Backdrop backdrop_;
     uint32_t backdrop_key_ = 0;   // material_key_ of backdrop_texel_
     C4 backdrop_texel_{1, 1, 1, 1};
@@ -690,17 +636,13 @@ private:
     std::vector<Vertex> kept_;
     size_t tex_count_ = 0;
     uint32_t task_cimg_ = 0;
-    uint32_t main_scissor_[4] = {};
-    uint32_t frame_sc_[4] = {};  // all the scissors drawn into the frame, merged
 
     // texture cache, across frames
     std::unordered_map<uint64_t, uint32_t> cache_index_;
     std::vector<CachedTexture> cache_;
     uint32_t frame_stamp_ = 0;
-    std::vector<uint32_t> scratch_;
 
     Stats stats_;
-    Clock::time_point t0_;
 };
 
 std::shared_ptr<Frame> Capturer::take_frame() {
@@ -723,7 +665,6 @@ void Capturer::reset_frame() {
     triangles_ = 0;
     f.matrices.clear();
     f.materials.clear();
-    f.overlay.clear();
     f.color_image = 0;
     f.sun_dir[0] = 0.3f;
     f.sun_dir[1] = 0.8f;
@@ -743,11 +684,8 @@ void Capturer::reset_frame() {
     material_valid_ = false;
     view_valid_ = false;
     view_ = -1;
-    seq_ = 0;
     views_.clear();
     tri_view_.clear();
-    tris_.clear();
-    rects_.clear();
     backdrop_ = {};
     object_ = {};
     from_object_ = false;
@@ -764,8 +702,6 @@ void Capturer::reset_frame() {
     load_count_.clear();
     frame_target_ = false;
     task_cimg_ = 0;
-    frame_sc_[0] = frame_sc_[1] = UINT32_MAX;
-    frame_sc_[2] = frame_sc_[3] = 0;
     frame_stamp_++;
     tex_count_ = 0;
     if (cache_.size() >= 4096) {
@@ -1064,10 +1000,6 @@ void Capturer::update_material() {
     backdrop_light_ = !scene_ok_ && frame_target_ && !zbuf && !translucent && !decal && cycle < 2 && tex_on_ &&
                       emitter_of(texture_slot(tex_tile_, false)) != nullptr;
     if (!scene_ok_ && !backdrop_light_) {
-        if (log_) {
-            std::fprintf(stdout, "[halberd] pt: state kind %u: combine %08X %08X othermode %06X %08X geom %06X cimg %06X\n",
-                         tri_kind_, comb_w_[0], comb_w_[1], om_h_, om_l_, geom_, cimg_addr_);
-        }
         return;
     }
 
@@ -1136,16 +1068,6 @@ void Capturer::update_material() {
     }
     material_ = uint32_t(frame_->materials.size());
     frame_->materials.push_back(mat);
-    if (log_) {
-        const Tile& tl = tiles_[mat_tile_];
-        std::fprintf(stdout,
-                     "[halberd] pt: material %u: combine %08X %08X cycle %u om_l %08X geom %06X tex %d tile %d fmt %u "
-                     "siz %u %dx%d line %u tmem %u pal %u cms %u cmt %u mask %u %u shift %u %u tlut %u prim %08X env "
-                     "%08X uses t0 %d t1 %d shade %d colour %08X flags %X\n",
-                     material_, comb_w_[0], comb_w_[1], cycle, om_l_, geom_, mat.texture, mat_tile_, tl.fmt, tl.siz,
-                     mat_shape_.w, mat_shape_.h, tl.line, tl.tmem, tl.pal, tl.cms, tl.cmt, tl.masks, tl.maskt,
-                     tl.shifts, tl.shiftt, (om_h_ >> 14) & 3, prim_, env_, t0, t1, uses_shade_, mat.color, mat.flags);
-    }
     materials_.emplace(key, material_);
 }
 
@@ -1204,42 +1126,19 @@ void Capturer::triangle(int ia, int ib, int ic) {
     if (!frame_target_ || ia >= 64 || ib >= 64 || ic >= 64) return;
     if (!material_valid_) update_material();
     const int view = current_view();
-    seq_++;
-    merge_scissor();
     VtxSlot* v[3] = {&vtx_[ia], &vtx_[ib], &vtx_[ic]};
 
-    TriRecord r;
-    r.seq = seq_;
-    r.view = uint16_t(view);
-    r.kind = tri_kind_;
-    r.valid = true;
-    for (int k = 0; k < 4; k++) r.sc[k] = uint16_t(scissor_[k] >> 2);
+    // On the screen, where all of it is before the camera.
+    bool valid = true;
+    float xy[6] = {};
     const View& cv = views_[view];
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < 3 && valid; k++) {
         const float w = v[k]->clip[3];
-        if (w <= 1e-6f) {
-            r.valid = false;
-            break;
-        }
-        r.xy[k * 2] = cv.vp[2] + cv.vp[0] * v[k]->clip[0] / w;
-        r.xy[k * 2 + 1] = cv.vp[3] - cv.vp[1] * v[k]->clip[1] / w;
+        valid = w > 1e-6f;
+        if (!valid) break;
+        xy[k * 2] = cv.vp[2] + cv.vp[0] * v[k]->clip[0] / w;
+        xy[k * 2 + 1] = cv.vp[3] - cv.vp[1] * v[k]->clip[1] / w;
     }
-    r.before = uint32_t(frame_->triangles.size());
-    r.slot = -1, r.ak = 0.0f, r.ac = 1.0f;
-    if (r.valid && r.kind != 2) {
-        if (cover_key_ != material_key_) {
-            cover_key_ = material_key_;
-            cover_ = coverage(tex_tile_, tex_on_);
-        }
-        r.slot = cover_.slot, r.ak = cover_.ak, r.ac = cover_.ac;
-        const Tile& t = tiles_[tex_tile_];
-        for (int k = 0; k < 3 && r.ak != 0.0f; k++) {
-            r.st[k * 2] = tex_shift(v[k]->st[0], t.shifts) / 32.0f - float(t.uls) / 4.0f;
-            r.st[k * 2 + 1] = tex_shift(v[k]->st[1], t.shiftt) / 32.0f - float(t.ult) / 4.0f;
-            r.iw[k] = 1.0f / v[k]->clip[3];
-        }
-    }
-    tris_.push_back(r);
     const Glassy* glassy = glassy_;
     const bool gem = gems_ && tri_kind_ == 0 && object_.level && !tex_used_ && (geom_ & kGLighting) == 0 && vivid(v);
     if (gem) {
@@ -1250,8 +1149,8 @@ void Capturer::triangle(int ia, int ib, int ic) {
         glassy = &kPool;
     }
     // (Faces turned away are not drawn; their edges would show.)
-    const bool away = r.valid && (geom_ & kGCullBack) != 0 &&
-                      (r.xy[2] - r.xy[0]) * (r.xy[5] - r.xy[1]) - (r.xy[4] - r.xy[0]) * (r.xy[3] - r.xy[1]) >= 0.0f;
+    const bool away = valid && (geom_ & kGCullBack) != 0 &&
+                      (xy[2] - xy[0]) * (xy[5] - xy[1]) - (xy[4] - xy[0]) * (xy[3] - xy[1]) >= 0.0f;
     if (glassy != nullptr && cv.perspective && !away) {
         std::vector<Mirror>& m = frame_->mirrors;
         if (!m.empty() && m.back().first + m.back().count == number && m.back().shine == glassy->shine && m.back().waves == glassy->waves) {
@@ -1268,13 +1167,13 @@ void Capturer::triangle(int ia, int ib, int ic) {
             m.push_back({number, 1, 1.0f});
         }
     }
-    if (!scene_started_ && tri_kind_ == 1 && r.valid) backdrop_triangle(r.xy, v);
+    if (!scene_started_ && tri_kind_ == 1 && valid) backdrop_triangle(xy, v);
 
     if (cv.perspective && v[0]->object && ((om_h_ >> 20) & 3) < 2) {
-        if (r.kind == 2 && object_.shapes > 0.0f && (om_l_ & kZModeMask) != kZModeDec) {
+        if (tri_kind_ == 2 && object_.shapes > 0.0f && (om_l_ & kZModeMask) != kZModeDec) {
             const float alpha = triangle_color(v).a;
             if (alpha > 0.05f) triangle_glow(view, v, object_.shapes * std::min(alpha * 1.5f, 1.0f));
-        } else if (r.kind == 0 && object_.solid > 0.0f) {
+        } else if (tri_kind_ == 0 && object_.solid > 0.0f) {
             triangle_glow(view, v, object_.solid);
         }
     }
@@ -1285,9 +1184,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
     View& vw = views_[view];
     if (!backdrop_light_) {
         if (vw.scene_tris == 0) {
-            vw.first_seq = seq_;
             vw.color_image = cimg_addr_;
-            std::memcpy(vw.scissor, scissor_, sizeof(scissor_));
         }
         vw.scene_tris++;
         scene_started_ = true;
@@ -1451,82 +1348,6 @@ void Capturer::load_tlut(uint32_t w0, uint32_t w1) {
     }
 }
 
-void Capturer::rect(float x0, float y0, float x1, float y1, int tile, float s0, float t0, float dsdx, float dtdy,
-                    bool flip, bool textured) {
-    if (!frame_target_) return;
-    seq_++;
-    merge_scissor();
-    RectRecord r{};
-    r.seq = seq_;
-    r.x0 = x0;
-    r.y0 = y0;
-    r.x1 = x1;
-    r.y1 = y1;
-    r.cx0 = std::max(x0, float(scissor_[0]) / 4.0f);
-    r.cy0 = std::max(y0, float(scissor_[1]) / 4.0f);
-    r.cx1 = std::min(x1, float(scissor_[2]) / 4.0f);
-    r.cy1 = std::min(y1, float(scissor_[3]) / 4.0f);
-    if (r.cx0 >= r.cx1 || r.cy0 >= r.cy1) return;
-    if (log_) {
-        std::fprintf(stdout, "[halberd] pt: rect %.1f %.1f %.1f %.1f seq %u started %d textured %d cycle %u om_l %08X cimg %06X\n",
-                     r.cx0, r.cy0, r.cx1, r.cy1, seq_, scene_started_, textured, (om_h_ >> 20) & 3, om_l_, cimg_addr_);
-        std::fflush(stdout);
-    }
-    if (!scene_started_ && textured) backdrop_rect((r.cx1 - r.cx0) * (r.cy1 - r.cy0), tile, true);
-    r.slot = -1;
-    r.ak = 0.0f;
-    r.ac = 1.0f;
-    r.before = uint32_t(frame_->triangles.size());
-    const uint32_t cycle = (om_h_ >> 20) & 3;
-    if (cycle == 3) {  // fill
-        rects_.push_back(r);
-        return;
-    }
-    const Coverage cover = coverage(tile, textured);
-    r.ak = cover.ak, r.ac = cover.ac, r.slot = cover.slot;
-    if (r.ak != 0.0f) {
-        const Tile& t = tiles_[tile & 7];
-        r.s0 = tex_shift(s0, t.shifts) / 32.0f - float(t.uls) / 4.0f;
-        r.t0 = tex_shift(t0, t.shiftt) / 32.0f - float(t.ult) / 4.0f;
-        r.dsdx = tex_shift(dsdx, t.shifts);
-        r.dtdy = tex_shift(dtdy, t.shiftt);
-        r.flip = flip;
-    } else if (r.ac < 0.5f) {
-        return;  // see-through: a translucent effect
-    }
-    rects_.push_back(r);
-}
-
-// Where what is drawn covers what is under it: by alpha, where the blender or
-// the alpha compare uses it.
-Capturer::Coverage Capturer::coverage(int tile, bool textured) {
-    Coverage r;
-    const uint32_t cycle = (om_h_ >> 20) & 3;
-    const uint32_t sh = cycle == 1 ? 0 : 2;
-    const uint32_t p = (om_l_ >> (28 + sh)) & 3, a = (om_l_ >> (24 + sh)) & 3, m = (om_l_ >> (20 + sh)) & 3,
-                   b = (om_l_ >> (16 + sh)) & 3;
-    const bool blend_alpha = (om_l_ & kForceBl) != 0 && p == 0 && a == 0 && m == 1 && b == 0;
-    const bool compare = (om_l_ & kAcMask) == kAcThreshold;
-    if (cycle == 2) {  // copy: texels as they are
-        if (compare && textured) r.ak = 1.0f, r.ac = 0.0f;
-    } else if (blend_alpha || compare || (om_l_ & kCvgXAlpha) != 0) {
-        CombIn in;
-        in.prim = unpack(prim_);
-        in.env = unpack(env_);
-        in.prim_lod = prim_lod_;
-        in.shade = {1, 1, 1, 1};
-        in.tex0 = in.tex1 = {1, 1, 1, 0};
-        const float a0 = eval_combiner(comb_, cycle == 1, in).a;
-        in.tex0 = in.tex1 = {1, 1, 1, 1};
-        const float a1 = eval_combiner(comb_, cycle == 1, in).a;
-        r.ac = a0;
-        r.ak = textured ? a1 - a0 : 0.0f;
-        if (!textured) r.ac = a1;
-    }
-    if (r.ak != 0.0f) r.slot = texture_slot(tile, false);
-    return r;
-}
-
 // A texture's average texel (colour weighted by alpha, and alpha).
 const float* Capturer::texture_mean(int slot) {
     CachedTexture& c = cache_[slot];
@@ -1588,9 +1409,13 @@ const Emitter* Capturer::emitter_of(int slot) {
 
 // A texture rectangle drawn before the scene: part of the backdrop, whose
 // colour stands for the sky's light.
-void Capturer::backdrop_rect(float area, int tile, bool textured) {
+void Capturer::backdrop_rect(float x0, float y0, float x1, float y1, int tile) {
     const uint32_t cycle = (om_h_ >> 20) & 3;
-    if (!textured || cycle == 3) return;
+    if (!frame_target_ || scene_started_ || cycle == 3) return;
+    const float across = std::min(x1, float(scissor_[2]) / 4.0f) - std::max(x0, float(scissor_[0]) / 4.0f);
+    const float down = std::min(y1, float(scissor_[3]) / 4.0f) - std::max(y0, float(scissor_[1]) / 4.0f);
+    if (!(across > 0.0f && down > 0.0f)) return;
+    const float area = across * down;
     const float* m = texture_mean(texture_slot(tile, cycle != 2));
     const float w = area * m[3];
     for (int k = 0; k < 3; k++) backdrop_.sum[k] += m[k] * w;
@@ -1809,43 +1634,6 @@ void Capturer::backdrop_triangle(const float xy[6], VtxSlot* const v[3]) {
     backdrop_.area += area;
 }
 
-void Capturer::s2dex_object(uint8_t op, uint32_t addr) {
-    if (addr + 48 > kLimit) return;
-    auto s16 = [&](uint32_t o) { return float(int16_t(rd16(rdram_, addr + o))); };
-    auto u16 = [&](uint32_t o) { return float(rd16(rdram_, addr + o)); };
-    if (op == kBg1Cyc || op == kBgCopy) {
-        const float x = s16(4) / 4.0f, w = u16(6) / 4.0f, y = s16(12) / 4.0f, h = u16(14) / 4.0f;
-        rect(x, y, x + w, y + h, 0, 0, 0, 0, 0, false, false);
-        return;
-    }
-    if (op == kObjLdtxSprite || op == kObjLdtxRect || op == kObjLdtxRectR) addr += 24;  // after the uObjTxtr
-    const float ox = s16(0) / 4.0f, oy = s16(8) / 4.0f;
-    const float sw = std::max(u16(2), 1.0f) / 1024.0f, sh = std::max(u16(10), 1.0f) / 1024.0f;
-    const float w = u16(4) / 32.0f / sw, h = u16(12) / 32.0f / sh;
-    if (op == kObjRectangle || op == kObjLdtxRect) {
-        rect(ox, oy, ox + w, oy + h, 0, 0, 0, 0, 0, false, false);
-        return;
-    }
-    // Through the 2D matrix (uObjMtx / uObjSubMtx).
-    const float bx = std::max(obj_mtx_[6], 1.0f) / 1024.0f, by = std::max(obj_mtx_[7], 1.0f) / 1024.0f;
-    if (op == kObjRectangleR || op == kObjLdtxRectR) {
-        const float x = obj_mtx_[4] / 4.0f + ox / bx, y = obj_mtx_[5] / 4.0f + oy / by;
-        rect(x, y, x + w / bx, y + h / by, 0, 0, 0, 0, 0, false, false);
-        return;
-    }
-    float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
-    for (int c = 0; c < 4; c++) {
-        const float x = ox + ((c & 1) ? w : 0.0f), y = oy + ((c & 2) ? h : 0.0f);
-        const float sx = obj_mtx_[0] * x + obj_mtx_[1] * y + obj_mtx_[4] / 4.0f;
-        const float sy = obj_mtx_[2] * x + obj_mtx_[3] * y + obj_mtx_[5] / 4.0f;
-        lo[0] = std::min(lo[0], sx);
-        lo[1] = std::min(lo[1], sy);
-        hi[0] = std::max(hi[0], sx);
-        hi[1] = std::max(hi[1], sy);
-    }
-    rect(lo[0], lo[1], hi[0], hi[1], 0, 0, 0, 0, 0, false, false);
-}
-
 void Capturer::walk(uint32_t dl, uint32_t ucode_data) {
     uint32_t stack[32];
     int sp = 0;
@@ -1869,22 +1657,8 @@ void Capturer::walk(uint32_t dl, uint32_t ucode_data) {
                 case kBg1Cyc:
                 case kBgCopy:
                 case kObjRectangleR:
-                    s2dex_object(op, resolve(w1));
-                    continue;
-                case kObjMoveMem: {
-                    const uint32_t idx = (w0 >> 16) & 0xFF, a = resolve(w1);
-                    if (idx == 0) {
-                        for (int k = 0; k < 4; k++) {
-                            obj_mtx_[k] = float(int32_t(rd32(rdram_, a + k * 4))) / 65536.0f;
-                        }
-                        for (int k = 0; k < 4; k++) obj_mtx_[4 + k] = float(int16_t(rd16(rdram_, a + 16 + k * 2)));
-                    } else if (idx == 2) {
-                        for (int k = 0; k < 4; k++) obj_mtx_[4 + k] = float(int16_t(rd16(rdram_, a + k * 2)));
-                    }
-                    obj_mtx_[6] = float(uint16_t(int16_t(obj_mtx_[6])));
-                    obj_mtx_[7] = float(uint16_t(int16_t(obj_mtx_[7])));
-                    continue;
-                }
+                case kObjMoveMem:
+                    continue;  // (nothing of the scene)
                 case 0x05:  // G_OBJ_LOADTXTR: TMEM no longer known here
                     material_valid_ = false;
                     continue;
@@ -2057,20 +1831,15 @@ void Capturer::walk(uint32_t dl, uint32_t ucode_data) {
             case kOpTexRectFlip:
                 // Followed by its two halves; in S2DEX2 0xE4 is also G_RDPHALF_0.
                 if (next_op(pc) == kOpRdpHalf1 && next_op(pc + 8) == kOpRdpHalf2) {
-                    const uint32_t h1 = rd32(rdram_, pc + 4), h2 = rd32(rdram_, pc + 12);
                     pc += 16;
                     const uint32_t cycle = (om_h_ >> 20) & 3;
                     float x1 = float((w0 >> 12) & 0xFFF) / 4.0f, y1 = float(w0 & 0xFFF) / 4.0f;
                     const float x0 = float((w1 >> 12) & 0xFFF) / 4.0f, y0 = float(w1 & 0xFFF) / 4.0f;
-                    float dsdx = float(int16_t(h2 >> 16)) / 1024.0f;
-                    const float dtdy = float(int16_t(h2 & 0xFFFF)) / 1024.0f;
                     if (cycle >= 2) {
                         x1 += 1.0f;
                         y1 += 1.0f;
-                        if (cycle == 2) dsdx /= 4.0f;
                     }
-                    rect(x0, y0, x1, y1, int((w1 >> 24) & 7), float(int16_t(h1 >> 16)), float(int16_t(h1 & 0xFFFF)),
-                         dsdx, dtdy, op == kOpTexRectFlip, true);
+                    backdrop_rect(x0, y0, x1, y1, int((w1 >> 24) & 7));
                 }
                 break;
             case kOpSetScissor:
@@ -2114,13 +1883,6 @@ void Capturer::walk(uint32_t dl, uint32_t ucode_data) {
                 t.masks = uint8_t((w1 >> 4) & 0xF);
                 t.shifts = uint8_t(w1 & 0xF);
                 material_valid_ = false;
-                break;
-            }
-            case kOpFillRect: {
-                const uint32_t cycle = (om_h_ >> 20) & 3;
-                const float add = cycle >= 2 ? 1.0f : 0.0f;
-                rect(float((w1 >> 12) & 0xFFF) / 4.0f, float(w1 & 0xFFF) / 4.0f,
-                     float((w0 >> 12) & 0xFFF) / 4.0f + add, float(w0 & 0xFFF) / 4.0f + add, 0, 0, 0, 0, 0, false, false);
                 break;
             }
             case kOpSetFogColor:
@@ -2168,93 +1930,6 @@ void Capturer::walk(uint32_t dl, uint32_t ucode_data) {
     }
 }
 
-inline uint32_t sample(const Texture& t, float u, float v) {
-    auto wrap = [](int i, int n, Wrap w) {
-        switch (w) {
-            case Wrap::Clamp: return std::clamp(i, 0, n - 1);
-            case Wrap::Mirror: {
-                const int p = ((i % (2 * n)) + 2 * n) % (2 * n);
-                return p < n ? p : 2 * n - 1 - p;
-            }
-            default: return ((i % n) + n) % n;
-        }
-    };
-    const int x = wrap(int(std::floor(u)), t.width, t.wrap_s), y = wrap(int(std::floor(v)), t.height, t.wrap_t);
-    return t.rgba[size_t(y) * t.width + size_t(x)];
-}
-
-// `kept_before`: of the first n triangles captured, how many are in the frame.
-void Capturer::raster_overlay(int main_view, const std::vector<uint32_t>& kept_before) {
-    Frame& f = *frame_;
-    const int w = f.fb_width, h = f.fb_height;
-    uint32_t* mask = f.overlay.data();
-    const auto before = [&](uint32_t n) { return kept_before.empty() ? n : kept_before[std::min<size_t>(n, kept_before.size() - 1)]; };
-    for (const TriRecord& r : tris_) {
-        if (!r.valid || (r.ak == 0.0f && r.ac < 0.5f)) continue;
-        const uint32_t n = before(r.before);
-        if (n == 0) continue;
-        if (!(r.kind == 1 || (r.kind == 0 && r.view != main_view))) continue;
-        const float* p = r.xy;
-        const float area = (p[2] - p[0]) * (p[5] - p[1]) - (p[3] - p[1]) * (p[4] - p[0]);
-        if (std::fabs(area) < 1e-6f) continue;
-        const int x0 = std::max<int>(r.sc[0], int(std::floor(std::min({p[0], p[2], p[4]}))));
-        const int x1 = std::min<int>(std::min<int>(w, r.sc[2]) - 1, int(std::ceil(std::max({p[0], p[2], p[4]}))));
-        const int y0 = std::max<int>(r.sc[1], int(std::floor(std::min({p[1], p[3], p[5]}))));
-        const int y1 = std::min<int>(std::min<int>(h, r.sc[3]) - 1, int(std::ceil(std::max({p[1], p[3], p[5]}))));
-        const float sgn = area > 0 ? 1.0f : -1.0f;
-        for (int y = y0; y <= y1; y++) {
-            const float py = float(y) + 0.5f;
-            for (int x = x0; x <= x1; x++) {
-                const float px = float(x) + 0.5f;
-                const float e0 = ((p[2] - p[0]) * (py - p[1]) - (p[3] - p[1]) * (px - p[0])) * sgn;
-                const float e1 = ((p[4] - p[2]) * (py - p[3]) - (p[5] - p[3]) * (px - p[2])) * sgn;
-                const float e2 = ((p[0] - p[4]) * (py - p[5]) - (p[1] - p[5]) * (px - p[4])) * sgn;
-                if (e0 < 0 || e1 < 0 || e2 < 0) continue;
-                if (r.slot >= 0) {
-                    // (e1, e2, e0 are the first, second and third corner's shares)
-                    const float a = e1 * r.iw[0], b = e2 * r.iw[1], c = e0 * r.iw[2], sum = a + b + c;
-                    const float s = (a * r.st[0] + b * r.st[2] + c * r.st[4]) / sum, v = (a * r.st[1] + b * r.st[3] + c * r.st[5]) / sum;
-                    if (!std::isfinite(s + v) || std::fabs(s) > 1e6f || std::fabs(v) > 1e6f) continue;
-                    if (r.ak * (float(sample(cache_[r.slot].tex, s, v) >> 24) / 255.0f) + r.ac < 0.5f) continue;
-                }
-                mask[y * w + x] = std::max(mask[y * w + x], n);
-            }
-        }
-    }
-    // Widened ("expand"), RT64 stretches a rectangle that spans the whole
-    // width of the frame's scissor over the wider picture and keeps the
-    // others at their 4:3 place, as it does other views' triangles. The mask
-    // is in 4:3 framebuffer columns: a stretched one is drawn as it lands
-    // there, and its rows run out to the mask's edges (the renderer clamps).
-    const float widen = halberd::widescreen_factor();
-    const float shift = 0.5f * float(w) * (widen - 1.0f);
-    for (const RectRecord& r : rects_) {
-        const uint32_t n = before(r.before);
-        if (n == 0) continue;
-        const bool stretched = widen > 1.001f && r.x0 <= float(frame_sc_[0]) / 4.0f && r.x1 >= float(frame_sc_[2]) / 4.0f;
-        int x0 = std::max(0, int(std::floor(r.cx0))), x1 = std::min(w, int(std::ceil(r.cx1)));
-        if (stretched) {
-            x0 = std::max(0, int(std::floor(r.cx0 * widen - shift)));
-            x1 = std::min(w, int(std::ceil(r.cx1 * widen - shift)));
-        }
-        const int y0 = std::max(0, int(std::floor(r.cy0))), y1 = std::min(h, int(std::ceil(r.cy1)));
-        const Texture* t = r.slot >= 0 ? &cache_[r.slot].tex : nullptr;
-        for (int y = y0; y < y1; y++) {
-            for (int x = x0; x < x1; x++) {
-                const float fx = stretched ? (float(x) + 0.5f + shift) / widen : float(x) + 0.5f;  // in the rectangle's columns
-                if (fx < r.cx0 || fx >= r.cx1) continue;
-                if (t != nullptr) {
-                    const float dx = std::floor(fx) - std::floor(r.x0), dy = float(y) - std::floor(r.y0);
-                    const float s = r.s0 + (r.flip ? dy : dx) * r.dsdx, tt = r.t0 + (r.flip ? dx : dy) * r.dtdy;
-                    const float a = float(sample(*t, s, tt) >> 24) / 255.0f;
-                    if (r.ak * a + r.ac < 0.5f) continue;
-                }
-                mask[y * w + x] = std::max(mask[y * w + x], n);
-            }
-        }
-    }
-}
-
 // A cutscene's sky may be a dome of the scene itself: one plain material
 // reaching around and over all the rest. It gives off its colour, and the
 // sun goes through it.
@@ -2292,7 +1967,6 @@ void Capturer::finish() {
     f.textures.resize(tex_count_);
     f.fb_width = 320;
     f.fb_height = uint16_t(halberd::settings().remove_black_border ? halberd::kBorderCropRows : 240);
-    f.overlay.assign(size_t(f.fb_width) * f.fb_height, 0);
     int main_view = -1;
     for (size_t i = 0; i < views_.size(); i++) {
         if (views_[i].perspective && views_[i].scene_tris > 0 &&
@@ -2341,17 +2015,13 @@ void Capturer::finish() {
         f.sky_color[1] = std::min(f.sky_color[1], std::max(f.sky_color[0], f.sky_color[2]) * 1.1f);
         f.sky_found = true;
     }
-    std::memcpy(main_scissor_, vw.scissor, sizeof(main_scissor_));
 
     // Only the main view's triangles stay.
-    std::vector<uint32_t> kept_before;
     if (vw.scene_tris != f.triangles.size()) {
         size_t out = 0;
         for (size_t i = 0; i < f.triangles.size(); i++) {
-            kept_before.push_back(uint32_t(out));
             if (tri_view_[i] == main_view) f.triangles[out++] = f.triangles[i];
         }
-        kept_before.push_back(uint32_t(out));
         f.triangles.resize(out);
         remap_.assign(f.vertices.size(), UINT32_MAX);
         kept_.clear();
@@ -2366,270 +2036,8 @@ void Capturer::finish() {
         }
         f.vertices.swap(kept_);
     }
-    raster_overlay(main_view, kept_before);
     particle_glows(main_view);
     finish_glows(main_view);
-}
-
-// -------------------------------------------------------------------- self-check
-// A CPU ray-cast of a captured frame (HALBERD_PT_DUMP), on its own thread.
-struct Bvh {
-    struct Node {
-        float lo[3], hi[3];
-        uint32_t first, count;  // leaf: triangles [first, first + count); else children first, first + 1
-    };
-    std::vector<Node> nodes;
-    std::vector<uint32_t> order;
-
-    void build(const Frame& f) {
-        const size_t n = f.triangles.size();
-        order.resize(n);
-        std::vector<std::array<float, 3>> centre(n);
-        for (size_t i = 0; i < n; i++) {
-            order[i] = uint32_t(i);
-            for (int k = 0; k < 3; k++) {
-                centre[i][k] = (f.vertices[f.triangles[i].v[0]].pos[k] + f.vertices[f.triangles[i].v[1]].pos[k] +
-                                f.vertices[f.triangles[i].v[2]].pos[k]) / 3.0f;
-            }
-        }
-        nodes.clear();
-        nodes.push_back({});
-        split(f, centre, 0, 0, uint32_t(n));
-    }
-
-    void split(const Frame& f, const std::vector<std::array<float, 3>>& centre, size_t node, uint32_t first,
-               uint32_t count) {
-        Node nd;
-        for (int k = 0; k < 3; k++) {
-            nd.lo[k] = 1e30f;
-            nd.hi[k] = -1e30f;
-        }
-        for (uint32_t i = first; i < first + count; i++) {
-            for (uint32_t v : f.triangles[order[i]].v) {
-                for (int k = 0; k < 3; k++) {
-                    nd.lo[k] = std::min(nd.lo[k], f.vertices[v].pos[k]);
-                    nd.hi[k] = std::max(nd.hi[k], f.vertices[v].pos[k]);
-                }
-            }
-        }
-        if (count <= 4) {
-            nd.first = first;
-            nd.count = count;
-            nodes[node] = nd;
-            return;
-        }
-        int axis = 0;
-        for (int k = 1; k < 3; k++) {
-            if (nd.hi[k] - nd.lo[k] > nd.hi[axis] - nd.lo[axis]) axis = k;
-        }
-        const uint32_t mid = first + count / 2;
-        std::nth_element(order.begin() + first, order.begin() + mid, order.begin() + first + count,
-                         [&](uint32_t a, uint32_t b) { return centre[a][axis] < centre[b][axis]; });
-        nd.first = uint32_t(nodes.size());
-        nd.count = 0;
-        nodes[node] = nd;
-        nodes.push_back({});
-        nodes.push_back({});
-        split(f, centre, nd.first, first, mid - first);
-        split(f, centre, nd.first + 1, mid, first + count - mid);
-    }
-};
-
-struct Hit {
-    float t = 1e30f, u = 0, v = 0;
-    uint32_t tri = UINT32_MAX;
-};
-
-bool slab(const Bvh::Node& n, const float o[3], const float inv[3], float tmax) {
-    float t0 = 0, t1 = tmax;
-    for (int k = 0; k < 3; k++) {
-        float a = (n.lo[k] - o[k]) * inv[k], b = (n.hi[k] - o[k]) * inv[k];
-        if (a > b) std::swap(a, b);
-        t0 = std::max(t0, a);
-        t1 = std::min(t1, b);
-    }
-    return t0 <= t1;
-}
-
-void interp_uv(const Frame& f, const Triangle& t, float u, float v, float uv[2]) {
-    const Vertex &a = f.vertices[t.v[0]], &b = f.vertices[t.v[1]], &c = f.vertices[t.v[2]];
-    for (int k = 0; k < 2; k++) uv[k] = a.uv[k] * (1 - u - v) + b.uv[k] * u + c.uv[k] * v;
-}
-
-Hit trace(const Frame& f, const Bvh& bvh, const float o[3], const float d[3]) {
-    Hit h;
-    if (bvh.nodes.empty() || f.triangles.empty()) return h;
-    float inv[3];
-    for (int k = 0; k < 3; k++) inv[k] = 1.0f / (std::fabs(d[k]) > 1e-12f ? d[k] : 1e-12f);
-    uint32_t stack[64];
-    int sp = 0;
-    stack[sp++] = 0;
-    while (sp > 0) {
-        const Bvh::Node& n = bvh.nodes[stack[--sp]];
-        if (!slab(n, o, inv, h.t)) continue;
-        if (n.count == 0) {
-            if (sp < 62) {
-                stack[sp++] = n.first;
-                stack[sp++] = n.first + 1;
-            }
-            continue;
-        }
-        for (uint32_t i = n.first; i < n.first + n.count; i++) {
-            const uint32_t ti = bvh.order[i];
-            const Triangle& t = f.triangles[ti];
-            const float* p0 = f.vertices[t.v[0]].pos;
-            const float* p1 = f.vertices[t.v[1]].pos;
-            const float* p2 = f.vertices[t.v[2]].pos;
-            const float e1[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
-            const float e2[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
-            const float pv[3] = {d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
-            const float det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2];
-            if (std::fabs(det) < 1e-12f) continue;
-            const float id = 1.0f / det;
-            const float tv[3] = {o[0] - p0[0], o[1] - p0[1], o[2] - p0[2]};
-            const float u = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) * id;
-            if (u < 0 || u > 1) continue;
-            const float qv[3] = {tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0]};
-            const float v = (d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]) * id;
-            if (v < 0 || u + v > 1) continue;
-            const float tt = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) * id;
-            // Coplanar layers (a path over the grass): the one drawn later wins.
-            const float eps = 1e-4f * std::max(tt, 1.0f);
-            if (tt <= 1e-3f || tt > h.t + eps || (tt > h.t - eps && ti < h.tri && h.tri != UINT32_MAX)) continue;
-            const Material& m = f.materials[t.material];
-            if ((m.flags & kCutout) != 0 && m.texture >= 0) {
-                const Texture& tex = f.textures[m.texture];
-                float uv[2];
-                interp_uv(f, t, u, v, uv);
-                const float a = float(sample(tex, uv[0] * tex.width, uv[1] * tex.height) >> 24) / 255.0f;
-                if (a < m.alpha_ref) continue;
-            }
-            h.t = tt;
-            h.u = u;
-            h.v = v;
-            h.tri = ti;
-        }
-    }
-    return h;
-}
-
-struct DumpJob {
-    std::shared_ptr<const Frame> frame;
-    uint32_t scissor[4];
-    bool wide;
-    float widen;
-    std::string dir;
-};
-
-void write_dump(DumpJob job) {
-    const Frame& f = *job.frame;
-    constexpr int W = 1280, H = 720;
-    const auto t0 = Clock::now();
-    Bvh bvh;
-    bvh.build(f);
-    M4 c, inv;
-    for (int r = 0; r < 4; r++) {
-        for (int k = 0; k < 4; k++) c.m[r][k] = f.clip_from_world[r * 4 + k];
-    }
-    invert(c, inv);
-    // RT64 shows the frame's rows (240, or 228 with the border removed) at
-    // their 320-wide shape, pillarboxed; widened, the 3D view keeps that
-    // scale and fills the window.
-    const float pic_w = H * 320.0f / float(f.fb_height), left = (W - pic_w) / 2.0f;
-    std::vector<uint8_t> rgb(size_t(W) * H * 3, 0), ov(size_t(W) * H, 0);
-    uint64_t facing = 0, away = 0;
-    const float sc[4] = {job.scissor[0] / 4.0f, job.scissor[1] / 4.0f, job.scissor[2] / 4.0f, job.scissor[3] / 4.0f};
-    for (int py = 0; py < H; py++) {
-        for (int px = 0; px < W; px++) {
-            const float fx = (float(px) + 0.5f - left) * 320.0f / pic_w;
-            const float fy = (float(py) + 0.5f) * float(f.fb_height) / float(H);
-            uint8_t* out = &rgb[(size_t(py) * W + px) * 3];
-            // The overlay's columns are clamped to its edges when widened (raster_overlay).
-            const bool in_fb = (job.wide || (fx >= 0 && fx < f.fb_width)) && fy >= 0 && fy < f.fb_height;
-            const int ox = std::clamp(int(std::floor(fx)), 0, f.fb_width - 1);
-            if (in_fb && f.overlay[size_t(int(fy)) * f.fb_width + size_t(ox)] != 0) ov[size_t(py) * W + px] = 255;
-            if (fy < sc[1] || fy >= sc[3]) continue;
-            // Widened, the scissor is too, about the middle.
-            const float mid = 0.5f * f.fb_width, wk = job.wide ? job.widen : 1.0f;
-            if (fx < mid + (sc[0] - mid) * wk || fx >= mid + (sc[2] - mid) * wk) continue;
-            const float nx = (fx - f.viewport[2]) / f.viewport[0], ny = (f.viewport[3] - fy) / f.viewport[1];
-            float p[4];
-            xform4(inv, nx, ny, 0.0f, p);
-            if (std::fabs(p[3]) < 1e-12f) continue;
-            float d[3] = {p[0] / p[3] - f.camera_pos[0], p[1] / p[3] - f.camera_pos[1], p[2] / p[3] - f.camera_pos[2]};
-            normalize3(d);
-            const Hit h = trace(f, bvh, f.camera_pos, d);
-            if (h.tri == UINT32_MAX) {
-                out[0] = 40, out[1] = 40, out[2] = 90;  // missed: sky / background
-                continue;
-            }
-            const Triangle& t = f.triangles[h.tri];
-            const Material& m = f.materials[t.material];
-            const Vertex &a = f.vertices[t.v[0]], &b = f.vertices[t.v[1]], &cc = f.vertices[t.v[2]];
-            const float w0 = 1 - h.u - h.v;
-            float n[3], col[3];
-            for (int k = 0; k < 3; k++) {
-                n[k] = a.normal[k] * w0 + b.normal[k] * h.u + cc.normal[k] * h.v;
-                const int sh = 8 * k;
-                col[k] = (float((a.color >> sh) & 0xFF) * w0 + float((b.color >> sh) & 0xFF) * h.u +
-                          float((cc.color >> sh) & 0xFF) * h.v) / 255.0f;
-                col[k] *= float((m.color >> sh) & 0xFF) / 255.0f;
-            }
-            normalize3(n);
-            if ((m.flags & kTwoSided) == 0) {
-                // A culled face is seen from the front: its normal should face the eye.
-                (n[0] * d[0] + n[1] * d[1] + n[2] * d[2] < 0 ? facing : away)++;
-            }
-            if (n[0] * d[0] + n[1] * d[1] + n[2] * d[2] > 0) {
-                for (float& x : n) x = -x;
-            }
-            if (m.texture >= 0) {
-                const Texture& tex = f.textures[m.texture];
-                float uv[2];
-                interp_uv(f, t, h.u, h.v, uv);
-                const uint32_t texel = sample(tex, uv[0] * tex.width, uv[1] * tex.height);
-                for (int k = 0; k < 3; k++) col[k] *= float((texel >> (8 * k)) & 0xFF) / 255.0f;
-            }
-            const float ndl = std::max(0.0f, n[0] * f.sun_dir[0] + n[1] * f.sun_dir[1] + n[2] * f.sun_dir[2]);
-            const float light = 0.35f + 0.65f * ndl;
-            for (int k = 0; k < 3; k++) out[k] = uint8_t(std::clamp(col[k] * light * 255.0f, 0.0f, 255.0f));
-        }
-    }
-    const std::string base = job.dir + "/pt_" + std::to_string(f.number);
-    if (FILE* fp = std::fopen((base + ".ppm").c_str(), "wb")) {
-        std::fprintf(fp, "P6\n%d %d\n255\n", W, H);
-        std::fwrite(rgb.data(), 1, rgb.size(), fp);
-        std::fclose(fp);
-    }
-    if (FILE* fp = std::fopen((base + "_overlay.pgm").c_str(), "wb")) {
-        std::fprintf(fp, "P5\n%d %d\n255\n", W, H);
-        std::fwrite(ov.data(), 1, ov.size(), fp);
-        std::fclose(fp);
-    }
-    const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
-    std::fprintf(stdout,
-                 "[halberd] pt: dump of frame %llu written to %s.ppm (%.0f ms): %zu triangles, camera %.1f %.1f %.1f, "
-                 "sun %.2f %.2f %.2f, viewport %.1f %.1f %.1f %.1f, colour image 0x%06X; single-sided hits "
-                 "with the normal toward the eye %llu, away %llu\n",
-                 static_cast<unsigned long long>(f.number), base.c_str(), ms, f.triangles.size(), f.camera_pos[0],
-                 f.camera_pos[1], f.camera_pos[2], f.sun_dir[0], f.sun_dir[1], f.sun_dir[2], f.viewport[0],
-                 f.viewport[1], f.viewport[2], f.viewport[3], f.color_image, static_cast<unsigned long long>(facing),
-                 static_cast<unsigned long long>(away));
-    std::fflush(stdout);
-}
-
-std::vector<uint64_t> dump_frames() {
-    std::vector<uint64_t> out;
-    if (const char* v = std::getenv("HALBERD_PT_DUMP")) {
-        for (const char* p = v; *p != '\0';) {
-            char* end = nullptr;
-            const unsigned long long n = std::strtoull(p, &end, 10);
-            if (end == p) break;
-            out.push_back(n);
-            p = *end == ',' ? end + 1 : end;
-        }
-    }
-    return out;
 }
 
 void Capturer::run(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, uint64_t workload) {
@@ -2637,11 +2045,8 @@ void Capturer::run(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, uint64_t wo
         const char* v = std::getenv("HALBERD_PT_STATS");
         return v != nullptr && std::strcmp(v, "0") != 0;
     }();
-    static const std::vector<uint64_t> dumps = dump_frames();
     const auto t0 = Clock::now();
     rdram_ = rdram;
-    static const bool log_on = std::getenv("HALBERD_PT_LOG") != nullptr;
-    log_ = log_on && std::find(dumps.begin(), dumps.end(), number_ + 1) != dumps.end();
     reset_frame();
     walk(dl, ucode_data);
     finish();
@@ -2650,14 +2055,6 @@ void Capturer::run(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, uint64_t wo
     publish(done);
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
 
-    if (std::find(dumps.begin(), dumps.end(), done->number) != dumps.end()) {
-        std::fprintf(stdout, "[halberd] pt: dump of frame %llu captured\n", static_cast<unsigned long long>(done->number));
-        std::fflush(stdout);
-        DumpJob job{done, {}, halberd::widescreen_now(), halberd::widescreen_factor(), "."};
-        std::memcpy(job.scissor, main_scissor_, sizeof(job.scissor));
-        if (const char* d = std::getenv("HALBERD_PT_DUMP_DIR")) job.dir = d;
-        std::thread(write_dump, std::move(job)).detach();
-    }
     if (!stats_on) return;
     stats_.ms_sum += ms;
     stats_.ms_max = std::max(stats_.ms_max, ms);

@@ -1005,7 +1005,7 @@ void update_down(uint8_t* rdram, recomp_context* ctx, int i) {
 
 // Once all downs are over, after a while: the death music's time is over
 // (the level's song carries on by itself when it ends, see "music").
-void update_song(uint8_t* rdram, recomp_context* ctx) {
+void update_song(uint8_t* rdram) {
     if (!g.song_pending || any_down()) return;
     if (g.final_down) {
         g.song_pending = false;

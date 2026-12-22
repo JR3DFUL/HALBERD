@@ -1,4 +1,7 @@
 #!/bin/sh
+# Copyright (C) 2026 HALBERD contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
 # Builds the code of a mod in recomp/mods from its src/ (mod.c, mod.toml), or
 # of all of them:
 #   mod-api/build.sh kirby-colors

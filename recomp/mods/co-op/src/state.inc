@@ -278,7 +278,7 @@ void let_go_climb(uint8_t* rdram, int i);
 void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj);
 void scene_partner_left(int person);
 void test_p2_input(int person, uint16_t& buttons, float& x);  // power stars, below (a test aid)
-void star_test_aids(uint8_t* rdram, const recomp_context* ctx, bool in_level);
+void star_test_aids(uint8_t* rdram, bool in_level);
 uint32_t flyback_star_make(uint8_t* rdram, const recomp_context* ctx, int person);  // (power stars, below)
 void flyback_star_place(uint8_t* rdram, uint32_t star, const float pos[3], int frame);
 void flyback_star_remove(uint8_t* rdram, const recomp_context* ctx, uint32_t star);

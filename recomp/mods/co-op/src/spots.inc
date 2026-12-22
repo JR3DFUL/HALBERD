@@ -867,9 +867,7 @@ void flyback_star_remove(uint8_t* rdram, const recomp_context* ctx, uint32_t sta
 // Once a level frame (level_frame): the test aids below, and the stars in the trace.
 //   HALBERD_COOP_TEST_POWER=<lead>,<partner>[,<partner 2>,<partner 3>]: the players' powers a
 //   few frames after a join (partners by place).
-//   HALBERD_COOP_TEST_DROP=<frame>[,<lead's frame>]: the first partner (the lead) loses its power
-//   that many frames after a join, as a second hit while its power flashes does (func_80120BCC).
-void star_test_aids(uint8_t* rdram, const recomp_context* ctx, bool in_level) {
+void star_test_aids(uint8_t* rdram, bool in_level) {
     g_test_frame = in_level ? g_test_frame + 1 : -1;
     if (!any_active() || !in_level) return;
     if (const char* t = std::getenv("HALBERD_COOP_TEST_POWER"); t != nullptr && g.frames == 5) {
@@ -883,67 +881,6 @@ void star_test_aids(uint8_t* rdram, const recomp_context* ctx, bool in_level) {
                 for (uint32_t a : {kAbility, kCarriedPower, kHudPower}) ks_set(rdram, i, a, 4, power);
                 p = *end == ',' ? end + 1 : end;
             }
-        }
-    }
-    // Test aid: HALBERD_COOP_TEST_AT=<frame>:<piece>:<along, 0-1>:<height above it>: the lead
-    // is put on that piece of the room's path then.
-    if (const char* t = std::getenv("HALBERD_COOP_TEST_AT"); t != nullptr && g.frames == std::atoi(t)) {
-        int at_frame = 0, piece = 0;
-        float along = 0.0f, up = 0.0f, pos[3];
-        if (std::sscanf(t, "%d:%d:%f:%f", &at_frame, &piece, &along, &up) == 4 &&
-            path_point(rdram, ctx, static_cast<uint32_t>(piece), along, pos)) {
-            const float d[3] = {pos[0] - word_float(rdram, kPosX), pos[1] + up - word_float(rdram, kPosY), pos[2] - word_float(rdram, kPosZ)};
-            word(rdram, kRailArrays[0]) = word(rdram, kRailArrays[1]) = static_cast<uint32_t>(piece);
-            word(rdram, kRailArrays[2]) = word(rdram, kRailArrays[3]) = float_bits(along);
-            for (int k = 0; k < 3; k++) {
-                word(rdram, kPosOf[k]) = word(rdram, kPosOf[k] + (kCurPosX - kPosX)) = float_bits(word_float(rdram, kPosOf[k]) + d[k]);
-            }
-            auto shift = [&](uint32_t o, float by) { word(rdram, kPositionState + o) = float_bits(word_float(rdram, kPositionState + o) + by); };
-            for (uint32_t o : {0x04u, 0x28u}) shift(o, d[0]), shift(o + 4, d[1]), shift(o + 8, d[2]);
-            for (uint32_t o : {0x34u, 0x3Cu}) shift(o, d[0]), shift(o + 4, d[2]);
-            shift(0x44, d[1]), shift(0x48, d[1]);
-        }
-    }
-    // Test aid: HALBERD_COOP_TEST_SPOT=<frame>:<units>: player 2 is put that far
-    // to the left of the lead in the picture then (negative: to the right).
-    if (const char* t = std::getenv("HALBERD_COOP_TEST_SPOT"); t != nullptr && g.frames == std::atoi(t) && std::strchr(t, ':') != nullptr) {
-        PathAt at;
-        float base[3];
-        if (playing(rdram, 1) && spot_at(rdram, ctx, 1, std::strtof(std::strchr(t, ':') + 1, nullptr), at) &&
-            path_point(rdram, ctx, word(rdram, kRailNode), word_float(rdram, kRailProgress), base)) {
-            spot_put(rdram, 1, at, base[1]);
-        }
-    }
-    // HALBERD_COOP_TEST_LEAD=<frame>[:<health>:<the old lead's>]: the first partner playing leads
-    // from then on (swap_roles, as its door does), once, with those healths.
-    if (const char* t = std::getenv("HALBERD_COOP_TEST_LEAD"); t != nullptr && g.frames == std::atoi(t)) {
-        static bool led = false;
-        if (const int i = first_playing(rdram, true); !led && i != 0) {
-            led = true;
-            swap_roles(rdram, i);
-            const char* h = std::strchr(t, ':');  // [:<its health>:<the old lead's>]
-            if (h != nullptr && g_change_hp != nullptr) {
-                char* end = nullptr;
-                call_f(rdram, ctx, g_change_hp, std::strtof(h + 1, &end) - health(rdram, 0));
-                if (*end == ':') set_partner_health(i, std::strtof(end + 1, nullptr));
-                g.k[0].hp_seen = health(rdram, 0);  // (not as if it ate)
-                g.k[i].hp_seen = health(rdram, i);
-            }
-        }
-    }
-    if (const char* t = std::getenv("HALBERD_COOP_TEST_DROP"); t != nullptr) {
-        char* end = nullptr;
-        const long partner_at = std::strtol(t, &end, 10);
-        const long lead_at = *end == ',' ? std::strtol(end + 1, nullptr, 10) : -1;
-        constexpr uint32_t kDamage = 0x8012E89C;   // isTakingDamage, droppedAbility, abilityDropTimer
-        constexpr uint32_t kHpAfter = 0x8012E8A0;  // hpAfterDamage
-        for (const int i : {1, 0}) {
-            const uint32_t power = ks_get(rdram, i, kAbility, 4);
-            if ((i == 0 ? lead_at : partner_at) != g.frames || power == 0 || (i != 0 && !alive(rdram, i))) continue;
-            const float hp = health(rdram, i);
-            ks_set(rdram, i, kDamage, 4, 0x01000000u | (power & 0xFF) << 16);
-            ks_set(rdram, i, kHpAfter, 4, (static_cast<uint32_t>(hp) << 16) | (ks_get(rdram, i, kHpAfter, 4) & 0xFFFF));
-            ks_set(rdram, i, kAbility, 4, 0);
         }
     }
     if (g_trace) {  // stars coming and going

@@ -17,41 +17,23 @@
 //     into storage buffers. The light is summed as the legacy RT64 (MIT,
 //     DarioSamo) lights a level: sun, eye light, ambient, sky and bounce, in
 //     the picture's units;
-//   - on RT64's present thread (the draw hook), render() takes the light
-//     traced for the moment nearest the picture's, never waiting for it (but
-//     in a new place), and composite() multiplies the picture by the result
-//     (the light times the surface's colour over the game's shading of it)
-//     with a full-screen draw in RT64's own command list, over the game's
-//     3D area of the swap chain image, where the game drew no 2D over it.
-//     Each picture pixel casts its own ray and takes the factor from the
-//     traced pixels on its surface, so light that is a picture old still
-//     lies where it belongs.
-// Rays are cast through the same mapping RT64 uses to put the game's
-// framebuffer in the window (VIRenderer::getViewportAndScissor, and the wider
-// projection of "expand"), so the light lines up with what RT64 drew. The
-// internal resolution is a fraction of that area, lowered on its own when the
-// GPU takes longer than the budget. Shaders: recomp/shaders, compiled with
-// RT64's build_shader (CMakeLists.txt).
+//   - light(), on RT64's workload thread in the middle of a picture
+//     (picture_tap.cpp), multiplies what is drawn so far by the light traced
+//     for the moment nearest the picture's (times the surface's colour over
+//     the game's shading of it), never waiting for it but in a new place.
+//     Each pixel finds its place from RT64's own depth and takes the light
+//     from the traced pixels on its surface, so light that is a picture old
+//     still lies where it belongs.
+// The internal resolution is a fraction of the picture's, lowered on its own
+// when the GPU takes longer than budget_ms. Shaders: recomp/shaders, compiled
+// with RT64's build_shader (CMakeLists.txt).
 //
 // Environment: HALBERD_PT_STATS=1 logs the time of each stage every two
-// seconds (else every 20), HALBERD_PT_LOG=1 the moment of every picture and of its light;
-// HALBERD_PT_WAIT=1 waits for each picture's own light (for pictures of a
-// slow machine); HALBERD_PT_DEBUG=1..14 shows albedo, normals, the factor, sun
-// visibility, indirect light, depth, the unfiltered factor, albedo over the
-// picture, the picture lit on its left half only (before/after), the colour
-// factor, moving (red) / lit (blue) / other (green) surfaces, the light,
-// albedo x light, or on the picture's right half what the tracer has for the
-// left one (to measure how well they line up); HALBERD_PT_SCALE=<0.1..1> fixes the internal resolution
-// (part of the 3D area's size); HALBERD_PT_BUDGET_MS (default 3) is the GPU
-// time it is lowered to fit; HALBERD_PT_FRONT=1/-1/0 is which winding
-// primary rays see the front of (0: both); HALBERD_PT_UPSAMPLE=0 upsamples
-// bilinearly. The look (see Gpu): HALBERD_PT_SUN, _SUN_RADIUS (degrees),
-// _AMBIENT, _EYE, _SKY, _SKY_TINT (how much of the backdrop's hue the sky
-// keeps), _TINT (how much the ambient leans toward it), _BOUNCE,
-// _BOUNCE_AMBIENT, _EXPOSURE, _CURVE (an exponent on the light), _FLOOR and
-// _MAX (the darkest and brightest factor), _SKY_LENGTH (sky rays, part of
-// the scene's size), _BOUNCE_HUE (how deep the colour of bounced light is),
-// _GLOW and _GLOW_OWN (what glows: how much it lights, and has itself).
+// seconds (else every 20), HALBERD_PT_LOG=1 the moment of every picture and
+// of its light; HALBERD_PT_WAIT=1 waits for each picture's own light (for
+// pictures of a slow machine); HALBERD_PT_SCALE=<0.1..1> fixes the internal
+// resolution; HALBERD_PT_DEBUG=1..13 shows what debugView()
+// (PathTraceFilterCS.hlsl) lists, 9 the picture lit on its left half only.
 
 #include <algorithm>
 #include <array>
@@ -1350,7 +1332,6 @@ struct Gpu {
 
     bool stats = false, log = false;  // HALBERD_PT_STATS, _LOG
     uint32_t debug_view = 0;
-    float front_sign = 1.0f;
     // The look, after the legacy RT64's sunny levels (a sun, the sky's light,
     // one bounce, in the picture's own units), with little light that comes
     // from nowhere: a shadow has the light of the sky and of what is around
@@ -1472,12 +1453,14 @@ bool light_pipelines(Gpu& g, plume::RenderFormat format, const plume::RenderMult
     };
     using B = plume::RenderBlend;
     g.light = graphics(ps.get(), B::DEST_COLOR, B::SRC_COLOR);  // twice their product
-    g.debug = graphics(ps.get(), B::ONE, B::ZERO);
     g.light_whole = whole != nullptr ? graphics(whole.get(), B::DEST_COLOR, B::SRC_COLOR) : nullptr;
-    g.debug_whole = whole != nullptr ? graphics(whole.get(), B::ONE, B::ZERO) : nullptr;
+    if (g.debug_view != 0) {
+        g.debug = graphics(ps.get(), B::ONE, B::ZERO);
+        g.debug_whole = whole != nullptr ? graphics(whole.get(), B::ONE, B::ZERO) : nullptr;
+    }
     g.light_format = format;
     g.light_samples = samples.sampleCount;
-    return g.light && g.debug;
+    return g.light && (whole == nullptr || g.light_whole);
 }
 
 void trace_loop(Gpu& g);
@@ -1499,30 +1482,8 @@ bool init(RT64::Application* app) {
     }
     g->stats = env_number("HALBERD_PT_STATS", 0) != 0;
     g->log = env_number("HALBERD_PT_LOG", 0) != 0;
-    g->debug_view = uint32_t(std::clamp(env_number("HALBERD_PT_DEBUG", 0), 0.0, 14.0));
+    g->debug_view = uint32_t(std::clamp(env_number("HALBERD_PT_DEBUG", 0), 0.0, 13.0));
     g->fixed_scale = float(std::clamp(env_number("HALBERD_PT_SCALE", 0), 0.0, 1.0));
-    g->budget_ms = std::max(env_number("HALBERD_PT_BUDGET_MS", 3.0), 0.5);
-    g->front_sign = float(std::clamp(env_number("HALBERD_PT_FRONT", 1), -1.0, 1.0));
-    auto knob = [](const char* name, float& v) { v = float(env_number(name, v)); };
-    knob("HALBERD_PT_SUN", g->sun);
-    knob("HALBERD_PT_SUN_RADIUS", g->sun_radius);
-    knob("HALBERD_PT_AMBIENT", g->ambient);
-    knob("HALBERD_PT_EYE", g->eye);
-    knob("HALBERD_PT_SKY", g->sky);
-    knob("HALBERD_PT_BOUNCE", g->bounce);
-    knob("HALBERD_PT_BOUNCE_AMBIENT", g->bounce_ambient);
-    knob("HALBERD_PT_TINT", g->tint);
-    knob("HALBERD_PT_SKY_TINT", g->sky_tint);
-    knob("HALBERD_PT_EXPOSURE", g->exposure);
-    knob("HALBERD_PT_CURVE", g->curve);
-    knob("HALBERD_PT_HIGHLIGHTS", g->highlights);
-    knob("HALBERD_PT_FLOOR", g->factor_floor);
-    knob("HALBERD_PT_MAX", g->max_factor);
-    knob("HALBERD_PT_SKY_LENGTH", g->sky_length);
-    knob("HALBERD_PT_BOUNCE_HUE", g->bounce_hue);
-    knob("HALBERD_PT_SUNLIT", g->sunlit);
-    knob("HALBERD_PT_GLOW", g->glow);
-    knob("HALBERD_PT_GLOW_OWN", g->glow_own);
     g->wait = env_number("HALBERD_PT_WAIT", 0) != 0;
     g_gpu = g.release();
     g_gpu->builder.start([] { g_gpu->wake.notify_all(); });
@@ -1840,7 +1801,7 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
     p.tuning[1] = g.exposure;
     p.tuning[2] = alpha(0.2f);
     p.tuning[3] = alpha(1.0f / 12.0f);
-    p.tuning2[0] = g.front_sign == 0.0f ? 0.0f : g.front_sign * front_winding(p.world_from_clip);
+    p.tuning2[0] = front_winding(p.world_from_clip);
     p.tuning2[1] = 0.02f;
     p.tuning2[2] = 16.0f;
     p.tuning2[3] = alpha(1.0f / 6.0f);
