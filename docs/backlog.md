@@ -27,8 +27,8 @@ Next, in this order
 3. Done: each included mod is all in its own folder.
 4. Done: the Japanese game's title, text, HUD and rice ball as options (`japanese.cpp`).
    Its levels and sounds are the same as the USA game's; the staff list is left as it is.
-5. Asset packs: a page for texture packs (RT64's format) with a switch and order for each,
-   and dumping textures while playing. Models after that.
+5. Done: texture packs (Esc > Assets), with a switch and an order for each, and a texture dump.
+   Replacing models is not started.
 
 Later
 - Custom levels, mod option pages for more types.

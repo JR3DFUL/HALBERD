@@ -1,0 +1,43 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Texture packs and the texture dump (asset_packs.cpp). All but dumping()
+// on RT64's present thread, where the menu is drawn.
+
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace RT64 {
+struct TextureCache;
+}
+
+namespace halberd::assets {
+
+struct Pack {
+    std::string name;  // of its folder or file
+    bool on = false;
+    std::string problem;
+};
+
+std::filesystem::path folder();
+std::filesystem::path dump_folder();
+
+// Those on, the one that wins over the others first; then the rest by name.
+std::vector<Pack> list();
+void set_on(const std::string& name, bool on);  // (on: to the top)
+void swap(const std::string& a, const std::string& b);
+
+// Loads the packs that are on, over the texture filter's folder (`under`,
+// empty: none).
+void load(RT64::TextureCache& cache, const std::filesystem::path& under);
+// A picture the filter made, for wherever no pack has the texture.
+bool add_under(RT64::TextureCache& cache, uint64_t hash, const std::string& file);
+
+bool dumping();
+void set_dumping(bool on);
+
+}  // namespace halberd::assets

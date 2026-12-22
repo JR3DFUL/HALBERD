@@ -154,6 +154,12 @@ items = false
 text = false
 title = false
 
+[assets]
+# Texture packs that are on, by the name of their folder or file in
+# "asset_packs" next to this file: the first wins over the others. The
+# menu's Assets page (Esc) lists them.
+packs = []
+
 [mods]
 # Mods from the "mods" folder next to this file, by id: on (true) or off
 # (false). The menu's Mods page (Esc) lists them; their options are in
@@ -463,6 +469,7 @@ public:
         audio();
         enhancements();
         japanese();
+        assets();
         mods();
         cheats();
         input();
@@ -784,6 +791,20 @@ private:
         get_bool(j, "items", s_.japanese_items);
         get_bool(j, "text", s_.japanese_text);
         get_bool(j, "title", s_.japanese_title);
+    }
+
+    void assets() {
+        const toml::node* n = find("assets", "packs");
+        if (n == nullptr) return;
+        if (!n->is_array()) {
+            bad(n, "assets", "packs", "expected a list of names in quotes", "[]");
+            return;
+        }
+        for (const toml::node& pack : *n->as_array()) {
+            if (const auto name = pack.value<std::string>(); name && std::find(s_.asset_packs.begin(), s_.asset_packs.end(), *name) == s_.asset_packs.end()) {
+                s_.asset_packs.push_back(*name);
+            }
+        }
     }
 
     // Any key: a mod's id, a cheat's file name. Ones that are not there are
@@ -1171,6 +1192,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.japanese_items != b.japanese_items, "japanese", "items", boolean(b.japanese_items));
     add(a.japanese_text != b.japanese_text, "japanese", "text", boolean(b.japanese_text));
     add(a.japanese_title != b.japanese_title, "japanese", "title", boolean(b.japanese_title));
+    add(a.asset_packs != b.asset_packs, "assets", "packs", name_list(b.asset_packs));
     add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
     add(a.connected_ports != b.connected_ports, "input", "connected_ports",
         b.connected_ports == 0 ? quoted("auto") : std::to_string(b.connected_ports));

@@ -29,6 +29,7 @@
 
 #include "librecomp/mods.hpp"
 
+#include "asset_packs.hpp"
 #include "halberd.hpp"
 #include "settings.hpp"
 #include "shader_filters.hpp"
@@ -1167,6 +1168,43 @@ void page_cheats() {
     add_code_popup();
 }
 
+// Texture packs (asset_packs.cpp), the one that wins over the others first.
+void page_assets() {
+    namespace ha = halberd::assets;
+    const std::vector<ha::Pack> packs = ha::list();
+    const auto on_count = static_cast<size_t>(std::count_if(packs.begin(), packs.end(), [](const auto& p) { return p.on; }));
+    if (packs.empty()) hint("No texture packs in the folder.");
+    if (Rows rows{"##assets", 18.5f}) {
+        for (size_t i = 0; i < packs.size(); i++) {
+            const ha::Pack& p = packs[i];
+            ImGui::PushID(p.name.c_str());
+            bool on = p.on;
+            if (entry(p.name.c_str(), on, " ")) ha::set_on(p.name, on);
+            if (p.on) {
+                problem_line(p.problem);
+                if (on_count > 1) {
+                    sub_row("Order");
+                    ImGui::BeginDisabled(i == 0);
+                    if (ImGui::ArrowButton("##up", ImGuiDir_Up)) ha::swap(p.name, packs[i - 1].name);
+                    ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(i + 1 >= on_count);
+                    if (ImGui::ArrowButton("##down", ImGuiDir_Down)) ha::swap(p.name, packs[i + 1].name);
+                    ImGui::EndDisabled();
+                }
+            }
+            ImGui::PopID();
+        }
+    }
+    if (on_count > 1) hint("Where two packs have the same texture, the upper one is used.");
+    ImGui::Spacing();
+    if (ImGui::Button("Packs Folder")) open_folder(ha::folder());
+    ImGui::SameLine();
+    if (ImGui::Button(ha::dumping() ? "Stop Dumping###dump" : "Dump Textures###dump")) ha::set_dumping(!ha::dumping());
+    ImGui::SameLine();
+    if (ImGui::Button("Dump Folder")) open_folder(ha::dump_folder());
+}
+
 void page_audio(halberd::Settings& s) {
     section("Sound");
     if (Rows rows{"##sound"}) {
@@ -1636,7 +1674,7 @@ struct FrameState {
 };
 FrameState g_frame;
 
-constexpr int kTabCount = 5;
+constexpr int kTabCount = 6;
 
 void save_if_changed() {
     std::string why;
@@ -2005,7 +2043,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1) || (!typing && ImGui::IsKeyPressed(ImGuiKey_S))) {
             g_frame.requested_tab = (g_frame.tab + 1) % kTabCount;
         }
-        static const char* const kTabs[kTabCount] = {"Display", "Mods", "Cheats", "Controls", "General"};
+        static const char* const kTabs[kTabCount] = {"Display", "Mods", "Cheats", "Assets", "Controls", "General"};
         halberd::Settings& s = settings_for_menu();
         take_caught(s);
         if (static halberd::Settings shown = s; !(shown == s)) {
@@ -2028,7 +2066,8 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
                         case 0: page_display(s); break;
                         case 1: page_mods(); break;
                         case 2: page_cheats(); break;
-                        case 3: page_controls(s); break;
+                        case 3: page_assets(); break;
+                        case 4: page_controls(s); break;
                         default: page_general(s); break;
                     }
                     ImGui::EndChild();

@@ -69,6 +69,8 @@ All N64 buttons can be remapped in Esc > Controls. Up to four controllers are su
 - **Mods:** Back to Main Menu, Boss Battles Extended, Co-Op, Crystal Tracker, Kirby Colors and
   Kirby Tweaks are included; add others, or `.bps` ROM hacks, to the `mods` folder
   ([making one](docs/mod-template)).
+- **Texture packs:** switch them on and put them in order in Esc > Assets, where the game's
+  textures can also be saved to [make one](recomp/README.md#texture-packs).
 - **Cheats:** infinite health, lives and flight, any power, all stages and more; or paste
   GameShark codes for the USA version in Esc > Cheats.
 - **Audio and controls:** volume, button remapping, stick deadzone, rumble.

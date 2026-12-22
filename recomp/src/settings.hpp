@@ -120,6 +120,9 @@ struct Settings {
     // [japanese]  pictures of the Japanese game (japanese.cpp)
     bool japanese_hud = false, japanese_items = false, japanese_text = false, japanese_title = false;
 
+    // [assets]  the texture packs that are on, the first wins (asset_packs.cpp)
+    std::vector<std::string> asset_packs;
+
     // [mods]  a mod's id -> on (mods.cpp)
     std::vector<std::pair<std::string, bool>> mods;
     // [cheats]  file name (without .toml) in <data>/cheats -> on; [cheat_values] the value picked (cheats.cpp)

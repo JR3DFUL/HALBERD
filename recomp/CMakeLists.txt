@@ -238,6 +238,7 @@ add_executable(halberd-recomp
     src/main.cpp
     src/app_state.cpp
     src/app_icon.cpp
+    src/asset_packs.cpp
     src/settings.cpp
     src/test_pads.cpp
     src/japanese.cpp

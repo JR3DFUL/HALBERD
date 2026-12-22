@@ -91,6 +91,19 @@ and commit what it makes. What a mod can use of HALBERD is in `recomp/mod-api/ha
 Co-Op is written in C++ instead: its `src` is compiled into the program when HALBERD is built
 (`src/native_mods.hpp`), so after changing or removing it, build HALBERD again.
 
+## Texture packs
+
+A texture pack is a folder, or a `.zip` or `.rtz` file, in the data folder's `asset_packs`. Esc > Assets
+turns packs on and off and sets their order: where two have the same texture, the upper one is used.
+
+To make one, press **Dump Textures** there and play. Each texture the game draws is saved in `asset_dump`
+as a `.png`. Copy the ones you want to change into a folder of your own in `asset_packs`, keep their names,
+and edit them. They can be any size, and in subfolders. Turn the pack off and on to see your changes.
+
+Packs made with RT64's own tools (with an `rt64.json`) work too.
+
+Don't share the dumped textures themselves: they are the game's.
+
 ## Cheats
 
 A cheat is a `.toml` file in the data folder's `cheats`. **Add a Code** on the Cheats page makes one for
@@ -168,6 +181,7 @@ Each file in `src/` starts with a comment that explains how it works.
 | `picture_tap.cpp` | Lets the two below draw inside RT64's own frame, RT64 unchanged |
 | `path_trace_capture.cpp`, `path_trace_render.cpp` | Path tracing: the scene from the game's display lists; tracing and lighting it |
 | `picture_effects.cpp` | The effects, and reflections with path tracing |
+| `asset_packs.cpp` | Texture packs and the texture dump |
 | `japanese.cpp` | Pictures of the Japanese game, from the player's ROM of it |
 | `input.cpp`, `audio.cpp` | Controllers and sound |
 
