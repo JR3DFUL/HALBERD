@@ -21,7 +21,6 @@
 
 #include "picture_tap.hpp"
 
-#include "halberd.hpp"
 #include "path_trace.hpp"
 #include "picture_effects.hpp"
 
@@ -40,6 +39,8 @@
 #include "hle/rt64_application.h"
 #include "render/rt64_render_worker.h"
 #include "shared/rt64_raster_params.h"
+
+#include "halberd.hpp"  // (after RT64: on Windows its includes leave out what RT64's need)
 
 namespace {
 
