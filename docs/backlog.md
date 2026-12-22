@@ -21,6 +21,15 @@ Known, not started
 - Windows and macOS CI only builds and starts HALBERD; macOS has no screen filters.
 - Settings read by the drawing code while the menu changes them have no lock (filters).
 
+Next, in this order
+1. Kirby Tweaks: other scripted moves that a higher Speed breaks; simpler code where
+   co-op works around the game.
+2. Path tracing.
+3. The included mods as real mod files, made with the tools Kirby 64 modders use.
+4. The Japanese version of the game (needs a dump of it to build and test with).
+5. Asset packs: a page for texture packs (RT64's format) with a switch and order for each,
+   and dumping textures while playing. Models after that.
+
 Later
-- Custom levels, texture packs, ROM patches (BPS), mod option pages for more types.
+- Custom levels, ROM patches (BPS), mod option pages for more types.
 - Split `coop.cpp` by section; one list of HALBERD's memory areas.
