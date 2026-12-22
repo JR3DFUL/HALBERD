@@ -85,6 +85,14 @@ struct Shining {
     float strength;
 };
 
+// Water and ice, counted the same way, see-through or not.
+struct Mirror {
+    uint32_t first, count;
+    float shine;  // how much of a mirror it is
+    float bends;  // how much of what is behind it is seen through it, out of place (ice, crystals)
+    float waves;  // how much its surface moves
+};
+
 // Light given off by something in the scene (a star, a flame, an attack).
 constexpr size_t kMostGlows = 32;
 struct Glow {
@@ -105,6 +113,7 @@ struct Frame {
     std::vector<Material> materials;
     std::vector<Texture> textures;
     std::vector<Shining> shining;
+    std::vector<Mirror> mirrors;
     std::vector<Glow> glows;           // the strongest first, kMostGlows at most
     float clip_from_world[16] = {};    // column-major: clip = M * (x, y, z, 1), the main view
     float prev_clip_from_world[16] = {};  // the frame before's (this one's after a frame without a scene)

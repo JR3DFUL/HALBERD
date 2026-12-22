@@ -50,6 +50,7 @@ struct Picture {
                                                // vertices' ways (worldVelBuffer) are those since the last picture
     float screen_w = 0, screen_h = 0;          // the game's screen, where RT64's vertices are
     float world_from_target[16] = {};          // (pixel x, pixel y, depth) to the world
+    float target_from_clip[6] = {};            // of clip / w: x = [0] + [1] x, y = [2] + [3] y, depth = [4] + [5] z
     float clip_from_world[16] = {};            // the main camera, in between the frames, widened as RT64 does
     float prev_clip_from_world[16] = {};
 };

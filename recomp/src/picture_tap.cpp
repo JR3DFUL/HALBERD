@@ -434,6 +434,9 @@ private:
         p.rect[2] = float(std::min(std::ceil((1.0 - bx) / ax), double(p.width)));
         p.rect[3] = float(std::min(std::ceil((-1.0 - by) / ay), double(p.height)));
         const double az = 1.0 / vp.scale.z, bz = -double(vp.translate.z) / vp.scale.z;
+        p.target_from_clip[0] = float(-bx / ax), p.target_from_clip[1] = float(1.0 / ax);
+        p.target_from_clip[2] = float(-by / ay), p.target_from_clip[3] = float(1.0 / ay);
+        p.target_from_clip[4] = float(-bz / az), p.target_from_clip[5] = float(1.0 / az);
         for (int r = 0; r < 4; r++) {
             const double x = inverse[r], y = inverse[4 + r], z = inverse[8 + r], w = inverse[12 + r];
             p.world_from_target[r] = float(x * ax);

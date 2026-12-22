@@ -482,6 +482,26 @@ constexpr Emitter kEmitters[] = {
     {0xe3cce7a341fa095bull, 2.5f, 0.0f},
 };
 
+// Water, ice and crystals, the same way.
+struct Glassy {
+    uint64_t texture;
+    float shine, bends, waves;
+};
+constexpr Glassy kGlassy[] = {
+    {0xae4155471c4849f2ull, 0.9f, 0.0f, 1.0f},  // water (3-3)
+    {0xcbb0b690bd183085ull, 0.9f, 0.0f, 1.0f},
+    {0xb46a50f388ef523bull, 0.8f, 0.0f, 1.0f},  // water (3-2)
+    {0x17c513d996ec25abull, 0.7f, 0.0f, 0.6f},  // water over stones (3-1, 2-5)
+    {0x171fc298ec9eeffcull, 0.7f, 0.0f, 0.6f},
+    {0xb8c5c3806eb3d6f3ull, 0.7f, 0.25f, 1.0f},  // the stream in the cave (4-2)
+    {0xc838d1c6b41b1ed1ull, 0.7f, 0.25f, 1.0f},
+    {0x4dade86604a01ff1ull, 0.8f, 0.3f, 0.0f},  // ice (5-1)
+    {0x071b502138700dd6ull, 0.6f, 0.3f, 0.0f},  // ice blocks (5-2)
+    {0xaf249082b8dbfee4ull, 0.6f, 0.3f, 0.0f},
+    {0xf9791a1d4e1de5f7ull, 0.6f, 0.3f, 0.0f},
+    {0xffa6a47dfcbbeacdull, 0.6f, 0.3f, 0.0f},
+};
+
 struct CachedTexture {
     Texture tex;
     float mean[4] = {};  // average texel (colour weighted by alpha), once asked for
@@ -489,6 +509,8 @@ struct CachedTexture {
     int8_t solid = -1;  // mostly_solid(), -1: not known
     const Emitter* emitter = nullptr;  // emitter_of(), once asked for
     bool emitter_known = false;
+    const Glassy* glassy = nullptr;  // glassy_of()
+    bool glassy_known = false;
     uint64_t key = 0;
     uint64_t used = 0;
     uint32_t frame_stamp = 0;
@@ -619,6 +641,8 @@ private:
     uint32_t triangles_ = 0;  // of the frame so far, as RT64 counts them
     bool mostly_solid(int slot);
     const Emitter* emitter_of(int slot);
+    const Glassy* glassy_of(int slot);
+    const Glassy* glassy_ = nullptr;
     const Emitter* emitter_ = nullptr;  // the drawn texture is this one
     uint8_t tri_kind_ = 0;
     bool uses_shade_ = true;
@@ -679,6 +703,7 @@ void Capturer::reset_frame() {
     f.triangles.clear();
     f.loads.clear();
     f.shining.clear();
+    f.mirrors.clear();
     triangles_ = 0;
     f.matrices.clear();
     f.materials.clear();
@@ -1012,6 +1037,7 @@ void Capturer::update_material() {
     const bool zbuf = (geom_ & kGZBuffer) != 0 && (om_l_ & kZCmp) != 0;
     scene_ok_ = frame_target_ && zbuf && !translucent && !decal && cycle < 2;
     tri_kind_ = scene_ok_ ? 0 : (translucent || decal) ? 2 : 1;
+    glassy_ = tex_on_ && frame_target_ && cycle < 2 ? glassy_of(texture_slot(tex_tile_, false)) : nullptr;
     // Lava drawn first and without depth, as a backdrop, lights the scene all the same.
     backdrop_light_ = !scene_ok_ && frame_target_ && !zbuf && !translucent && !decal && cycle < 2 && tex_on_ &&
                       emitter_of(texture_slot(tex_tile_, false)) != nullptr;
@@ -1178,6 +1204,14 @@ void Capturer::triangle(int ia, int ib, int ic) {
         }
     }
     tris_.push_back(r);
+    if (glassy_ != nullptr && cv.perspective) {
+        std::vector<Mirror>& m = frame_->mirrors;
+        if (!m.empty() && m.back().first + m.back().count == number && m.back().shine == glassy_->shine && m.back().waves == glassy_->waves) {
+            m.back().count++;
+        } else {
+            m.push_back({number, 1, glassy_->shine, glassy_->bends, glassy_->waves});
+        }
+    }
     if (!scene_started_ && tri_kind_ == 1 && r.valid) backdrop_triangle(r.xy, v);
 
     if (cv.perspective && v[0]->object && ((om_h_ >> 20) & 3) < 2) {
@@ -1462,6 +1496,20 @@ bool Capturer::mostly_solid(int slot) {
         c.solid = n * 100 >= c.tex.rgba.size() * 55 ? 1 : 0;
     }
     return c.solid == 1;
+}
+
+const Glassy* Capturer::glassy_of(int slot) {
+    CachedTexture& c = cache_[slot];
+    if (!c.glassy_known) {
+        c.glassy_known = true;
+        uint64_t h = 0;
+        for (uint32_t t : c.tex.rgba) h = mix(h, t);
+        h = mix(h, c.tex.width);
+        for (const Glassy& g : kGlassy) {
+            if (g.texture == h) c.glassy = &g;
+        }
+    }
+    return c.glassy;
 }
 
 const Emitter* Capturer::emitter_of(int slot) {

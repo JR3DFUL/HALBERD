@@ -10,14 +10,16 @@ struct EffectCB {
     float4 prevClipFromWorld[4];
     float4 rect;                // the 3D area: left, top, right, bottom
     float4 target;              // the picture's width, height; how much of the game's frame one picture's motion is made up to; how bright what blooms is
-    float4 screen;              // the game's screen: width, height; -, -
+    float4 screen;              // the game's screen: width, height; seconds; -
+    float4 fromClip[2];         // clip / w to the picture: x = [0].x + [0].y x, y = [0].z + [0].w y, depth = [1].x + [1].y z
     float4 occlusion;           // reach in the world, strength; -, -
     float4 focus;               // depth of field: how far off is sharp (0: what is in the middle), blur in pixels; -, -
     float4 bloom;               // how much light a flame has to add, strength; motion blur: strength, most pixels
 };
 struct PassCB {
     float4 size;    // of what is read: width, height; of what is drawn: width, height
-    float4 screen;  // velocity: scale x, y, offset x, y
+    float4 screen;  // the scene's triangles: scale x, y, offset x, y
+    float4 more;    // water: how much it moves; -
 };
 [[vk::push_constant]] ConstantBuffer<PassCB> gPass : register(b0);
 ConstantBuffer<EffectCB> gEffect : register(b1);

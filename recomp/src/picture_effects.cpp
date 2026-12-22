@@ -16,11 +16,15 @@
 //     glow (Frame::shining; the capture runs for them), and what flames and
 //     sparks add to the solid scene's picture, and with a lower threshold
 //     whatever is bright (EffectGlow, _Half, _Bright).
+// And with path tracing on, reflections on the water and ice the capture
+// knows (Frame::mirrors): the picture itself, found along the reflected ray
+// by its depth (EffectMirror).
 // Shaders: recomp/shaders.
 
 #include "picture_effects.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -45,6 +49,8 @@
 #include "halberd_shaders/EffectGlowPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectHalfMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectHalfPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectMirrorMSPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectMirrorPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionLayPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionPS.hlsl.spirv.h"
@@ -69,6 +75,8 @@
 #include "halberd_shaders/EffectGlowPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectHalfMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectHalfPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectMirrorMSPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectMirrorPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionLayPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionPS.hlsl.dxil.h"
@@ -94,6 +102,8 @@
 #include "halberd_shaders/EffectGlowPS.hlsl.metal.h"
 #include "halberd_shaders/EffectHalfMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectHalfPS.hlsl.metal.h"
+#include "halberd_shaders/EffectMirrorMSPS.hlsl.metal.h"
+#include "halberd_shaders/EffectMirrorPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionLayPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionPS.hlsl.metal.h"
@@ -124,6 +134,7 @@ struct Constants {
     float rect[4];
     float target[4];
     float screen[4];
+    float from_clip[2][4];
     float occlusion[4];
     float focus[4];
     float bloom[4];
@@ -131,6 +142,7 @@ struct Constants {
 struct PassConstants {
     float size[4] = {};
     float screen[4] = {};
+    float more[4] = {};
 };
 
 struct Blob {
@@ -155,7 +167,7 @@ struct Blob {
     Blob { name##BlobSPIRV, FX_DXIL(name), FX_METAL(name), sizeof(name##BlobSPIRV), FX_DXIL_SIZE(name), FX_METAL_SIZE(name) }
 
 enum Pass {
-    kOcclusion, kOcclusionLay, kMotion, kCopy, kMotionLay, kFocus, kBlur, kBlurLay, kHalf, kGlow, kBright, kDown, kUp, kUpLay, kPassCount
+    kOcclusion, kOcclusionLay, kMotion, kCopy, kMotionLay, kFocus, kBlur, kBlurLay, kHalf, kGlow, kMirror, kBright, kDown, kUp, kUpLay, kPassCount
 };
 
 struct Image {
@@ -220,6 +232,7 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
         {kBlurLay, FX_BLOB(EffectBlurLayPS), true, format, B::SRC_ALPHA, B::INV_SRC_ALPHA},
         {kHalf, many ? FX_BLOB(EffectHalfMSPS) : FX_BLOB(EffectHalfPS), false, kColour, B::ONE, B::ZERO},
         {kGlow, many ? FX_BLOB(EffectGlowMSPS) : FX_BLOB(EffectGlowPS), false, kColour, B::ONE, B::ZERO},
+        {kMirror, many ? FX_BLOB(EffectMirrorMSPS) : FX_BLOB(EffectMirrorPS), true, format, B::SRC_ALPHA, B::INV_SRC_ALPHA},
         {kBright, many ? FX_BLOB(EffectBrightMSPS) : FX_BLOB(EffectBrightPS), false, kColour, B::ONE, B::ZERO},
         {kDown, FX_BLOB(EffectDownPS), false, kColour, B::ONE, B::ZERO},
         {kUp, FX_BLOB(EffectUpPS), false, kColour, B::ONE, B::ONE},
@@ -227,7 +240,7 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
     };
     for (const Kind& k : kinds) {
         const std::unique_ptr<plume::RenderShader> pixel = shader(k.blob, "PSMain");
-        plume::RenderShader* vertex = k.pass == kMotion || k.pass == kGlow ? scene.get() : whole.get();
+        plume::RenderShader* vertex = k.pass == kMotion || k.pass == kGlow || k.pass == kMirror ? scene.get() : whole.get();
         if (pixel == nullptr || vertex == nullptr) return false;
         plume::RenderGraphicsPipelineDesc desc;
         desc.pipelineLayout = s.layout.get();
@@ -353,7 +366,7 @@ public:
         if (first != nullptr) set->setTexture(3, first->texture.get(), Layout::SHADER_READ, first->view.get());
         if (second != nullptr) set->setTexture(4, second->texture.get(), Layout::SHADER_READ, second->view.get());
         set->setSampler(5, s_.sampler.get());
-        if (pass == kMotion || pass == kGlow) {
+        if (pass == kMotion || pass == kGlow || pass == kMirror) {
             const RT64::WorkloadQueue& queue = *p_.queue;
             const RT64::OutputBuffers& out = queue.workloads[queue.gameFrames[queue.curFrameIndex].workloads[0]].outputBuffers;
             const plume::RenderBufferStructuredView view(16);
@@ -401,6 +414,23 @@ public:
         }
     }
 
+    // Water and ice, with `picture` as it is without the reflections.
+    void draw_mirrors(Image& picture, const halberd::pt::Frame& frame) {
+        begin(kMirror, nullptr, &picture, nullptr, {}, false);
+        const RT64::FramebufferRenderer& r = *p_.queue->framebufferRenderer;
+        p_.list->setIndexBuffer(&r.indexBufferView);
+        const RT64::InstanceDrawCall& call = r.instanceDrawCallVector[p_.solid->front()];
+        if (call.type != RT64::InstanceDrawCall::Type::IndexedTriangles) return;
+        for (const halberd::pt::Mirror& m : frame.mirrors) {
+            if ((m.first + m.count) * 3 * sizeof(uint32_t) > r.indexBufferView.size) break;
+            PassConstants c;
+            c.size[0] = m.shine, c.size[1] = m.bends;
+            c.size[2] = float(picture.width), c.size[3] = float(picture.height);
+            c.more[0] = m.waves;
+            triangles(call, c, m.first * 3, m.count * 3);
+        }
+    }
+
 private:
     void begin_scene(Pass pass, Image& to, bool reads) {
         begin(pass, &to, nullptr, nullptr, {}, reads);
@@ -412,6 +442,10 @@ private:
     void triangles(const RT64::InstanceDrawCall& call, float strength, uint32_t first, uint32_t count) {
         PassConstants c;
         c.size[0] = strength;
+        triangles(call, c, first, count);
+    }
+
+    void triangles(const RT64::InstanceDrawCall& call, PassConstants c, uint32_t first, uint32_t count) {
         c.screen[0] = call.triangles.screenScale.x, c.screen[1] = call.triangles.screenScale.y;
         c.screen[2] = call.triangles.screenOffset.x, c.screen[3] = call.triangles.screenOffset.y;
         p_.list->setGraphicsPushConstants(0, &c);
@@ -456,6 +490,9 @@ bool ready(const Picture& p) {
     c.target[2] = p.original_rate > 0 && p.rate > p.original_rate ? float(p.rate) / float(p.original_rate) : 1.0f;
     c.target[3] = float(std::clamp(halberd::settings().bloom_threshold, 0, 100)) / 100.0f;
     c.screen[0] = p.screen_w, c.screen[1] = p.screen_h;
+    c.screen[2] = float(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(), 6283.18530718));
+    std::memcpy(c.from_clip, p.target_from_clip, 4 * sizeof(float));
+    std::memcpy(c.from_clip[1], p.target_from_clip + 4, 2 * sizeof(float));
     c.occlusion[0] = 30.0f;  // (about as wide as Kirby)
     c.occlusion[1] = a.occlusion;
     c.focus[0] = looked_at(p);
@@ -474,7 +511,7 @@ bool ready(const Picture& p) {
 
 bool halberd::effects::wanted() {
     const Amounts a = amounts();
-    return a.bloom + a.field + a.occlusion + a.motion > 0.0f;
+    return a.bloom + a.field + a.occlusion + a.motion > 0.0f || halberd::pt::enabled();  // (path tracing: reflections)
 }
 
 void halberd::effects::scene_drawn(const tap::Picture& p) {
@@ -501,12 +538,19 @@ void halberd::effects::scene_drawn(const tap::Picture& p) {
 void halberd::effects::all_drawn(const tap::Picture& p) {
     const Amounts a = amounts();
     const bool motion = a.motion > 0.0f && p.moving && !p.solid->empty();
-    if ((!motion && a.field + a.bloom <= 0.0f) || !ready(p)) return;
+    const std::shared_ptr<const halberd::pt::Frame> frame = halberd::pt::enabled() || a.bloom > 0.0f ? halberd::pt::frame_of(p.workload) : nullptr;
+    const bool mirrors = halberd::pt::enabled() && frame != nullptr && !frame->mirrors.empty() && !p.solid->empty();
+    if ((!motion && !mirrors && a.field + a.bloom <= 0.0f) || !ready(p)) return;
     State& s = *g_state;
     const uint32_t width = uint32_t(p.rect[2] - p.rect[0]), height = uint32_t(p.rect[3] - p.rect[1]);
     Painter paint(s, p);
+    const uint32_t w = uint32_t(std::ceil(p.width)), h = uint32_t(std::ceil(p.height));
+    if (mirrors) {
+        size_image(s, s.copy, w, h, kColour);
+        paint.draw(kCopy, &s.copy, nullptr, nullptr, {}, true);
+        paint.draw_mirrors(s.copy, *frame);
+    }
     if (motion) {
-        const uint32_t w = uint32_t(std::ceil(p.width)), h = uint32_t(std::ceil(p.height));
         size_image(s, s.motion, w, h, plume::RenderFormat::R16G16_FLOAT);
         size_image(s, s.copy, w, h, kColour);
         paint.draw_scene(s.motion);
@@ -522,12 +566,12 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
     }
     if (a.bloom > 0.0f && s.half_made) {
         size_image(s, s.glow, uint32_t(std::ceil(p.width)), uint32_t(std::ceil(p.height)), kColour);
-        paint.draw_shining(s.glow, halberd::pt::frame_of(p.workload).get());
+        paint.draw_shining(s.glow, frame.get());
         int mips = 0;
-        uint32_t w = width, h = height;
-        while (mips < kMips && std::min(w, h) >= 8) {
-            w /= 2, h /= 2;
-            size_image(s, s.bloom[mips++], w, h, kColour);
+        uint32_t mw = width, mh = height;
+        while (mips < kMips && std::min(mw, mh) >= 8) {
+            mw /= 2, mh /= 2;
+            size_image(s, s.bloom[mips++], mw, mh, kColour);
         }
         paint.draw(kBright, &s.bloom[0], &s.glow, &s.half, {}, true);
         for (int i = 1; i < mips; i++) paint.draw(kDown, &s.bloom[i], &s.bloom[i - 1], nullptr, {});
