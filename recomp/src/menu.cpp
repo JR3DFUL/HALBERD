@@ -1009,11 +1009,26 @@ void problem_line(const std::string& problem) {
     ImGui::PopStyleColor();
 }
 
+void open_path(const std::filesystem::path& path) {
+    const std::u8string text = u8"file://" + path.u8string();
+    SDL_OpenURL(reinterpret_cast<const char*>(text.c_str()));
+}
+
 void open_folder(const std::filesystem::path& folder) {
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);
-    const std::string url = "file://" + folder.string();
-    SDL_OpenURL(url.c_str());
+    open_path(folder);
+}
+
+// Muted while there is no such file.
+void open_file_button(const char* label, const std::filesystem::path& file) {
+    std::error_code ec;
+    ImGui::BeginDisabled(!std::filesystem::is_regular_file(file, ec));
+    if (ImGui::Button(label)) {
+        fflush(stdout);  // (the log's last lines)
+        open_path(file);
+    }
+    ImGui::EndDisabled();
 }
 
 // Alphabetical, capitals or not.
@@ -1814,12 +1829,15 @@ void page_general(halberd::Settings& s) {
         ImGui::TextWrapped("%s", data.string().c_str());
     }
     ImGui::Spacing();
+    open_file_button("Open Crash Report", data / "crash-report.txt");
+    ImGui::SameLine();
+    open_file_button("Open Log", data / "halberd.log");
+    ImGui::SameLine();
     if (ImGui::Button("Open the Data Folder")) open_folder(data);
     if (static const std::filesystem::path licences = licences_folder(); !licences.empty()) {
-        ImGui::SameLine();
         if (ImGui::Button("Licenses")) open_folder(licences);
+        ImGui::SameLine();
     }
-    ImGui::SameLine();
     if (ImGui::Button("Reset All Settings")) ImGui::OpenPopup("##reset");
     ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f),
                             ImGuiCond_Always, ImVec2(0.5f, 0.5f));
