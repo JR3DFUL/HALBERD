@@ -98,7 +98,7 @@ Enable it in Esc > Mods.
 - Settings: Boss Health, Deaths Use Lives, Friendly Fire, Leave When Unplugged and Piggyback Flight Exhaustion.
 
 Known issues: little testing with more than two controllers, and some boss and helper scenes were
-only partly tested. Details are in [`recomp/README.md`](recomp/README.md).
+only partly tested.
 
 ## Saves
 
