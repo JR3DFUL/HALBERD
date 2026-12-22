@@ -588,7 +588,8 @@ public:
         app_->state->rsp->reset();
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         uint32_t start = zoomed != 0 ? zoomed : dl;
-        if (halberd::pt::enabled() || halberd::settings().bloom > 0 || halberd::settings().depth_of_field > 0) {  // (what glows, what is see-through)
+        const uint32_t drawn = start;  // (what is added below is of RT64's own)
+        if (halberd::pt::enabled() || (halberd::settings().effects && (halberd::settings().bloom > 0 || halberd::settings().depth_of_field > 0))) {  // (what glows, what is see-through)
             halberd::pt::capture(rdram_, start, task->t.ucode_data & 0x3FFFFFF, app_->state->workloadId + 1);  // (path_trace_capture.cpp)
         }
         const uint32_t guarded = halberd::interp_guard(rdram_, start, dl);  // (interp_guard.cpp)
@@ -627,7 +628,9 @@ public:
             start = kRateListAddr;
         }
         rates_.tasks++;
+        halberd::soft_edges_apply(rdram_, drawn, task->t.ucode_data & 0x3FFFFFF, edges_undo_);
         app_->processDisplayLists(app_->core.RDRAM, start, 0, true);
+        halberd::texture_filter_restore(rdram_, edges_undo_);
         halberd::bg_blocks_restore(rdram_);
         halberd::texture_filter_restore(rdram_, filter_undo_);  // RT64 has read the list (texture_filter.cpp)
     }
@@ -838,7 +841,7 @@ private:
     // the game's three framebuffers with room for RT64 noticing late.
     static constexpr int kMarginFrames = 8;
     int margin_frames_ = kMarginFrames;
-    std::vector<halberd::FilterUndo> filter_undo_;
+    std::vector<halberd::FilterUndo> filter_undo_, edges_undo_;
     ultramodern::renderer::ViRegs vi_shadow_{};  // what RT64 reads (update_vi_shadow)
     bool widescreen_applied_ = false;  // texture_filter.cpp, one task at a time
     bool discard_pending_ = false;     // apply_pending_discard

@@ -53,7 +53,7 @@ file, or a `.zip` containing one. Other versions are rejected.
 | Fullscreen    | F11 or Alt+Enter |                  |
 | Quit          | Ctrl+Q           |                  |
 
-All N64 buttons can be remapped in Esc > Controls. Up to four controllers are supported.
+Esc > Controls has a page for each of the four players: keyboard or controller, and their own buttons.
 
 ## Features
 

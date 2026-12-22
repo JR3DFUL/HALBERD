@@ -48,7 +48,7 @@
 #include "settings.hpp"
 
 bool halberd::pt::enabled() {
-    return settings().path_tracing;
+    return settings().effects && settings().path_tracing;
 }
 
 namespace {
@@ -662,6 +662,7 @@ void Capturer::reset_frame() {
     f.shining.clear();
     f.mirrors.clear();
     f.see_through.clear();
+    f.backdrop.clear();
     triangles_ = 0;
     f.matrices.clear();
     f.materials.clear();
@@ -1159,8 +1160,9 @@ void Capturer::triangle(int ia, int ib, int ic) {
             m.push_back({number, 1, glassy->shine, glassy->bends, glassy->waves});
         }
     }
-    if (see_through_ && cv.perspective) {
-        std::vector<Shining>& m = frame_->see_through;
+    const bool behind = tri_kind_ == 1 && ((om_h_ >> 20) & 3) < 2 && ((geom_ & kGZBuffer) == 0 || (om_l_ & (kZCmp | kZUpd)) == 0);
+    if ((see_through_ || behind) && cv.perspective) {
+        std::vector<Shining>& m = behind ? frame_->backdrop : frame_->see_through;
         if (!m.empty() && m.back().first + m.back().count == number) {
             m.back().count++;
         } else {
@@ -1963,7 +1965,15 @@ void Capturer::finish() {
     f.shiver_star = world == 4;
     gems_ = world == 3 && level == 1;
     clouds_ = world == 4 && level == 1;
-    if (rd32(rdram_, 0x800BE4F0) != 15) find_dome(f);  // (not in a level: a cutscene)
+    const uint32_t state = rd32(rdram_, 0x800BE4F0);
+    if (state != 15) find_dome(f);  // (not in a level: a cutscene)
+    if (state == 12) {
+        // The level select's marker and labels are flat pictures held over the
+        // notebook: a shadow would fall beside them.
+        for (Material& m : f.materials) {
+            if ((m.flags & kCutout) != 0) m.flags |= kNoShadow;
+        }
+    }
     f.textures.resize(tex_count_);
     f.fb_width = 320;
     f.fb_height = uint16_t(halberd::settings().remove_black_border ? halberd::kBorderCropRows : 240);

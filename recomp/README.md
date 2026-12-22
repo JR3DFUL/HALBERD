@@ -58,6 +58,7 @@ Xcode 26 also needs `xcodebuild -downloadComponent MetalToolchain`.
 | Option | |
 |---|---|
 | `--rom ROM` | The ROM to use. Without it, HALBERD uses the one it kept, or asks. |
+| `--japanese-rom ROM` | The Japanese game's ROM, for Esc > General > Japanese Version. |
 | `--data-dir DIR` | Where saves, settings, mods and logs go. |
 | `--settings FILE` | Use another settings file. |
 | `--fullscreen`, `--windowed` | Override the setting for this run. |

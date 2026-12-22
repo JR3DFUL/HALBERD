@@ -13,7 +13,8 @@ float3 pictureAt(float2 at) {
 
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const float amount = gPass.more.x;
-    const float step = max((gEffect.rect.w - gEffect.rect.y) / 720.0f, 1.0f);
+    // (A stair is a texel of a picture up close: several pixels.)
+    const float step = max((gEffect.rect.w - gEffect.rect.y) / lerp(720.0f, 260.0f, amount), 1.0f);
     // An outline: what is near is much closer or farther than this.
     const float own = farOff(pos.xy, depthAt(int2(pos.xy)));
     float apart = 0.0f;

@@ -97,6 +97,7 @@ void print_usage(FILE* out) {
 "  --quit-after-frames N      exit after N VIs of game time (also\n"
 "                             $HALBERD_QUIT_AFTER_FRAMES)\n"
 "  --rom ROM                  the ROM (same as the positional argument)\n"
+"  --japanese-rom ROM         the Japanese game's, for Japanese Version (Esc > General)\n"
 "  --data-dir DIR             saves, stored ROM, settings.toml (default\n"
 "                             $HALBERD_DATA_DIR, else $RECOMPLAUNCHER_DATA,\n"
 "                             else halberd-data/ next to the program if a\n"
@@ -186,6 +187,10 @@ bool parse_args(int argc, char** argv, int& exit_now) {
                 return false;
             }
             opt.rom_path = std::filesystem::u8path(v);
+        } else if (a == "--japanese-rom" || a.rfind("--japanese-rom=", 0) == 0) {
+            const char* v = a == "--japanese-rom" ? need_value("--japanese-rom") : argv[i] + strlen("--japanese-rom=");
+            if (v == nullptr) return false;
+            opt.japanese_rom = std::filesystem::u8path(v);
         } else if (a == "--fullscreen") {
             opt.fullscreen = true;
         } else if (a == "--windowed") {

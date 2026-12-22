@@ -64,6 +64,21 @@ struct Hotkey {
     bool operator==(const Hotkey&) const = default;
 };
 
+inline constexpr int kPlayerCount = 4;
+
+// How one player plays: on the keyboard, or with a controller of their own.
+// The buttons of the one not used are kept.
+struct PlayerInput {
+    bool keyboard = false;
+    std::array<std::vector<int>, kControlCount> keys;      // per Control, SDL scancodes
+    std::array<std::vector<PadInput>, kControlCount> pad;  // per Control
+    StickSource stick = StickSource::Left;
+    double deadzone = 0.12;
+    double rumble = 100.0;      // percent
+    bool stick_as_dpad = true;  // the stick also presses the D-pad (Kirby walks on the D-pad bits)
+    bool operator==(const PlayerInput&) const = default;
+};
+
 struct Settings {
     // [window]
     bool menu_pauses_game = false;  // the game waits while the menu is open (menu.cpp, menu_hold_game)
@@ -96,6 +111,7 @@ struct Settings {
     ColorFormat color_format = ColorFormat::Auto;
     Buffering display_buffering = Buffering::Triple;
     bool show_fps = false;
+    bool effects = true;                 // all of these, path tracing too: off keeps them as they are set
     bool path_tracing = false;           // path_trace_*.cpp
     // Effects (picture_effects.cpp), percent, 0: off.
     int ambient_occlusion = 0, bloom = 0, bloom_threshold = 100, depth_of_field = 0, motion_blur = 0, smooth_edges = 0;
@@ -130,19 +146,10 @@ struct Settings {
     std::vector<std::pair<std::string, int>> cheat_values;
 
     // [input]
-    int keyboard_port = 1;                       // 1-4, 0 = keyboard off
     int connected_ports = 0;                     // 1-4, 0 = auto
-
-    // [keyboard]  per Control, SDL scancodes
-    std::array<std::vector<int>, kControlCount> keys;
-
-    // [controller]
-    std::array<std::vector<PadInput>, kControlCount> pad;
-    StickSource stick = StickSource::Left;
-    double deadzone = 0.12;
+    // [input] player_1..4, [keyboard], [controller], and _2 to _4 of those
+    std::array<PlayerInput, kPlayerCount> players;
     double axis_threshold = 0.5;
-    double rumble = 100.0;  // percent
-    bool stick_as_dpad = true;  // the stick also presses the D-pad (Kirby walks on the D-pad bits)
 
     // [hotkeys]
     std::vector<Hotkey> hotkey_fullscreen;

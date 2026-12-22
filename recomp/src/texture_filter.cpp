@@ -15,6 +15,12 @@
 // chosen filter for those draws is "nearest". RT64 interprets the list while
 // send_dl runs (processDisplayLists is synchronous), so the original words
 // are put back right after: game memory ends up as the game left it.
+//
+// Smooth Edges needs the same for cut-out pictures (soft_edges_apply). The
+// N64 mixes such a picture's rim into what is behind it, by the texture's
+// alpha, which goes from 0 to 1 over a texel; RT64 draws every pixel of that
+// rim in full, so its outline is the texels' own stairs. The render modes
+// that draw them (coverage times alpha) are set to blend by that alpha.
 
 #include <cstdint>
 #include <unordered_map>
@@ -40,6 +46,7 @@ constexpr uint8_t kOpBg1Cyc = 0x09, kOpObjRectangleR = 0xDA;           // S2DEX2
 constexpr uint8_t kOpMoveWord = 0xDB, kOpLoadUcode = 0xDD, kOpDl = 0xDE, kOpEndDl = 0xDF;
 constexpr uint8_t kOpRdpHalf1 = 0xE1, kOpSetOtherModeH = 0xE3, kOpTexRect = 0xE4, kOpTexRectFlip = 0xE5;
 constexpr uint8_t kOpRdpSetOtherMode = 0xEF;
+constexpr uint8_t kOpSetOtherModeL = 0xE2;
 constexpr uint32_t kTextFiltMask = 3u << 12;  // othermode H: G_MDSFT_TEXTFILT, 2 bits; G_TF_POINT = 0
 
 struct FilterCommand {
@@ -47,6 +54,76 @@ struct FilterCommand {
     bool feeds_2d = false;
     bool in_w0 = false;  // G_RDPSETOTHERMODE keeps othermode H in w0; G_SETOTHERMODE_H its data in w1
 };
+
+// A render mode (othermode L) as drawn by triangles: solid, with depth, and
+// its coverage times its alpha. The same blended by that alpha, or 0.
+uint32_t softened(uint32_t mode, bool two_cycles) {
+    constexpr uint32_t kZCmp = 0x10, kZUpd = 0x20, kZMode = 0xC00, kCvgXAlpha = 0x1000, kForceBl = 0x4000;
+    if ((mode & (kZCmp | kZUpd | kCvgXAlpha)) != (kZCmp | kZUpd | kCvgXAlpha) || (mode & (kZMode | kForceBl)) != 0) return 0;
+    // The last cycle's p, a, m, b: its colour by its alpha over what is there.
+    const uint32_t shift = two_cycles ? 16 : 18;
+    if ((mode >> shift & 0x3330) != 0x0010) return 0;
+    return (mode & ~(3u << shift)) | kForceBl;
+}
+
+// Walks a task's display list as the RSP would: see(address, op, w0, w1, s2dex)
+// for each command, those that lead elsewhere or end a list done here.
+template <typename See>
+void walk(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, See see) {
+    uint32_t seg[16] = {};
+    uint32_t stack[32];
+    int sp = 0;
+    uint32_t pc = dl & 0x00FFFFF8;
+    bool s2dex = halberd::ucode_is_s2dex(rdram, ucode_data);
+    uint32_t half1 = 0;
+    auto resolve = [&](uint32_t a) { return (seg[(a >> 24) & 0xF] + (a & 0x00FFFFFF)) & 0x00FFFFF8; };
+    for (int n = 0; n < (1 << 20); n++) {
+        const uint32_t w0 = rd32(rdram, pc), w1 = rd32(rdram, pc + 4);
+        const uint32_t here = pc;
+        const uint8_t op = static_cast<uint8_t>(w0 >> 24);
+        pc += 8 + halberd::ex_command_data(w0);
+        see(here, op, w0, w1, s2dex);
+        switch (op) {
+            case kOpMoveWord:
+                if (((w0 >> 16) & 0xFF) == 0x06) seg[((w0 & 0xFFFF) >> 2) & 0xF] = w1 & 0x00FFFFFF;
+                break;
+            case kOpRdpHalf1:
+                half1 = w1;
+                break;
+            case kOpLoadUcode:
+                s2dex = halberd::ucode_is_s2dex(rdram, half1);
+                break;
+            case kOpBranchZ:
+                // RT64 is set to always take depth branches (f3dex.forceBranch).
+                if (!s2dex) {
+                    const uint32_t target = resolve(half1);
+                    if (!halberd::game_ram(target)) return;
+                    pc = target;
+                }
+                break;
+            case kOpDl: {
+                const uint32_t target = resolve(w1);
+                if (!halberd::game_ram(target)) break;  // HALBERD's own lists (fix_bg_copy): nothing to set there
+                if (((w0 >> 16) & 0xFF) == 0) {
+                    if (sp == 32) return;
+                    stack[sp++] = pc;
+                }
+                pc = target;
+                break;
+            }
+            case kOpEndDl:
+                if (sp == 0) return;
+                pc = stack[--sp];
+                break;
+            default:
+                break;
+        }
+    }
+}
+
+bool draws_triangles(uint8_t op, bool s2dex) {
+    return !s2dex && (op == kOpTri1 || op == kOpTri2 || op == kOpQuad);
+}
 
 } // namespace
 
@@ -66,88 +143,31 @@ void halberd::texture_filter_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_d
     }
 
     std::unordered_map<uint32_t, FilterCommand> commands;
-    uint32_t seg[16] = {};
-    uint32_t stack[32];
-    int sp = 0;
-    uint32_t pc = dl & 0x00FFFFF8;
-    bool s2dex = ucode_is_s2dex(rdram, ucode_data);
-    uint32_t half1 = 0;
     uint32_t current = 0;  // the command whose filter is in effect, 0 if none in this task
-    auto resolve = [&](uint32_t a) { return (seg[(a >> 24) & 0xF] + (a & 0x00FFFFFF)) & 0x00FFFFF8; };
     auto mark = [&](bool is_3d) {
         if (current != 0) {
             FilterCommand& c = commands[current];
             (is_3d ? c.feeds_3d : c.feeds_2d) = true;
         }
     };
-
-    for (int n = 0; n < (1 << 20); n++) {
-        const uint32_t w0 = rd32(rdram, pc), w1 = rd32(rdram, pc + 4);
-        const uint32_t here = pc;
-        const uint8_t op = static_cast<uint8_t>(w0 >> 24);
-        pc += 8 + halberd::ex_command_data(w0);
-        if (!s2dex && (op == kOpTri1 || op == kOpTri2 || op == kOpQuad)) {
+    walk(rdram, dl, ucode_data, [&](uint32_t here, uint8_t op, uint32_t w0, uint32_t, bool s2dex) {
+        if (draws_triangles(op, s2dex)) {
             mark(true);
-            continue;
-        }
-        if (s2dex && (op == kOpObjRectangle || op == kOpObjSprite || op == kOpBg1Cyc || op == kOpObjRectangleR)) {
+        } else if (op == kOpTexRect || op == kOpTexRectFlip ||
+                   (s2dex && (op == kOpObjRectangle || op == kOpObjSprite || op == kOpBg1Cyc || op == kOpObjRectangleR))) {
             mark(false);
-            continue;
-        }
-        switch (op) {
-            case kOpTexRect:
-            case kOpTexRectFlip:
-                mark(false);
-                break;
-            case kOpSetOtherModeH: {
-                const uint32_t len = (w0 & 0xFF) + 1;
-                const uint32_t shift = 32 - ((w0 >> 8) & 0xFF) - len;
-                if (shift <= 12 && shift + len >= 14) {
-                    current = here;
-                    commands[here].in_w0 = false;
-                }
-                break;
-            }
-            case kOpRdpSetOtherMode:
+        } else if (op == kOpSetOtherModeH) {
+            const uint32_t len = (w0 & 0xFF) + 1;
+            const uint32_t shift = 32 - ((w0 >> 8) & 0xFF) - len;
+            if (shift <= 12 && shift + len >= 14) {
                 current = here;
-                commands[here].in_w0 = true;
-                break;
-            case kOpMoveWord:
-                if (((w0 >> 16) & 0xFF) == 0x06) seg[((w0 & 0xFFFF) >> 2) & 0xF] = w1 & 0x00FFFFFF;
-                break;
-            case kOpRdpHalf1:
-                half1 = w1;
-                break;
-            case kOpLoadUcode:
-                s2dex = ucode_is_s2dex(rdram, half1);
-                break;
-            case kOpBranchZ:
-                // RT64 is set to always take depth branches (f3dex.forceBranch).
-                if (!s2dex) {
-                    const uint32_t target = resolve(half1);
-                    if (!halberd::game_ram(target)) return;
-                    pc = target;
-                }
-                break;
-            case kOpDl: {
-                const uint32_t target = resolve(w1);
-                if (!halberd::game_ram(target)) break;  // HALBERD's own lists (fix_bg_copy): nothing to set there
-                if (((w0 >> 16) & 0xFF) == 0) {
-                    if (sp == 32) goto done;
-                    stack[sp++] = pc;
-                }
-                pc = target;
-                break;
+                commands[here].in_w0 = false;
             }
-            case kOpEndDl:
-                if (sp == 0) goto done;
-                pc = stack[--sp];
-                break;
-            default:
-                break;
+        } else if (op == kOpRdpSetOtherMode) {
+            current = here;
+            commands[here].in_w0 = true;
         }
-    }
-done:
+    });
     for (const auto& [addr, c] : commands) {
         // A command feeding both kinds follows the 3D choice.
         const bool point = c.feeds_3d ? point_3d : (c.feeds_2d && point_2d);
@@ -168,4 +188,30 @@ void halberd::texture_filter_restore(uint8_t* rdram, const std::vector<FilterUnd
     for (const FilterUndo& u : undo) {
         wr32(rdram, u.address, u.word);
     }
+}
+
+void halberd::soft_edges_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, std::vector<FilterUndo>& undo) {
+    undo.clear();
+    const Settings& s = settings();
+    if (!s.effects || s.smooth_edges == 0) return;
+    uint32_t current = 0;  // the address of the render mode in effect, 0 if none in this task
+    bool two_cycles = false;
+    walk(rdram, dl, ucode_data, [&](uint32_t here, uint8_t op, uint32_t w0, uint32_t w1, bool s2dex) {
+        if (op == kOpSetOtherModeL || op == kOpSetOtherModeH) {
+            const uint32_t len = (w0 & 0xFF) + 1;
+            const uint32_t shift = 32 - ((w0 >> 8) & 0xFF) - len;
+            if (op == kOpSetOtherModeL && shift + len == 32) current = shift <= 3 ? here + 4 : 0;
+            if (op == kOpSetOtherModeH && shift <= 20 && shift + len >= 22) two_cycles = (w1 >> 20 & 3) == 1;
+        } else if (op == kOpRdpSetOtherMode) {
+            current = here + 4;
+            two_cycles = (w0 >> 20 & 3) == 1;
+        } else if (draws_triangles(op, s2dex) && current != 0) {
+            const uint32_t word = rd32(rdram, current);
+            if (const uint32_t soft = softened(word, two_cycles); soft != 0) {
+                undo.push_back({current, word});
+                wr32(rdram, current, soft);
+            }
+            current = 0;  // (looked at)
+        }
+    });
 }

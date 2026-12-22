@@ -38,6 +38,7 @@ namespace halberd {
     // ------------------------------------------------------------ app_state.cpp
     struct Options {
         std::optional<std::filesystem::path> rom_path;  // --rom / positional argument
+        std::filesystem::path japanese_rom;             // --japanese-rom (japanese.cpp)
         std::filesystem::path data_dir;                 // --data-dir / see default_data_dir()
         bool renderer_test = false;                     // --renderer-test
         bool check_recompiler = false;                  // --check-recompiler
@@ -159,6 +160,8 @@ namespace halberd {
     void texture_filter_apply(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address,
                               std::vector<FilterUndo>& undo);
     void texture_filter_restore(uint8_t* rdram, const std::vector<FilterUndo>& undo);
+    // Smooth Edges: cut-out pictures fade out at their rim (put back the same way).
+    void soft_edges_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, std::vector<FilterUndo>& undo);
 
     // ------------------------------------------------------------ cheats.cpp
     struct CheatInfo {
@@ -293,8 +296,9 @@ namespace halberd {
     ultramodern::input::connected_device_info_t input_device_info(int controller_num);
     void input_on_vi();
     // Gives every connected controller its port again, in the order they
-    // connected (after the menu changed keyboard_port). Any thread.
+    // connected (after the menu changed what a player plays with). Any thread.
     void input_reassign_ports();
+    std::string input_pad_name(int player);  // the controller they play with, "" none
     // Before the game maps its players to ports (func_80003DC0, each
     // frame): a port connected since its boot-time count joins the map.
     void input_sync_game_ports(uint8_t* rdram, recomp_context* ctx);
@@ -303,7 +307,7 @@ namespace halberd {
     void input_set_lead(int player);
     // A player's own controller (port `player`), whoever leads.
     bool input_get_player(int player, uint16_t* buttons, float* x, float* y);
-    // Whether that port has a controller plugged in now, or the keyboard.
+    // Whether that port has a controller plugged in now, or a keyboard player.
     bool input_player_plugged(int player);
     // A port's buttons whether or not the game counts it (co-op's log).
     uint16_t input_port_buttons(int port);

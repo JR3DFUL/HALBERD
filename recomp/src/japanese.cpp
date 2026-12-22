@@ -232,7 +232,7 @@ void store(const fs::path& to) {
 }  // namespace
 
 // Once the ROM is loaded, before the game starts: room after it, and the
-// Japanese ROM of an earlier run or beside the program.
+// Japanese ROM of --japanese-rom, an earlier run or beside the program.
 void halberd::japanese_boot() {
     const std::span<const uint8_t> usa = recomp::get_rom();
     g_rom_size = uint32_t((usa.size() + 15) & ~size_t(15));
@@ -240,11 +240,12 @@ void halberd::japanese_boot() {
     std::copy(usa.begin(), usa.end(), more.begin());
     recomp::set_rom_contents(std::move(more));
     std::string why;
-    for (const fs::path& path : {options().data_dir / kStored, executable_dir() / kStored, executable_dir() / "baserom.jp.z64"}) {
+    for (const fs::path& path : {options().japanese_rom, options().data_dir / kStored, executable_dir() / kStored, executable_dir() / "baserom.jp.z64"}) {
         std::error_code ec;
         if (!fs::is_regular_file(path, ec)) continue;
         if (take(read_rom(path), path.filename().string(), why)) break;
         fprintf(stderr, "[halberd] Japanese version: %s\n", why.c_str());
+        if (path == options().japanese_rom) g_problem = why;
     }
 }
 

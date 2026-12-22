@@ -15,12 +15,11 @@ float3 bright(float3 c) {
 
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const int2 c = int2(pos.xy) * 2 + int2(gEffect.rect.xy);
-    float3 glow = 0.0f, picture = 0.0f, over = 0.0f;
+    float3 glow = gFirst.Load(int3(int2(pos.xy), 0)).rgb, picture = 0.0f, over = 0.0f;
     float weight = 0.0f;
     [unroll]
     for (int i = 0; i < 4; i++) {
         const int2 q = c + int2(i & 1, i >> 1);
-        glow += gFirst.Load(int3(q, 0)).rgb;
         const float3 own = colorAt(q), v = bright(own);
         picture += own;
         // (A single bright pixel counts for less: it would flicker.)
@@ -28,7 +27,6 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         over += v * k;
         weight += k;
     }
-    glow *= 0.25f;
     picture *= 0.25f;
     const float3 added = max(picture - gSecond.Load(int3(int2(pos.xy), 0)).rgb, 0.0f);
     const float most = max(added.r, max(added.g, added.b));

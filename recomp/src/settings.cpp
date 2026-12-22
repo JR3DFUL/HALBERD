@@ -123,6 +123,9 @@ display_buffering = "triple"
 # Show the frame rate in the top left corner: pictures shown per second,
 # and the game's own frames per second.
 show_fps = false
+# All the effects below, path tracing included: false turns them off and
+# keeps how each is set.
+effects = true
 # Path tracing: ray traced sun and sky shadows and bounce light on top of
 # the game's picture (any GPU; HALBERD's own, RT64 has none yet).
 path_tracing = false
@@ -175,10 +178,14 @@ packs = []
 # The value picked for a cheat that has one to pick.
 
 [input]
-# N64 controller port (1-4) the keyboard plays on; 0 turns the keyboard off.
-keyboard_port = 1
-# How many controller ports the game sees as connected: "auto" (the
-# keyboard's port plus every controller connected, also one plugged in
+# What each player plays with: "keyboard" or "controller". Controllers go
+# to the players that use one, in the order they are connected.
+player_1 = "keyboard"
+player_2 = "controller"
+player_3 = "controller"
+player_4 = "controller"
+# How many controller ports the game sees as connected: "auto" (each
+# keyboard player's port plus every controller connected, also one plugged in
 # while the game runs: it joins the game's count as the next player) or
 # 1 to 4 (at least that many from the start; a port holding a controller
 # always counts too).
@@ -190,7 +197,8 @@ connected_ports = "auto"
 # https://wiki.libsdl.org/SDL2/SDL_Scancode; letters and symbols name the
 # key in that position on a US keyboard). [] leaves a control unbound; a key
 # may drive several controls. The menu's Controls page (Esc) sets them too,
-# as it does [controller]'s.
+# as it does [controller]'s. These are player 1's; the others' are in
+# [keyboard_2] to [keyboard_4], and what is not there is as player 1's.
 a = ["X"]
 b = ["C"]
 z = ["Z"]
@@ -213,6 +221,8 @@ stick_left = ["A"]
 stick_right = ["D"]
 
 [controller]
+# Player 1's; the others' are in [controller_2] to [controller_4], and what
+# is not there is as player 1's (axis_threshold is everyone's).
 # Inputs of a game controller for each N64 control, as SDL names, which
 # name positions on an Xbox-style pad: buttons "a" (bottom face button),
 # "b", "x", "y", "back", "guide", "start", "leftstick", "rightstick",
@@ -311,6 +321,12 @@ const EnumName<Buffering> kBufferingNames[] = {
     {"triple", Buffering::Triple}, {"double", Buffering::Double}};
 const EnumName<StickSource> kStickNames[] = {
     {"left", StickSource::Left}, {"right", StickSource::Right}, {"none", StickSource::None}};
+const EnumName<bool> kDeviceNames[] = {{"keyboard", true}, {"controller", false}};  // PlayerInput::keyboard
+
+// Where each player's settings are.
+constexpr const char* kPlayerNames[kPlayerCount] = {"player_1", "player_2", "player_3", "player_4"};
+constexpr const char* kKeyboardSections[kPlayerCount] = {"keyboard", "keyboard_2", "keyboard_3", "keyboard_4"};
+constexpr const char* kControllerSections[kPlayerCount] = {"controller", "controller_2", "controller_3", "controller_4"};
 
 template <typename T, size_t N>
 const char* enum_name(const EnumName<T> (&names)[N], T v) {
@@ -690,7 +706,9 @@ private:
         get_enum(g, "color_format", s_.color_format, kColorNames);
         get_enum(g, "display_buffering", s_.display_buffering, kBufferingNames);
         get_bool(g, "show_fps", s_.show_fps);
+        get_bool(g, "effects", s_.effects);
         get_bool(g, "path_tracing", s_.path_tracing);
+        known_.insert("graphics.tilt_shift");  // (older files)
         get_int(g, "ambient_occlusion", s_.ambient_occlusion, 0, 100);
         get_int(g, "bloom", s_.bloom, 0, 100);
         get_int(g, "bloom_threshold", s_.bloom_threshold, 0, 100);
@@ -848,7 +866,15 @@ private:
     }
 
     void input() {
-        get_int("input", "keyboard_port", s_.keyboard_port, 0, 4);
+        // Older files: the one port the keyboard plays on (0: none).
+        if (find("input", "keyboard_port") != nullptr) {
+            int port = 1;
+            get_int("input", "keyboard_port", port, 0, 4);
+            for (int p = 0; p < kPlayerCount; p++) s_.players[p].keyboard = p == port - 1;
+        }
+        for (int p = 0; p < kPlayerCount; p++) {
+            get_enum("input", kPlayerNames[p], s_.players[p].keyboard, kDeviceNames);
+        }
         known_.insert("input.controllers_share_keyboard_port");  // older files; controllers never share now
         const toml::node* n = find("input", "connected_ports");
         if (n != nullptr) {
@@ -863,29 +889,44 @@ private:
         }
     }
 
+    // Player 1's first: what the others' sections leave out is as theirs.
     void keyboard() {
-        for (int c = 0; c < kControlCount; c++) {
-            get_list("keyboard", kControlNames[c], s_.keys[c], "key",
-                     [](const std::string& name, int& sc) {
-                         sc = parse_key_name(name);
-                         return sc != SDL_SCANCODE_UNKNOWN;
-                     },
-                     [](int sc) { return std::string(SDL_GetScancodeName(static_cast<SDL_Scancode>(sc))); });
+        for (int p = 0; p < kPlayerCount; p++) {
+            PlayerInput& player = s_.players[p];
+            if (p > 0) player.keys = s_.players[0].keys;
+            for (int c = 0; c < kControlCount; c++) {
+                get_list(kKeyboardSections[p], kControlNames[c], player.keys[c], "key",
+                         [](const std::string& name, int& sc) {
+                             sc = parse_key_name(name);
+                             return sc != SDL_SCANCODE_UNKNOWN;
+                         },
+                         [](int sc) { return std::string(SDL_GetScancodeName(static_cast<SDL_Scancode>(sc))); });
+            }
         }
     }
 
     void controller() {
-        const char* p = "controller";
-        for (int c = 0; c < kControlCount; c++) {
-            get_list(p, kControlNames[c], s_.pad[c], "controller input",
-                     [](const std::string& name, PadInput& in) { return parse_pad_input(name, in); },
-                     pad_input_name);
+        for (int p = 0; p < kPlayerCount; p++) {
+            PlayerInput& player = s_.players[p];
+            const char* section = kControllerSections[p];
+            if (p > 0) {
+                const bool keyboard = player.keyboard;
+                const auto keys = player.keys;
+                player = s_.players[0];
+                player.keyboard = keyboard;
+                player.keys = keys;
+            }
+            for (int c = 0; c < kControlCount; c++) {
+                get_list(section, kControlNames[c], player.pad[c], "controller input",
+                         [](const std::string& name, PadInput& in) { return parse_pad_input(name, in); },
+                         pad_input_name);
+            }
+            get_enum(section, "stick", player.stick, kStickNames);
+            get_double(section, "deadzone", player.deadzone, 0.0, 0.9);
+            get_double(section, "rumble", player.rumble, 0.0, 100.0);
+            get_bool(section, "stick_as_dpad", player.stick_as_dpad);
         }
-        get_enum(p, "stick", s_.stick, kStickNames);
-        get_double(p, "deadzone", s_.deadzone, 0.0, 0.9);
-        get_double(p, "axis_threshold", s_.axis_threshold, 0.1, 1.0);
-        get_double(p, "rumble", s_.rumble, 0.0, 100.0);
-        get_bool(p, "stick_as_dpad", s_.stick_as_dpad);
+        get_double("controller", "axis_threshold", s_.axis_threshold, 0.1, 1.0);
     }
 
     void hotkeys() {
@@ -957,9 +998,11 @@ int drop_conflicting_hotkeys(Settings& s, const char* what, std::vector<Hotkey>&
     for (auto it = list.begin(); it != list.end();) {
         int conflict = -1;
         if (it->mods == 0) {
-            for (int c = 0; c < kControlCount && conflict < 0; c++) {
-                if (std::find(s.keys[c].begin(), s.keys[c].end(), it->scancode) != s.keys[c].end()) {
-                    conflict = c;
+            for (const PlayerInput& player : s.players) {
+                for (int c = 0; c < kControlCount && conflict < 0; c++) {
+                    if (std::find(player.keys[c].begin(), player.keys[c].end(), it->scancode) != player.keys[c].end()) {
+                        conflict = c;
+                    }
                 }
             }
         }
@@ -1045,11 +1088,6 @@ int load_settings(const std::filesystem::path& file) {
     problems += drop_conflicting_hotkeys(g_settings, "fullscreen", g_settings.hotkey_fullscreen);
     problems += drop_conflicting_hotkeys(g_settings, "quit", g_settings.hotkey_quit);
     problems += drop_conflicting_hotkeys(g_settings, "menu", g_settings.hotkey_menu);
-    if (g_settings.connected_ports != 0 && g_settings.keyboard_port > g_settings.connected_ports) {
-        fprintf(stderr, "[halberd] settings: [input] keyboard_port %d is beyond connected_ports %d, so the game "
-                        "will not see the keyboard\n", g_settings.keyboard_port, g_settings.connected_ports);
-        problems++;
-    }
     fprintf(stdout, "[halberd] settings: %s (%d problem%s)\n", label.c_str(), problems, problems == 1 ? "" : "s");
     return problems;
 }
@@ -1178,6 +1216,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.display_buffering != b.display_buffering, "graphics", "display_buffering",
         quoted(enum_name(kBufferingNames, b.display_buffering)));
     add(a.show_fps != b.show_fps, "graphics", "show_fps", boolean(b.show_fps));
+    add(a.effects != b.effects, "graphics", "effects", boolean(b.effects));
     add(a.path_tracing != b.path_tracing, "graphics", "path_tracing", boolean(b.path_tracing));
     add(a.ambient_occlusion != b.ambient_occlusion, "graphics", "ambient_occlusion", std::to_string(b.ambient_occlusion));
     add(a.bloom != b.bloom, "graphics", "bloom", std::to_string(b.bloom));
@@ -1193,17 +1232,27 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.japanese_text != b.japanese_text, "japanese", "text", boolean(b.japanese_text));
     add(a.japanese_title != b.japanese_title, "japanese", "title", boolean(b.japanese_title));
     add(a.asset_packs != b.asset_packs, "assets", "packs", name_list(b.asset_packs));
-    add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
     add(a.connected_ports != b.connected_ports, "input", "connected_ports",
         b.connected_ports == 0 ? quoted("auto") : std::to_string(b.connected_ports));
-    add(a.stick != b.stick, "controller", "stick", quoted(enum_name(kStickNames, b.stick)));
-    add(a.deadzone != b.deadzone, "controller", "deadzone", fmt_double(b.deadzone));
     add(a.axis_threshold != b.axis_threshold, "controller", "axis_threshold", fmt_double(b.axis_threshold));
-    add(a.rumble != b.rumble, "controller", "rumble", fmt_double(b.rumble));
-    add(a.stick_as_dpad != b.stick_as_dpad, "controller", "stick_as_dpad", boolean(b.stick_as_dpad));
-    for (int c = 0; c < kControlCount; c++) {
-        add(a.keys[c] != b.keys[c], "keyboard", kControlNames[c], key_list(b.keys[c]));
-        add(a.pad[c] != b.pad[c], "controller", kControlNames[c], pad_list(b.pad[c]));
+    // All the players' devices together (an older file has one keyboard_port).
+    const bool devices = !std::equal(a.players.begin(), a.players.end(), b.players.begin(),
+                                     [](const PlayerInput& x, const PlayerInput& y) { return x.keyboard == y.keyboard; });
+    // What the file leaves out is as player 1's: where theirs changes, the
+    // others' are written too, so they stay.
+    const PlayerInput &a1 = a.players[0], &b1 = b.players[0];
+    for (int p = 0; p < kPlayerCount; p++) {
+        const PlayerInput &x = a.players[p], &y = b.players[p];
+        add(devices, "input", kPlayerNames[p], quoted(enum_name(kDeviceNames, y.keyboard)));
+        const char* pad = kControllerSections[p];
+        add(x.stick != y.stick || a1.stick != b1.stick, pad, "stick", quoted(enum_name(kStickNames, y.stick)));
+        add(x.deadzone != y.deadzone || a1.deadzone != b1.deadzone, pad, "deadzone", fmt_double(y.deadzone));
+        add(x.rumble != y.rumble || a1.rumble != b1.rumble, pad, "rumble", fmt_double(y.rumble));
+        add(x.stick_as_dpad != y.stick_as_dpad || a1.stick_as_dpad != b1.stick_as_dpad, pad, "stick_as_dpad", boolean(y.stick_as_dpad));
+        for (int c = 0; c < kControlCount; c++) {
+            add(x.keys[c] != y.keys[c] || a1.keys[c] != b1.keys[c], kKeyboardSections[p], kControlNames[c], key_list(y.keys[c]));
+            add(x.pad[c] != y.pad[c] || a1.pad[c] != b1.pad[c], pad, kControlNames[c], pad_list(y.pad[c]));
+        }
     }
     // Named entries: the new and the changed ones.
     auto named = [&](const char* section, const auto& before, const auto& after, auto text) {
@@ -1379,17 +1428,17 @@ std::string settings_summary() {
     if (s.aspect_ratio == AspectMode::Manual) {
         aspect += " " + fmt_double(s.aspect_ratio_target);
     }
+    std::string players;
+    for (const PlayerInput& p : s.players) players += (players.empty() ? "" : " ") + std::string(enum_name(kDeviceNames, p.keyboard));
     std::string ports = s.connected_ports == 0 ? "auto" : std::to_string(s.connected_ports);
     snprintf(buf, sizeof(buf),
              "window %dx%d %s, vsync %s | api %s, resolution %s, msaa %s, aspect %s, filtering %s, "
-             "refresh %s | volume %s%% | keyboard port %d, "
-             "connected ports %s, stick %s, deadzone %s, rumble %s%%",
+             "refresh %s | volume %s%% | players %s, connected ports %s",
              s.window_width, s.window_height, s.fullscreen ? "fullscreen" : "windowed", s.vsync ? "on" : "off",
              enum_name(kApiNames, s.api), res.c_str(), enum_name(kMsaaNames, s.msaa), aspect.c_str(),
              enum_name(kFilteringNames, s.filtering), enum_name(kRefreshNames, s.refresh_rate),
              fmt_double(s.volume).c_str(),
-             s.keyboard_port, ports.c_str(), enum_name(kStickNames, s.stick),
-             fmt_double(s.deadzone).c_str(), fmt_double(s.rumble).c_str());
+             players.c_str(), ports.c_str());
     return buf;
 }
 

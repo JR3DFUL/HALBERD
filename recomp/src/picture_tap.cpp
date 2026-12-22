@@ -7,9 +7,13 @@
 // real queue the real list. RT64 sets a draw's index (RasterParams) before
 // each draw, in the order of the workload's calls, so what is about to be
 // drawn is known, with the game's own render mode.
+// Cut-out pictures that fade at their rim (soft_edges_apply) need what is
+// behind them, and the game draws many before that. So they wait until the
+// solid things of their view are done, then go from far to near, and the
+// shadows and other decals that came after them go last.
 //
 // HALBERD_TAP_LOG=1 prints what the frames draw, each new kind of frame once:
-// S solid with depth, s solid without writing depth, D decal, X see-through
+// S solid with depth, C a cut-out that waits, s solid without writing depth, D decal, X see-through
 // with depth, x see-through without, n solid without depth, r rectangle,
 // f fill; '|' where the picture is handed over.
 
@@ -27,6 +31,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <algorithm>
 #include <vector>
 
 #include "hle/rt64_application.h"
@@ -52,29 +57,44 @@ Kind kind_of(const RT64::Projection& proj, const RT64::GameCall& call) {
     const bool blend = mode.forceBlend() && inputs == 0x0010;
     const bool depth = mode.zCmp();
     if (depth && mode.zMode() == ZMODE_DEC) return kDecal;
-    if (blend || mode.zMode() == ZMODE_XLU) return depth ? kGlass : kGlassFlat;
+    // (Blended, but solid: it has a place in the depth, and fades at its rim.)
+    const bool faded = blend && depth && mode.zUpd() && mode.zMode() == ZMODE_OPA;
+    if ((blend && !faded) || mode.zMode() == ZMODE_XLU) return depth ? kGlass : kGlassFlat;
     if (!depth && !mode.zUpd()) return kFlat;
     return mode.zUpd() ? kSolid : kSolidOver;
 }
 
+bool cutout(const RT64::GameCall& call) {
+    const interop::OtherMode& mode = call.callDesc.otherMode;
+    return mode.forceBlend() && mode.cvgXAlpha() && mode.zCmp() && mode.zUpd() && mode.zMode() == ZMODE_OPA;
+}
+
 class Tap final : public plume::RenderCommandList {
 public:
-    Tap(RT64::Application* app, std::unique_ptr<plume::RenderCommandList> own)
-        : app_(app), queue_(app->workloadQueue.get()), shared_(app->sharedQueueResources.get()), own_(std::move(own)) {
+    Tap(RT64::Application* app, plume::RenderCommandList* own)
+        : app_(app), queue_(app->workloadQueue.get()), shared_(app->sharedQueueResources.get()), own_(own) {
         const char* v = std::getenv("HALBERD_TAP_LOG");
         log_ = v != nullptr && std::atoi(v) != 0;
     }
-    const plume::RenderCommandList* own() const { return own_.get(); }
+    const plume::RenderCommandList* own() const { return own_; }
+    void keep(std::unique_ptr<plume::RenderCommandList> own) { kept_ = std::move(own); }
 
     void begin() override {
-        planned_ = waiting_ = false;
+        planned_ = waiting_ = holding_ = false;
         storage_ = nullptr;
+        held_.clear();
         own_->begin();
     }
-    void end() override { own_->end(); }
+    void end() override {
+        draw_held();
+        own_->end();
+    }
     using plume::RenderCommandList::barriers;
     void barriers(plume::RenderBarrierStages stages, const plume::RenderBufferBarrier* buffers, uint32_t buffer_count,
                   const plume::RenderTextureBarrier* textures, uint32_t texture_count) override {
+        for (uint32_t i = 0; i < texture_count && !held_.empty(); i++) {
+            if (textures[i].texture == held_storage_->colorTarget->texture.get()) draw_held();
+        }
         if (waiting_ && textures != nullptr) {
             // Nothing is drawn over the scene in this picture: the target goes
             // to whoever shows it.
@@ -95,10 +115,12 @@ public:
         own_->traceRays(w, h, d, table, info);
     }
     void drawInstanced(uint32_t vertices, uint32_t instances, uint32_t first, uint32_t first_instance) override {
-        own_->drawInstanced(vertices, instances, first, first_instance);
+        if (holding_) hold(false, vertices, first, 0);
+        else own_->drawInstanced(vertices, instances, first, first_instance);
     }
     void drawIndexedInstanced(uint32_t indices, uint32_t instances, uint32_t first, int32_t base, uint32_t first_instance) override {
-        own_->drawIndexedInstanced(indices, instances, first, base, first_instance);
+        if (holding_) hold(true, indices, first, base);
+        else own_->drawIndexedInstanced(indices, instances, first, base, first_instance);
     }
     void setPipeline(const plume::RenderPipeline* pipeline) override {
         pipeline_ = pipeline;
@@ -116,7 +138,8 @@ public:
     }
     void setGraphicsPushConstants(uint32_t range, const void* data, uint32_t offset, uint32_t size) override {
         if (range == 0 && data != nullptr && layout_ == queue_->framebufferRenderer->rendererPipelineLayout) {
-            about_to_draw(static_cast<const interop::RasterParams*>(data)->renderIndex);
+            raster_ = *static_cast<const interop::RasterParams*>(data);
+            about_to_draw(raster_.renderIndex);
         }
         own_->setGraphicsPushConstants(range, data, offset, size);
     }
@@ -199,6 +222,29 @@ private:
         Kind kind;
         bool perspective;
         uint32_t triangles;
+        bool cutout;            // a cut-out picture made to fade at its rim (soft_edges_apply)
+        uint32_t faces = 0;     // its first in the workload's faceIndices
+        uint32_t until = 0;     // that waits for this draw
+        float distance = 0.0f;  // and how far off it is
+    };
+
+    // A draw that waits, with all that was set for it.
+    struct Held {
+        interop::RasterParams raster;
+        const plume::RenderPipeline* pipeline;
+        plume::RenderDescriptorSet* depth_set;
+        const plume::RenderFramebuffer* framebuffer;
+        plume::RenderTextureLayout depth_layout;
+        plume::RenderViewport viewport;
+        plume::RenderRect scissor;
+        bool indexed;
+        plume::RenderIndexBufferView indices;
+        std::vector<plume::RenderVertexBufferView> vertices;
+        const plume::RenderInputSlot* slots;
+        uint32_t count, first;
+        int32_t base;
+        bool decal;
+        float distance;
     };
 
     // The workload's draws, in the order RT64 numbers them (addFramebuffer()).
@@ -217,10 +263,12 @@ private:
                 if (proj.scissorRect.isNull()) continue;
                 for (uint32_t c = 0; c < proj.gameCallCount; c++) {
                     const RT64::GameCall& call = proj.gameCalls[c];
-                    draws_.push_back({f, p, kind_of(proj, call), proj.type == RT64::Projection::Type::Perspective, call.callDesc.triangleCount});
+                    draws_.push_back({f, p, kind_of(proj, call), proj.type == RT64::Projection::Type::Perspective, call.callDesc.triangleCount, cutout(call)});
+                    draws_.back().faces = call.meshDesc.faceIndicesStart;
                 }
             }
         }
+        trusted_ = draws_.size() == queue_->framebufferRenderer->instanceDrawCallVector.size();
         // The main view: the perspective projection with the most of the
         // solid scene. What is over it starts after the last of its solid
         // things and decals.
@@ -248,9 +296,34 @@ private:
             }
             workload_ = &workload;
         }
+        for (uint32_t i = 0; i < draws_.size(); i++) {
+            Draw& d = draws_[i];
+            if (!d.cutout) continue;
+            d.distance = distance_of(workload, d);
+            if (main_ != ~0u && d.pair == draws_[main_].pair && i < over_ && same_view(workload, d)) {
+                d.until = over_;
+                continue;
+            }
+            for (d.until = i + 1; d.until < draws_.size(); d.until++) {
+                const Draw& next = draws_[d.until];
+                if (next.pair != d.pair || next.projection != d.projection || (next.kind != kSolid && next.kind != kDecal)) break;
+            }
+        }
         if (log_) describe();
         // (Numbered some other way: nothing is known about these.)
-        if (draws_.size() != queue_->framebufferRenderer->instanceDrawCallVector.size()) main_ = ~0u;
+        if (!trusted_) main_ = ~0u;
+    }
+
+    // A draw's vertices' mean distance from the camera.
+    static float distance_of(const RT64::Workload& workload, const Draw& d) {
+        const RT64::DrawData& data = workload.drawData;
+        const uint32_t count = std::min(d.triangles * 3, 48u);
+        float sum = 0.0f;
+        for (uint32_t k = 0; k < count; k++) {
+            if (d.faces + k >= data.faceIndices.size() || data.faceIndices[d.faces + k] >= data.posTransformed.size()) return 0.0f;
+            sum += float(data.posTransformed[data.faceIndices[d.faces + k]].w);
+        }
+        return count != 0 ? sum / float(count) : 0.0f;
     }
 
     // Whether a draw is seen with the main view's camera.
@@ -288,9 +361,10 @@ private:
                 pair = d.pair, projection = d.projection;
                 last = 0;
             }
-            if (d.kind != last) {
+            const char kind = d.cutout ? 'C' : char(d.kind);
+            if (kind != last) {
                 flush();
-                last = d.kind;
+                last = kind;
                 shape += last;
             }
             run++;
@@ -304,6 +378,18 @@ private:
 
     void about_to_draw(uint32_t index) {
         if (!planned_) plan();
+        holding_ = false;
+        if (!trusted_ || index >= draws_.size()) return;
+        if (!held_.empty() && index >= held_until_) draw_held();
+        if (draws_[index].cutout) {
+            if (held_.empty()) {
+                held_storage_ = storage_of(framebuffer_);
+                held_until_ = draws_[index].until;
+            }
+            holding_ = held_storage_ != nullptr;
+        } else {
+            holding_ = !held_.empty() && draws_[index].kind == kDecal;
+        }
         if (main_ == ~0u) return;
         if (!waiting_ && !scene_done_ && index < over_ && draws_[index].pair == draws_[main_].pair) {
             if (storage_ == nullptr) find_storage();
@@ -315,15 +401,69 @@ private:
 
     // The targets of the framebuffer being drawn.
     void find_storage() {
+        storage_ = storage_of(framebuffer_);
+        if (storage_ != nullptr) depth_layout_ = layout_of(*storage_);
+    }
+    const RT64::RenderFramebufferStorage* storage_of(const plume::RenderFramebuffer* framebuffer) const {
         for (const auto& [key, storage] : queue_->renderFramebufferManager->storageMap) {
             if (storage.colorTarget == nullptr || storage.depthTarget == nullptr) continue;
-            if (storage.colorDepthWrite.get() == framebuffer_ || storage.colorWriteDepthRead.get() == framebuffer_) {
-                storage_ = &storage;
-                depth_layout_ = storage.colorDepthWrite.get() == framebuffer_ ? plume::RenderTextureLayout::DEPTH_WRITE
-                                                                               : plume::RenderTextureLayout::DEPTH_READ;
-                return;
-            }
+            if (storage.colorDepthWrite.get() == framebuffer || storage.colorWriteDepthRead.get() == framebuffer) return &storage;
         }
+        return nullptr;
+    }
+    plume::RenderTextureLayout layout_of(const RT64::RenderFramebufferStorage& storage) const {
+        return storage.colorDepthWrite.get() == framebuffer_ ? plume::RenderTextureLayout::DEPTH_WRITE : plume::RenderTextureLayout::DEPTH_READ;
+    }
+
+    void hold(bool indexed, uint32_t count, uint32_t first, int32_t base) {
+        const Draw& d = draws_[raster_.renderIndex];
+        held_.push_back({raster_, pipeline_, sets_[3], framebuffer_, layout_of(*held_storage_), viewport_, scissor_, indexed,
+                         indices_, vertices_, slots_, count, first, base, !d.cutout, d.distance});
+    }
+
+    void draw_held() {
+        holding_ = false;
+        if (held_.empty()) return;
+        std::stable_sort(held_.begin(), held_.end(), [](const Held& a, const Held& b) {
+            return a.decal != b.decal ? b.decal : !a.decal && a.distance > b.distance;
+        });
+        plume::RenderTexture* depth = held_storage_->depthTarget->texture.get();
+        const plume::RenderTextureLayout before =
+            storage_of(framebuffer_) == held_storage_ ? layout_of(*held_storage_) : held_.back().depth_layout;
+        plume::RenderTextureLayout now = before;
+        for (const Held& h : held_) {
+            if (h.depth_layout != now) {
+                own_->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(depth, h.depth_layout));
+                now = h.depth_layout;
+            }
+            own_->setFramebuffer(h.framebuffer);
+            own_->setGraphicsDescriptorSet(h.depth_set, 3);
+            own_->setViewports(h.viewport);
+            own_->setScissors(h.scissor);
+            own_->setVertexBuffers(0, h.vertices.data(), uint32_t(h.vertices.size()), h.slots);
+            own_->setIndexBuffer(h.indexed ? &h.indices : nullptr);
+            own_->setPipeline(h.pipeline);
+            own_->setGraphicsPushConstants(0, &h.raster);
+            if (h.indexed) own_->drawIndexedInstanced(h.count, 1, h.first, h.base, 0);
+            else own_->drawInstanced(h.count, 1, h.first, 0);
+        }
+        held_.clear();
+        if (now != before) own_->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(depth, before));
+        put_back();
+    }
+
+    // What RT64 had set.
+    void put_back() {
+        own_->setFramebuffer(framebuffer_);
+        own_->setGraphicsPipelineLayout(layout_);
+        for (uint32_t i = 0; i < sets_.size(); i++) {
+            if (sets_[i] != nullptr) own_->setGraphicsDescriptorSet(sets_[i], i);
+        }
+        own_->setViewports(viewport_);
+        own_->setScissors(scissor_);
+        if (!vertices_.empty()) own_->setVertexBuffers(0, vertices_.data(), uint32_t(vertices_.size()), slots_);
+        own_->setIndexBuffer(indexed_ ? &indices_ : nullptr);
+        if (pipeline_ != nullptr) own_->setPipeline(pipeline_);
     }
 
     // Lets the others at the picture, after the solid scene and before the
@@ -343,7 +483,7 @@ private:
         p.app = app_;
         p.queue = queue_;
         p.window_height = shared_->swapChainHeight;
-        p.list = own_.get();
+        p.list = own_;
         p.framebuffer = storage_->colorWriteDepthRead.get();
         p.color = storage_->colorTarget;
         p.depth = storage_->depthTarget;
@@ -377,16 +517,7 @@ private:
         if (before != plume::RenderTextureLayout::DEPTH_READ) {
             own_->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(depth, before));
         }
-        own_->setFramebuffer(framebuffer_);
-        own_->setGraphicsPipelineLayout(layout_);
-        for (uint32_t i = 0; i < sets_.size(); i++) {
-            if (sets_[i] != nullptr) own_->setGraphicsDescriptorSet(sets_[i], i);
-        }
-        own_->setViewports(viewport_);
-        own_->setScissors(scissor_);
-        if (!vertices_.empty()) own_->setVertexBuffers(0, vertices_.data(), uint32_t(vertices_.size()), slots_);
-        own_->setIndexBuffer(indexed_ ? &indices_ : nullptr);
-        if (pipeline_ != nullptr) own_->setPipeline(pipeline_);
+        put_back();
     }
 
     // The way from the target's pixels back to the world: what RSPProcessCS
@@ -482,7 +613,8 @@ private:
     // (RT64 clears its own pointers as it ends, while its last picture is still being drawn.)
     RT64::WorkloadQueue* queue_;
     RT64::SharedQueueResources* shared_;
-    std::unique_ptr<plume::RenderCommandList> own_;
+    plume::RenderCommandList* own_;                    // RT64's own
+    std::unique_ptr<plume::RenderCommandList> kept_;  // the same
     bool planned_ = false, log_ = false;
     std::vector<Draw> draws_;
     const RT64::Workload* workload_ = nullptr;
@@ -505,7 +637,15 @@ private:
     const plume::RenderInputSlot* slots_ = nullptr;
     plume::RenderIndexBufferView indices_;
     bool indexed_ = false;
+    interop::RasterParams raster_ = {};
     std::unordered_set<std::string> seen_;
+
+    // The cut-outs that wait, and the decals after them.
+    bool trusted_ = false;  // draws_ is numbered as RT64's are
+    bool holding_ = false;  // the draw to come is one
+    std::vector<Held> held_;
+    uint32_t held_until_ = 0;
+    const RT64::RenderFramebufferStorage* held_storage_ = nullptr;
 };
 
 class TapQueue final : public plume::RenderCommandQueue {
@@ -539,7 +679,12 @@ void halberd::tap::attach(RT64::Application* app) {
     // (RT64's idle thread uses the list too, between pictures, under this lock.)
     const std::lock_guard lock(app->workloadQueue->workerMutex);
     RT64::RenderWorker& worker = *app->workloadGraphicsWorker;
-    auto tap = std::make_unique<Tap>(app, std::move(worker.commandList));
-    worker.commandQueue = std::make_unique<TapQueue>(std::move(worker.commandQueue), tap.get());
-    worker.commandList = std::move(tap);
+    auto made = std::make_unique<Tap>(app, worker.commandList.get());
+    Tap* tap = made.get();
+    worker.commandQueue = std::make_unique<TapQueue>(std::move(worker.commandQueue), tap);
+    // Swapped, never empty: that thread reads the list once without the lock,
+    // as it starts, which may be right now (a crash at the first picture).
+    std::unique_ptr<plume::RenderCommandList> list = std::move(made);
+    worker.commandList.swap(list);
+    tap->keep(std::move(list));
 }

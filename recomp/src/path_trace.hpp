@@ -115,6 +115,7 @@ struct Frame {
     std::vector<Texture> textures;
     std::vector<Shining> shining;
     std::vector<Mirror> mirrors;
+    std::vector<Shining> backdrop;     // drawn without depth, behind the rest
     std::vector<Shining> see_through;  // triangles that leave no depth of their own
     std::vector<Glow> glows;           // the strongest first, kMostGlows at most
     float clip_from_world[16] = {};    // column-major: clip = M * (x, y, z, 1), the main view

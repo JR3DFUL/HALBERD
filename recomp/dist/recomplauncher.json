@@ -11,11 +11,20 @@
       "formats": [{ "type": "file", "extensions": ["z64", "v64", "n64", "zip"] }],
       "check": { "ids": ["NK4E"] },
       "dumps": [{ "name": "USA", "size": 33554432, "crc32": "20a1c120" }]
+    },
+    {
+      "id": "japanese",
+      "label": "Japanese ROM (NK4J)",
+      "help": "For the Japanese HUD, items, text and title in the USA game. Turn them on in Esc > General > Japanese Version.",
+      "role": "dlc",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["z64", "v64", "n64", "zip"] }],
+      "check": { "ids": ["NK4J"] }
     }
   ],
   "start": {
     "program": ["halberd-recomp.exe", "HALBERD.app", "halberd-recomp"],
-    "args": ["--rom={input:game}"]
+    "args": ["--rom={input:game}", "--japanese-rom={input:japanese}"]
   },
   "saves": ["{data}/saves", "{data}/settings.toml"],
   "config": [{ "id": "main", "format": "toml", "file": [{ "path": "{data}/settings.toml" }] }],
