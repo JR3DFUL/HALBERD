@@ -9594,10 +9594,27 @@ void update_ride(uint8_t* rdram) {
 // and d-pad do nothing (down stays, for a swallow, with something in its
 // mouth; up and down stay with B held, an ability's aim as it starts). Its
 // ability has all of them. In a partner's window its controller was
-// written for it.
+// written for it. The laser sword (Spark + Cutter) stays out until it is put
+// away: its rider, not steering, is given the carrier's direction to turn
+// with it (the game's own turn).
+constexpr uint32_t kLaserSword = 34;  // (gKirbyState.ability)
 void ride_pad(uint8_t* rdram, int p) {
     const int person = place_person(p);
-    if (person < 0 || g_ride[person].carrier < 0 || ride_byte(rdram, p, kKirbyAction) == kRideAbility) return;
+    if (person < 0 || g_ride[person].carrier < 0) return;
+    if (ride_byte(rdram, p, kKirbyAction) == kRideAbility) {
+        const int carrier = ride_place(g_ride[person].carrier);
+        const int way = carrier >= 0 && word(rdram, kKsAbility) == kLaserSword ? ride_leads_way(rdram, carrier) : -1;
+        if (way < 0) return;
+        const bool steers = (half(rdram, kKirbyController) & 0x0300) != 0 || std::abs(static_cast<int8_t>(byte_at(rdram, kKirbyController + 8))) > 10;
+        const float to = word_float(rdram, kFacing + 4 * ride_slot(way));
+        if (steers || word_float(rdram, kFacing) * to >= 0.0f) return;
+        const uint16_t button = to > 0.0f ? 0x0100 : 0x0200;  // right, left
+        for (const uint32_t pad : {kKirbyController, p != 0 ? kPlayerController0 : kKirbyController}) {
+            half(rdram, pad) |= button;
+            half(rdram, pad + 2) |= button;
+        }
+        return;
+    }
     const uint16_t keep = ride_byte(rdram, p, kKsMouth) == 1 ? 0xF4FF : 0xF0FF;
     auto mask = [&](uint32_t pad) {
         const bool aim = (half(rdram, pad) & 0x4000) != 0;  // (buttonHeld: B)

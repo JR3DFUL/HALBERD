@@ -1027,7 +1027,8 @@ supported yet.
   4-4's and 5-4's ride King Dedede throws every Kirby aboard, one after
   another (`draw_thrown`). A partner coming into a room under a door
   that closes behind them goes to the lead instead of being crushed. In piggyback riders turn with their carrier, but an ability's
-  side pose or aim turns only the Kirby using it, and an
+  side pose or aim turns only the Kirby using it (but the laser sword, Spark + Cutter,
+  which stays out: its rider turns with the carrier unless they steer), and an
   ability ending with the stick still held stands on the head instead of
   walking off. A Kirby whose model changes on a head (sitting down,
   an ability) is drawn that frame without RT64's in-between frames, as are
