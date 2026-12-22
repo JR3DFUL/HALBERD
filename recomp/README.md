@@ -783,7 +783,7 @@ switched on or off by itself and shows its options (the manifest's
 `config_schema`) while it is on. `src/mods.cpp`.
 
 HALBERD's own -- co-op, Kirby tweaks, the crystal tracker, Boss Battles
-Extended -- are in
+Extended, Back to Main Menu -- are in
 `recomp/mods`, one folder each, and are put in the player's mods folder at
 startup. What they do is built into the program (hooks in the live-recompiled
 code, `src/game_code.cpp`), so their switches and options are copied into the
@@ -931,6 +931,10 @@ supported yet.
   the story, come first in Boss Battles' list (`D_800BE438`), and the crystal
   shard each leaves ends its fight as the bosses' crystals do there. Random
   Order (off): the whole list is shuffled for every run.
+- Back to Main Menu (`around_planet_input`, default off): B on the planet select
+  goes back to the file select, as B on the stage select goes back to the
+  planets. The game's loop has the way back (`D_800D6B78` after
+  `func_80159A54_ovl4`), but no button there took it.
 - Co-op (`coop`, default false). **Experimental: a large and still buggy
   feature set** -- the game was made for one Kirby, and what follows is
   how each part of it was taught about up to four, with what was and

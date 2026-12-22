@@ -253,6 +253,32 @@ void around_planets(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original
     g_planet_middle = false;  // (it starts at an end)
     original(rdram, ctx);
 }
+// func_80158428_ovl4: the planet select's buttons, once a frame while it waits
+// for one. The mod Back to Main Menu: B leaves it as A does, but for the file
+// select (D_800D6B78, which the game's loop asks for after it), with the stage
+// select's sound for B. Not in a move, nor in its first frames.
+recomp_func_t* g_play_sound = nullptr;
+void around_planet_input(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    auto at = [&](uint32_t a) -> uint32_t& { return *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC)); };
+    constexpr uint32_t kCurrentObject = 0x8004A7C4, kWait = 0x800E9AA0, kMoving = 0x800E9C60;  // (by slot)
+    constexpr uint32_t kChosen = 0x8015C710, kBack = 0x800D6B78, kPad = 0x80048F20;  // gPlayerControllers[0]: held, pressed
+    constexpr uint32_t kB = 0x4000, kSoundBack = 0x276;
+    const uint32_t object = at(kCurrentObject);
+    if (halberd::settings().planets_back && object != 0) {
+        const uint32_t slot = at(object);
+        if ((at(kPad) & kB) != 0 && at(kWait + 4 * slot) == 0 && at(kMoving + 4 * slot) == 0) {
+            at(kChosen) = 1;
+            at(kBack) = 1;
+            if (g_play_sound != nullptr) {
+                recomp_context c = *ctx;
+                c.r4 = kSoundBack;
+                g_play_sound(rdram, &c);
+            }
+            return;
+        }
+    }
+    original(rdram, ctx);
+}
 void around_planet_move(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const bool first = ctx->r4 == 0, on = ctx->r6 == 2;
     if (first && on == g_planet_middle) halberd::skip_between_frame();
@@ -301,6 +327,7 @@ constexpr Wrap kWraps[] = {
     {"func_801DC98C_ovl17", nullptr, halberd::coop_around_last_boss_camera},
     {"func_801DBA8C_ovl17", nullptr, halberd::coop_around_last_boss_tick},  // Kirby's frame there
     {"func_80159828_ovl4", nullptr, around_planets},  // the planet select starts
+    {"func_80158428_ovl4", nullptr, around_planet_input},  // the planet select's buttons
     {"func_80158E98_ovl4", nullptr, around_planet_move},  // the planet select: on to another planet
     {"func_800FBA98", nullptr, halberd::coop_around_camera},  // a level's camera
     {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},
@@ -1883,6 +1910,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_func_80020EB4 = only_func_at(0x80020EB4);
     g_func_80020BB8 = only_func_at(0x80020BB8);
     g_func_800A2C80 = only_func_at(0x800A2C80);
+    g_play_sound = only_func_at(0x800A7678);
     g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
     halberd::coop_bind(only_func_at(0x800AEC08), only_func_at(0x800B1900), only_func_at(0x801103C4),
                        only_func_at(0x800A8BAC), only_func_at(0x800BD0E8), only_func_at(0x800BBFE0),

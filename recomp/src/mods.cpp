@@ -56,11 +56,13 @@ constexpr const char* kTweaks = "halberd_kirby_tweaks";
 constexpr const char* kTweaksBefore = "halberd_kirbys_movement";  // its id at first, folder kirbys-movement
 constexpr const char* kCrystals = "halberd_crystal_tracker";
 constexpr const char* kBosses = "halberd_boss_battles_extended";
+constexpr const char* kBack = "halberd_back_to_main_menu";
 constexpr Included kIncluded[] = {
     {kCoop, "co-op"},
     {kTweaks, "kirby-tweaks"},
     {kCrystals, "crystal-tracker"},
     {kBosses, "boss-battles-extended"},
+    {kBack, "back-to-main-menu"},
 };
 
 std::mutex g_mutex;  // the lists below (the menu's thread, the game's)
@@ -171,6 +173,7 @@ void apply_included() {
     s.boss_battles_more = !on(kBosses) ? 0
                                        : (flag(kBosses, "waddle_doo", true) ? 1 : 0) + (flag(kBosses, "adeleine", true) ? 2 : 0) +
                                              (flag(kBosses, "dedede", true) ? 4 : 0);
+    s.planets_back = on(kBack);
     s.boss_battles_random = on(kBosses) && flag(kBosses, "random_order", false);
 }
 
