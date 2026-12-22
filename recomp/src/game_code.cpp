@@ -242,6 +242,12 @@ void around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origina
     halberd::coop_around_cutscene(rdram, ctx, original);  // (co-op: player 2 beside Kirby)
     halberd::set_cutscene_playing(false);
 }
+// The helpers that wait for Kirby on a node of the path (co-op: any player).
+template <uint32_t kNode>
+void around_boarding(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    halberd::coop_around_boarding(rdram, ctx, original, kNode);
+}
+
 constexpr Wrap kWraps[] = {
     {"func_80154D60_ovl6", nullptr, around_cutscene},  // a cutscene plays
     {"func_80159A54_ovl4", halberd_test_warp_world, nullptr},  // HALBERD_WARP
@@ -259,6 +265,11 @@ constexpr Wrap kWraps[] = {
     {"func_80111A04", nullptr, halberd::coop_around_effect},
     {"func_80123354", nullptr, halberd::coop_around_draw},
     {"func_801F2964_ovl10", nullptr, halberd::coop_around_draw},  // (Kirby in the goal room's game)
+    {"func_80228C44_ovl19", nullptr, around_boarding<10>},  // Waddle Dee's log raft
+    {"func_802284EC_ovl19", nullptr, around_boarding<5>},   // his sled
+    {"func_8021F0A4_ovl19", nullptr, around_boarding<10>},  // a helper's scene: 3-3's launch platform
+    {"func_80222038_ovl19", nullptr, around_boarding<6>},
+    {"func_80222CE0_ovl19", nullptr, around_boarding<5>},
     {"draw_hp_segment", nullptr, halberd::coop_around_hud_pip},
     {"func_800BDAA8", nullptr, halberd::coop_around_hud_power},
     {"func_800BD6E0", nullptr, halberd::coop_around_hud_tick},  // the HUD's health tick

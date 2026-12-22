@@ -403,6 +403,7 @@ namespace halberd {
     void coop_around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // omGUpdateObj
     void coop_around_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // omGDispatchProc
     void coop_around_hurt(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_801105E8
+    void coop_around_boarding(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t node);  // a helper's ride waits for Kirby on that node
     void coop_around_body(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80111574
     void coop_around_shot(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_801117BC
     void coop_around_effect(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_80111A04

@@ -1021,7 +1021,9 @@ supported yet.
   places (before, a partner could get on alone and a player 2-4 lead hopped
   in as pink Kirby); a lead riding a partner's head when a raft or sled
   claims it is first put at the partner's feet (it hung in the air, a
-  softlock). In piggyback riders turn with their carrier, but an ability's
+  softlock). Whoever walks up to a raft, sled or helper gets on it
+  first, in their own colour (of a stack, the one on the ground), and
+  leads from then on (`boards_another`; the game only looks at slot 0). In piggyback riders turn with their carrier, but an ability's
   side pose or aim turns only the Kirby using it, and an
   ability ending with the stick still held stands on the head instead of
   walking off. A Kirby whose model changes on a head (sitting down,

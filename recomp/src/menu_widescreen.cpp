@@ -66,7 +66,7 @@ constexpr uint8_t kOpRdpHalf1 = 0xE1, kOpTexRect = 0xE4, kOpLoadSync = 0xE6;
 constexpr uint8_t kOpPipeSync = 0xE7, kOpTileSync = 0xE8, kOpSetScissor = 0xED, kOpRdpHalf2 = 0xF1;
 constexpr uint8_t kOpSetTileSize = 0xF2, kOpLoadTile = 0xF4, kOpSetTile = 0xF5, kOpSetTImg = 0xFD;
 constexpr uint8_t kOpSetCImg = 0xFF, kOpFillRect = 0xF6;
-constexpr uint8_t kFmtCI = 2, kSiz4b = 0, kSiz8b = 1;
+constexpr uint8_t kFmtCI = 2, kFmtI = 4, kSiz4b = 0, kSiz8b = 1;
 constexpr uint8_t kLoadTile = 7, kRenderTile = 0;
 constexpr uint32_t kTileMirror = 1, kTileClamp = 2;
 
@@ -114,6 +114,13 @@ constexpr Look kLooks[] = {
                                          // bevel leave plain cork only at 289-299)
     {12, 64, true, 0, 0, 0, false},  // stage select: the tile, repeated
 };
+// The pause screen's two bars behind "Continue" and "Try Again" (272x27 I4,
+// each reaching one side of the frame): plain columns from kPauseBarLeft
+// on (the bar at the left side) or kPauseBarRight (at the right).
+constexpr uint32_t kPauseBarLeft = 32, kPauseBarRight = 200;
+constexpr uint32_t kBgBytes = 40;  // uObjScaleBg_t
+constexpr uint32_t kPauseBarW = 272, kPauseBarH = 27;
+constexpr uint32_t kPauseObj = 0x800BE544;  // D_800BE544: the pause screen's object while paused
 constexpr Look kDefaultLook = {0, 16, false, 0, 0, 0, false};  // ovl5's paper, plain for 24 pixels
 
 // Game states that are a level being played (game.c game_tick): 15, the
@@ -173,6 +180,14 @@ struct Emitter {
         wr32(rdram, cur + 4, w1);
         cur += 8;
     }
+    // `bytes` (a multiple of 8) at the slot's end, for what a command reads.
+    uint32_t data(uint32_t bytes) {
+        if (cur + bytes > end) {
+            overflow = true;
+            return start;
+        }
+        return end -= bytes;
+    }
     void aspect(uint32_t a) {
         cmd(kExSetRectAspect, a);
     }
@@ -185,6 +200,23 @@ uint32_t log2_of(uint32_t v) {
 }
 uint32_t s16(double v) {
     return uint16_t(int16_t(std::clamp<long>(std::lround(v), -32768L, 32767L)));
+}
+
+// A pause bar (its uObjScaleBg_t at `src`) on from `edge` to the side: the
+// same command for a plain piece of it, four times as wide, which RT64
+// stretches, so its rows are the bar's.
+void extend_pause_bar(Emitter& e, uint32_t src, const Scissor& sc, bool left, double edge, double widen, uint32_t w0) {
+    const double inner = 160.0 + (edge - 160.0) / widen;
+    const uint32_t x0 = uint32_t(left ? sc.ulx : std::floor(inner)), x1 = uint32_t(left ? std::ceil(inner) : sc.lrx);
+    if (x1 <= x0) return;
+    const uint32_t bg = e.data(kBgBytes);
+    if (e.overflow) return;
+    for (uint32_t i = 0; i < kBgBytes; i += 4) wr32(e.rdram, bg + i, rd32(e.rdram, src + i));
+    const uint32_t from = left ? kPauseBarLeft : kPauseBarRight;
+    wr32(e.rdram, bg + 0x00, ((from * 32) << 16) | (kPauseBarW << 2));  // imageX, imageW
+    wr32(e.rdram, bg + 0x04, ((x0 * 4) << 16) | ((x1 - x0) * 4));       // frameX, frameW
+    wr32(e.rdram, bg + 0x1C, (0x100u << 16) | 0x400u);                  // scaleW, scaleH
+    e.cmd(w0, bg);
 }
 
 // The backdrop past one edge of the picture `b` shows, at `edge` (a pixel
@@ -416,7 +448,9 @@ void halberd::menu_widescreen(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) 
                 const double x0 = std::max(b.frameX, sc.ulx), x1 = std::min(b.frameX + std::min(b.frameW, double(b.imageW)), sc.lrx);
                 const bool left = x0 <= sc.ulx + 0.001 && x1 > x0, right = x1 >= sc.lrx - 0.001 && x1 > x0;
                 if (!left && !right) continue;
-                const Look* look = movie ? &kDefaultLook : look_of(rdram, b, state);
+                const bool pause_bar = b.fmt == kFmtI && b.siz == kSiz4b && b.imageW == kPauseBarW && b.imageH == kPauseBarH &&
+                                       level_state(state) && int32_t(rd32(rdram, kPauseObj)) > 0;
+                const Look* look = movie ? &kDefaultLook : pause_bar ? &kDefaultLook : look_of(rdram, b, state);
                 if (look == nullptr) continue;
                 const uint32_t list = e.cur;
                 e.cmd(kExHook, kExEnable);
@@ -429,8 +463,12 @@ void halberd::menu_widescreen(uint8_t* rdram, uint32_t dl, uint32_t ucode_data) 
                     e.cmd(kExPushOtherMode, 0);
                     e.cmd(kSetTexFiltPoint, 0);
                 }
-                if (left) extend(e, b, *look, sc, true, x0, widen, copy);
-                if (right) extend(e, b, *look, sc, false, x1, widen, copy);
+                if (pause_bar) {
+                    extend_pause_bar(e, resolve(w1), sc, left, left ? x0 : x1, widen, w0);
+                } else {
+                    if (left) extend(e, b, *look, sc, true, x0, widen, copy);
+                    if (right) extend(e, b, *look, sc, false, x1, widen, copy);
+                }
                 if (sharp) e.cmd(kExPopOtherMode, 0);
                 e.aspect(kAspectAdjust);
                 e.cmd(w0, w1);  // the game's own, at 4:3

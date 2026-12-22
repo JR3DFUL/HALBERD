@@ -2,7 +2,9 @@
 
 To test by playing (fixed, checked in scripted runs only)
 - Real food and Maxim Tomatoes on a ride; combo stars with 3 or 4 players;
-  4-5 with 2 or 3 players; Waddle Dee's sled in 5-1; the gooball cannon (5-1, 5-2)
+  4-5 with 2 or 3 players; Waddle Dee's sled in 5-1 with
+  player 2 walking up to it; the leader dying in a pit while another player flies back
+  to them; the gooball cannon (5-1, 5-2)
   with two or more players inside; an enemy's hit on King Dedede's ride with two or
   more players; flying
   back to a Kirby in 5-3's elevator; a Kirby walking out of another's way while the
