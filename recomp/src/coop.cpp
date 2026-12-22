@@ -2002,6 +2002,7 @@ constexpr int kBossOffscreen = 60;          // frames out of the picture before 
 constexpr float kStarHeight = 20.0f;  // the sparkles at Kirby's middle, as the candy's
 constexpr float kStarFarthest = 700.0f;  // a longer way starts this far from the lead
 constexpr float kFlyNear = 24.0f;        // nearer than this a Kirby is only set there (no flight)
+constexpr uint32_t kHurtSound = 0xD8;     // SOUND_KBYDAMAGE1, the hurt action's (a pit's health is taken without it)
 constexpr uint32_t kReturnSound = 0x26C;  // SOUND_MINISTAR1, a star's twinkle (a minigame's)
 
 void place_star(uint8_t* rdram, uint32_t sparkle, const float pos[3]) {
@@ -5489,6 +5490,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
                 begin_down(rdram, ctx, 0, word(rdram, kGObjOf), false);  // (its last health went meanwhile)
             } else {
                 if (g_change_hp != nullptr) call_f(rdram, ctx, g_change_hp, -1.0f);
+                if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kHurtSound);
                 pit_flight(rdram, ctx, 0, i);
             }
         }
@@ -5562,6 +5564,7 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
                 return;
             }
             set_partner_health(i, hp);
+            if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kHurtSound);
             pit_flight(rdram, ctx, i, 0);  // out of the pit to the lead, as a star
             return;
         }
