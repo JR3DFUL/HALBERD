@@ -215,6 +215,8 @@ struct State {
     const char* marks[kMarks] = {};  // what ended there, in this picture; "": a start
     uint32_t marked = 0;
     bool timed = false;              // the last picture was, all of it
+    bool timing = false;             // this one is: one in eight (asking takes the driver's time)
+    uint32_t drawn = 0;
     std::map<std::string, double> took;
     int pictures = 0;
     std::chrono::steady_clock::time_point told = std::chrono::steady_clock::now();
@@ -506,7 +508,7 @@ private:
 };
 
 void mark(State& s, const Picture& p, const char* what) {
-    if (s.marked >= kMarks) return;
+    if (!s.timing || s.marked >= kMarks) return;
     p.list->writeTimestamp(s.queries.get(), s.marked);
     s.marks[s.marked++] = what;
 }
@@ -537,7 +539,8 @@ void start_timing(State& s, const Picture& p) {
         s.pictures = 0;
         s.told = now;
     }
-    p.list->resetQueryPool(s.queries.get(), 0, kMarks);
+    s.timing = s.drawn++ % 8 == 0;
+    if (s.timing) p.list->resetQueryPool(s.queries.get(), 0, kMarks);
     std::fill(std::begin(s.marks), std::end(s.marks), nullptr);
     s.marked = 0;
     s.timed = false;
@@ -781,6 +784,7 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
         mark(s, p, "bloom");
     }
     paint.set_color(false);
+    if (!s.timing) return;
     for (uint32_t i = s.marked; i < kMarks; i++) p.list->writeTimestamp(s.queries.get(), i);  // (all are read)
     s.timed = true;
 }

@@ -12,9 +12,12 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const float4 centre = gFirst.Load(int3(int2(pos.xy), 0));
     const float most = gEffect.focus.y * 0.5f;  // (of these, half as large, pixels)
     const float own = centre.a * most;
+    if (own < 0.25f) {  // (EffectBlurLayPS leaves these as they are)
+        return centre;
+    }
     float3 sum = centre.rgb;
     float weight = 1.0f;
-    const int count = 40;
+    const int count = int(clamp(own * own * 3.0f, 12.0f, 40.0f));  // (a small disc needs fewer)
     const float turn = grain(pos.xy) * 6.2831853f;
     [loop]
     for (int i = 0; i < count; i++) {

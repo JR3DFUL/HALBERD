@@ -121,8 +121,10 @@ void read(uint32_t asked, const std::vector<halberd::sound_packs::Source>& packs
     uint32_t longest = 0;  // the game's room for a song
     for (uint32_t n = 1; n <= snd::kSongs; n++) longest = std::max(longest, uint32_t(snd::song(rom, n).size() + 1) & ~1u);
     for (const auto& [what, from] : use) {
-        const auto [kind, number] = what;
-        const auto& [pack, file] = from;
+        const Kind kind = what.first;
+        const uint32_t number = what.second;
+        const halberd::sound_packs::Source* const pack = from.first;
+        const std::string* const file = from.second;
         const auto wrong = [&](const std::string& why) {
             std::string& to = problems[pack->name];
             if (to.empty()) to = file->substr(file->rfind('/') + 1) + ": " + why + ".";

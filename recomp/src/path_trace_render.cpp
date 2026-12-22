@@ -1395,6 +1395,15 @@ struct Gpu {
     uint64_t drawn = 0;   // the game frame drawn last
     Clock::time_point drawn_at = Clock::now();  // and when its first picture was begun
     float first_weight = 0.0f;
+    float weight_before = 0.0f;           // the last picture's
+    Clock::time_point begun_at = Clock::now();  // and when it was
+    double picture_ms = 0.0;              // how long RT64 takes for one
+    double light_ms = 0.0;                // after a frame's first picture is begun, its first light is there (shared)
+    struct Place {
+        uint64_t a = 0, b = 0;
+        bool same = false;
+    } places[8];                          // same_place()'s last answers
+    size_t next_place = 0;
     bool wait = false;  // HALBERD_PT_WAIT
 
     int level = kStartLevel;
@@ -1417,7 +1426,7 @@ struct Gpu {
           max_factor = 2.0f, sky_chroma = 0.45f, sky_length = 0.35f, bounce_hue = 0.9f, sunlit = 0.96f, most_sun = 1.8f, glow = 1.0f, glow_own = 1.2f;
     double stat_ms[kQueryCount] = {};
     double stat_build = 0.0, stat_wall = 0.0, stat_wait = 0.0, stat_off = 0.0, stat_worst = 0.0, stat_longest = 0.0, stat_light = 0.0;
-    int stat_traced = 0, stat_shown = 0, stat_missed = 0, stat_waited = 0, stat_between = 0;
+    int stat_traced = 0, stat_shown = 0, stat_missed = 0, stat_waited = 0, stat_between = 0, stat_timed = 0;
 };
 
 Gpu* g_gpu = nullptr;
@@ -1996,6 +2005,7 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
 void trace_loop(Gpu& g) {
     double last = -1.0;       // the time traced last
     double cost_ms = 3.0;     // of the GPU, a trace
+    uint64_t first_of = 0;    // the frame whose first light came last
     std::unique_lock lock(g.mutex);
     while (!g.stop) {
         // What to trace.
@@ -2051,6 +2061,12 @@ void trace_loop(Gpu& g) {
         r.ready = gpu_ms >= 0.0;
         last = time;
         if (asked && g.exact == time) g.exact = -1.0;
+        // How soon a frame's first light comes: whether to wait for the next one's.
+        if (const uint64_t of = uint64_t(std::ceil(time - 1e-4)); of != first_of && of >= g.drawn) {
+            first_of = of;
+            const double ms = of == g.drawn ? ms_since(g.drawn_at) : 0.0;
+            g.light_ms += (std::min(ms, 50.0) - g.light_ms) * 0.2;
+        }
         g.traced.notify_all();
     }
 }
@@ -2077,6 +2093,16 @@ bool same_place(const Frame& a, const Frame& b) {
         count++;
     }
     return count > 0 && moved / count < 0.6;
+}
+
+// The same, once for each two frames (every picture asks).
+bool place_kept(Gpu& g, const Frame& a, const Frame& b) {
+    for (const Gpu::Place& p : g.places) {
+        if (p.a == a.number && p.b == b.number) return p.same;
+    }
+    const bool same = same_place(a, b);
+    g.places[g.next_place++ % std::size(g.places)] = {a.number, b.number, same};
+    return same;
 }
 
 // The world -> a traced pixel's x * w, y * w and w.
@@ -2169,9 +2195,12 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Frame& frame, c
         g.light_queries->queryResults();
         const uint64_t* t = g.light_queries->getResults();
         g.stat_light += double(t[1] - t[0]) / 1e6;
+        g.stat_timed++;
+        g.light_timed = false;
     }
     plume::RenderCommandList* list = p.list;
-    if (!p.again) {
+    const bool timed = !p.again && g.stat_shown % 8 == 0;  // (asking takes the driver's time)
+    if (timed) {
         list->resetQueryPool(g.light_queries.get(), 0, 2);
         list->writeTimestamp(g.light_queries.get(), 0);
         g.light_timed = true;
@@ -2215,7 +2244,7 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Frame& frame, c
         list->setPipeline(g.light_whole.get());
         list->drawInstanced(3, 1, 0, 0);
     }
-    if (!p.again) list->writeTimestamp(g.light_queries.get(), 1);
+    if (timed) list->writeTimestamp(g.light_queries.get(), 1);
 }
 
 void log_stats(Gpu& g) {
@@ -2231,12 +2260,12 @@ void log_stats(Gpu& g) {
             "%.3f frames away (furthest %.2f), %d waited for (%.1f ms, longest %.1f), %d left as they are\n",
             g.width, g.height, g.fixed_scale > 0.0f ? g.fixed_scale : kLevels[g.level].scale, g.stat_traced / seconds,
             std::min(g.per_frame, std::max(g.pictures, 1)), g.stat_ms[kQueryUpload] / n, g.stat_ms[kQueryTrace] / n,
-            g.stat_ms[kQueryTemporal] / n, g.stat_ms[kQueryFilter] / n, g.stat_build / n, g.stat_shown / seconds, g.stat_light / m,
+            g.stat_ms[kQueryTemporal] / n, g.stat_ms[kQueryFilter] / n, g.stat_build / n, g.stat_shown / seconds, g.stat_light / std::max(g.stat_timed, 1),
             g.stat_between, g.stat_shown, g.stat_off / m, g.stat_worst, g.stat_waited, g.stat_wait, g.stat_longest, g.stat_missed);
     fflush(stdout);
     std::fill(std::begin(g.stat_ms), std::end(g.stat_ms), 0.0);
     g.stat_build = g.stat_wait = g.stat_off = g.stat_worst = g.stat_longest = g.stat_light = 0.0;
-    g.stat_traced = g.stat_shown = g.stat_missed = g.stat_waited = g.stat_between = 0;
+    g.stat_traced = g.stat_shown = g.stat_missed = g.stat_waited = g.stat_between = g.stat_timed = 0;
     since = Clock::now();
 }
 
@@ -2292,7 +2321,12 @@ void halberd::pt::light(const halberd::tap::Picture& p) {
         g.drawn = frame->number;
         g.drawn_at = start;
         g.first_weight = p.weight;
+    } else if (p.weight > g.weight_before) {
+        // (Two of the same frame, one right after the other.)
+        const double ms = std::chrono::duration<double, std::milli>(start - g.begun_at).count();
+        g.picture_ms += (std::min(ms, 50.0) - g.picture_ms) * 0.1;
     }
+    g.weight_before = p.weight;
     g.now = time;
     g.target = target;
     g.pictures = between ? int(std::ceil(double(p.rate) / p.original_rate - 1e-3)) : 1;
@@ -2307,7 +2341,7 @@ void halberd::pt::light(const halberd::tap::Picture& p) {
             int& f = found[side];
             if (f >= 0 && std::fabs(g.results[f].time - time) <= std::fabs(r.time - time)) continue;
             // (Light of another place is none for this one.)
-            if (same_place(*r.gpu->scene->frame, *frame)) f = i;
+            if (place_kept(g, *r.gpu->scene->frame, *frame)) f = i;
         }
     };
     const auto exact = [&] { return found[0] >= 0 && std::fabs(g.results[found[0]].time - time) < 1e-3; };
@@ -2324,9 +2358,13 @@ void halberd::pt::light(const halberd::tap::Picture& p) {
         look();
     } else if (!g.wait && found[1] < 0 && !exact()) {
         // The next moment's light is on its way: as long as RT64 has time
-        // for this picture (it leaves out the ones that come late).
+        // for this picture. It leaves out the next one if this one comes late,
+        // and has about four fifths of the time for them: the rest it needs
+        // before a frame's first. If the light would come later than that, the
+        // one before does (it lies where it belongs all the same).
         const double turn = between ? std::round((p.weight - g.first_weight) * p.rate / p.original_rate) : 0.0;
-        const double until = std::min((turn + 0.55) * step_ms, turn * step_ms + 8.0);
+        const double spare = between ? step_ms * 0.8 * (turn + 1.0) - g.picture_ms * 1.15 : (turn + 0.55) * step_ms;
+        const double until = g.light_ms < spare ? std::min({spare, (turn + 0.55) * step_ms, turn * step_ms + 8.0}) : 0.0;
         const auto deadline = g.drawn_at + std::chrono::microseconds(int64_t(until * 1000.0));
         while (found[1] < 0 && !exact() && Clock::now() < deadline) {
             waited = true;
@@ -2340,6 +2378,7 @@ void halberd::pt::light(const halberd::tap::Picture& p) {
         g.stat_wait += ms;
         g.stat_longest = std::max(g.stat_longest, ms);
     }
+    g.begun_at = Clock::now();
     if (found[0] < 0) found[0] = found[1];
     if (found[1] < 0 || exact()) found[1] = found[0];
     if (found[0] < 0) {

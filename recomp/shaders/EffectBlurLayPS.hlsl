@@ -7,13 +7,16 @@
 #include "EffectCommon.hlsli"
 
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
+    // (Sharp until the blur is a pixel wide.)
+    const float pixels = gFirst.Load(int3(int2((pos.xy - gEffect.rect.xy) * 0.5f), 0)).a * gEffect.focus.y;
+    if (pixels <= 0.5f) {
+        discard;
+    }
     const float2 uv = (pos.xy - gEffect.rect.xy) * 0.5f / gPass.size.xy;
     const float2 t = 0.5f / gPass.size.xy;
     float4 v = gFirst.SampleLevel(gLinear, uv, 0.0f) * 2.0f;
     v += gFirst.SampleLevel(gLinear, uv + float2(t.x, t.y), 0.0f) + gFirst.SampleLevel(gLinear, uv + float2(-t.x, t.y), 0.0f);
     v += gFirst.SampleLevel(gLinear, uv + float2(t.x, -t.y), 0.0f) + gFirst.SampleLevel(gLinear, uv + float2(-t.x, -t.y), 0.0f);
     v /= 6.0f;
-    // (Sharp until the blur is a pixel wide.)
-    const float pixels = gFirst.Load(int3(int2((pos.xy - gEffect.rect.xy) * 0.5f), 0)).a * gEffect.focus.y;
     return float4(v.rgb, saturate(pixels * 0.6f - 0.3f));
 }
