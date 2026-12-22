@@ -135,6 +135,7 @@ bloom = 0
 bloom_threshold = 100
 depth_of_field = 0
 motion_blur = 0
+smooth_edges = 0
 
 [audio]
 # Volume in percent: 0 (mute) to 100 (full).
@@ -678,6 +679,7 @@ private:
         get_int(g, "bloom_threshold", s_.bloom_threshold, 0, 100);
         get_int(g, "depth_of_field", s_.depth_of_field, 0, 100);
         get_int(g, "motion_blur", s_.motion_blur, 0, 100);
+        get_int(g, "smooth_edges", s_.smooth_edges, 0, 100);
 
         if (s_.supersampling > 1 && s_.resolution == ResolutionMode::Window) {
             problem(find(g, "supersampling"),
@@ -1143,6 +1145,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.bloom_threshold != b.bloom_threshold, "graphics", "bloom_threshold", std::to_string(b.bloom_threshold));
     add(a.depth_of_field != b.depth_of_field, "graphics", "depth_of_field", std::to_string(b.depth_of_field));
     add(a.motion_blur != b.motion_blur, "graphics", "motion_blur", std::to_string(b.motion_blur));
+    add(a.smooth_edges != b.smooth_edges, "graphics", "smooth_edges", std::to_string(b.smooth_edges));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
     add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
         boolean(b.remove_black_border));

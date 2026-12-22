@@ -605,7 +605,20 @@ void aim_sun(Scene& s, SunAim& aim) {
     s.facing = aim.facing;
     s.snow = aim.snow;
     std::memcpy(s.glare, aim.glare, sizeof(s.glare));
-    if (points.size() < 20) return;  // (a black screen, the sky)
+    if (points.size() < 20) {
+        // A black screen, the sky, or a planet in space: lit from over the
+        // camera's shoulder, and never dark.
+        float ahead[3] = {f.clip_from_world[3], f.clip_from_world[7], f.clip_from_world[11]};  // (w grows ahead)
+        const float al = std::sqrt(ahead[0] * ahead[0] + ahead[1] * ahead[1] + ahead[2] * ahead[2]);
+        if (points.empty() || !(al > 0.0f)) return;
+        for (float& c : ahead) c /= al;
+        const float right[3] = {-ahead[2], 0.0f, ahead[0]};
+        float sun[3] = {right[0] * -0.5f - ahead[0], 0.7f - ahead[1], right[2] * -0.5f - ahead[2]};
+        const float length = std::sqrt(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
+        for (int k = 0; k < 3 && length > 1e-3f; k++) s.sun[k] = sun[k] / length;
+        s.fill = kMostFill, s.facing = 0.75f, s.sun_reach = 1e30f;
+        return;
+    }
 
     auto cosine = [](const Point& p, const float* sun) {
         const float c = p.normal[0] * sun[0] + p.normal[1] * sun[1] + p.normal[2] * sun[2];

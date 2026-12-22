@@ -795,6 +795,7 @@ void effect_rows(halberd::Settings& s) {
     const std::pair<const char*, int*> effects[] = {
         {"Ambient Occlusion", &s.ambient_occlusion}, {"Bloom", &s.bloom}, {"Bloom Threshold", &s.bloom_threshold},
         {"Depth of Field", &s.depth_of_field},       {"Motion Blur", &s.motion_blur},
+        {"Smooth Edges", &s.smooth_edges},
     };
     for (const auto& [name, value] : effects) {
         const bool under = value == &s.bloom_threshold;

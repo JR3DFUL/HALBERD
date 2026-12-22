@@ -2246,6 +2246,32 @@ void Capturer::raster_overlay(int main_view, const std::vector<uint32_t>& kept_b
     }
 }
 
+// A cutscene's sky may be a dome of the scene itself: one plain material
+// reaching around and over all the rest. It gives off its colour, and the
+// sun goes through it.
+void find_dome(Frame& f) {
+    struct Box {
+        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+    };
+    std::vector<Box> boxes(f.materials.size());
+    Box all;
+    for (const Triangle& t : f.triangles) {
+        for (const uint32_t v : t.v) {
+            for (int k = 0; k < 3; k++) {
+                const float p = f.vertices[v].pos[k];
+                for (Box* b : {&boxes[t.material], &all}) b->lo[k] = std::min(b->lo[k], p), b->hi[k] = std::max(b->hi[k], p);
+            }
+        }
+    }
+    for (size_t m = 0; m < boxes.size(); m++) {
+        Material& mat = f.materials[m];
+        if (mat.texture >= 0 || (mat.flags & (kLit | kCutout | kGlow)) != 0) continue;
+        bool around = all.hi[0] - all.lo[0] > 4000.0f;  // (Kirby is about 30 wide)
+        for (int k = 0; k < 3; k++) around = around && boxes[m].hi[k] - boxes[m].lo[k] > 0.8f * (all.hi[k] - all.lo[k]);
+        if (around) mat.flags |= kGlow | kNoShadow, mat.emission = 1.0f;
+    }
+}
+
 void Capturer::finish() {
     Frame& f = *frame_;
     f.number = ++number_;
@@ -2253,6 +2279,7 @@ void Capturer::finish() {
     f.shiver_star = world == 4;
     gems_ = world == 3 && level == 1;
     clouds_ = world == 4 && level == 1;
+    if (rd32(rdram_, 0x800BE4F0) != 15) find_dome(f);  // (not in a level: a cutscene)
     f.textures.resize(tex_count_);
     f.fb_width = 320;
     f.fb_height = uint16_t(halberd::settings().remove_black_border ? halberd::kBorderCropRows : 240);
