@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Kirby Colors, a mod HALBERD comes with: game code that runs with the
-// game's own, built into recomp/mods/kirby-colors by build.sh.
+// game's own, built by build.sh.
 //
 // Each player's Kirby in one of the colors in colors.txt. The minigames' (model
 // 0x300B8) is drawn with one of four palettes (images 0x303A3, 0x303A5,
@@ -17,8 +17,6 @@ typedef unsigned short u16;
 typedef unsigned int u32;
 typedef int s32;
 
-#include "../../src/kirby_face.h"
-
 #define IN_SECTION(name) __attribute__((section(name), noinline, used))
 #define HOOK(func)        IN_SECTION(".recomp_hook." func)         // runs before a game function
 #define HOOK_RETURN(func) IN_SECTION(".recomp_hook_return." func)  // runs after it
@@ -31,7 +29,7 @@ typedef int s32;
 typedef struct {
     u16 body[16];     // the body's palette, RGBA5551
     u32 arms, feet;   // 0xRRGGBB00
-    u32 whole_eyes;   // its faces are kirby_whole_eyes'
+    u32 whole_eyes;   // HALBERD: the whole eyes of its faces in one color
 } KirbyLook;
 
 // The runtime's and HALBERD's (recomp/src/kirby_looks.cpp).
@@ -164,7 +162,7 @@ static void color_look(const Color* c, KirbyLook* l) {
     l->body[6] = c5551(mix(blush, c->skin, 20));
     l->body[8] = c5551(mix(blush, c->skin, 50));
     if (c->eyes == BLUE) return;
-    if (c->whole) {  // (as kirby_whole_eyes makes the faces)
+    if (c->whole) {  // (as HALBERD makes the faces: 13 inside, 4 the light, 7 the edge)
         l->whole_eyes = 1;
         l->body[10] = l->body[12] = l->body[13] = c5551(eyes);
         l->body[4] = c5551(c->light);
@@ -218,6 +216,7 @@ static s32 in_minigames(void) { return gGameState >= 27 && gGameState <= 31; }
 // 0x303A4, 0x303A6, 0x303A8), black in its mouth and its eyes the palette's 1.
 // For a player's whole eyes, the black of the eyes becomes 0, which the face
 // does not use, and every player's palette says what that is.
+static inline s32 pixel(const u8* face, s32 i) { return (face[i >> 1] >> ((i & 1) != 0 ? 0 : 4)) & 15; }
 static s32 any_whole_eyes(void) {
     s32 p;
     for (p = 0; p < PLAYERS; p++) {
@@ -225,12 +224,32 @@ static s32 any_whole_eyes(void) {
     }
     return 0;
 }
+#define SIDE 32
 static void eyes_apart(u8* face) {
-    static u8 part[32 * 32];
-    s32 i;
-    if (!kirby_find_eyes(face, 32, part)) return;
-    for (i = 0; i < 32 * 32; i++) {
-        if (part[i] == kKirbyEye && kirby_face_px(face, i) == 1) face[i >> 1] &= (i & 1) != 0 ? 0xF0 : 0x0F;
+    // From the eyes' blue (7, 13) on through what is black, blue or light.
+    const u32 eye = 1u << 1 | 1u << 4 | 1u << 7 | 1u << 10 | 1u << 12 | 1u << 13;
+    static u8 seen[SIDE * SIDE];
+    static u16 open[SIDE * SIDE];
+    s32 i, left = 0;
+    for (i = 0; i < SIDE * SIDE; i++) {
+        const s32 px = pixel(face, i);
+        seen[i] = px == 7 || px == 13;
+        if (seen[i]) open[left++] = (u16)i;
+    }
+    while (left > 0) {
+        const s32 at = open[--left];
+        s32 x, y;
+        for (y = at / SIDE - 1; y <= at / SIDE + 1; y++) {
+            for (x = at % SIDE - 1; x <= at % SIDE + 1; x++) {
+                const s32 j = y * SIDE + x;
+                if (x < 0 || y < 0 || x >= SIDE || y >= SIDE || seen[j] || (eye >> pixel(face, j) & 1) == 0) continue;
+                seen[j] = 1;
+                open[left++] = (u16)j;
+            }
+        }
+    }
+    for (i = 0; i < SIDE * SIDE; i++) {
+        if (seen[i] && pixel(face, i) == 1) face[i >> 1] &= (i & 1) != 0 ? 0xF0 : 0x0F;
     }
 }
 

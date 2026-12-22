@@ -498,7 +498,7 @@ endif()
 # The filters folder, and librashader where src/shader_filters.cpp looks
 # from bin/: share/halberd-recomp/filters and lib/halberd-recomp (Linux).
 install(DIRECTORY "${HALBERD_FILTERS_DIR}/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/filters")
-install(DIRECTORY "${HALBERD_MODS_DIR}/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/mods")
+install(DIRECTORY "${HALBERD_MODS_DIR}/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/mods" PATTERN "src" EXCLUDE)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/cheats/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/cheats")
 if (HALBERD_LIBRASHADER)
     if (WIN32 OR APPLE)

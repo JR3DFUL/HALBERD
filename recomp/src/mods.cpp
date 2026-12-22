@@ -10,12 +10,11 @@
 // on, tells the menu about them, and keeps one that fails from stopping the
 // game.
 //
-// The mods HALBERD comes with (recomp/mods) are listed like any other, and put
-// in the mods folder at startup. What most of them do is built into the
+// The mods HALBERD comes with (the folders in recomp/mods, ids "halberd_...")
+// are listed like any other, and put in the mods folder at startup. What most of them do is built into the
 // program: an "on" there and its options are copied into the settings the code
-// reads (apply_included). Kirby Colors has code of its own (recomp/mods-src):
-// that is always loaded, and asks whether it is on, so its switch works while
-// the game runs too.
+// reads (apply_included). Those with code of their own are always loaded, and
+// ask whether they are on, so their switches work while the game runs too.
 //
 // Options from a text file: an option of theirs with "options_from" gets the
 // names in that file of the mod's folder ("Name = ..." lines, # comments)
@@ -45,6 +44,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -71,27 +71,22 @@ namespace rm = recomp::mods;
 
 const std::string kModGame = halberd::kModGameId;
 
-// The mods HALBERD comes with: id, folder in recomp/mods.
+// The mods HALBERD comes with, as found in its folder (place_included).
 struct Included {
-    const char* id;
-    const char* folder;
+    std::string id;
+    fs::path folder;    // its name
     bool code = false;  // of its own
+    std::atomic<bool> on{false};  // for the game's thread
 };
+std::list<Included> g_included;
+
+// Those whose code is in the program.
 constexpr const char* kCoop = "halberd_co_op";
 constexpr const char* kTweaks = "halberd_kirby_tweaks";
 constexpr const char* kTweaksBefore = "halberd_kirbys_movement";  // its id at first, folder kirbys-movement
 constexpr const char* kCrystals = "halberd_crystal_tracker";
 constexpr const char* kBosses = "halberd_boss_battles_extended";
-constexpr const char* kColors = "halberd_kirby_colors";
 constexpr const char* kBack = "halberd_back_to_main_menu";
-constexpr Included kIncluded[] = {
-    {kCoop, "co-op"},
-    {kTweaks, "kirby-tweaks"},
-    {kCrystals, "crystal-tracker"},
-    {kBosses, "boss-battles-extended"},
-    {kColors, "kirby-colors", true},
-    {kBack, "back-to-main-menu"},
-};
 
 std::mutex g_mutex;  // the lists below (the menu's thread, the game's)
 std::vector<halberd::ModInfo> g_mods;
@@ -106,8 +101,9 @@ std::string g_patch;  // its mod's id, "" none
 std::vector<char> g_patch_bytes;
 std::vector<std::pair<std::string, std::string>> g_patch_problems;  // id, why
 
-bool included(const std::string& id) {
-    return std::any_of(std::begin(kIncluded), std::end(kIncluded), [&](const Included& m) { return id == m.id; });
+Included* included(const std::string& id) {
+    const auto it = std::find_if(g_included.begin(), g_included.end(), [&](const Included& m) { return id == m.id; });
+    return it != g_included.end() ? &*it : nullptr;
 }
 
 fs::path mods_dir() {
@@ -191,7 +187,7 @@ void read_option_list(OptionList& list, const fs::path& path, std::vector<std::s
 }
 
 // `ours` (a mod.json) with its options_from options filled.
-std::string with_option_lists(const std::string& ours, const char* id, const fs::path& folder) {
+std::string with_option_lists(const std::string& ours, const std::string& id, const fs::path& folder) {
     if (ours.find("\"options_from\"") == std::string::npos) return ours;
     nlohmann::ordered_json j = nlohmann::ordered_json::parse(ours, nullptr, false);
     if (!j.is_object()) return ours;
@@ -219,6 +215,7 @@ bool place_folder(const Included& m, const fs::path& from, const fs::path& to) {
     bool ok = true;
     for (const auto& entry : fs::directory_iterator(from, ec)) {
         const fs::path name = entry.path().filename();
+        if (!entry.is_regular_file(ec)) continue;  // (its source)
         if (name.extension() != ".txt") {
             if (name != "mod.json") ok = write_if_other(to / name, file_text(entry.path())) && ok;
             continue;
@@ -248,14 +245,20 @@ void place_included() {
         fprintf(stderr, "[halberd] mods: the program's own mods folder is missing\n");
         return;
     }
-    for (const Included& m : kIncluded) {
-        if (manifest(from / m.folder).empty()) continue;
-        if (!place_folder(m, from / m.folder, mods_dir() / m.folder)) fprintf(stderr, "[halberd] mods: could not write %s\n", m.folder);
+    for (const auto& entry : fs::directory_iterator(from, ec)) {
+        const nlohmann::json j = nlohmann::json::parse(manifest(entry.path()), nullptr, false);
+        const std::string id = j.is_object() ? j.value("id", "") : "";
+        if (!id.starts_with("halberd_") || id == kTweaksBefore) continue;
+        Included& m = g_included.emplace_back();
+        m.id = id;
+        m.folder = entry.path().filename();
+        m.code = fs::exists(entry.path() / "mod_binary.bin", ec);
+        fs::remove((mods_dir() / m.folder).concat(".nrm"), ec);  // (one it was before)
+        if (!place_folder(m, entry.path(), mods_dir() / m.folder)) fprintf(stderr, "[halberd] mods: could not write %s\n", m.folder.string().c_str());
     }
     if (manifest(mods_dir() / "kirbys-movement").find(kTweaksBefore) != std::string::npos) {
         fs::remove_all(mods_dir() / "kirbys-movement", ec);  // (kirby-tweaks now)
     }
-    fs::remove(mods_dir() / "kirby-colors.nrm", ec);  // (a folder now)
     // A mod the player put beside the program's own: into the mods folder.
     for (const auto& entry : fs::directory_iterator(from, ec)) {
         const fs::path to = mods_dir() / entry.path().filename();
@@ -412,12 +415,9 @@ bool on(const char* mod) {
     return std::any_of(g_mods.begin(), g_mods.end(), [&](const halberd::ModInfo& m) { return m.id == mod; });
 }
 
-// The included mods' switches, for the game's thread (included_mod_on).
-std::array<std::atomic<bool>, std::size(kIncluded)> g_included_on{};
-
 // The included mods' switches and options, into the settings their code reads.
 void apply_included() {
-    for (size_t i = 0; i < std::size(kIncluded); i++) g_included_on[i].store(on(kIncluded[i].id));
+    for (Included& m : g_included) m.on.store(on(m.id.c_str()));
     halberd::Settings& s = halberd::settings_for_menu();
     const halberd::Settings& d = halberd::default_settings();
     s.coop = on(kCoop);
@@ -492,9 +492,10 @@ void list_mods() {
         m.version = d.version.to_string();
         for (const std::string& a : d.authors) m.authors += (m.authors.empty() ? "" : ", ") + a;
         m.description = d.short_description.empty() ? d.description : d.short_description;
-        m.included = included(d.mod_id);
+        const Included* ours = included(d.mod_id);
+        m.included = ours != nullptr;
         m.live = m.included || d.runtime_toggleable;
-        m.loaded = std::any_of(std::begin(kIncluded), std::end(kIncluded), [&](const Included& i) { return i.code && m.id == i.id; });
+        m.loaded = ours != nullptr && ours->code;
         m.patch = has_file(rm::get_mod_filename(d.mod_id), kPatchFile);
         m.only_patch = m.patch && !has_file(rm::get_mod_filename(d.mod_id), "mod_binary.bin");
         for (const auto& [id, why] : g_patch_problems) {
@@ -707,9 +708,7 @@ std::vector<std::string> halberd::mods_load_order() {
 }
 
 bool halberd::included_mod_on(const std::string& id) {
-    for (size_t i = 0; i < std::size(kIncluded); i++) {
-        if (id == kIncluded[i].id) return g_included_on[i].load();
-    }
+    if (const Included* m = included(id); m != nullptr) return m->on.load();
     return true;  // (another's code is only loaded while it is on)
 }
 

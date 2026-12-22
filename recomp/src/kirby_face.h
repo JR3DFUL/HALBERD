@@ -1,8 +1,7 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: Kirby's faces with whole eyes, for the program (kirby_looks.cpp)
-// and for mods (mods-src/kirby-colors), so plain C.
+// halberd-recomp: Kirby's faces with whole eyes (KirbyLook::whole_eyes).
 //
 // A face is a 4-bit picture, 32 (levels, minigames) or 64 (cutscenes) pixels
 // square, with the body's palette: 5 the skin, 1 black, 4, 10 and 12 the eyes'

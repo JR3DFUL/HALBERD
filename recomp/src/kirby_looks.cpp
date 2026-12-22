@@ -10,7 +10,7 @@
 // and feet's primitive colour n. They are read from the ROM once: player n's
 // is the n-th, unless a mod gives it another.
 //
-// For mods (imported from "*"; KirbyLook as in mods-src/kirby-colors/mod.c):
+// For mods (imported from "*"; KirbyLook is u16 body[16]; u32 arms, feet, whole_eyes):
 //   s32  halberd_mod_on(void)                        whether the mod is on (the code of the mods
 //                                                    HALBERD comes with is loaded either way)
 //   s32  halberd_option_line(const char* option, char* out, s32 size)

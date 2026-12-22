@@ -11,8 +11,8 @@ minimum_recomp_version = "0.3.1"
 [inputs]
 elf_path = "build/mod.elf"
 mod_filename = "kirby-colors"
-func_reference_syms_file = "../../symbols/kirby.us.syms.toml"
-data_reference_syms_files = ["../../symbols/kirby.us.data.syms.toml"]
+func_reference_syms_file = "../../../symbols/kirby.us.syms.toml"
+data_reference_syms_files = ["../../../symbols/kirby.us.data.syms.toml"]
 
 # options_from: HALBERD adds the names in that file to the options.
 [[manifest.config_options]]
