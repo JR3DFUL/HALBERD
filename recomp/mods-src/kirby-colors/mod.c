@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Kirby Colors, a mod HALBERD comes with: game code that runs with the
-// game's own, built into recomp/mods/kirby-colors.nrm by build.sh.
+// game's own, built into recomp/mods/kirby-colors by build.sh.
 //
-// Each player's Kirby in one of mod.toml's colors. The minigames' (model
+// Each player's Kirby in one of the colors in colors.txt. The minigames' (model
 // 0x300B8) is drawn with one of four palettes (images 0x303A3, 0x303A5,
 // 0x303A7, 0x303A9) and one of four colors for its arms and its feet (texture
 // animation 0x300B0): they are changed as the game loads them.
@@ -38,6 +38,8 @@ typedef struct {
 IMPORT(u32, recomp_get_config_u32, (const char* option))
 IMPORT(void*, recomphook_get_return_ptr, (void))
 IMPORT(s32, halberd_mod_on, (void))
+IMPORT(s32, halberd_option_line, (const char* option, char* out, s32 size))
+IMPORT(void, halberd_option_unread, (const char* option))
 IMPORT(s32, halberd_game_kirby, (s32 color, KirbyLook* out))
 IMPORT(void, halberd_set_kirby, (s32 player, const KirbyLook* look))
 
@@ -55,66 +57,75 @@ extern u32 D_8018ED50_ovl5[][4]; // and its four pictures' objects
 
 // ---------------------------------------------------------------- the colors
 //
-// As mod.toml lists them: after Default (0) and the game's own four (1 to 4).
+// The options are Default (0), the game's own four (1 to 4) and then
+// colors.txt's (which says how a line reads).
 
-#define BLUE 0xFF000000u   // the game's own eyes
-#define WHOLE 0x01000000u  // the whole eye in the color
-#define NONE 0xFF000000u   // no blush
+#define BLUE 0xFF000000u  // the game's own eyes
+#define NONE 0xFF000000u  // no blush
 typedef struct {
     u32 skin, blush, eyes, feet;
-    u32 light;  // whole eyes: their light, if of another color
+    s32 whole;  // the whole eye in the color
+    u32 light;  // and its light's
 } Color;
-static const Color kColors[] = {
-    {0xF80038, 0xF800A0, BLUE, 0xF800A0},  // Red
-    {0xF8F8F8, 0xF84860, BLUE, 0xF84860},  // Snow
-    {0x707070, 0xF89808, BLUE, 0xF87800},  // Carbon
-    {0x88D8F8, 0x6058F8, BLUE, 0x6058F8},  // Ocean
-    {0x7898E8, 0x5000B8, BLUE, 0x5000B8},  // Sapphire
-    {0xCA8AFE, 0xA04ED5, 0x9D39AC, 0xB351A7},  // Grape
-    {0x70F8B8, 0xF8A048, BLUE, 0xF8A048},  // Emerald
-    {0xFEA942, 0xF66235, 0x4A892E, 0xFE674F},  // Orange
-    {0xBB7C64, 0x69453A, 0x763E36, 0x6D554F},  // Chocolate
-    {0xFE76B0, 0x75766C, 0x3A996E, 0x54C58B},  // Cherry
-    {0xD8D8D8, 0x787878, BLUE, 0x787878},  // Chalk
-    {0x6C6A68, 0x4D4944, 0x423E39, 0x53514F},  // Shadow
-    {0xF8E8B8, 0xC87018, BLUE, 0xC87018},  // Ivory
-    {0xCEE443, 0x7DB235, 0x41AB57, 0x96FE50},  // Citrus
-    {0xF8F8F8, 0xB8B8B8, BLUE, 0xE8E8E8},  // White
-    {0xD8A8F8, 0xA070D8, BLUE, 0xA070D8},  // Lavender
-    {0x6DCDFE, 0xEA80AD, BLUE, 0x5368BE},  // Ice Blue
-    {0x95E143, 0xF88264, BLUE, 0x539973},  // Tea Green
-    {0xFE5553, 0xF96B9B, BLUE, 0xD7524F},  // Fire Red
-    {0xF67843, 0xE39735, 0x614132, 0xFECE4F},  // Dee Orange
-    {0xFEB498, 0x9C5342, 0x864532, 0xFE514F},  // Burger Brown
-    {0x45BCFB, 0xC9855B, WHOLE | 0xD6CEC6, 0x53514F, 0xEEE8E2},  // Driving Sky
-    {0xFF4846, 0xFEA696, 0x477C2F, 0x53A74F},  // Strawberry
-    {0x607AFE, 0x3F59FD, 0x2D5D80, 0xFEB750},  // Dedede Blue
-    {0x4D528A, 0xB55B8B, WHOLE | 0xFFFF1A, 0x955FC4},  // Meta Navy
-    {0x7CFEED, 0xD88D82, 0x2F81D2, 0xFE987C},  // Elfilin Peacock
-    {0xF7EEE3, 0xD9A65B, 0x32637E, 0xFE7EBA},  // Rick Cream
-    {0x60D9FE, 0xF1AE6F, 0x2F717E, 0xFEE450},  // Kine Aqua
-    {0xC68FFE, 0xDFD5D8, 0x674471, 0xFEE44F},  // Coo Purple
-    {0x64EFBE, 0x7A6A4C, 0x76503B, 0x815F4F},  // Mint Chocolate
-    {0xCF4443, NONE, 0x305B88, 0xFE984F},  // Doo Ketchup
-    {0xFEA15A, NONE, 0x1E1B1A, 0xF35C88},  // Kawasaki Sunset
-    {0xE7C9FE, 0xC771AC, 0x51487E, 0x855B4F},  // Marx Lilac
-    {0xFEE8BB, 0xFCA1A7, 0x514972, 0x946D4F},  // Adeleine Peach
-    {0x5655FE, 0xA84F88, 0x1B1B1D, 0xFE7C50},  // Gooey Cobalt
-    {0xFF78C3, 0xFE4159, 0x3B6E7E, 0x54D0FE},  // Chuchu Rosy
-    {0xA1AEB9, 0x747686, 0x8E6C32, 0xFE514F},  // Daroach Gray
-    {0x675A4A, 0x755F3F, WHOLE | 0xFFFF1A, 0x539EFE},  // Magolor Umber
-    {0x915242, 0x975E35, WHOLE | 0xFFFFFF, 0x537E5A},  // Taranza Chestnut
-    {0xF1EAD0, 0xFE8396, WHOLE | 0x22B4FA, 0xFE62D0, 0x80F8FE},  // Susie White
-    {0x74B2FE, 0x7BC2FD, 0x685081, 0x9B5BA8},  // Francisca Frost
-    {0xE74451, 0x97383C, 0x685181, 0x9B5CA8},  // Flamberge Scarlet
-    {0xFED667, 0xFB8C3A, 0x695182, 0x9B5CA8},  // Zan Lightning
-    {0x454342, NONE, WHOLE | 0xFFFFFF, 0xFE8D4F},  // Morpho Midnight
-    {0x76F256, 0xAFE478, 0xAE7F45, 0xC5915D},  // Kiwi
-    {0xFF7643, 0xC75235, WHOLE | 0xFEF51A, 0x619456},  // Pumpkin
-    {0xF9D77E, 0xBC6F3E, 0xAB583F, 0xAB5B4F},  // Custard Pudding
-    {0xB0C692, 0x757D5D, 0x6E7A5B, 0x757C65},  // Retro Tone
-};
-#define COLORS (sizeof(kColors) / sizeof(kColors[0]))
+
+static s32 is_space(char c) { return c == ' ' || c == '\t'; }
+// `word`, then the end of a word; past it if so.
+static s32 take_word(const char** at, const char* word) {
+    const char* c = *at;
+    while (is_space(*c)) c++;
+    for (; *word != 0; word++, c++) {
+        if ((*c | 0x20) != *word) return 0;
+    }
+    if (*c != 0 && *c != ',' && !is_space(*c)) return 0;
+    *at = c;
+    return 1;
+}
+static s32 take_color(const char** at, u32* out) {
+    const char* c = *at;
+    u32 rgb = 0;
+    s32 i;
+    while (is_space(*c)) c++;
+    if (*c == '#') c++;
+    for (i = 0; i < 6; i++, c++) {
+        const char low = *c | 0x20;
+        if (*c >= '0' && *c <= '9') {
+            rgb = rgb << 4 | (u32)(*c - '0');
+        } else if (low >= 'a' && low <= 'f') {
+            rgb = rgb << 4 | (u32)(low - 'a' + 10);
+        } else {
+            return 0;
+        }
+    }
+    if (*c != 0 && *c != ',' && !is_space(*c)) return 0;
+    *out = rgb;
+    *at = c;
+    return 1;
+}
+static s32 take_mark(const char** at, char mark) {
+    while (is_space(**at)) (*at)++;
+    if (**at != mark) return 0;
+    if (mark != 0) (*at)++;
+    return 1;
+}
+static s32 read_color(const char* at, Color* c) {
+    if (!take_color(&at, &c->skin) || !take_mark(&at, ',')) return 0;
+    if (take_word(&at, "none")) {
+        c->blush = NONE;
+    } else if (!take_color(&at, &c->blush)) {
+        return 0;
+    }
+    if (!take_mark(&at, ',')) return 0;
+    c->whole = 0;
+    if (take_word(&at, "game")) {
+        c->eyes = BLUE;
+    } else {
+        c->whole = take_word(&at, "whole");
+        if (!take_color(&at, &c->eyes)) return 0;
+        c->light = c->eyes;
+        if (c->whole) take_color(&at, &c->light);
+    }
+    return take_mark(&at, ',') && take_color(&at, &c->feet) && take_mark(&at, 0);
+}
 
 static u32 channel(u32 rgb, s32 i) { return (rgb >> (16 - 8 * i)) & 0xFF; }
 // `a` to `b`, `percent` of the way; and `a` darker or lighter.
@@ -142,7 +153,7 @@ static u16 c5551(u32 rgb) {
 // darker shades, 5 the skin, 4, 10 and 12 the eyes' light, 7 and 13 their
 // blue, 9 their rim; the rest, the black of the mouth among it, stays.
 static void color_look(const Color* c, KirbyLook* l) {
-    const u32 blush = c->blush == NONE ? c->skin : c->blush, eyes = c->eyes & 0xFFFFFF;
+    const u32 blush = c->blush == NONE ? c->skin : c->blush, eyes = c->eyes;
     l->arms = c->skin << 8;
     l->feet = c->feet << 8;
     l->body[5] = c5551(c->skin);
@@ -153,10 +164,10 @@ static void color_look(const Color* c, KirbyLook* l) {
     l->body[6] = c5551(mix(blush, c->skin, 20));
     l->body[8] = c5551(mix(blush, c->skin, 50));
     if (c->eyes == BLUE) return;
-    if ((c->eyes & WHOLE) != 0) {  // (as kirby_whole_eyes makes the faces)
+    if (c->whole) {  // (as kirby_whole_eyes makes the faces)
         l->whole_eyes = 1;
         l->body[10] = l->body[12] = l->body[13] = c5551(eyes);
-        l->body[4] = c5551(c->light != 0 ? c->light : eyes);
+        l->body[4] = c5551(c->light);
         l->body[7] = c5551(mix(c->skin, eyes, 50));
     } else {  // (measured in the shade of the lashes)
         l->body[13] = c5551(lit(eyes, 145));
@@ -176,13 +187,21 @@ HOOK("func_80000510") void on_update(void) {
     const s32 on = halberd_mod_on();
     s32 p;
     for (p = 0; p < PLAYERS; p++) {
-        u32 c = on ? recomp_get_config_u32(options[p]) : 0;
-        if (c > PLAYERS + COLORS) c = 0;
+        const u32 c = on ? recomp_get_config_u32(options[p]) : 0;
         if (c == chosen[p]) continue;
         if (c != 0) {
             const s32 game = c <= PLAYERS ? (s32)c - 1 : 0;
             if (!halberd_game_kirby(game, &looks[p])) return;  // (not read yet)
-            if (c > PLAYERS) color_look(&kColors[c - 1 - PLAYERS], &looks[p]);
+            if (c > PLAYERS) {
+                static char line[128];
+                Color color;
+                if (halberd_option_line(options[p], line, sizeof(line)) && read_color(line, &color)) {
+                    color_look(&color, &looks[p]);
+                } else {
+                    halberd_option_unread(options[p]);  // (its own color then)
+                    halberd_game_kirby(p, &looks[p]);
+                }
+            }
         }
         chosen[p] = c;
         halberd_set_kirby(p, c != 0 ? &looks[p] : 0);

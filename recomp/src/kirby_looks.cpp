@@ -13,6 +13,10 @@
 // For mods (imported from "*"; KirbyLook as in mods-src/kirby-colors/mod.c):
 //   s32  halberd_mod_on(void)                        whether the mod is on (the code of the mods
 //                                                    HALBERD comes with is loaded either way)
+//   s32  halberd_option_line(const char* option, char* out, s32 size)
+//                                                    what the picked option's line has after its
+//                                                    name in the options_from file; 0: none
+//   void halberd_option_unread(const char* option)   that made no sense: the menu says so
 //   s32  halberd_game_kirby(s32 color, KirbyLook*)   the game's own, 0 pink to 3 blue; 0: not read yet
 //   void halberd_set_kirby(s32 player, KirbyLook*)   player 0-3's (0 without co-op too); NULL: its own again
 
@@ -21,9 +25,11 @@
 #include <bit>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "librecomp/game.hpp"
+#include "librecomp/helpers.hpp"
 #include "librecomp/mods.hpp"
 #include "librecomp/overlays.hpp"
 
@@ -141,6 +147,17 @@ void look_to(uint8_t* rdram, uint32_t at, const KirbyLook& l) {
 void mod_on(uint8_t*, recomp_context* ctx, size_t mod_index) {
     ctx->r2 = halberd::included_mod_on(recomp::mods::get_mod_id(mod_index)) ? 1 : 0;
 }
+void option_line(uint8_t* rdram, recomp_context* ctx, size_t mod_index) {
+    const std::string line = halberd::mod_option_line(recomp::mods::get_mod_id(mod_index), _arg_string<0>(rdram, ctx));
+    const gpr out = ctx->r5;
+    const size_t size = static_cast<uint32_t>(ctx->r6);
+    const bool ok = !line.empty() && line.size() < size;
+    for (size_t i = 0; ok && i <= line.size(); i++) MEM_B(i, out) = i < line.size() ? line[i] : 0;
+    ctx->r2 = ok ? 1 : 0;
+}
+void option_unread(uint8_t* rdram, recomp_context* ctx, size_t mod_index) {
+    halberd::mod_option_unread(recomp::mods::get_mod_id(mod_index), _arg_string<0>(rdram, ctx));
+}
 void game_kirby(uint8_t* rdram, recomp_context* ctx) {
     const int32_t color = static_cast<int32_t>(ctx->r4);
     const bool ok = g.read && color >= 0 && color < kKirbyPlayers;
@@ -162,6 +179,8 @@ void set_kirby(uint8_t* rdram, recomp_context* ctx) {
 
 void halberd::register_mod_exports() {
     recomp::overlays::register_ext_base_export("halberd_mod_on", mod_on);
+    recomp::overlays::register_ext_base_export("halberd_option_line", option_line);
+    recomp::overlays::register_ext_base_export("halberd_option_unread", option_unread);
     recomp::overlays::register_base_export("halberd_game_kirby", game_kirby);
     recomp::overlays::register_base_export("halberd_set_kirby", set_kirby);
 }

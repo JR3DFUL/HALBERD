@@ -81,8 +81,11 @@ A ROM hack made as a `.bps` patch for the USA version works too: put the `.bps` 
 HALBERD, turn it on and restart. Your ROM isn't changed. One can be on at a time, and each has its own
 save.
 
-The included mods are in `recomp/mods`. Kirby Colors is an `.nrm` built from `recomp/mods-src/kirby-colors`
-(run its `build.sh` after changing it, and commit the new `.nrm`). The others' code is still part of the
+To add Kirby colors or change them, edit `mods/kirby-colors/colors.txt` in the data folder and restart.
+Your changes stay when HALBERD is updated.
+
+The included mods are in `recomp/mods`. Kirby Colors' code is built from `recomp/mods-src/kirby-colors`
+(run its `build.sh` after changing it, and commit what it makes). The others' code is still part of the
 program.
 
 ## Cheats

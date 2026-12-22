@@ -1027,6 +1027,7 @@ void page_mods() {
                 halberd::mod_set_enabled(m.id, on);
             }
             problem_line(on && m.on_at_start ? "" : m.problem);
+            if (on) problem_line(m.note);
             if (on) {
                 mod_option_rows(m.id);
                 if (!m.live && !m.patch && order.size() > 1) {  // (whose changes to the game come first)

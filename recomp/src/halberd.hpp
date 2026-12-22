@@ -359,6 +359,7 @@ namespace halberd {
         std::string authors;
         std::string description;
         std::string problem;      // why it is off
+        std::string note;         // about its files, on or off
         bool usable = true;
         bool included = false;    // comes with HALBERD (recomp/mods)
         bool loaded = false;      // included, with game code: loaded on or off (it asks: halberd_mod_on)
@@ -378,6 +379,8 @@ namespace halberd {
     // The menu's: a mod's options are librecomp's (get_mod_config).
     std::vector<ModInfo> mods_list();
     bool mod_enabled(const std::string& id);
+    std::string mod_option_line(const std::string& id, const std::string& option);  // (mods.cpp, "options_from")
+    void mod_option_unread(const std::string& id, const std::string& option);
     bool included_mod_on(const std::string& id);  // for the game's thread
     void mod_set_enabled(const std::string& id, bool on);
     void mod_options_changed();

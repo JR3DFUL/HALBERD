@@ -13,9 +13,15 @@
 // The mods HALBERD comes with (recomp/mods) are listed like any other, and put
 // in the mods folder at startup. What most of them do is built into the
 // program: an "on" there and its options are copied into the settings the code
-// reads (apply_included). Kirby Colors is an .nrm with its own code
-// (recomp/mods-src): that is always loaded, and asks whether it is on, so its
-// switch works while the game runs too.
+// reads (apply_included). Kirby Colors has code of its own (recomp/mods-src):
+// that is always loaded, and asks whether it is on, so its switch works while
+// the game runs too.
+//
+// Options from a text file: an option of theirs with "options_from" gets the
+// names in that file of the mod's folder ("Name = ..." lines, # comments)
+// after its own as the folder is put in place; the mod's code reads the rest
+// of the picked one's line (halberd_option_line). A player's changes to such
+// a file stay when HALBERD is updated.
 //
 // Which mods are on is settings.toml's [mods]: librecomp cannot switch a mod
 // with code while the game runs, so a change to one waits there for the next
@@ -39,6 +45,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -64,11 +71,11 @@ namespace rm = recomp::mods;
 
 const std::string kModGame = halberd::kModGameId;
 
-// The mods HALBERD comes with: id, folder or .nrm file in recomp/mods.
+// The mods HALBERD comes with: id, folder in recomp/mods.
 struct Included {
     const char* id;
     const char* folder;
-    bool code = false;  // its own (an .nrm)
+    bool code = false;  // of its own
 };
 constexpr const char* kCoop = "halberd_co_op";
 constexpr const char* kTweaks = "halberd_kirby_tweaks";
@@ -82,7 +89,7 @@ constexpr Included kIncluded[] = {
     {kTweaks, "kirby-tweaks"},
     {kCrystals, "crystal-tracker"},
     {kBosses, "boss-battles-extended"},
-    {kColors, "kirby-colors.nrm", true},
+    {kColors, "kirby-colors", true},
     {kBack, "back-to-main-menu"},
 };
 
@@ -122,16 +129,110 @@ void set_setting(const std::string& id, bool on) {
     }
 }
 
-// A mod folder's mod.json; an .nrm as it is.
-std::string manifest(const fs::path& folder) {
-    std::ifstream f(folder.extension() == ".nrm" ? folder : folder / "mod.json", std::ios::binary);
+std::string file_text(const fs::path& path) {
+    std::ifstream f(path, std::ios::binary);
     std::stringstream text;
     text << f.rdbuf();
     return text.str();
 }
 
-// The included mods' folders in the mods folder: put there when missing or
-// not as this program has them.
+std::string manifest(const fs::path& folder) {
+    return file_text(folder / "mod.json");
+}
+
+bool write_if_other(const fs::path& path, const std::string& text) {
+    if (file_text(path) == text) return true;
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    f << text;
+    return f.good();
+}
+
+// An options_from file's entries, for its mod's options.
+struct OptionList {
+    std::string file;
+    size_t own = 0;  // the options before them
+    std::vector<std::pair<std::string, std::string>> lines;  // name, the rest
+    std::string problem;                                     // the first line left out
+};
+std::map<std::string, OptionList> g_option_lists;  // by mod (filled before the game starts)
+
+std::string trimmed(const std::string& s) {
+    const size_t from = s.find_first_not_of(" \t\r"), to = s.find_last_not_of(" \t\r");
+    return from == std::string::npos ? "" : s.substr(from, to - from + 1);
+}
+std::string lower(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
+void read_option_list(OptionList& list, const fs::path& path, std::vector<std::string> names) {
+    for (std::string& n : names) n = lower(n);
+    std::string text = file_text(path);
+    if (text.starts_with("\xEF\xBB\xBF")) text.erase(0, 3);  // (Notepad's mark)
+    std::istringstream in(text);
+    int number = 0;
+    for (std::string line; std::getline(in, line);) {
+        number++;
+        line = trimmed(line);
+        if (line.empty() || line[0] == '#') continue;
+        const size_t at = line.find('=');
+        const std::string name = trimmed(line.substr(0, at));
+        const bool taken = std::find(names.begin(), names.end(), lower(name)) != names.end();
+        if (at == std::string::npos || name.empty() || taken) {
+            if (list.problem.empty()) {
+                list.problem = list.file + ", line " + std::to_string(number) + ": " + (taken ? "\"" + name + "\" is already there." : "it is not \"Name = ...\".");
+            }
+            continue;
+        }
+        names.push_back(lower(name));
+        list.lines.emplace_back(name, trimmed(line.substr(at + 1)));
+    }
+    if (!list.problem.empty()) fprintf(stderr, "[halberd] mods: %s\n", list.problem.c_str());
+}
+
+// `ours` (a mod.json) with its options_from options filled.
+std::string with_option_lists(const std::string& ours, const char* id, const fs::path& folder) {
+    if (ours.find("\"options_from\"") == std::string::npos) return ours;
+    nlohmann::ordered_json j = nlohmann::ordered_json::parse(ours, nullptr, false);
+    if (!j.is_object()) return ours;
+    OptionList list;
+    for (auto& option : j["config_schema"]["options"]) {
+        if (!option.contains("options_from")) continue;
+        if (list.file.empty()) {  // (one a mod)
+            const std::vector<std::string> own = option["options"].get<std::vector<std::string>>();
+            list.file = option["options_from"].get<std::string>();
+            list.own = own.size();
+            read_option_list(list, folder / list.file, own);
+        }
+        for (const auto& [name, rest] : list.lines) option["options"].push_back(name);
+    }
+    g_option_lists[id] = std::move(list);
+    return j.dump(4) + "\n";
+}
+
+// An included mod's folder: its files as this program has them; a text file
+// as the player left it, unless it is still as HALBERD put it there (a copy
+// of that is kept in cache/mods).
+bool place_folder(const Included& m, const fs::path& from, const fs::path& to) {
+    std::error_code ec;
+    fs::create_directories(to, ec);
+    bool ok = true;
+    for (const auto& entry : fs::directory_iterator(from, ec)) {
+        const fs::path name = entry.path().filename();
+        if (name.extension() != ".txt") {
+            if (name != "mod.json") ok = write_if_other(to / name, file_text(entry.path())) && ok;
+            continue;
+        }
+        const fs::path last = halberd::options().data_dir / "cache" / "mods" / m.folder / name;
+        const std::string ours = file_text(entry.path());
+        if (!fs::exists(to / name, ec) || file_text(to / name) == file_text(last)) ok = write_if_other(to / name, ours) && ok;
+        fs::create_directories(last.parent_path(), ec);
+        write_if_other(last, ours);
+    }
+    return write_if_other(to / "mod.json", with_option_lists(manifest(from), m.id, to)) && ok;
+}
+
+// The included mods' folders in the mods folder.
 void place_included() {
     const fs::path exe = halberd::executable_dir();
     fs::path from;
@@ -148,18 +249,13 @@ void place_included() {
         return;
     }
     for (const Included& m : kIncluded) {
-        const std::string ours = manifest(from / m.folder);
-        if (ours.empty() || manifest(mods_dir() / m.folder) == ours) continue;
-        fs::copy(from / m.folder, mods_dir() / m.folder,
-                 fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
-        if (ec) fprintf(stderr, "[halberd] mods: could not write %s: %s\n", m.folder, ec.message().c_str());
+        if (manifest(from / m.folder).empty()) continue;
+        if (!place_folder(m, from / m.folder, mods_dir() / m.folder)) fprintf(stderr, "[halberd] mods: could not write %s\n", m.folder);
     }
     if (manifest(mods_dir() / "kirbys-movement").find(kTweaksBefore) != std::string::npos) {
         fs::remove_all(mods_dir() / "kirbys-movement", ec);  // (kirby-tweaks now)
     }
-    if (manifest(mods_dir() / "kirby-colors").find(kColors) != std::string::npos) {
-        fs::remove_all(mods_dir() / "kirby-colors", ec);  // (an .nrm now)
-    }
+    fs::remove(mods_dir() / "kirby-colors.nrm", ec);  // (a folder now)
     // A mod the player put beside the program's own: into the mods folder.
     for (const auto& entry : fs::directory_iterator(from, ec)) {
         const fs::path to = mods_dir() / entry.path().filename();
@@ -404,6 +500,7 @@ void list_mods() {
         for (const auto& [id, why] : g_patch_problems) {
             if (id == m.id) m.problem = why;
         }
+        if (auto it = g_option_lists.find(m.id); it != g_option_lists.end()) m.note = it->second.problem;
         list.push_back(std::move(m));
     }
     std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
@@ -614,6 +711,33 @@ bool halberd::included_mod_on(const std::string& id) {
         if (id == kIncluded[i].id) return g_included_on[i].load();
     }
     return true;  // (another's code is only loaded while it is on)
+}
+
+namespace {
+// The line of an option's pick, on the game's thread; null for one of its own.
+const std::pair<std::string, std::string>* picked_line(const std::string& id, const std::string& option) {
+    const auto it = g_option_lists.find(id);
+    const auto v = rm::get_mod_config_value(id, option);
+    const uint32_t* n = std::get_if<uint32_t>(&v);
+    if (it == g_option_lists.end() || n == nullptr || *n < it->second.own || *n - it->second.own >= it->second.lines.size()) return nullptr;
+    return &it->second.lines[*n - it->second.own];
+}
+} // namespace
+
+std::string halberd::mod_option_line(const std::string& id, const std::string& option) {
+    const auto* line = picked_line(id, option);
+    return line != nullptr ? line->second : "";
+}
+
+void halberd::mod_option_unread(const std::string& id, const std::string& option) {
+    const auto* line = picked_line(id, option);
+    if (line == nullptr) return;
+    const std::string note = g_option_lists[id].file + ": \"" + line->first + "\" can't be read.";
+    fprintf(stderr, "[halberd] mods: %s\n", note.c_str());
+    std::lock_guard lock{g_mutex};
+    for (ModInfo& m : g_mods) {
+        if (m.id == id) m.note = note;
+    }
 }
 
 bool halberd::mod_enabled(const std::string& id) {

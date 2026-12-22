@@ -1,0 +1,64 @@
+# Kirby Colors. Change these or add your own, then restart HALBERD.
+#
+# Name = body, cheeks, eyes, feet
+#
+# Colors are written as in web pages (RRGGBB).
+# Cheeks can be "none".
+# Eyes: "game" keeps the game's own; one color changes the blue in them;
+# "whole" and a color fills them, and a second color after it is their shine.
+#
+# Default, Pink, Yellow, Green and Blue are the game's own and always there.
+
+# Amazing Mirror
+Red = F80038, F800A0, game, F800A0
+Snow = F8F8F8, F84860, game, F84860
+Carbon = 707070, F89808, game, F87800
+Ocean = 88D8F8, 6058F8, game, 6058F8
+Sapphire = 7898E8, 5000B8, game, 5000B8
+Grape = CA8AFE, A04ED5, 9D39AC, B351A7
+Emerald = 70F8B8, F8A048, game, F8A048
+Orange = FEA942, F66235, 4A892E, FE674F
+Chocolate = BB7C64, 69453A, 763E36, 6D554F
+Cherry = FE76B0, 75766C, 3A996E, 54C58B
+Chalk = D8D8D8, 787878, game, 787878
+
+# Squeak Squad
+Shadow = 6C6A68, 4D4944, 423E39, 53514F
+Ivory = F8E8B8, C87018, game, C87018
+Citrus = CEE443, 7DB235, 41AB57, 96FE50
+White = F8F8F8, B8B8B8, game, E8E8E8
+Lavender = D8A8F8, A070D8, game, A070D8
+
+# Dream Buffet
+Ice Blue = 6DCDFE, EA80AD, game, 5368BE
+Tea Green = 95E143, F88264, game, 539973
+Fire Red = FE5553, F96B9B, game, D7524F
+Dee Orange = F67843, E39735, 614132, FECE4F
+Burger Brown = FEB498, 9C5342, 864532, FE514F
+Driving Sky = 45BCFB, C9855B, whole D6CEC6 EEE8E2, 53514F
+Strawberry = FF4846, FEA696, 477C2F, 53A74F
+Dedede Blue = 607AFE, 3F59FD, 2D5D80, FEB750
+Meta Navy = 4D528A, B55B8B, whole FFFF1A, 955FC4
+Elfilin Peacock = 7CFEED, D88D82, 2F81D2, FE987C
+Rick Cream = F7EEE3, D9A65B, 32637E, FE7EBA
+Kine Aqua = 60D9FE, F1AE6F, 2F717E, FEE450
+Coo Purple = C68FFE, DFD5D8, 674471, FEE44F
+Mint Chocolate = 64EFBE, 7A6A4C, 76503B, 815F4F
+Doo Ketchup = CF4443, none, 305B88, FE984F
+Kawasaki Sunset = FEA15A, none, 1E1B1A, F35C88
+Marx Lilac = E7C9FE, C771AC, 51487E, 855B4F
+Adeleine Peach = FEE8BB, FCA1A7, 514972, 946D4F
+Gooey Cobalt = 5655FE, A84F88, 1B1B1D, FE7C50
+Chuchu Rosy = FF78C3, FE4159, 3B6E7E, 54D0FE
+Daroach Gray = A1AEB9, 747686, 8E6C32, FE514F
+Magolor Umber = 675A4A, 755F3F, whole FFFF1A, 539EFE
+Taranza Chestnut = 915242, 975E35, whole FFFFFF, 537E5A
+Susie White = F1EAD0, FE8396, whole 22B4FA 80F8FE, FE62D0
+Francisca Frost = 74B2FE, 7BC2FD, 685081, 9B5BA8
+Flamberge Scarlet = E74451, 97383C, 685181, 9B5CA8
+Zan Lightning = FED667, FB8C3A, 695182, 9B5CA8
+Morpho Midnight = 454342, none, whole FFFFFF, FE8D4F
+Kiwi = 76F256, AFE478, AE7F45, C5915D
+Pumpkin = FF7643, C75235, whole FEF51A, 619456
+Custard Pudding = F9D77E, BC6F3E, AB583F, AB5B4F
+Retro Tone = B0C692, 757D5D, 6E7A5B, 757C65
