@@ -5,6 +5,7 @@ To test by playing (fixed, checked in scripted runs only)
   seen in a test; the player used to land where there is no floor).
 - Zero-Two: joining during the fight, and winning it with three or four players.
 - Boss Battles with two to four players, all the way through, also with Boss Battles Extended.
+- Kirby Colors: all three minigames with friends, abilities and Dedede's ride with player 1 in another color.
 - Miracle Matter with two or more players: that it now takes twice the hits (or more).
 - Real food and Maxim Tomatoes on a ride; combo stars with 3 or 4 players;
   4-5 with 2 or 3 players; Waddle Dee's sled in 5-1 with

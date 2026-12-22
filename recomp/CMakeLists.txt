@@ -243,6 +243,7 @@ add_executable(halberd-recomp
     src/texture_filter.cpp
     src/coop.cpp
     src/crystal_tracker.cpp
+    src/kirby_colors.cpp
     src/boss_battles.cpp
     src/achievements.cpp
     src/border_zoom.cpp

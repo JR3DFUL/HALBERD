@@ -71,12 +71,14 @@ constexpr const char* kTweaks = "halberd_kirby_tweaks";
 constexpr const char* kTweaksBefore = "halberd_kirbys_movement";  // its id at first, folder kirbys-movement
 constexpr const char* kCrystals = "halberd_crystal_tracker";
 constexpr const char* kBosses = "halberd_boss_battles_extended";
+constexpr const char* kColors = "halberd_kirby_colors";
 constexpr const char* kBack = "halberd_back_to_main_menu";
 constexpr Included kIncluded[] = {
     {kCoop, "co-op"},
     {kTweaks, "kirby-tweaks"},
     {kCrystals, "crystal-tracker"},
     {kBosses, "boss-battles-extended"},
+    {kColors, "kirby-colors"},
     {kBack, "back-to-main-menu"},
 };
 
@@ -88,6 +90,7 @@ std::chrono::steady_clock::time_point g_retry_at;
 
 // The ROM patch in the game code (mods_patch_rom), and why others are not.
 constexpr const char* kPatchFile = "patch.bps";
+constexpr const char* kPatchSays = "A ROM patch.";  // the description of one adopt_patch makes a mod of
 std::string g_patch;  // its mod's id, "" none
 std::vector<std::pair<std::string, std::string>> g_patch_problems;  // id, why
 
@@ -157,10 +160,30 @@ void place_included() {
     }
 }
 
-// "Kirby64_Whispys_Trials" -> "Kirby64 Whispys Trials"
-std::string patch_name(std::string stem) {
-    std::replace(stem.begin(), stem.end(), '_', ' ');
-    return stem;
+bool ends_in_bps(std::string file) {
+    std::transform(file.begin(), file.end(), file.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return file.size() > 4 && file.ends_with(".bps");
+}
+
+// "whispys_trials.bps" -> "Whispys Trials", as the menu has the others...
+std::string patch_name(const std::string& file) {
+    std::string name;
+    for (char c : file.substr(0, file.size() - (ends_in_bps(file) ? 4 : 0))) {
+        const bool first = name.empty() || name.back() == ' ';
+        if (c != '_' && c != '-' && c != ' ') {
+            name += first ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : c;
+        } else if (!first) {
+            name += ' ';
+        }
+    }
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+    return name.empty() ? file : name;
+}
+// ... -> "whispys-trials", as their folders are.
+std::string patch_folder(const std::string& file) {
+    std::string folder = patch_name(file);
+    for (char& c : folder) c = c == ' ' ? '-' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return folder;
 }
 
 std::string patch_id(const std::string& stem) {
@@ -183,7 +206,7 @@ void adopt_patch(const fs::path& bps, const fs::path& folder, const std::string&
     const nlohmann::ordered_json j = {
         {"game_id", kModGame},           {"id", patch_id(stem)},
         {"version", "1.0.0"},            {"display_name", patch_name(stem)},
-        {"short_description", "A ROM patch."}, {"description", "A ROM patch."},
+        {"short_description", kPatchSays},     {"description", kPatchSays},
         {"authors", nlohmann::json::array()},  {"minimum_recomp_version", halberd::kVersion},
         {"enabled_by_default", false},
     };
@@ -192,10 +215,24 @@ void adopt_patch(const fs::path& bps, const fs::path& folder, const std::string&
 }
 
 bool is_bps(const fs::path& path) {
-    std::string e = path.extension().string();
-    std::transform(e.begin(), e.end(), e.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     std::error_code ec;
-    return e == ".bps" && fs::is_regular_file(path, ec);
+    return ends_in_bps(path.filename().string()) && fs::is_regular_file(path, ec);
+}
+
+// A patch adopt_patch made a mod of: its folder and its name in the menu as
+// the other mods have theirs (its id, and so its save, stays).
+void tidy_patch(const fs::path& folder) {
+    std::error_code ec;
+    nlohmann::ordered_json j = nlohmann::ordered_json::parse(manifest(folder), nullptr, false);
+    if (!j.is_object() || !fs::exists(folder / kPatchFile, ec) || j.value("description", "") != kPatchSays ||
+        !j.value("id", "").starts_with("patch_")) return;
+    const std::string name = j.value("display_name", "");
+    if (patch_name(name) != name) {
+        j["display_name"] = patch_name(name);
+        std::ofstream(folder / "mod.json", std::ios::binary) << j.dump(4) << "\n";
+    }
+    const fs::path to = mods_dir() / patch_folder(folder.filename().string());
+    if (to != folder && (!fs::exists(to, ec) || fs::equivalent(to, folder, ec))) fs::rename(folder, to, ec);
 }
 
 void adopt_patches() {
@@ -204,14 +241,19 @@ void adopt_patches() {
     for (const auto& entry : fs::directory_iterator(mods_dir(), ec)) found.push_back(entry.path());
     for (const fs::path& path : found) {
         if (is_bps(path)) {
-            fs::path folder = mods_dir() / path.stem();
+            const fs::path folder = mods_dir() / patch_folder(path.filename().string());
             if (!fs::exists(folder, ec)) adopt_patch(path, folder, path.stem().string());
-        } else if (fs::is_directory(path, ec) && !fs::exists(path / "mod.json", ec)) {
+        } else if (fs::is_directory(path, ec) && fs::exists(path / "mod.json", ec)) {
+            tidy_patch(path);
+        } else if (fs::is_directory(path, ec)) {
             std::vector<fs::path> patches;
             for (const auto& entry : fs::directory_iterator(path, ec)) {
                 if (is_bps(entry.path())) patches.push_back(entry.path());
             }
-            if (patches.size() == 1) adopt_patch(patches[0], path, path.filename().string());
+            if (patches.size() != 1) continue;
+            const std::string name = path.filename().string();
+            adopt_patch(patches[0], path, ends_in_bps(name) ? path.stem().string() : name);
+            tidy_patch(path);
         }
     }
 }
@@ -259,6 +301,13 @@ bool flag(const char* mod, const char* option, bool otherwise) {
     return b != nullptr ? *b : otherwise;
 }
 
+// The number of an Enum option's choice.
+int choice(const char* mod, const std::string& option) {
+    const auto v = rm::get_mod_config_value(mod, option);
+    const uint32_t* n = std::get_if<uint32_t>(&v);
+    return n != nullptr ? static_cast<int>(*n) : 0;
+}
+
 bool on(const char* mod) {
     const bool* s = setting(mod);
     if (s == nullptr || !*s) return false;
@@ -283,6 +332,8 @@ void apply_included() {
     s.boss_battles_more = !on(kBosses) ? 0
                                        : (flag(kBosses, "waddle_doo", true) ? 1 : 0) + (flag(kBosses, "adeleine", true) ? 2 : 0) +
                                              (flag(kBosses, "dedede", true) ? 4 : 0);
+    s.kirby_colors_on = on(kColors);
+    for (size_t p = 0; p < s.kirby_colors.size(); p++) s.kirby_colors[p] = choice(kColors, "p" + std::to_string(p + 1));
     s.planets_back = on(kBack);
     s.boss_battles_random = on(kBosses) && flag(kBosses, "random_order", false);
 }

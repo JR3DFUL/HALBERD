@@ -385,6 +385,12 @@ namespace halberd {
     // HUD's lives box, made shorter (wraps draw_kirby_lives).
     void crystal_tracker_around_lives(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 
+    // ------------------------------------------------------------ kirby_colors.cpp
+    // Kirby Colors: each player's, in the minigames (co-op reads them too).
+    void kirby_colors_frame(uint8_t* rdram);  // once per game update (func_80000510)
+    void kirby_colors_around_picture(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8017B9F4_ovl5
+    void kirby_colors_around_pick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8017A070_ovl5
+
     // ------------------------------------------------------------ boss_battles.cpp
     // Boss Battles Extended: three more bosses, a random order.
     void boss_battles_around_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);      // func_800A34C8
@@ -405,6 +411,7 @@ namespace halberd {
                    recomp_func_t* sleep);
     void coop_gulp_bind(recomp_func_t* dump_star, recomp_func_t* assign_process);  // a Kirby inhaling the other
     void coop_gulp_anim_bind(recomp_func_t* anim_set, recomp_func_t* anim_step);  // the one inhaled tumbling
+    void coop_colours(uint8_t* rdram);  // once per game update, after kirby_colors_frame
     void coop_frame(uint8_t* rdram, recomp_context* ctx);  // entry of func_800F61A0
     void coop_new_game(uint8_t* rdram, recomp_context* ctx);  // entry of func_800A2CE4 (a game from the file select)
     void coop_thread_ended(uint8_t* rdram);  // a game thread ended (halberd_run_hook): its partner window closed

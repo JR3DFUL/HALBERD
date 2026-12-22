@@ -82,6 +82,7 @@
 #include <vector>
 
 #include "halberd.hpp"
+#include "kirby_colors.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -553,7 +554,7 @@ bool start_lost(uint8_t* rdram, int person);  // and stays out (the Boss Battles
 bool perfect_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj);  // ("results")
 void start_refused(int person, int cooldown);
 bool start_shows(uint8_t* rdram, int person);
-void select_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj);
+void select_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj, uint32_t slot);
 bool ride_process(uint8_t* rdram, const recomp_context* ctx, uint32_t proc, uint32_t gobj);
 bool ride_seated(uint8_t* rdram, int place);
 
@@ -833,7 +834,7 @@ void leave(uint8_t* rdram) {
         if (!is_partner_slot(s) && g.free_before[s] && word(rdram, kJobKind + 4 * s) != 0xFFFFFFFF &&
             word(rdram, kParentOf + 4 * s) == 0) {
             word(rdram, kParentOf + 4 * s) = slot;
-            if (p.person > 0) keeby_slot(rdram, s, false, p.person);
+            keeby_slot(rdram, s, false, p.person);
         }
     }
     g.swapped = false;
@@ -1110,25 +1111,12 @@ void set_partner_health(int i, float hp) {
 
 // ---------------------------------------------------------------- colours
 //
-// Players 2-4 are drawn in the colours Kirby 64 gives its own four Kirbys
-// in the minigames (100-Yard Hop, Bumper Crop Bump, Checkerboard Chase):
-// player 2 yellow (as Keeby), player 3 green, player 4 blue. There each
-// Kirby is model 0x300B8 with texture animation 0x300B0 started at its
-// colour (D_800D7178[player].unk8: the character select's count of players
-// before it who picked the same character, func_8017A070_ovl5), whose step
-// n is the body's palette n (palIndex: images 0x303A3, 0x303A5, 0x303A7,
-// 0x303A9) and the arms' and the feet's primitive colour n. Colour 0 is
-// Kirby's own: the levels' Kirby models have the same body palette, arm and
-// foot colours. Those are read from the ROM once (through the game's bank
-// tables); a partner's model is drawn from a copy whose palettes and colours
-// have Kirby's own replaced by its player's (player 1 is the game's own).
-
-constexpr uint32_t kBanks = 0x800D0184;  // D_800D0184: struct BankHeader* by bank
-constexpr uint32_t kBankImages = 0x08, kBankAnims = 0x10;  // its tables: offsets, then their ROM base
-constexpr uint32_t kMinigamePalettes[kPlayers] = {0x303A3, 0x303A5, 0x303A7, 0x303A9};
-constexpr uint32_t kMinigameColours = 0x300B0;
-constexpr uint32_t kRomScratch = 0x80A40000;  // 0x100 bytes, before the model copies
-static_assert(kRomScratch + 0x100 <= kKeebyModels);
+// The players are drawn in the colours Kirby 64 gives its own four Kirbys in
+// the minigames: player 1 Kirby's own, player 2 yellow (as Keeby), player 3
+// green, player 4 blue; or in those picked for them (kirby_colors.cpp has
+// both). The levels' Kirby models have the same body palette, arm and foot
+// colours as the minigames' pink one: one whose colours are others is drawn
+// from a copy of its model, with Kirby's own replaced by its player's.
 
 uint16_t rgba(float r, float g, float b, uint16_t alpha);
 
@@ -1140,110 +1128,74 @@ bool is_skin(float r, float g, float b) {
     return r >= g && r >= b && r > 0.0f && g >= 0.45f * r && hi - lo > 0.05f && light > 0.1f && light < 0.95f;
 }
 
-// A colour of Kirby's and what it is in each colour (0: his own).
+// A colour of Kirby's own and what it is for each player.
 struct Colour {
-    uint32_t rgb[kPlayers];  // 0xRRGGBB00, or a palette's 5551 (alpha bit 0)
+    uint32_t from;           // 0xRRGGBB00, or a palette's 5551 (alpha bit 0)
+    uint32_t rgb[kPlayers];
     bool wide;               // 8 bits a channel (an arm's, a foot's)
+    bool eyes;               // the eyes': whites, greys and blues other things have too
 };
 struct GameColours {
-    bool read = false;
+    uint32_t generation = 0;        // of kirby_colors.cpp's
+    bool coop = false;              // co-op was on
+    bool differs[kPlayers] = {};    // from Kirby's own
     std::vector<Colour> colours;
 } g_colours;
+static_assert(kPlayers == halberd::kKirbyPlayers);
 
-float channel(const Colour& c, int person, int i) {
-    const uint32_t v = c.rgb[person];
-    return c.wide ? ((v >> (24 - 8 * i)) & 0xFF) / 255.0f : ((v >> (11 - 5 * i)) & 31) / 31.0f;
+float channel(uint32_t v, bool wide, int i) {
+    return wide ? ((v >> (24 - 8 * i)) & 0xFF) / 255.0f : ((v >> (11 - 5 * i)) & 31) / 31.0f;
 }
 
-// Asset `id` (bank << 16 | index) of a bank's table (kBankImages,
-// kBankAnims), from the ROM.
-std::vector<uint8_t> rom_asset(uint8_t* rdram, uint32_t id, uint32_t table) {
-    std::vector<uint8_t> out;
-    const uint32_t bank = word(rdram, kBanks + 4 * (id >> 16));
-    if ((bank >> 24) != 0x80) return out;
-    const uint32_t entries = word(rdram, bank + table) + 4 * (id & 0xFFFF), base = word(rdram, bank + table + 4);
-    if ((entries >> 24) != 0x80) return out;
-    const uint32_t start = word(rdram, entries) + base, size = word(rdram, entries + 4) - word(rdram, entries);
-    if (size == 0 || size > 0x1000 || (start & 1) != 0 || start + size > 0x02000000) return out;
-    for (uint32_t o = 0; o < size; o += 0x100) {
-        const uint32_t n = std::min<uint32_t>(0x100, size - o);
-        recomp::do_rom_read(rdram, static_cast<gpr>(static_cast<int32_t>(kRomScratch)), 0x10000000 + start + o, n);
-        for (uint32_t i = 0; i < n; i++) out.push_back(byte_at(rdram, kRomScratch + i));
-    }
-    return out;
+// Whether a player's Kirby is drawn in colours other than Kirby's own.
+bool recoloured(int person) {
+    return halberd::settings().coop && person >= 0 && person < kPlayers && g_colours.differs[person];
 }
 
-uint32_t be32(const std::vector<uint8_t>& b, uint32_t o) {
-    return o + 4 <= b.size() ? (uint32_t(b[o]) << 24) | (uint32_t(b[o + 1]) << 16) | (uint32_t(b[o + 2]) << 8) | b[o + 3] : 0;
-}
+void forget_copies(uint8_t* rdram);  // below
 
-// The primitive colours a texture animation's track sets, in order (its
-// commands as animProcessTextureAnimation reads them; colours are the
-// "extra" values, primColor the first).
-std::vector<uint32_t> track_prims(const std::vector<uint8_t>& b, uint32_t o) {
-    std::vector<uint32_t> prims;
-    for (int n = 0; n < 64 && o + 4 <= b.size(); n++) {
-        const uint32_t w = be32(b, o), cmd = w >> 25, mask = (w << 7) >> 22;
-        const uint32_t args = static_cast<uint32_t>(std::popcount(mask));
-        o += 4;
-        if (cmd >= 18 && cmd <= 21) {  // ANIM_CMD_SET_EXTRA_VALUE*
-            if (mask & 1) prims.push_back(be32(b, o));
-            o += 4 * args;
-        } else if (cmd == 5 || cmd == 6) {  // with rates
-            o += 8 * args;
-        } else if ((cmd >= 3 && cmd <= 4) || (cmd >= 7 && cmd <= 11)) {
-            o += 4 * args;
-        } else if (cmd != 2 && cmd != 12) {  // the end, a jump, or what this does not read
-            break;
-        }
-    }
-    return prims;
-}
-
-// The minigames' colours, read the first time (the bank tables are the
-// game's data from boot on).
+// The players' colours (kirby_colors.cpp), and again as they change (or co-op
+// is switched): what was drawn from copies in the old ones goes back to its
+// own models. Once a game update.
 void game_colours(uint8_t* rdram) {
-    if (g_colours.read) return;
-    g_colours.read = true;
-    // The body palettes: each of Kirby's entries the colours change.
-    std::vector<uint8_t> pal[kPlayers];
-    for (int p = 0; p < kPlayers; p++) pal[p] = rom_asset(rdram, kMinigamePalettes[p], kBankImages);
-    bool palettes = true;
-    for (const auto& q : pal) palettes = palettes && q.size() == 32;
-    for (uint32_t i = 0; palettes && i < 16; i++) {
-        Colour c{{}, false};
+    const uint32_t generation = halberd::kirby_colors_generation();
+    const bool coop = halberd::settings().coop;
+    if (g_colours.generation == generation && g_colours.coop == coop) return;
+    g_colours.generation = generation;
+    g_colours.coop = coop;
+    g_colours.colours.clear();
+    const halberd::KirbyLook& own = halberd::kirby_own_look();
+    auto add = [](uint32_t from, bool wide, bool eyes, auto of) {
+        Colour c{from, {}, wide, eyes};
         bool changes = false;
         for (int p = 0; p < kPlayers; p++) {
-            c.rgb[p] = ((uint32_t(pal[p][2 * i]) << 8) | pal[p][2 * i + 1]) & 0xFFFE;
-            changes = changes || c.rgb[p] != c.rgb[0];
+            c.rgb[p] = of(halberd::kirby_look(p));
+            changes = changes || c.rgb[p] != from;
         }
         if (changes) g_colours.colours.push_back(c);
+    };
+    for (size_t i = 0; i < own.body.size(); i++) {
+        const bool eyes = i == 4 || i == 7 || i == 10 || i == 12 || i == 13;  // (kirby_colors.cpp, look_of)
+        add(own.body[i] & 0xFFFEu, false, eyes, [&](const halberd::KirbyLook& l) { return l.body[i] & 0xFFFEu; });
     }
-    // The arms' and feet's: the animation's tracks that set kPlayers
-    // primitive colours or more (its relocated words, at block +0xC on, hold
-    // the offsets of its tracks and of the lists of them).
-    const std::vector<uint8_t> anim = rom_asset(rdram, kMinigameColours, kBankAnims);
-    const uint32_t relocs = be32(anim, 8);
-    for (uint32_t r = 0; r < relocs && r < 256; r++) {
-        const uint32_t at = be32(anim, 12 + 4 * r), track = be32(anim, at);
-        if ((track & 3) != 0 || (be32(anim, track) >> 25) == 0) continue;  // a list of tracks
-        const std::vector<uint32_t> prims = track_prims(anim, track);
-        if (prims.size() < static_cast<size_t>(kPlayers)) continue;
-        Colour c{{}, true};
-        for (int p = 0; p < kPlayers; p++) c.rgb[p] = prims[p] & 0xFFFFFF00;
-        const bool known = std::any_of(g_colours.colours.begin(), g_colours.colours.end(),
-                                       [&](const Colour& k) { return k.wide && k.rgb[0] == c.rgb[0]; });
-        if (!known) g_colours.colours.push_back(c);
+    add(own.arms, true, false, [](const halberd::KirbyLook& l) { return l.arms; });
+    add(own.feet, true, false, [](const halberd::KirbyLook& l) { return l.feet; });
+    for (int p = 0; p < kPlayers; p++) {
+        const halberd::KirbyLook& l = halberd::kirby_look(p);
+        g_colours.differs[p] = !(l == own);
+        // The HUD's: the arms' skin, a dark one lighter (it is read by it).
+        constexpr float kLeast = 0.6f;
+        Rgb c = {channel(l.arms, true, 0), channel(l.arms, true, 1), channel(l.arms, true, 2)};
+        const float hi = std::max({c.r, c.g, c.b});
+        if (hi < kLeast) {
+            const float k = kLeast / std::max(hi, 0.01f);
+            c = {c.r * k, c.g * k, c.b * k};
+        }
+        kPlayerColour[p] = c;
     }
-    // The HUD's: the arms' skin.
-    for (const Colour& c : g_colours.colours) {
-        if (!c.wide || !is_skin(channel(c, 0, 0), channel(c, 0, 1), channel(c, 0, 2))) continue;
-        for (int p = 0; p < kPlayers; p++) kPlayerColour[p] = {channel(c, p, 0), channel(c, p, 1), channel(c, p, 2)};
-        break;
-    }
+    forget_copies(rdram);
     if (g_trace) {
-        fprintf(stdout, "[halberd] co-op colours: %zu of Kirby's colours from the minigames (palettes %s, animation %zu bytes)\n",
-                g_colours.colours.size(), palettes ? "read" : "missing", anim.size());
+        fprintf(stdout, "[halberd] co-op colours: %zu of Kirby's colours changed\n", g_colours.colours.size());
         fflush(stdout);
     }
 }
@@ -1255,7 +1207,7 @@ void recolour(float& r, float& g, float& b, int person) {
     const Colour* nearest = nullptr;
     float best = 1e9f;
     for (const Colour& c : g_colours.colours) {
-        const float cr = channel(c, 0, 0), cg = channel(c, 0, 1), cb = channel(c, 0, 2);
+        const float cr = channel(c.from, c.wide, 0), cg = channel(c.from, c.wide, 1), cb = channel(c.from, c.wide, 2);
         if (!is_skin(cr, cg, cb)) continue;
         const float d = (r - cr) * (r - cr) + (g - cg) * (g - cg) + (b - cb) * (b - cb);
         if (d < best) best = d, nearest = &c;
@@ -1264,15 +1216,16 @@ void recolour(float& r, float& g, float& b, int person) {
     const float k = b >= g ? 1.0f : 0.35f;
     float* v[3] = {&r, &g, &b};
     for (int i = 0; i < 3; i++) {
-        const float from = channel(*nearest, 0, i), to = channel(*nearest, person, i);
+        const float from = channel(nearest->from, nearest->wide, i), to = channel(nearest->rgb[person], nearest->wide, i);
         const float x = from > 0.02f ? *v[i] * to / from : *v[i] + to - from;
         *v[i] += (std::clamp(x, 0.0f, 1.0f) - *v[i]) * k;
     }
 }
-uint16_t recolour_5551(uint16_t px, int person) {
-    if (person <= 0 || person >= kPlayers) return px;
+// A palette's; `face`: one of his faces' (is_face).
+uint16_t recolour_5551(uint16_t px, int person, bool face) {
+    if (!recoloured(person)) return px;
     for (const Colour& c : g_colours.colours) {
-        if (!c.wide && c.rgb[0] == (px & 0xFFFEu)) return static_cast<uint16_t>(c.rgb[person] | (px & 1));
+        if (!c.wide && (face || !c.eyes) && c.from == (px & 0xFFFEu)) return static_cast<uint16_t>(c.rgb[person] | (px & 1));
     }
     float r = ((px >> 11) & 31) / 31.0f, g = ((px >> 6) & 31) / 31.0f, b = ((px >> 1) & 31) / 31.0f;
     if (!is_skin(r, g, b)) return px;
@@ -1281,9 +1234,9 @@ uint16_t recolour_5551(uint16_t px, int person) {
 }
 // A G_SETPRIMCOLOR / G_SETENVCOLOR's colour word, recoloured if Kirby's.
 uint32_t recolour_rgba8(uint32_t w1, int person) {
-    if (person <= 0 || person >= kPlayers) return w1;
+    if (!recoloured(person)) return w1;
     for (const Colour& c : g_colours.colours) {
-        if (c.wide && c.rgb[0] == (w1 & 0xFFFFFF00u)) return c.rgb[person] | (w1 & 0xFF);
+        if (c.wide && c.from == (w1 & 0xFFFFFF00u)) return c.rgb[person] | (w1 & 0xFF);
     }
     float r = (w1 >> 24) / 255.0f, gg = ((w1 >> 16) & 0xFF) / 255.0f, b = ((w1 >> 8) & 0xFF) / 255.0f;
     if (!is_skin(r, gg, b)) return w1;
@@ -1306,6 +1259,19 @@ uint32_t palette_sum(uint8_t* rdram, uint32_t src, uint32_t colours) {
     return sum;
 }
 
+// Whether a palette is one of Kirby's faces': most of his own body's colours.
+bool is_face(uint8_t* rdram, uint32_t src, uint32_t colours) {
+    int same = 0;
+    for (const uint16_t own : halberd::kirby_own_look().body) {
+        for (uint32_t i = 0; i < std::min(colours, 16u); i++) {
+            if (((half(rdram, 0x80000000u | (src + 2 * i)) ^ own) & 0xFFFE) != 0) continue;
+            same++;
+            break;
+        }
+    }
+    return same >= 10;
+}
+
 uint32_t keeby_palette(uint8_t* rdram, uint32_t src, int person, uint32_t colours) {
     src &= 0x00FFFFFF;
     const uint32_t slots = colours > 16 ? 2 : 1;
@@ -1320,10 +1286,11 @@ uint32_t keeby_palette(uint8_t* rdram, uint32_t src, int person, uint32_t colour
             break;
         }
     }
+    const bool face = is_face(rdram, src, colours);
     int skin = 0;
     for (uint32_t i = 0; i < colours; i++) {
         const uint16_t px = half(rdram, 0x80000000u | (src + 2 * i));
-        if (recolour_5551(px, person) != px) skin++;
+        if (recolour_5551(px, person, face) != px) skin++;
     }
     if (skin < 3) return 0;
     if (slot == kKeebyPaletteSlots) {
@@ -1336,7 +1303,7 @@ uint32_t keeby_palette(uint8_t* rdram, uint32_t src, int person, uint32_t colour
     g.palette_sum[slot] = sum;
     if (slots > 1) g.palette_src[slot + 1] = 1, g.palette_person[slot + 1] = person;
     const uint32_t dst = kKeebyPalettes + 32 * slot;
-    for (uint32_t i = 0; i < colours; i++) half(rdram, dst + 2 * i) = recolour_5551(half(rdram, 0x80000000u | (src + 2 * i)), person);
+    for (uint32_t i = 0; i < colours; i++) half(rdram, dst + 2 * i) = recolour_5551(half(rdram, 0x80000000u | (src + 2 * i)), person, face);
     return dst;
 }
 
@@ -1438,7 +1405,6 @@ void colour_ribbon(uint8_t* rdram, uint32_t model, int person) {
 // colours (the arms; the goal room's Kirby, greyscale textures tinted by
 // them) recoloured. Copies are kept by source and player, and reused.
 uint32_t keeby_copy(uint8_t* rdram, uint32_t src, bool own, int person) {
-    game_colours(rdram);
     const uint32_t sum = model_sum(rdram, src);
     for (uint32_t i = 0; i < kKeebyModelCopies; i++) {
         Coop::ModelCopy& m = g.models[i];
@@ -1500,20 +1466,32 @@ uint32_t keeby_copy(uint8_t* rdram, uint32_t src, bool own, int person) {
 // (`own`) or something it made. Checked after their runs and before
 // drawing, since an ability changes the model.
 void keeby_slot(uint8_t* rdram, uint32_t slot, bool own, int person) {
-    if (person <= 0 || person >= kPlayers) return;
     const uint32_t cur = word(rdram, kModelOf + 4 * slot);
     if (cur == 0) return;
     if (is_copy(cur)) {
         const Coop::ModelCopy& m = g.models[(cur - kKeebyModels) / kKeebyModelBytes];
-        if (m.person == person || g.slot_model[slot] == 0) return;
+        if ((m.person == person && recoloured(person)) || g.slot_model[slot] == 0) return;
         word(rdram, kModelOf + 4 * slot) = g.slot_model[slot];  // another player's copy: from its source again
     }
+    if (!recoloured(person)) return;
     const uint32_t src = word(rdram, kModelOf + 4 * slot);
     if (!halberd::game_ram(src) || (src & 7) != 0) return;
     const uint32_t copy = keeby_copy(rdram, src, own, person);
     if (copy == 0) return;
     g.slot_model[slot] = src;
     word(rdram, kModelOf + 4 * slot) = copy;
+}
+
+// Every palette and model copy forgotten, the slots drawn from them back
+// to their own models (recoloured again as they are next drawn).
+void forget_copies(uint8_t* rdram) {
+    for (uint32_t i = 0; i < kSlots; i++) {
+        uint32_t& model = word(rdram, kModelOf + 4 * i);
+        if (is_copy(model) && g.slot_model[i] != 0) model = g.slot_model[i];
+        g.slot_model[i] = 0;
+    }
+    std::fill(std::begin(g.palette_src), std::end(g.palette_src), 0u);
+    for (auto& m : g.models) m = {};
 }
 
 // What a recoloured draw just put in the display list (and the lists it
@@ -1546,12 +1524,12 @@ void keeby_emitted(uint8_t* rdram, uint32_t from, uint32_t to, int depth, int pe
 uint32_t person_slot(uint8_t* rdram, uint32_t gobj, int& person) {
     person = 0;
     if (gobj == 0 || g.swapped) return 0xFFFFFFFF;
-    if (lead_person() != 0 && gobj == word(rdram, kGObjOf)) {
+    if (recoloured(lead_person()) && gobj == word(rdram, kGObjOf)) {
         person = lead_person();
         return 0;
     }
     const int i = partner_of_gobj(gobj);
-    if (i != 0 && g.k[i].person > 0) {
+    if (i != 0 && recoloured(g.k[i].person)) {
         person = g.k[i].person;
         return kSlotOf[i];
     }
@@ -5398,13 +5376,16 @@ void trace_frame(uint8_t* rdram) {
 
 }  // namespace
 
+void halberd::coop_colours(uint8_t* rdram) {
+    game_colours(rdram);
+}
+
 void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     cap_health(rdram);
     for_partners([&](int i) {
         if (g_health_capped && playing(rdram, i) && health(rdram, i) > full_health()) set_partner_health(i, full_health());
     });
     if (g.k[0].person < 0) g.k[0].person = 0;
-    game_colours(rdram);
     update_pads();
     step_out(rdram);
     update_ride(rdram);
@@ -5854,7 +5835,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
             catch_up(rdram, i);
             spot_fresh(rdram, ctx, i);  // (and from there to its spot beside it: "spots")
         }
-        if (g.k[i].active && g.k[i].person > 0) keeby_slot(rdram, kSlotOf[i], true, g.k[i].person);
+        if (g.k[i].active) keeby_slot(rdram, kSlotOf[i], true, g.k[i].person);
         spat_seen(rdram, i);
         return;
     }
@@ -5874,7 +5855,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
             other_caught(rdram, i, j, slot, inhaling);
         }
         leave(rdram);
-        if (person > 0 && slot < kSlots && word(rdram, kParentOf + 4 * slot) == own) keeby_slot(rdram, slot, false, person);
+        if (slot < kSlots && word(rdram, kParentOf + 4 * slot) == own) keeby_slot(rdram, slot, false, person);
         return;
     }
     if (!g.swapped && gobj != 0 && (g.k[0].ret.active || spat_holds(0)) && gobj == word(rdram, kGObjOf)) {  // the lead flying as a star (a pit), its turn out of an enemy: held
@@ -5884,7 +5865,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
     if (!g.swapped && gobj != 0 && gobj == word(rdram, kGObjOf)) ride_pad(rdram, 0);  // ("ride")
     if (!g.swapped && gobj != 0 && gobj == word(rdram, kGObjOf)) dedede_pad(rdram);   // ("dedede")
     const int lead = lead_person();
-    if (g.swapped || gobj == 0 || (!any_active() && lead == 0)) {
+    if (g.swapped || gobj == 0 || (!any_active() && lead == 0 && !(recoloured(0) && level_played(rdram)))) {
         original(rdram, ctx);
         return;
     }
@@ -5893,7 +5874,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
     if (gobj == word(rdram, kGObjOf)) spat_seen(rdram, 0);
     const uint32_t slot = word(rdram, gobj + kGObjObjId);
     if (slot >= kSlots) return;
-    if (lead != 0) {  // player 2-4 leads: its colours are slot 0's and what it makes
+    if (recoloured(lead) && level_played(rdram)) {  // its colours are slot 0's and what it makes
         if (slot == 0) {
             keeby_slot(rdram, 0, true, lead);
         } else if (word(rdram, kParentOf + 4 * slot) == 0) {
@@ -5944,8 +5925,8 @@ void halberd::coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_
     if (scene_hides(rdram, i)) return;
     const bool partner = i != 0 && !g.k[i].globals.empty();
     if (!g.swapped && gobj != 0) {  // each player's colours, wherever they are
-        if (lead_person() != 0 && gobj == word(rdram, kGObjOf)) keeby_slot(rdram, 0, true, lead_person());
-        if (partner && g.k[i].person > 0) keeby_slot(rdram, kSlotOf[i], true, g.k[i].person);
+        if (recoloured(lead_person()) && gobj == word(rdram, kGObjOf)) keeby_slot(rdram, 0, true, lead_person());
+        if (partner) keeby_slot(rdram, kSlotOf[i], true, g.k[i].person);
         if (i == 0) helper_colours(rdram, gobj);  // (a helper's Kirby is the lead's, "dedede")
     }
     if (partner) swap_region(rdram, i, kLight, kLightSize);
@@ -7037,14 +7018,16 @@ void halberd::coop_around_pool_pop(uint8_t* rdram, recomp_context* ctx, recomp_f
 // material lists) starts empty. The scene sizes it for one Kirby; the last
 // boss's fight with four needs more in every frame, and the game stops
 // ("gtl : DynamicBuffer over flow"). With partners playing it is this
-// larger one, one for each of the game's two frames in turn.
+// larger one, one for each of the game's two frames in turn; and anywhere
+// player 1's Kirby is drawn from a copy (the game over screen's four).
 void halberd::coop_around_heap_reset(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     original(rdram, ctx);
     constexpr uint32_t kHeap = 0x8004A3F8;     // gDynamicBuffer1: id, poolStart, poolEnd, top
     constexpr uint32_t kContext = 0x8004A450;  // gtlCurrentContextID
     constexpr uint32_t kSpareHeaps = 0x80810000, kSpareHeapBytes = 0x38000;  // (to the pools' at 0x80880000)
     const uint32_t frame = word(rdram, kContext);
-    if (!settings().coop || !level_played(rdram) || playing_count(rdram) == 0 || frame > 1) return;
+    const bool more = recoloured(0) || (level_played(rdram) && playing_count(rdram) != 0);
+    if (!settings().coop || !more || frame > 1) return;
     if (word(rdram, kHeap + 8) - word(rdram, kHeap + 4) >= kSpareHeapBytes) return;
     word(rdram, kHeap + 4) = word(rdram, kHeap + 12) = kSpareHeaps + frame * kSpareHeapBytes;
     word(rdram, kHeap + 8) = word(rdram, kHeap + 4) + kSpareHeapBytes;
@@ -7492,7 +7475,7 @@ void draw_copy(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_
     const uint32_t src = is_copy(current) ? g.slot_model[slot] : current;  // (players 2-4 lead: Kirby's own)
     if (src == 0 || !halberd::game_ram(src)) return;
     uint32_t model = src;
-    if (person > 0) {
+    if (recoloured(person)) {
         const auto body = g.body_palettes;  // (not a partner's own: its palettes stay as they were)
         model = keeby_copy(rdram, src, true, person);
         g.body_palettes = body;
@@ -7535,6 +7518,15 @@ void draw_copy(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_
     word(rdram, dobj + kDObjPosZ - 4) = saved_y;
     word(rdram, dobj + kDObjPosZ) = saved_z;
     word(rdram, kModelOf + 4 * slot) = current;
+}
+
+// The game's own draw of a Kirby that stands for player 1, in player 1's colours.
+void draw_lead(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj, uint32_t slot) {
+    if (recoloured(0) && word(rdram, gobj + kGObjDObj) != 0 && halberd::game_ram(word(rdram, kModelOf + 4 * slot))) {
+        draw_copy(rdram, ctx, original, gobj, slot, 0, 0.0f, 0.0f);
+    } else {
+        original(rdram, ctx);
+    }
 }
 
 // A copy of `gobj` (slot `slot`) at scene place `place` in player
@@ -7848,10 +7840,12 @@ void halberd::coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_f
 // the partners beside him, players 2-4 in order.
 void halberd::coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
-    original(rdram, ctx);
-    if (gobj == 0 || !halberd::game_ram(gobj)) return;
-    const uint32_t slot = word(rdram, gobj + kGObjObjId);
-    if (slot >= kSlots || !scenes_on() || !is_kirby_model(g_scene.model[slot])) return;
+    const uint32_t slot = gobj != 0 && halberd::game_ram(gobj) ? word(rdram, gobj + kGObjObjId) : kSlots;
+    if (slot >= kSlots || !scenes_on() || !is_kirby_model(g_scene.model[slot])) {
+        original(rdram, ctx);
+        return;
+    }
+    draw_lead(rdram, ctx, original, gobj, slot);
     int people[kPlayers - 1], n = 0;
     for (int p = 1; p < kPlayers; p++) {
         if (scene_shows(rdram, p)) people[n++] = p;
@@ -7892,6 +7886,8 @@ void halberd::coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp
 
 namespace {
 
+constexpr uint32_t kStateStageSelect = 12;
+constexpr uint32_t kSelectKirby = 0x300B8;
 constexpr uint32_t kTitleKirby = 0x20007;
 constexpr uint32_t kModelIdOf = 0x800E02D0;  // D_800E02D0: per object, the model it was given (func_800A9864)
 constexpr uint32_t kControllerCount = 0x80048E98, kControllerPorts = 0x80048E9C;  // gValidControllerCount, contChannelMap
@@ -8011,7 +8007,8 @@ bool perfect_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, 
     if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kPerfectKirby || root == 0 || !halberd::game_ram(root)) return false;
     int people[kPlayers - 1];
     const int n = results_people(rdram, people);
-    if (n == 0) return false;
+    if (n == 0 && recoloured(0)) draw_lead(rdram, ctx, original, gobj, slot);
+    if (n == 0) return recoloured(0);
     const TitlePlace* places = kPerfectPlaces[n - 1];
     draw_copy(rdram, ctx, original, gobj, slot, 0, places[0].dx, places[0].dz);
     for (int k = 0; k < n; k++) draw_copy(rdram, ctx, original, gobj, slot, people[k], places[k + 1].dx, places[k + 1].dz);
@@ -8033,11 +8030,17 @@ void halberd::coop_around_battle_results(uint8_t* rdram, recomp_context* ctx, re
 void halberd::coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     halberd::skip_between_drawing(word(rdram, kDisplayListHead));
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
-    original(rdram, ctx);
-    select_draw(rdram, ctx, original, gobj);  // (the stage select's Kirby: "start")
-    if (!(g_title.on || g_title.results) || !settings().coop || gobj == 0 || !halberd::game_ram(gobj)) return;
-    const uint32_t slot = word(rdram, gobj + kGObjObjId);
-    if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kTitleKirby) return;
+    const uint32_t slot = settings().coop && gobj != 0 && halberd::game_ram(gobj) ? word(rdram, gobj + kGObjObjId) : kSlots;
+    const uint32_t id = slot < kSlots ? word(rdram, kModelIdOf + 4 * slot) : 0;
+    if (id == kSelectKirby && word(rdram, kGameState) == kStateStageSelect) {  // (the stage select's Kirby: "start")
+        select_draw(rdram, ctx, original, gobj, slot);
+        return;
+    }
+    if (id != kTitleKirby || !(g_title.on || g_title.results)) {
+        original(rdram, ctx);
+        return;
+    }
+    draw_lead(rdram, ctx, original, gobj, slot);
     const uint32_t root = word(rdram, gobj + kGObjDObj);
     if (root == 0 || !halberd::game_ram(root)) return;
     uint32_t parts[kPoseDObjs];
@@ -8109,40 +8112,53 @@ void halberd::coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, rec
     halberd::skip_between_drawing(word(rdram, kDisplayListHead));
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     if (perfect_draw(rdram, ctx, original, gobj)) return;  // ("results")
-    original(rdram, ctx);
-    if (!settings().coop || gobj == 0 || !halberd::game_ram(gobj)) return;
-    const uint32_t slot = word(rdram, gobj + kGObjObjId);
-    if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kGameOverCast || !game_over_screen(rdram)) return;
-    int people[kPlayers - 1], n = 0;
-    for (int p = 1; p < kPlayers; p++) {
-        if (scene_shows(rdram, p)) people[n++] = p;
+    const uint32_t slot = settings().coop && gobj != 0 && halberd::game_ram(gobj) ? word(rdram, gobj + kGObjObjId) : kSlots;
+    if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kGameOverCast || !game_over_screen(rdram)) {
+        original(rdram, ctx);
+        return;
+    }
+    int people[kPlayers], n = 0;  // drawn again; player 1 in the place it has, if not in Kirby's own colours
+    for (int p = recoloured(0) ? 0 : 1; p < kPlayers; p++) {
+        if (p == 0 || scene_shows(rdram, p)) people[n++] = p;
     }
     const uint32_t root = word(rdram, gobj + kGObjDObj);
-    if (n == 0 || root == 0 || !halberd::game_ram(root)) return;
-    uint32_t kirby = word(rdram, root + kDObjFirstChild);
+    uint32_t kirby = root != 0 && halberd::game_ram(root) ? word(rdram, root + kDObjFirstChild) : 0;
     for (uint32_t k = 0; k < kGameOverKirbyPart && kirby != 0; k++) kirby = word(rdram, kirby + kDObjNext);
-    if (kirby == 0 || !halberd::game_ram(kirby)) return;
-    // All but Kirby's parts left out of the copies' draws.
+    if (n == 0 || kirby == 0 || !halberd::game_ram(kirby)) {
+        original(rdram, ctx);
+        return;
+    }
+    // Kirby's parts (or all but his) left out of a draw.
     uint32_t hidden[64][2];
     int n_hidden = 0;
-    std::pair<uint32_t, bool> stack[64];  // a part, and whether its parent is one of Kirby's
-    int depth = 0;
-    stack[depth++] = {root, false};
-    while (depth > 0) {
-        const auto [d, parent_kirby] = stack[--depth];
-        if (d == 0 || !halberd::game_ram(d)) continue;
-        const bool his = parent_kirby || d == kirby;
-        const uint32_t dl = word(rdram, d + kDObjDisplayList);
-        if (!his && dl != 0 && n_hidden < 64) {
-            hidden[n_hidden][0] = d;
-            hidden[n_hidden][1] = dl;
-            n_hidden++;
-            word(rdram, d + kDObjDisplayList) = 0;
+    auto show = [&] {
+        for (int i = 0; i < n_hidden; i++) word(rdram, hidden[i][0] + kDObjDisplayList) = hidden[i][1];
+        n_hidden = 0;
+    };
+    auto hide = [&](bool kirbys) {
+        std::pair<uint32_t, bool> stack[64];  // a part, and whether its parent is one of Kirby's
+        int depth = 0;
+        stack[depth++] = {root, false};
+        while (depth > 0) {
+            const auto [d, parent_kirby] = stack[--depth];
+            if (d == 0 || !halberd::game_ram(d)) continue;
+            const bool his = parent_kirby || d == kirby;
+            const uint32_t dl = word(rdram, d + kDObjDisplayList);
+            if (his == kirbys && dl != 0 && n_hidden < 64) {
+                hidden[n_hidden][0] = d;
+                hidden[n_hidden][1] = dl;
+                n_hidden++;
+                word(rdram, d + kDObjDisplayList) = 0;
+            }
+            const uint32_t child = word(rdram, d + kDObjFirstChild), next = word(rdram, d + kDObjNext);
+            if (next != 0 && depth < 64 && d != root) stack[depth++] = {next, parent_kirby};
+            if (child != 0 && depth < 64) stack[depth++] = {child, his};
         }
-        const uint32_t child = word(rdram, d + kDObjFirstChild), next = word(rdram, d + kDObjNext);
-        if (next != 0 && depth < 64 && d != root) stack[depth++] = {next, parent_kirby};
-        if (child != 0 && depth < 64) stack[depth++] = {child, his};
-    }
+    };
+    if (people[0] == 0) hide(true);
+    original(rdram, ctx);
+    show();
+    hide(false);
     // His place on the stand to theirs, turned as the stand is.
     const float yaw = word_float(rdram, root + kDObjAngleY);
     const float c = std::cos(yaw), s = std::sin(yaw);
@@ -8178,11 +8194,12 @@ void halberd::coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, rec
         palette_room();
         const uint32_t pal = keeby_palette(rdram, colours, people[k], 16);
         load_palette(pal != 0 ? pal : colours);
-        const float lx = kGameOverPlaces[k].x - kx, lz = kGameOverPlaces[k].z - kz;
+        const int place = people[0] == 0 ? k - 1 : k;
+        const float lx = place < 0 ? 0.0f : kGameOverPlaces[place].x - kx, lz = place < 0 ? 0.0f : kGameOverPlaces[place].z - kz;
         draw_copy(rdram, ctx, original, gobj, slot, people[k], lx * c + lz * s, lz * c - lx * s);
     }
     if (colours != 0) load_palette(colours);
-    for (int i = 0; i < n_hidden; i++) word(rdram, hidden[i][0] + kDObjDisplayList) = hidden[i][1];
+    show();
 }
 
 // ---------------------------------------------------------------- start
@@ -8379,8 +8396,6 @@ bool start_shows(uint8_t* rdram, int person) {
 // waves, animation 0x30116). The players who will start the stage stand
 // beside him, as in a cutscene (draw_partner), each in his pose a few
 // draws behind the one before (as on the title).
-constexpr uint32_t kStateStageSelect = 12;
-constexpr uint32_t kSelectKirby = 0x300B8;
 constexpr uint32_t kCurrentCamera = 0x8004A7C8;  // omCurrentCamera: the camera drawing (its Camera: eye, at)
 constexpr float kSelectWidth = 100.0f;           // Kirby's width there
 // Kirby is at the picture's right edge, Dedede behind him and the stump
@@ -8396,13 +8411,12 @@ struct Select {
     std::array<int, kPoseHistory> parts{};
 } g_select;
 
-void select_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj) {
-    if (!halberd::settings().coop || word(rdram, kGameState) != kStateStageSelect || gobj == 0 ||
-        !halberd::game_ram(gobj)) return;
-    const uint32_t slot = word(rdram, gobj + kGObjObjId);
-    if (slot >= kSlots || word(rdram, kModelIdOf + 4 * slot) != kSelectKirby) return;
+void select_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj, uint32_t slot) {
     const uint32_t root = word(rdram, gobj + kGObjDObj);
-    if (root == 0 || !halberd::game_ram(root)) return;
+    if (root == 0 || !halberd::game_ram(root)) {
+        original(rdram, ctx);
+        return;
+    }
     if (root != g_select.root) {  // a new stage select: its models are new memory
         g_select.root = root;
         g_select.frames = 0;
@@ -8410,6 +8424,7 @@ void select_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, u
         std::fill(std::begin(g.palette_src), std::end(g.palette_src), 0u);
         for (auto& m : g.models) m = {};
     }
+    draw_lead(rdram, ctx, original, gobj, slot);
     uint32_t parts[kPoseDObjs];
     const int n = pose_parts(rdram, root, parts);
     const int now = g_select.frames % kPoseHistory;
@@ -10996,12 +11011,7 @@ void helper_colours(uint8_t* rdram, uint32_t gobj) {
     if (!halberd::settings().coop || g.swapped || gobj == 0) return;
     const uint32_t slot = word(rdram, gobj + kGObjObjId);
     if (!helper_stays(rdram, slot) || word(rdram, kGObjOf + 4 * slot) != gobj || word(rdram, kModelIdOf + 4 * slot) != kKirbyModel) return;
-    uint32_t& model = word(rdram, kModelOf + 4 * slot);
-    if (lead_person() > 0) {
-        keeby_slot(rdram, slot, true, lead_person());
-    } else if (is_copy(model) && g.slot_model[slot] != 0) {
-        model = g.slot_model[slot];
-    }
+    keeby_slot(rdram, slot, true, lead_person());
 }
 
 // Who gets on a helper's ride: the Kirby that walks up to it, in its own

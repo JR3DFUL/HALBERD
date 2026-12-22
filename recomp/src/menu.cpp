@@ -282,6 +282,7 @@ const ImVec4 kPlumMid{0.27f, 0.12f, 0.28f, 1.00f};
 const ImVec4 kPlumHigh{0.40f, 0.18f, 0.39f, 1.00f};
 const ImVec4 kCream{1.00f, 0.96f, 0.95f, 1.00f};
 const ImVec4 kMuted{0.80f, 0.66f, 0.76f, 1.00f};
+const ImVec4 kOff{0.60f, 0.58f, 0.60f, 1.00f};  // what is not ticked
 
 ImVec4 alpha(ImVec4 c, float a) {
     c.w = a;
@@ -389,10 +390,10 @@ void focus_if_first() {
 // control, rows lightly striped.
 class Rows {
 public:
-    explicit Rows(const char* id) {
+    explicit Rows(const char* id, float label = 16.0f) {
         open_ = ImGui::BeginTable(id, 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX);
         if (open_) {
-            ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 16.0f);
+            ImGui::TableSetupColumn("what", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * label);
             ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
         }
     }
@@ -870,14 +871,16 @@ bool entry(const char* name, bool& on, const char* tag = nullptr, bool usable = 
         ImGui::PushClipRect(ImVec2(at.x, table->InnerClipRect.Min.y), table->InnerClipRect.Max, false);
     }
     ImGui::BeginDisabled(!usable);
+    ImGui::PushStyleColor(ImGuiCol_Text, on ? kCream : kOff);
     const bool changed = ImGui::Checkbox(name, &on);
+    ImGui::PopStyleColor();
     ImGui::EndDisabled();
     if (wide) {
         ImGui::PopClipRect();
     } else {
         ImGui::TableSetColumnIndex(1);
         ImGui::AlignTextToFramePadding();
-        ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
+        ImGui::PushStyleColor(ImGuiCol_Text, on ? kMuted : kOff);
         ImGui::TextUnformatted(tag);
         ImGui::PopStyleColor();
         if (restart) restart_tag();
@@ -897,15 +900,18 @@ bool group_row(const char* name, int count) {
     return open;
 }
 
-// A setting of the entry above, indented under it.
-void sub_row(const char* label) {
+// A setting of the entry above, indented under its name; muted while off.
+void sub_row(const char* label, bool on = true) {
     focus_if_first();
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
-    ImGui::Indent(ImGui::GetFontSize() * 1.6f);
+    const float in = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::GetFontSize();
+    ImGui::Indent(in);
     ImGui::AlignTextToFramePadding();
+    ImGui::PushStyleColor(ImGuiCol_Text, on ? kCream : kOff);
     ImGui::TextUnformatted(label);
-    ImGui::Unindent(ImGui::GetFontSize() * 1.6f);
+    ImGui::PopStyleColor();
+    ImGui::Unindent(in);
     ImGui::TableSetColumnIndex(1);
     ImGui::SetNextItemWidth(-FLT_MIN);
 }
@@ -956,7 +962,8 @@ void mod_option_rows(const std::string& id) {
         const rc::ConfigValueVariant value = rm::get_mod_config_value(id, o.id);
         std::optional<rc::ConfigValueVariant> changed;
         ImGui::PushID(o.id.c_str());
-        sub_row(o.name.c_str());
+        const bool* ticked = std::get_if<bool>(&value);
+        sub_row(o.name.c_str(), ticked == nullptr || *ticked);
         // (infinite flight: no exhaustion at all)
         ImGui::BeginDisabled(id == "halberd_co_op" && o.id == "flight_exhaustion" && halberd::infinite_flight_now());
         if (const auto* n = std::get_if<rc::ConfigOptionNumber>(&o.variant)) {
@@ -1009,7 +1016,7 @@ void page_mods() {
     std::vector<halberd::ModInfo> mods = halberd::mods_list();
     std::stable_sort(mods.begin(), mods.end(), [](const auto& a, const auto& b) { return name_before(a.name, b.name); });
     const std::vector<std::string> order = halberd::mods_load_order();
-    if (Rows rows{"##mods"}) {
+    if (Rows rows{"##mods", 18.5f}) {  // (the longest name of an option, indented)
         for (size_t i = 0; i < mods.size(); i++) {
             const halberd::ModInfo& m = mods[i];
             ImGui::PushID(static_cast<int>(i));
