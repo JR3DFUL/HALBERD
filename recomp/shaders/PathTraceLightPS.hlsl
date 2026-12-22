@@ -60,6 +60,24 @@ float slope(int2 c, int2 d, float centre, uint s) {
     return (a < b) ? centre - a1 : b1 - centre;
 }
 
+#ifdef PT_SAMPLES
+// Whether an outline goes through the pixel: its samples lie further apart
+// than one surface has them.
+bool outline(int2 c) {
+    uint w, h, samples;
+    gDepth.GetDimensions(w, h, samples);
+    const float first = depthAt(c, 0u);
+    float low = first, high = first;
+    for (uint i = 1u; i < samples; i++) {
+        const float d = depthAt(c, i);
+        low = min(low, d);
+        high = max(high, d);
+    }
+    const float across = abs(slope(c, int2(1, 0), first, 0u)) + abs(slope(c, int2(0, 1), first, 0u));
+    return high - low > across * 1.2f + 1e-7f;
+}
+#endif
+
 float4 traced(uint which, uint i) {
     return (which == 0u) ? gFirst[i] : gSecond[i];
 }
@@ -148,17 +166,30 @@ float3 lightOf(uint which, float3 p, float3 n) {
 }
 
 float4 PSMain(in float4 pos : SV_Position
-#ifdef PT_SAMPLES
+#if defined(PT_SAMPLES) && !defined(PT_WHOLE)
     , in uint s : SV_SampleIndex
 #endif
     ) : SV_TARGET {
-#ifndef PT_SAMPLES
+#if !defined(PT_SAMPLES) || defined(PT_WHOLE)
     const uint s = 0u;
 #endif
     if (pos.x >= gLight.widths.z) {
         discard;
     }
     const int2 c = int2(pos.xy);
+#ifdef PT_SAMPLES
+#ifdef PT_WHOLE
+    if (outline(c)) {
+        discard;
+        return 0.0f;
+    }
+#else
+    if (!outline(c)) {
+        discard;
+        return 0.0f;
+    }
+#endif
+#endif
     const float depth = depthAt(c, s);
     const float2 middle = float2(c) + 0.5f;
     const float3 p = worldAt(middle, depth);

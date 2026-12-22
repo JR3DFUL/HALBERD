@@ -79,6 +79,7 @@
 
 #include "halberd_shaders/PathTraceLightMSPS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceLightPS.hlsl.spirv.h"
+#include "halberd_shaders/PathTraceLightWholePS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceLightVS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceFilterCS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceTemporalCS.hlsl.spirv.h"
@@ -86,6 +87,7 @@
 #if defined(_WIN32)
 #include "halberd_shaders/PathTraceLightMSPS.hlsl.dxil.h"
 #include "halberd_shaders/PathTraceLightPS.hlsl.dxil.h"
+#include "halberd_shaders/PathTraceLightWholePS.hlsl.dxil.h"
 #include "halberd_shaders/PathTraceLightVS.hlsl.dxil.h"
 #include "halberd_shaders/PathTraceFilterCS.hlsl.dxil.h"
 #include "halberd_shaders/PathTraceTemporalCS.hlsl.dxil.h"
@@ -94,6 +96,7 @@
 #if defined(__APPLE__)
 #include "halberd_shaders/PathTraceLightMSPS.hlsl.metal.h"
 #include "halberd_shaders/PathTraceLightPS.hlsl.metal.h"
+#include "halberd_shaders/PathTraceLightWholePS.hlsl.metal.h"
 #include "halberd_shaders/PathTraceLightVS.hlsl.metal.h"
 #include "halberd_shaders/PathTraceFilterCS.hlsl.metal.h"
 #include "halberd_shaders/PathTraceTemporalCS.hlsl.metal.h"
@@ -214,8 +217,8 @@ struct BuildNode {
     uint32_t first = 0, count = 0;  // triangles (leaf)
 };
 
-constexpr int kBins = 12;
-constexpr uint32_t kLeafMax = 4;
+constexpr int kBins = 16;
+constexpr uint32_t kLeafMax = 2;
 constexpr int kMaxDepth = 28;  // traversal stack is 32 deep
 
 // Binned SAH over `refs` (triangle numbers); `boxes`/`centres` per triangle.
@@ -1294,7 +1297,7 @@ struct Gpu {
     plume::RenderDescriptorSetBuilder light_builder;
     std::unique_ptr<plume::RenderPipelineLayout> light_layout;
     std::unique_ptr<plume::RenderDescriptorSet> light_set;
-    std::unique_ptr<plume::RenderPipeline> light, debug;  // for the targets RT64 has now
+    std::unique_ptr<plume::RenderPipeline> light, debug, light_whole, debug_whole;  // for the targets RT64 has now
     plume::RenderFormat light_format = plume::RenderFormat::UNKNOWN;
     uint32_t light_samples = 0;
     std::unique_ptr<plume::RenderBuffer> light_params;  // upload heap
@@ -1442,12 +1445,14 @@ bool light_pipelines(Gpu& g, plume::RenderFormat format, const plume::RenderMult
     std::unique_ptr<plume::RenderShader> vs = PT_SHADER(device, shader_format, PathTraceLightVS, "VSMain");
     std::unique_ptr<plume::RenderShader> ps = samples.sampleCount > 1 ? PT_SHADER(device, shader_format, PathTraceLightMSPS, "PSMain")
                                                                       : PT_SHADER(device, shader_format, PathTraceLightPS, "PSMain");
-    if (vs == nullptr || ps == nullptr) return false;
-    auto graphics = [&](plume::RenderBlend src, plume::RenderBlend dst) {
+    // (Several samples: only an outline's pixels are lit sample by sample.)
+    std::unique_ptr<plume::RenderShader> whole = samples.sampleCount > 1 ? PT_SHADER(device, shader_format, PathTraceLightWholePS, "PSMain") : nullptr;
+    if (vs == nullptr || ps == nullptr || (samples.sampleCount > 1 && whole == nullptr)) return false;
+    auto graphics = [&](plume::RenderShader* pixel, plume::RenderBlend src, plume::RenderBlend dst) {
         plume::RenderGraphicsPipelineDesc desc;
         desc.pipelineLayout = g.light_layout.get();
         desc.vertexShader = vs.get();
-        desc.pixelShader = ps.get();
+        desc.pixelShader = pixel;
         desc.renderTargetFormat[0] = format;
         desc.renderTargetCount = 1;
         desc.multisampling = samples;
@@ -1466,8 +1471,10 @@ bool light_pipelines(Gpu& g, plume::RenderFormat format, const plume::RenderMult
         return device->createGraphicsPipeline(desc);
     };
     using B = plume::RenderBlend;
-    g.light = graphics(B::DEST_COLOR, B::SRC_COLOR);  // twice their product
-    g.debug = graphics(B::ONE, B::ZERO);
+    g.light = graphics(ps.get(), B::DEST_COLOR, B::SRC_COLOR);  // twice their product
+    g.debug = graphics(ps.get(), B::ONE, B::ZERO);
+    g.light_whole = whole != nullptr ? graphics(whole.get(), B::DEST_COLOR, B::SRC_COLOR) : nullptr;
+    g.debug_whole = whole != nullptr ? graphics(whole.get(), B::ONE, B::ZERO) : nullptr;
     g.light_format = format;
     g.light_samples = samples.sampleCount;
     return g.light && g.debug;
@@ -2066,6 +2073,10 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Result& a, cons
     list->setIndexBuffer(nullptr);
     list->setPipeline(debug ? g.debug.get() : g.light.get());
     list->drawInstanced(3, 1, 0, 0);
+    if (g.light_whole != nullptr) {
+        list->setPipeline(debug ? g.debug_whole.get() : g.light_whole.get());
+        list->drawInstanced(3, 1, 0, 0);
+    }
     list->writeTimestamp(g.light_queries.get(), 1);
 }
 

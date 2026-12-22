@@ -1642,6 +1642,8 @@ void Capturer::object_drawn(uint32_t model) {
     constexpr uint32_t kSlots = 0x70;
     constexpr uint32_t kStar = 0x100CB, kBlueStar = 0x100D2, kCrystal = 0x100CC, kPix = 0x10071, kSpace = 0x3000A, kPopStar = 0x3000B;
     constexpr uint32_t kFlame = 0x10032;  // the enemy that is a flame (kind 28)
+    constexpr uint32_t kSpark = 0x10007;  // the one that is a spark, on chains and rails (kind 6)
+    constexpr uint32_t kSparky = 0x1004E;  // its sparks alone (kind 65)
     if (object_.body) material_valid_ = false;
     object_ = {};
     if (model == 0) return;
@@ -1662,6 +1664,10 @@ void Capturer::object_drawn(uint32_t model) {
             object_.solid = 2.6f;
         } else if (id == kFlame) {
             object_.solid = 4.5f;
+        } else if (id == kSpark) {
+            object_.solid = 3.0f;
+        } else if (id == kSparky) {
+            object_.shapes = 1.5f;
         }
         return;
     }
