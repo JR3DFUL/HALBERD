@@ -395,120 +395,19 @@ namespace halberd {
     void mod_game_kirby(uint8_t* rdram, recomp_context* ctx);  // (exports)
     void mod_set_kirby(uint8_t* rdram, recomp_context* ctx);
     void kirby_looks_frame(uint8_t* rdram);  // once per game update (func_80000510)
+    void kirby_draw_frame(uint8_t* rdram);   // after it (kirby_draw.cpp)
 
     // ------------------------------------------------------------ achievements.cpp
     // Recomp Achievements (RecompLauncher): once per game update, the entry
     // of func_80000510 (gtlMain's stack check). Does nothing off the launcher.
     void achievements_frame(uint8_t* rdram, recomp_context* ctx);
 
-    // ------------------------------------------------------------ coop.cpp
-    // [enhancements] coop: up to three more Kirbys on controllers 2-4 (see coop.cpp).
-    void coop_bind(recomp_func_t* request_track_general, recomp_func_t* despawn, recomp_func_t* kirby_guarded,
-                   recomp_func_t* hud_picture, recomp_func_t* draw_pip, recomp_func_t* change_hp,
-                   recomp_func_t* rect_colour, recomp_func_t* spawn_rect, recomp_func_t* free_shadow,
-                   recomp_func_t* play_music, recomp_func_t* bgm_volume, recomp_func_t* puff,
-                   recomp_func_t* effect, recomp_func_t* effect_end, recomp_func_t* sound,
-                   recomp_func_t* sleep);
-    void coop_gulp_bind(recomp_func_t* dump_star, recomp_func_t* assign_process);  // a Kirby inhaling the other
-    void coop_gulp_anim_bind(recomp_func_t* anim_set, recomp_func_t* anim_step);  // the one inhaled tumbling
-    void coop_colours(uint8_t* rdram);  // once per game update, after kirby_looks_frame
-    void coop_frame(uint8_t* rdram, recomp_context* ctx);  // entry of func_800F61A0
-    void coop_new_game(uint8_t* rdram, recomp_context* ctx);  // entry of func_800A2CE4 (a game from the file select)
-    void coop_thread_ended(uint8_t* rdram);  // a game thread ended (halberd_run_hook): its partner window closed
-    // [enhancements] coop_friendly_fire: func_8010FC30 (a player entry against
-    // an enemy's) and func_801105E8 (a player body hurt).
-    void coop_bind_friendly_fire(recomp_func_t* overlap, recomp_func_t* hurt);
-    // "Around" wraps: run with the wrapped function's original body.
-    void coop_around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // omGUpdateObj
-    void coop_around_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // omGDispatchProc
-    void coop_around_hurt(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_801105E8
-    void coop_around_boarding(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t node);  // a helper's ride waits for Kirby on that node
-    void coop_around_body(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80111574
-    void coop_around_shot(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_801117BC
-    void coop_around_effect(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_80111A04
-    void coop_around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80123354
-    void coop_around_hud_pip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // draw_hp_segment
-    void coop_around_hud_power(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BDAA8
-    void coop_around_hud_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BD6E0
-    void coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_8011D40C
-    void coop_around_crush(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
-    void coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // Kirby's death
-    void coop_around_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // func_800FBA98
-    void coop_around_camera_focus(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800FA5C0
-    void coop_around_camera_limits(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800FA92C
-    void coop_around_door(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80156050_ovl3
-    void coop_around_crystal_pose(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8011E438
-    void coop_around_door_target(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800F9438
-    void coop_around_boss_health(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BC1FC
-    void coop_around_small_tree_hit(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801DDBA4_ovl11
-    void coop_around_goal_game(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_801F0050_ovl10
-    void coop_around_anim_wait(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_800AF27C
-    void coop_around_request_track(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // request_track_general
-    void coop_around_goal_hit(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_801F0EC8_ovl10
-    void coop_around_sleep(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // ohSleep
-    void coop_around_pool_pop(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // HS64_AObjPop, HS64_DObjPop, ...
-    void coop_around_last_boss_made(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801E0A74_ovl17
-    void coop_around_last_boss_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801DBA8C_ovl17
-    void coop_around_hud(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);           // func_800BDD08
-    void coop_around_last_boss_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801DC98C_ovl17
-    void coop_around_heap_reset(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // gtlResetHeap
-    void coop_around_heap_check(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // gtlCheckBuffers
     // Whether an address (physical or 0x80......) is the game's memory: its
-    // 8 MB, or what co-op adds to its pools and frames (coop.cpp).
+    // 8 MB, or what is added to its frames and pools (kirby_draw.cpp, Co-Op).
     inline bool game_ram(uint32_t a) {
         a &= 0x00FFFFFF;
         return a < 0x00800000 || (a >= 0x00810000 && a < 0x00A00000);
     }
-    void coop_around_om_init(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);      // HS64_omInit
-    void coop_around_down_skip(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // (see coop.cpp)
-    void coop_around_bgm_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // auSetBGMVolume
-    // A down's death music on a second sequence player, the level's song held (coop.cpp, "music").
-    void coop_bind_music(recomp_func_t* seqp_new, recomp_func_t* seqp_bank, recomp_func_t* rom_read,
-                         recomp_func_t* cseq_new, recomp_func_t* seqp_seq, recomp_func_t* seqp_play,
-                         recomp_func_t* seqp_stop, recomp_func_t* seqp_vol, recomp_func_t* seqp_priority,
-                         recomp_func_t* voice_vol);
-    void coop_around_play_music(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // play_music
-    void coop_around_audio_frame(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // alAudioFrame
-    void coop_around_seq_handler(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8002901C
-    void coop_around_voice_pull(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // n_alEnvmixerPull
-    void coop_around_seq_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // alCSPSetVol
-    void coop_around_sleep_forever(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // curObjSleepForever
-    void coop_around_hold_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800B1E08
-    void coop_around_contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80110150/B00/FD4
-    void coop_around_show(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800AFBB4: an object shown or hidden
-    void coop_around_request_job(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // request_job
-    void coop_around_scene_model(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80152DB8_ovl6, func_80152EA8_ovl6
-    void coop_around_scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_8015170C_ovl6 and kin
-    void coop_around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_80154D60_ovl6
-    void coop_around_title(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // func_80151CEC_ovl4
-    void coop_around_battle_results(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_80182FE8_ovl5
-    void coop_around_battles(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800A34C8
-    void coop_around_actor_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8019E128_ovl7
-    void coop_around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_800AB2C0
-    void coop_around_gameover_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800AB314
-    void coop_around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // func_800F6AD4
-    // Power stars between the players (coop.cpp, "power stars").
-    void coop_bind_stars(recomp_func_t* combine);
-    void coop_around_model_is(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);       // func_800AA888
-    void coop_around_slot_model_is(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800AA8E4
-    void coop_around_star_old(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // func_801C0588_ovl7, func_801C05E0_ovl7
-    void coop_around_star_gone(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801C06C8_ovl7
-    void coop_around_star_combine(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801A0244_ovl7
-    void coop_bind_flyback_star(recomp_func_t* set_model);  // func_800A9864: the fly-back star's model
-    void coop_bind_star_mix(recomp_func_t* mix);  // func_801BC27C_ovl7 (reqMixStarTrk), called
-    void coop_around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_801A9930_ovl7
-    // Piggyback (coop.cpp, "ride"): func_801529C0_ovl3, Kirby's collision commit.
-    void coop_around_ground(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
-    void coop_bind_ride(recomp_func_t* model_set);  // func_800A9760, an object's model (the Dedede ride's pose)
-    // An enemy catching a Kirby (coop.cpp, "caught"): func_80169430_ovl3; func_8016BD24_ovl3 lets go.
-    void coop_bind_caught(recomp_func_t* let_go);
-    // Partners put beside the lead as they start (coop.cpp, "spots"): func_800F98EC, func_800F9020.
-    void coop_bind_path(recomp_func_t* move, recomp_func_t* point);
-    void coop_around_caught(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
-    void coop_around_stood_on(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_8011E244
-    // King Dedede (coop.cpp, "dedede"): func_800F8560, the area's kind.
-    void coop_around_area_kind(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
-    void coop_around_change_hp(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 
     // Names a code address inside the recompiled code ("func+0x1C"), for
     // crash reports; false if the address is not in it. No allocation.

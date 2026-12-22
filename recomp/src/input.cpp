@@ -509,7 +509,7 @@ void halberd::input_poll() {
 }
 
 namespace {
-// Co-op (coop.cpp): when player 2-4 carries on as the game's player, its
+// Co-op: when player 2-4 carries on as the game's player, its
 // controller and player 1's trade places.
 std::atomic<int> g_lead_player{0};
 // START held by a new lead (the START that brought player 1 back, say) is

@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace halberd {
@@ -104,20 +105,12 @@ struct Settings {
     // ("" for the option) or option (mods.cpp, take_old_settings).
     struct OldModSetting {
         std::string mod, option;
-        double value = 0.0;
+        std::variant<bool, double> value;
         bool operator==(const OldModSetting&) const = default;
     };
     std::vector<OldModSetting> old_mods;
 
-    // Co-op's switch and options, which are [mods] and librecomp's (mods.cpp
-    // copies them here).
     bool infinite_flight = false;       // a cheat of HALBERD's own (cheats.cpp): puffed up, Kirby never tires (game_code.cpp)
-    bool coop = false;                  // a second Kirby on controller 2 (coop.cpp)
-    int coop_boss_scale = 100;          // co-op: % of a boss's own health added per extra player
-    bool coop_deaths_use_lives = true;  // co-op: a Kirby going down costs a life (none left: back with half the health)
-    bool coop_leave_on_unplug = false;  // co-op: a player whose controller is unplugged leaves
-    bool coop_friendly_fire = false;    // co-op: a Kirby's ability attacks hurt the other Kirby
-    int coop_flight_exhaustion = 100;   // co-op: % of a floating Kirby's tiring added per Kirby on its head (coop.cpp, "ride")
 
     // [enhancements]
     bool remove_black_border = false;   // zoom the black frame out of view (border_zoom.cpp)

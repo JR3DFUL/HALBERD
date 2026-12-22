@@ -725,26 +725,28 @@ private:
             s_.infinite_flight = s_.infinite_flight && on;  // (it was part of it)
             bool crystals = false;
             get_bool(e, "crystal_tracker", crystals);
-            s_.old_mods = {{"halberd_kirby_tweaks", "", on ? 1.0 : 0.0}, {"halberd_kirby_tweaks", "speed", speed},
-                           {"halberd_crystal_tracker", "", crystals ? 1.0 : 0.0}};
+            s_.old_mods = {{"halberd_kirby_tweaks", "", on}, {"halberd_kirby_tweaks", "speed", speed},
+                           {"halberd_crystal_tracker", "", crystals}};
         }
         known_.insert("enhancements.widescreen_objects");  // older files: now always on
         known_.insert("enhancements.menus_4_3");  // older files: menus are always widescreen now
         known_.insert("enhancements.cutscenes_4_3");  // older files: cutscenes always keep their 4:3 picture now
-        get_bool(e, "coop", s_.coop);
-        {
-            bool old = true;  // older files' coop_boss_health = false: no scaling
-            get_bool(e, "coop_boss_health", old);
-            if (!old) s_.coop_boss_scale = 0;
+        {  // and Co-Op
+            bool coop = false, friendly_fire = false;
+            bool scaled = true, tire = true;  // (at first there were no numbers for these two)
+            get_bool(e, "coop", coop);
+            get_bool(e, "coop_friendly_fire", friendly_fire);
+            get_bool(e, "coop_boss_health", scaled);
+            get_bool(e, "coop_riders_tire", tire);
+            int boss_health = scaled ? 100 : 0, exhaustion = tire ? 100 : 0;
+            get_int(e, "coop_boss_scale", boss_health, 0, 400);
+            get_int(e, "coop_flight_exhaustion", exhaustion, 0, 400);
+            const std::string id = "halberd_co_op";
+            s_.old_mods.push_back({id, "", coop});
+            s_.old_mods.push_back({id, "friendly_fire", friendly_fire});
+            s_.old_mods.push_back({id, "boss_health", static_cast<double>(boss_health)});
+            s_.old_mods.push_back({id, "flight_exhaustion", static_cast<double>(exhaustion)});
         }
-        get_int(e, "coop_boss_scale", s_.coop_boss_scale, 0, 400);
-        get_bool(e, "coop_friendly_fire", s_.coop_friendly_fire);
-        {
-            bool old = true;  // older files' coop_riders_tire = false: no exhaustion
-            get_bool(e, "coop_riders_tire", old);
-            if (!old) s_.coop_flight_exhaustion = 0;
-        }
-        get_int(e, "coop_flight_exhaustion", s_.coop_flight_exhaustion, 0, 400);
         bool cutscenes = true;  // older files' coop_cutscenes: partners are always in cutscenes now
         get_bool(e, "coop_cutscenes", cutscenes);
         get_bool(e, "remove_black_border", s_.remove_black_border);

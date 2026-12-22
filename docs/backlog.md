@@ -25,13 +25,13 @@ Known, not started
 Next, in this order
 1. Done: Speed is normal in every move the game makes for Kirby.
 2. Path tracing.
-3. The included mods as real mod files, made with the tools Kirby 64 modders use. All but Co-Op are.
+3. Done: each included mod is all in its own folder.
 4. The Japanese version of the game (needs a dump of it to build and test with).
 5. Asset packs: a page for texture packs (RT64's format) with a switch and order for each,
    and dumping textures while playing. Models after that.
 
 Later
 - Custom levels, mod option pages for more types.
-- Split `coop.cpp` by section; one list of HALBERD's memory areas.
+- Split Co-Op's `co_op.cpp` by section; one list of HALBERD's memory areas.
 
 Release notes (`docs/releases`): only what changed since the last release, no feature list.

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: each player's Kirby colours, for coop.cpp, which draws them, and mods.
+// halberd-recomp: each player's Kirby colours, for kirby_draw.cpp, which draws them, and mods.
 //
 // Kirby 64 has four Kirbys, pink, yellow, green and blue, in the minigames
 // (100-Yard Hop, Bumper Crop Bump, Checkerboard Chase): model 0x300B8 with

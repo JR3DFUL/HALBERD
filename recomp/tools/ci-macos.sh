@@ -40,6 +40,7 @@
 set -euo pipefail
 
 RECOMP=$(cd "$(dirname "$0")/.." && pwd)
+included_mods() { (cd "$RECOMP/mods" && for m in */mod.json; do echo "$1$m"; done); }
 ROOT=$(cd "$RECOMP/.." && pwd)
 DEPS=${1:-$ROOT/third_party}
 BUILD=${2:-$RECOMP/build-ci}
@@ -190,7 +191,7 @@ step "cmake --install"
 cmake --install "$BUILD" --prefix "$WORK/prefix"
 for f in bin/halberd-recomp share/doc/halberd-recomp/README.md share/doc/halberd-recomp/COPYING \
          share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt \
-         share/halberd-recomp/mods/co-op/mod.json share/halberd-recomp/cheats/crystals.toml share/halberd-recomp/filters/texture/scalefx.slangp share/halberd-recomp/filters/screen/crt-lottes.slangp \
+         $(included_mods share/halberd-recomp/mods/) share/halberd-recomp/cheats/crystals.toml share/halberd-recomp/filters/texture/scalefx.slangp share/halberd-recomp/filters/screen/crt-lottes.slangp \
          ${LIBRASHADER:+bin/librashader.dylib share/doc/halberd-recomp/licenses/librashader.txt}; do
   [ -e "$WORK/prefix/$f" ] || fail "not installed: $f"
 done
@@ -204,7 +205,7 @@ pkg=$(ls "$WORK"/pkg/HALBERD-v*-macOS-*.zip)
 mkdir "$WORK/pkgx" && ditto -x -k "$pkg" "$WORK/pkgx"
 APP=$WORK/pkgx/HALBERD.app
 for f in HALBERD.app/Contents/MacOS/halberd-recomp HALBERD.app/Contents/Info.plist recomplauncher.json README.txt COPYING \
-         HALBERD.app/Contents/Resources/mods/co-op/mod.json HALBERD.app/Contents/Resources/cheats/crystals.toml HALBERD.app/Contents/Resources/filters/texture/scalefx.slangp HALBERD.app/Contents/Resources/filters/screen/crt-lottes.slangp \
+         $(included_mods HALBERD.app/Contents/Resources/mods/) HALBERD.app/Contents/Resources/cheats/crystals.toml HALBERD.app/Contents/Resources/filters/texture/scalefx.slangp HALBERD.app/Contents/Resources/filters/screen/crt-lottes.slangp \
          ${LIBRASHADER:+HALBERD.app/Contents/Frameworks/librashader.dylib licenses/librashader.txt}; do
   [ -e "$WORK/pkgx/$f" ] || fail "not in the package: $f"
 done

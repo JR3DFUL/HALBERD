@@ -43,6 +43,7 @@
 // contributors).
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -58,6 +59,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "rabbitizer.hpp"
@@ -78,7 +80,9 @@
 #include <setjmp.h>
 
 #include "halberd.hpp"
+#include "kirby_draw.hpp"
 #include "menu.hpp"
+#include "native_mods.hpp"
 #include "path_trace.hpp"
 #include "settings.hpp"
 
@@ -216,14 +220,15 @@ struct EntryHook {
 void hook_update(uint8_t* rdram, recomp_context* ctx) {
     halberd::achievements_frame(rdram, ctx);
     halberd::kirby_looks_frame(rdram);
-    halberd::coop_colours(rdram);
+    for (const halberd::NativeMod& m : halberd::native_mods()) {
+        if (m.update != nullptr) m.update(rdram);
+    }
+    halberd::kirby_draw_frame(rdram);
     halberd::menu_hold_game();
 }
 constexpr EntryHook kEntryHooks[] = {
     {"dma_overlay_load", hook_dma_overlay_load},
     {"game_tick", hook_test_attach},  // HALBERD_TEST_* aids (test_aids.cpp)
-    {"func_800F61A0", halberd::coop_frame},  // a level frame, before its objects update (coop.cpp)
-    {"func_800A2CE4", halberd::coop_new_game},  // a game from the file select (coop.cpp: no one carries a power)
     {"func_80003DC0", halberd::input_sync_game_ports},  // the game's players from its ports, each frame (input.cpp)
     {"func_80170D88_ovl3", hook_infinite_flight},       // puffed-up Kirby, each frame (above)
     {"fatal_printf", hook_fatal_printf},  // (above)
@@ -233,7 +238,7 @@ constexpr EntryHook kEntryHooks[] = {
 // Run a host function instead of a game function: `hook` (when it returns
 // false the game function runs as usual), or `around`, which gets the
 // registers and the game function's body to run when it wants.
-using AroundFunc = void(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+using halberd::AroundFunc;
 struct Wrap {
     const char* func;
     int (*hook)(uint8_t* rdram);
@@ -243,10 +248,10 @@ void around_sky_layers(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origi
 void around_particles(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);   // below
 void around_wipe(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);        // below
 // The game's cutscene player, which returns when the cutscene is over: no
-// in-between frames meanwhile (interp_guard.cpp), and co-op's partner in it.
+// in-between frames meanwhile (interp_guard.cpp).
 void around_cutscene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     halberd::set_cutscene_playing(true);
-    halberd::coop_around_cutscene(rdram, ctx, original);  // (co-op: player 2 beside Kirby)
+    original(rdram, ctx);
     halberd::set_cutscene_playing(false);
 }
 // The planet select's camera and space play one long animation: one planet
@@ -266,12 +271,7 @@ void around_planet_move(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
     g_planet_middle = ctx->r5 == 0 && on;
     original(rdram, ctx);
 }
-// The helpers that wait for Kirby on a node of the path (co-op: any player).
-template <uint32_t kNode>
-void around_boarding(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    halberd::coop_around_boarding(rdram, ctx, original, kNode);
-}
-
+// (Kirby's colours are kirby_draw.cpp's; mods in C++ bring their own.)
 constexpr Wrap kWraps[] = {
     {"func_80154D60_ovl6", nullptr, around_cutscene},  // a cutscene plays
     {"func_80159A54_ovl4", halberd_test_warp_world, nullptr},  // HALBERD_WARP
@@ -279,105 +279,8 @@ constexpr Wrap kWraps[] = {
     {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
     {"func_8009E8F4", nullptr, around_particles},   // the 2D effects (widescreen)
     {"func_800BB98C", nullptr, around_wipe},        // the star wipe (widescreen)
-    {"func_800A34C8", nullptr, halberd::coop_around_battles},  // the Boss Battles
-    // co-op (coop.cpp)
-    {"omGUpdateObj", nullptr, halberd::coop_around_update},
-    {"omGDispatchProc", nullptr, halberd::coop_around_process},
-    {"func_801105E8", nullptr, halberd::coop_around_hurt},
-    {"func_80111574", nullptr, halberd::coop_around_body},
-    {"func_801117BC", nullptr, halberd::coop_around_shot},
-    {"func_80111A04", nullptr, halberd::coop_around_effect},
-    {"func_80123354", nullptr, halberd::coop_around_draw},
-    {"func_801F2964_ovl10", nullptr, halberd::coop_around_draw},  // (Kirby in the goal room's game)
-    {"func_80228C44_ovl19", nullptr, around_boarding<10>},  // Waddle Dee's log raft
-    {"func_802284EC_ovl19", nullptr, around_boarding<5>},   // his sled
-    {"func_8021F0A4_ovl19", nullptr, around_boarding<10>},  // a helper's scene: 3-3's launch platform
-    {"func_80222038_ovl19", nullptr, around_boarding<6>},
-    {"func_80222CE0_ovl19", nullptr, around_boarding<5>},
-    {"draw_hp_segment", nullptr, halberd::coop_around_hud_pip},
-    {"func_800BDAA8", nullptr, halberd::coop_around_hud_power},
-    {"func_800BDD08", nullptr, halberd::coop_around_hud},  // the HUD's tick
-    {"func_800BD6E0", nullptr, halberd::coop_around_hud_tick},  // the HUD's health tick
-    {"func_8011D40C", nullptr, halberd::coop_around_lost},
-    {"func_801212A4", nullptr, halberd::coop_around_crush},  // Kirby squeezed between two walls
-    {"func_80176490_ovl3", nullptr, halberd::coop_around_death},   // Kirby's death in a level
-    {"func_801DC460_ovl17", nullptr, halberd::coop_around_death},  // and in the last boss's fight
-    {"func_801E0A74_ovl17", nullptr, halberd::coop_around_last_boss_made},
-    {"func_801DC98C_ovl17", nullptr, halberd::coop_around_last_boss_camera},
-    {"func_801DBA8C_ovl17", nullptr, halberd::coop_around_last_boss_tick},  // Kirby's frame there
     {"func_80159828_ovl4", nullptr, around_planets},  // the planet select starts
     {"func_80158E98_ovl4", nullptr, around_planet_move},  // the planet select: on to another planet
-    {"func_800FBA98", nullptr, halberd::coop_around_camera},  // a level's camera
-    {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},
-    {"func_800FA92C", nullptr, halberd::coop_around_camera_limits},  // the camera's eye and look-at point
-    {"func_80156050_ovl3", nullptr, halberd::coop_around_door},  // Kirby going into a door
-    {"func_8011E438", nullptr, halberd::coop_around_crystal_pose},  // a boss's crystal taken: the pose
-    {"func_800F9438", nullptr, halberd::coop_around_door_target},  // where the door on Kirby's path leads
-    {"func_800BC1FC", nullptr, halberd::coop_around_boss_health},  // a boss's health bar starts
-    {"func_801DDBA4_ovl11", nullptr, halberd::coop_around_small_tree_hit},  // hits on Whispy Woods' small trees
-    {"func_801F0050_ovl10", nullptr, halberd::coop_around_goal_game},  // the goal room's game
-    {"func_800AF27C", nullptr, halberd::coop_around_anim_wait},
-    {"request_track_general", nullptr, halberd::coop_around_request_track},
-    {"func_801F0EC8_ovl10", nullptr, halberd::coop_around_goal_hit},  // the goal game's prize under a Kirby
-    {"ohSleep", nullptr, halberd::coop_around_sleep},
-    {"HS64_AObjPop", nullptr, halberd::coop_around_pool_pop},  // (larger pools for more Kirbys)
-    {"HS64_DObjPop", nullptr, halberd::coop_around_pool_pop},
-    {"HS64_MObjPop", nullptr, halberd::coop_around_pool_pop},
-    {"HS64_OMMtxPop", nullptr, halberd::coop_around_pool_pop},
-    {"HS64_GObjProcessPop", nullptr, halberd::coop_around_pool_pop},
-    {"HS64_GObjThreadPop", nullptr, halberd::coop_around_pool_pop},
-    {"HS64_GetGObjThreadStack", nullptr, halberd::coop_around_pool_pop},
-    {"HS64_omInit", nullptr, halberd::coop_around_om_init},
-    {"gtlResetHeap", nullptr, halberd::coop_around_heap_reset},
-    {"gtlCheckBuffers", nullptr, halberd::coop_around_heap_check},
-    {"func_8011DA34", nullptr, halberd::coop_around_down_skip},
-    {"func_800A7EB4", nullptr, halberd::coop_around_down_skip},
-    {"auFunc80020C88", nullptr, halberd::coop_around_down_skip},
-    {"func_80176398_ovl3", nullptr, halberd::coop_around_down_skip},
-    {"func_800BB498", nullptr, halberd::coop_around_down_skip},
-    {"func_800BB468", nullptr, halberd::coop_around_down_skip},
-    {"auSetBGMVolume", nullptr, halberd::coop_around_bgm_volume},
-    {"play_music", nullptr, halberd::coop_around_play_music},  // (a down's death music, see coop.cpp's "music")
-    {"alAudioFrame", nullptr, halberd::coop_around_audio_frame},
-    {"func_8002901C", nullptr, halberd::coop_around_seq_handler},  // a sequence player's event handler
-    {"n_alEnvmixerPull", nullptr, halberd::coop_around_voice_pull},
-    {"alCSPSetVol", nullptr, halberd::coop_around_seq_volume},
-    {"curObjSleepForever", nullptr, halberd::coop_around_sleep_forever},
-    {"func_800B1E08", nullptr, halberd::coop_around_hold_process},  // an object's process held or let go (by its slot)
-    {"func_80110150", nullptr, halberd::coop_around_contact},  // an object's checks against the players' hit lists (enemies, power stars)
-    {"func_80110B00", nullptr, halberd::coop_around_contact},
-    {"func_80110FD4", nullptr, halberd::coop_around_contact},
-    {"func_800AFBB4", nullptr, halberd::coop_around_show},  // an object shown or hidden (never the gulp's stand-in star)
-    {"request_job", nullptr, halberd::coop_around_request_job},
-    // (story cutscenes: player 2 beside Kirby)
-    {"func_80152DB8_ovl6", nullptr, halberd::coop_around_scene_model},  // a cutscene actor made, with its model
-    {"func_80152EA8_ovl6", nullptr, halberd::coop_around_scene_model},  // a cutscene actor's model set
-    {"func_8015170C_ovl6", nullptr, halberd::coop_around_scene_draw},   // a cutscene actor's draws
-    {"func_8015198C_ovl6", nullptr, halberd::coop_around_scene_draw},
-    {"func_801524C8_ovl6", nullptr, halberd::coop_around_scene_draw},
-    {"func_80152B28_ovl6", nullptr, halberd::coop_around_scene_draw},
-    {"func_80152B9C_ovl6", nullptr, halberd::coop_around_scene_draw},
-    {"func_80152C10_ovl6", nullptr, halberd::coop_around_scene_draw},
-    {"func_80152C84_ovl6", nullptr, halberd::coop_around_scene_draw},
-    {"func_80151CEC_ovl4", nullptr, halberd::coop_around_title},       // the logos or the title screen (co-op: the players' Kirbys)
-    {"func_80182FE8_ovl5", nullptr, halberd::coop_around_battle_results},  // the Boss Battles' results (the same)
-    {"func_8019E128_ovl7", nullptr, halberd::coop_around_actor_draw},  // an enemy's or a boss's draw (Kirby among the last boss's)
-    {"func_800AB2C0", nullptr, halberd::coop_around_title_draw},       // a model's draw (the title's Kirby among them)
-    {"func_800AB314", nullptr, halberd::coop_around_gameover_draw},   // a model's draw (the game over's cast among them)
-    {"func_800F6AD4", nullptr, halberd::coop_around_level_run},       // a level's run (co-op: everyone in at its start)
-    // (power stars; their hit tests are coop_around_contact's, above)
-    {"func_800AA888", nullptr, halberd::coop_around_model_is},       // Kirby's model is that one
-    {"func_800AA8E4", nullptr, halberd::coop_around_slot_model_is},  // a slot's model is that one
-    {"func_801C0588_ovl7", nullptr, halberd::coop_around_star_old},  // a power star no longer the newest bursts
-    {"func_801C05E0_ovl7", nullptr, halberd::coop_around_star_old},
-    {"func_801C06C8_ovl7", nullptr, halberd::coop_around_star_gone},
-    {"func_801A0244_ovl7", nullptr, halberd::coop_around_star_combine},  // what a thrown star makes with what it hits
-    {"func_801A9930_ovl7", nullptr, halberd::coop_around_held},  // a held thing's update: a held-up star a thrown thing met
-    {"func_801529C0_ovl3", nullptr, halberd::coop_around_ground},  // Kirby's collision commit: a rider on a head (piggyback)
-    {"func_80169430_ovl3", nullptr, halberd::coop_around_caught},  // an enemy catches a Kirby
-    {"func_8011E244", nullptr, halberd::coop_around_stood_on},  // the moving piece Kirby stands on (3-3's logs)
-    {"func_800F8560", nullptr, halberd::coop_around_area_kind},  // the area's kind: a partner's start in a Dedede area is a plain one
-    {"change_kirby_hp", nullptr, halberd::coop_around_change_hp},  // a hit on a helper's ride
 };
 
 // Game functions the hook functions call, resolved when the code is built.
@@ -528,7 +431,7 @@ void around_wipe(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
 // its tile's wrap (pieces_of, recentre).
 namespace sky {
 
-constexpr uint32_t kRingBase = 0x00A30000, kRingEnd = 0x00A3E000;  // physical, after coop.cpp's spare AObjs (0x00A26000-0x00A30000)
+constexpr uint32_t kRingBase = 0x00A30000, kRingEnd = 0x00A3E000;  // physical, after co-op's spare pools
 constexpr uint32_t kVp = kRingBase, kProj = kRingBase + 0x10, kLists = kRingBase + 0x80;
 constexpr uint32_t kF3dex2Text = 0x00039E90, kF3dex2Data = 0x00041FF0;  // gspF3DEX2_fifo
 constexpr uint32_t kS2dex2Text = 0x0003C3B0, kS2dex2Data = 0x00042800;  // gspS2DEX2_fifo
@@ -1200,6 +1103,31 @@ std::vector<bool> g_hook_missing;
 
 void run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot);
 
+// Several wraps of one function: each is given the next as the function to
+// run, the last the game's own.
+struct Link {
+    AroundFunc* around;
+    size_t slot;            // of the function
+    recomp_func_t* next;    // nullptr: its own body
+};
+std::vector<Link> g_links;
+std::vector<recomp_func_t*> g_wrap_next;  // slot -> what its wrap runs, nullptr the function's body
+constexpr size_t kMostLinks = 64;
+template <size_t N>
+void run_link(uint8_t* rdram, recomp_context* ctx) {
+    const Link& l = g_links[N];
+    l.around(rdram, ctx, l.next != nullptr ? l.next : g_wrap_original[l.slot]);
+}
+constexpr auto kLinkFuncs = []<size_t... N>(std::index_sequence<N...>) {
+    return std::array<recomp_func_t*, sizeof...(N)>{run_link<N>...};
+}(std::make_index_sequence<kMostLinks>{});
+
+void mods_thread_ended(uint8_t* rdram) {
+    for (const halberd::NativeMod& m : halberd::native_mods()) {
+        if (m.thread_ended != nullptr) m.thread_ended(rdram);
+    }
+}
+
 void halberd_run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
     bool terminated = false;
     try {
@@ -1208,7 +1136,7 @@ void halberd_run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
         terminated = true;
     }
     if (terminated) {
-        halberd::coop_thread_ended(rdram);  // (a co-op partner's window this thread opened)
+        mods_thread_ended(rdram);
         if (t_thread_base != nullptr) {
             HALBERD_LONGJMP(*t_thread_base);
         }
@@ -1230,7 +1158,7 @@ void halberd_pause_self(uint8_t* rdram) {
         terminated = true;
     }
     if (terminated) {
-        halberd::coop_thread_ended(rdram);  // (a co-op partner's window this thread opened)
+        mods_thread_ended(rdram);
         if (t_thread_base != nullptr) {
             HALBERD_LONGJMP(*t_thread_base);
         }
@@ -1304,7 +1232,7 @@ void run_hook(uint8_t* rdram, recomp_context* ctx, size_t slot) {
         fatal("the game called " + g_hook_func[slot] + ", a libultra function the runtime does not provide");
     }
     if (g_wrap_around[slot] != nullptr) {
-        g_wrap_around[slot](rdram, ctx, g_wrap_original[slot]);
+        g_wrap_around[slot](rdram, ctx, g_wrap_next[slot] != nullptr ? g_wrap_next[slot] : g_wrap_original[slot]);
         return;
     }
     if (g_wrap_hook[slot] != nullptr) {
@@ -1638,6 +1566,8 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_wrap_hook.clear();
     g_wrap_around.clear();
     g_wrap_original.clear();
+    g_wrap_next.clear();
+    g_links.clear();
     g_hook_func.clear();
     g_hook_missing.clear();
     auto add_slot = [&](size_t func_index, HookFunc* hook, int (*wrap)(uint8_t*), bool missing = false,
@@ -1649,6 +1579,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
         g_wrap_hook.push_back(wrap);
         g_wrap_around.push_back(around);
         g_wrap_original.push_back(nullptr);
+        g_wrap_next.push_back(nullptr);
     };
     size_t entry_index = SIZE_MAX;
     for (size_t i = 0; i < context.functions.size(); i++) {
@@ -1781,6 +1712,32 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
         if (!split_body(w.func)) return false;
         add_slot(context.functions_by_name.at(w.func), nullptr, w.hook, false, w.around);
     }
+    // Kirby's colours, then the mods in C++, each outside what is there.
+    auto add_wrap = [&](const halberd::GameWrap& w) -> bool {
+        const auto at = std::find(g_hook_func.begin(), g_hook_func.end(), w.func);
+        if (at == g_hook_func.end()) {
+            if (!split_body(w.func)) return false;
+            add_slot(context.functions_by_name.at(w.func), nullptr, nullptr, false, w.around);
+            return true;
+        }
+        const size_t slot = static_cast<size_t>(at - g_hook_func.begin());
+        if (g_wrap_around[slot] == nullptr || g_links.size() >= kMostLinks) {
+            why = std::string(w.func) + " cannot be hooked again";
+            return false;
+        }
+        g_links.push_back({g_wrap_around[slot], slot, g_wrap_next[slot]});
+        g_wrap_next[slot] = kLinkFuncs[g_links.size() - 1];
+        g_wrap_around[slot] = w.around;
+        return true;
+    };
+    for (const halberd::GameWrap& w : halberd::kirby_draw::wraps()) {
+        if (!add_wrap(w)) return false;
+    }
+    for (const halberd::NativeMod& m : halberd::native_mods()) {
+        for (const halberd::GameWrap& w : m.wraps) {
+            if (!add_wrap(w)) return false;
+        }
+    }
 
     // Functions only reached by a jal into a section's unnamed code (N64Recomp
     // calls them statics): find them with the C generator, as the tool does,
@@ -1869,27 +1826,9 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_func_80020BB8 = only_func_at(0x80020BB8);
     g_func_800A2C80 = only_func_at(0x800A2C80);
     g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
-    halberd::coop_bind(only_func_at(0x800AEC08), only_func_at(0x800B1900), only_func_at(0x801103C4),
-                       only_func_at(0x800A8BAC), only_func_at(0x800BD0E8), only_func_at(0x800BBFE0),
-                       only_func_at(0x800A5744), only_func_at(0x800A5A14), only_func_at(0x800FF1CC),
-                       only_func_at(0x800A75B0), only_func_at(0x80020998), only_func_at(0x800FD754),
-                       only_func_at(0x800A8234), only_func_at(0x800A22D4), only_func_at(0x800A7678),
-                       only_func_at(0x8000B6BC));
-    halberd::coop_bind_friendly_fire(only_func_at(0x8010FC30), only_func_at(0x801105E8));
-    halberd::coop_gulp_bind(only_func_at(0x801BBFE4), only_func_at(0x800B1EC8));  // the dump star, assign_new_process_entry
-    halberd::coop_gulp_anim_bind(only_func_at(0x800A9F98), only_func_at(0x8000E324));  // func_800A9F98, animUpdateModelTreeAnimation
-    halberd::coop_bind_stars(only_func_at(0x8011E1E8));
-    halberd::coop_bind_flyback_star(only_func_at(0x800A9864));  // func_800A9864
-    halberd::coop_bind_star_mix(only_func_at(0x801BC27C));  // func_801BC27C_ovl7, reqMixStarTrk
-    halberd::coop_bind_caught(only_func_at(0x8016BD24));  // func_8016BD24_ovl3: Kirby let go by an enemy
-    halberd::coop_bind_path(only_func_at(0x800F98EC), only_func_at(0x800F9020));  // along a slot's path, a point of it
-    halberd::coop_bind_ride(only_func_at(0x800A9760));  // func_800A9760: an object's model (piggyback)
-    // func_800296C0 (alCSPNew), func_8002CEC0 (alCSPSetBank), auRomRead, alCSeqNew, alCSPSetSeq, alCSPPlay,
-    // func_8002D180 (alCSPStop), alCSPSetVol, n_alCSPSetChlPriority, n_alSynSetVol
-    halberd::coop_bind_music(only_func_at(0x800296C0), only_func_at(0x8002CEC0), only_func_at(0x8001E724),
-                             only_func_at(0x80025B74), only_func_at(0x8002CD60), only_func_at(0x8002D0A0),
-                             only_func_at(0x8002D180), only_func_at(0x8002CF00), only_func_at(0x800232B0),
-                             only_func_at(0x8002D250));
+    for (const halberd::NativeMod& m : halberd::native_mods()) {
+        if (m.bind != nullptr) m.bind(only_func_at);
+    }
     if (g_func_80020EB4 == nullptr || g_func_80020BB8 == nullptr || g_func_800A2C80 == nullptr ||
         g_func_HS64_PerspectiveF == nullptr) {
         why = "a function the hooks call is missing from the symbol file";

@@ -230,6 +230,10 @@ if (NOT _sdl2_prefixed)
     endforeach()
 endif()
 
+# Mods written in C++ (src/native_mods.hpp): a folder's code is in the program
+# if the folder is there.
+file(GLOB HALBERD_MOD_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/mods/*/src/*.cpp")
+
 add_executable(halberd-recomp
     src/main.cpp
     src/app_state.cpp
@@ -241,8 +245,10 @@ add_executable(halberd-recomp
     src/rt64_context.cpp
     src/s2dex_bg_copy.cpp
     src/texture_filter.cpp
-    src/coop.cpp
     src/kirby_looks.cpp
+    src/kirby_draw.cpp
+    src/native_mods.cpp
+    ${HALBERD_MOD_SOURCES}
     src/mod_exports.cpp
     src/achievements.cpp
     src/border_zoom.cpp

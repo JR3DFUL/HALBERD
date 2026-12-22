@@ -62,6 +62,7 @@
 #include "ultramodern/ultramodern.hpp"
 
 #include "halberd.hpp"
+#include "native_mods.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -75,15 +76,15 @@ const std::string kModGame = halberd::kModGameId;
 struct Included {
     std::string id;
     fs::path folder;    // its name
-    bool code = false;  // of its own
+    bool code = false;  // of its own, which librecomp loads (else it is in the program: native_mods.hpp)
     std::atomic<bool> on{false};  // for the game's thread
 };
 std::list<Included> g_included;
 
-// Those whose code is in the program.
-constexpr const char* kCoop = "halberd_co_op";
 constexpr std::pair<const char*, const char*> kRenamed[] = {{"halberd_kirbys_movement", "halberd_kirby_tweaks"}};  // ids, before and now
 constexpr const char* kRenamedFolder = "kirbys-movement";  // the first's
+
+std::atomic<uint32_t> g_changes{0};  // (mods_changes)
 
 std::mutex g_mutex;  // the lists below (the menu's thread, the game's)
 std::vector<halberd::ModInfo> g_mods;
@@ -394,55 +395,28 @@ std::string patch_into(std::span<const uint8_t> rom, const std::vector<char>& pa
     return "";
 }
 
-double number(const char* mod, const char* option, double otherwise) {
-    const auto v = rm::get_mod_config_value(mod, option);
-    const double* d = std::get_if<double>(&v);
-    return d != nullptr && std::isfinite(*d) ? *d : otherwise;
-}
-
-bool flag(const char* mod, const char* option, bool otherwise) {
-    const auto v = rm::get_mod_config_value(mod, option);
-    const bool* b = std::get_if<bool>(&v);
-    return b != nullptr ? *b : otherwise;
-}
-
 bool on(const char* mod) {
     const bool* s = setting(mod);
     if (s == nullptr || !*s) return false;
     return std::any_of(g_mods.begin(), g_mods.end(), [&](const halberd::ModInfo& m) { return m.id == mod; });
 }
 
-// The included mods' switches and options, into the settings their code reads.
+// A switch or an option changed: the included mods' switches, for the game's thread.
 void apply_included() {
     for (Included& m : g_included) m.on.store(on(m.id.c_str()));
-    halberd::Settings& s = halberd::settings_for_menu();
-    const halberd::Settings& d = halberd::default_settings();
-    s.coop = on(kCoop);
-    s.coop_deaths_use_lives = flag(kCoop, "deaths_use_lives", d.coop_deaths_use_lives);
-    s.coop_leave_on_unplug = flag(kCoop, "leave_on_unplug", d.coop_leave_on_unplug);
-    s.coop_boss_scale = static_cast<int>(std::clamp(std::lround(number(kCoop, "boss_health", d.coop_boss_scale)), 0l, 400l));
-    s.coop_friendly_fire = flag(kCoop, "friendly_fire", d.coop_friendly_fire);
-    s.coop_flight_exhaustion = static_cast<int>(std::clamp(std::lround(number(kCoop, "flight_exhaustion", d.coop_flight_exhaustion)), 0l, 400l));
+    g_changes++;
 }
 
 // Settings written before the included mods were mods ([enhancements]).
 void take_old_settings(const std::string& id) {
     const halberd::Settings& s = halberd::settings();
-    if (id == kCoop) {
-        set_setting(id, s.coop);
-        rm::set_mod_config_value(id, "deaths_use_lives", s.coop_deaths_use_lives);
-        rm::set_mod_config_value(id, "boss_health", static_cast<double>(s.coop_boss_scale));
-        rm::set_mod_config_value(id, "friendly_fire", s.coop_friendly_fire);
-        rm::set_mod_config_value(id, "flight_exhaustion", static_cast<double>(s.coop_flight_exhaustion));
-        return;
-    }
     set_setting(id, false);
     for (const auto& old : s.old_mods) {
         if (old.mod != id) continue;
         if (old.option.empty()) {
-            set_setting(id, old.value != 0.0);
+            set_setting(id, std::get<bool>(old.value));
         } else {
-            rm::set_mod_config_value(id, old.option, old.value);
+            std::visit([&](auto v) { rm::set_mod_config_value(id, old.option, v); }, old.value);
         }
     }
     for (const auto& [before, now] : kRenamed) {
@@ -699,8 +673,26 @@ std::vector<std::string> halberd::mods_load_order() {
     return ids;
 }
 
+uint32_t halberd::mods_changes() {
+    return g_changes.load();
+}
+
+double halberd::mod_number(const std::string& id, const char* option, double otherwise) {
+    const auto v = rm::get_mod_config_value(id, option);
+    const double* d = std::get_if<double>(&v);
+    return d != nullptr && std::isfinite(*d) ? *d : otherwise;
+}
+
+bool halberd::mod_flag(const std::string& id, const char* option, bool otherwise) {
+    const auto v = rm::get_mod_config_value(id, option);
+    const bool* b = std::get_if<bool>(&v);
+    return b != nullptr ? *b : otherwise;
+}
+
 bool halberd::included_mod_on(const std::string& id) {
     if (const Included* m = included(id); m != nullptr) return m->on.load();
+    const auto& native = native_mods();
+    if (std::any_of(native.begin(), native.end(), [&](const NativeMod& m) { return m.id == id; })) return false;  // (its folder is not here)
     return true;  // (another's code is only loaded while it is on)
 }
 

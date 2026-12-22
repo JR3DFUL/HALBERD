@@ -84,9 +84,12 @@ save.
 To add Kirby colors or change them, edit `mods/kirby-colors/colors.txt` in the data folder and restart.
 Your changes stay when HALBERD is updated.
 
-The included mods are the folders in `recomp/mods`, each with its code in `src`. After changing one, run
-`recomp/mod-api/build.sh <folder>` and commit what it makes. What a mod can use of HALBERD is in
-`recomp/mod-api/halberd_mod.h`. Co-Op's code is still part of the program.
+The included mods are the folders in `recomp/mods`, each with its code in `src`. Without its folder a mod
+is gone from HALBERD, and the others still work. After changing one, run `recomp/mod-api/build.sh <folder>`
+and commit what it makes. What a mod can use of HALBERD is in `recomp/mod-api/halberd_mod.h`.
+
+Co-Op is written in C++ instead: its `src` is compiled into the program when HALBERD is built
+(`src/native_mods.hpp`), so after changing or removing it, build HALBERD again.
 
 ## Cheats
 
@@ -156,9 +159,9 @@ Each file in `src/` starts with a comment that explains how it works.
 | `main.cpp` | Startup, command line, window, crash reports |
 | `game_code.cpp` | Recompiles the game and connects HALBERD's hooks |
 | `rt64_context.cpp` | Drawing, through RT64 |
-| `coop.cpp` | Co-op |
-| `boss_battles.cpp`, `crystal_tracker.cpp` | Those mods |
 | `mods.cpp`, `cheats.cpp` | The Mods and Cheats pages |
+| `mod_exports.cpp`, `native_mods.cpp` | What mods can use of HALBERD |
+| `kirby_looks.cpp`, `kirby_draw.cpp` | Kirby in other colors |
 | `menu.cpp`, `settings.cpp` | The menu and `settings.toml` |
 | `menu_widescreen.cpp`, `border_zoom.cpp`, `interp_guard.cpp` | Widescreen, Remove Black Border, frame rate |
 | `shader_filters.cpp`, `texture_upscale.cpp` | Screen and texture filters |

@@ -84,7 +84,7 @@ constexpr uint32_t kExSetRectAlign = 0x64000006, kOriginNone = 0x800;        // 
 constexpr uint32_t kCreditsState = 19;                                       // (and the ending's scenes before them)
 
 // Lists: physical RDRAM above the game's 8 MB, between game_code.cpp's sky
-// ring (to 0x00A3E000) and coop.cpp's ROM scratch and model copies (from
+// ring (to 0x00A3E000) and co-op's ROM scratch and model copies (from
 // 0x00A40000; a list there wrote over a partner's model in the stage
 // select). RT64 reads them while send_dl runs, so one slot is enough.
 constexpr uint32_t kListBase = 0x00A3E000;
