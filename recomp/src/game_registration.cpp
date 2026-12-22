@@ -20,6 +20,8 @@
 #include "librecomp/game.hpp"
 
 #include "halberd.hpp"
+#include "model_packs.hpp"
+#include "sound_packs.hpp"
 
 // Low RDRAM as the console's boot leaves it. CIC-6103's IPL3 (cartridge
 // 0x040..0xFFF, run from SP DMEM) copies its second stage -- DMEM
@@ -45,6 +47,9 @@ extern "C" void halberd_boot_low_rdram(uint8_t* rdram, recomp_context* ctx) {
     constexpr uint32_t kIpl3Stage2Size = 0x768 - 0x4C0;
     recomp::do_rom_read(rdram, static_cast<gpr>(static_cast<int32_t>(0x80000000)),
                         0x10000000 + kIpl3Stage2Rom, kIpl3Stage2Size);
+    const uint32_t room = halberd::japanese_boot(halberd::sound_packs::kRoom + halberd::model_packs::kRoom);
+    halberd::sound_packs::boot(room);
+    halberd::model_packs::boot(room + halberd::sound_packs::kRoom);
 
     uint8_t* kseg1_page0 = rdram + 0x20000000;
 #ifdef _WIN32
@@ -67,6 +72,7 @@ extern "C" void halberd_boot_low_rdram(uint8_t* rdram, recomp_context* ctx) {
         fprintf(stderr, "[halberd] could not map the KSEG1 view of RDRAM page 0\n");
     }
     // Mods load next.
+    halberd::mods_patch_loaded_rom();
     if (halberd::mods_with_code()) {
         halberd::game_code_offer_to_mods(true);
     }

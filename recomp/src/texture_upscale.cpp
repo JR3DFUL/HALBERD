@@ -53,7 +53,9 @@
 #include "stb/stb_image.h"
 #include "stb/stb_image_write.h"
 
+#include "asset_packs.hpp"
 #include "halberd.hpp"
+#include "lighting.hpp"
 #include "settings.hpp"
 #include "shader_filters.hpp"
 
@@ -72,6 +74,7 @@ constexpr int kMaxOutPixels = 4096 * 4096;     // nor made larger than this
 constexpr int kShaderPad = 6;                  // texels of neighbours a preset sees past each edge
 constexpr int kPerPresent = 6;                 // replacements handed to RT64 per presented frame
 constexpr auto kSaveEvery = std::chrono::seconds(2);
+constexpr const char* kDumpExtras[] = {".tmem", ".rice.rdram", ".rice.json", ".rice.palette.rdram", ".rice.palette.json"};
 
 // What enlarges the textures.
 struct Choice {
@@ -91,18 +94,20 @@ struct Done {
 std::mutex g_choice_mutex;
 Choice g_choice;                   // the one in use
 std::atomic<uint32_t> g_choice_gen{0};
+std::atomic<bool> g_on{false};
 std::string g_seen_preset;         // present thread: the settings it was made from
 int g_seen_factor = -1;
 
 std::atomic<RT64::Application*> g_app{nullptr};
-uint32_t g_gfx_gen = 0;            // display-list thread: what the dump directory is set for
-bool g_gfx_on = false;
-bool g_seeded = false;
+// Display-list thread: whether RT64 saves textures, for the filter.
+enum class Dump { Off, Filter };
+Dump g_dump = Dump::Off;
 std::mutex g_done_mutex;
 std::deque<Done> g_done;
 std::thread g_worker;
 std::atomic<bool> g_stop{false};
-std::string g_present_pack;        // present thread: the pack RT64 has loaded
+std::string g_present_pack;        // present thread: the filter's pack RT64 has loaded
+std::vector<std::string> g_present_assets;  // and the asset packs over it
 // Clear Filter Cache: asked for on the menu, done on the present thread
 // (packs, RT64's replacements), finished on the display-list thread (the
 // dump, RT64's set of dumped textures); the worker waits meanwhile, and
@@ -179,6 +184,7 @@ void choose() {
     }
     {
         std::lock_guard lock(g_choice_mutex);
+        g_on = c.kind != Choice::Off;
         if (c.pack == g_choice.pack) return;
         g_choice = c;
         g_choice_gen.fetch_add(1);
@@ -502,7 +508,7 @@ void worker() {
                 continue;  // still being written: next pass
             }
             const fs::path base = path.parent_path() / name.substr(0, name.size() - strlen(".tile.json"));
-            for (const char* other : {".tmem", ".rice.rdram", ".rice.json", ".rice.palette.rdram", ".rice.palette.json"}) {
+            for (const char* other : kDumpExtras) {
                 fs::remove(fs::path(base.string() + other), ec);
             }
             handled.insert(hash);
@@ -523,6 +529,10 @@ void worker() {
 }  // namespace
 
 // Main thread, after filters::load: the filter the settings choose.
+bool halberd::texture_filter_on() {
+    return g_on;
+}
+
 void halberd::texture_upscale_init() {
     choose();
 }
@@ -536,38 +546,32 @@ void halberd::texture_upscale_gfx(RT64::Application* app) {
         std::lock_guard files(g_files_mutex);
         std::error_code ec;
         fs::remove_all(dump_dir(), ec);
-        app->state->textureManager.dumpedSet.clear();
-        if (g_gfx_on) fs::create_directories(dump_dir(), ec);
+        if (g_dump == Dump::Filter) app->state->textureManager.dumpedSet.clear();
+        if (g_dump == Dump::Filter) fs::create_directories(dump_dir(), ec);
         g_cache_gen.fetch_add(1);  // (before g_clearing: the worker starts its pack again)
         g_clearing.store(false);
     }
-    const uint32_t gen = g_choice_gen.load();
-    if (gen == g_gfx_gen) return;
-    g_gfx_gen = gen;
-    const bool on = current_choice().kind != Choice::Off;
-    if (on == g_gfx_on) return;
-    g_gfx_on = on;
-    if (!on) {
+    const Dump want = g_on.load() ? Dump::Filter : Dump::Off;
+    if (want == g_dump) return;
+    g_dump = want;
+    if (want == Dump::Off) {
         app->state->dumpingTexturesDirectory.clear();
         return;
     }
+    const fs::path dir = dump_dir();
     std::error_code ec;
-    fs::create_directories(dump_dir(), ec);
-    if (!g_seeded) {
-        g_seeded = true;
-        size_t known = 0;
-        for (const auto& e : fs::directory_iterator(dump_dir(), ec)) {
-            uint64_t hash = 0;
-            const std::string name = e.path().filename().string();
-            if (ends_with(name, ".tile.json") && hash_of(name, hash)) {
-                app->state->textureManager.dumpedSet.insert(hash);
-                known++;
-            }
-        }
-        fprintf(stdout, "[halberd] texture filter: %zu textures already saved\n", known);
-        fflush(stdout);
+    fs::create_directories(dir, ec);
+    // Those already saved are not saved again.
+    auto& known = app->state->textureManager.dumpedSet;
+    known.clear();
+    for (const auto& e : fs::directory_iterator(dir, ec)) {
+        uint64_t hash = 0;
+        const std::string name = e.path().filename().string();
+        if (ends_with(name, ".tile.json") && hash_of(name, hash)) known.insert(hash);
     }
-    app->state->dumpingTexturesDirectory = dump_dir();
+    fprintf(stdout, "[halberd] texture filter: %zu textures already saved\n", known.size());
+    fflush(stdout);
+    app->state->dumpingTexturesDirectory = dir;
     if (!g_worker.joinable()) g_worker = std::thread(worker);
 }
 
@@ -633,25 +637,24 @@ void halberd::texture_cache_clear() {
 
 // RT64's present thread (menu_render.cpp's draw hook).
 void halberd::texture_upscale_present(RT64::Application* app) {
+    halberd::lighting::poll();
     choose();
     const std::string want = current_choice().pack;
     RT64::TextureCache& cache = *app->textureCache;
     if (g_clear_asked.exchange(false)) clear_cache(cache);
-    if (want != g_present_pack) {
-        if (!g_present_pack.empty()) {
-            if (g_dirty) cache.saveReplacementDatabase();
-            cache.clearReplacementDirectories();
-        }
+    // (Packs name their textures by the ROM's files: not before it is there.)
+    if (const std::vector<std::string>& packs = halberd::settings().asset_packs;
+        (want != g_present_pack || packs != g_present_assets) && halberd::rom_ready()) {
+        if (!g_present_pack.empty() && g_dirty) cache.saveReplacementDatabase();
         g_dirty = false;
         g_present_pack = want;
+        g_present_assets = packs;
         if (!want.empty()) {
             std::error_code ec;
             fs::create_directories(pack_dir(want), ec);
             seed_database(pack_dir(want));
-            if (!cache.loadReplacementDirectory(RT64::ReplacementDirectory(pack_dir(want)))) {
-                fprintf(stderr, "[halberd] texture filter: could not load %s\n", pack_dir(want).string().c_str());
-            }
         }
+        halberd::assets::load(cache, want.empty() ? fs::path() : pack_dir(want));
     }
     if (want.empty()) return;
     std::vector<Done> batch;
@@ -663,7 +666,7 @@ void halberd::texture_upscale_present(RT64::Application* app) {
         }
     }
     for (const Done& d : batch) {
-        if (cache.addReplacement(d.hash, d.file, RT64::ReplacementShift::None)) g_dirty = true;
+        if (halberd::assets::add_under(cache, d.hash, d.file)) g_dirty = true;
     }
     if (g_dirty && batch.empty() && Clock::now() - g_saved > kSaveEvery) {
         cache.saveReplacementDatabase();

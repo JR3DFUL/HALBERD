@@ -180,17 +180,11 @@ value = 0x0C3C0008 # jal osGetTime -> jal halberd_hook_yield_osGetTime
 # Each hook does what the replaced instruction did, adjusted by its setting;
 # with the setting at its original value the game runs as on the console.
 
-# func_800B531C (Kirby's movement tick): kirby_speed.
-[[patches.instruction]]
-func = "func_800B531C"
-vram = 0x800B54C8
-value = 0x0C3C000C # swc1 $f8, %lo(D_800E64D0)($at) -> jal halberd_hook_kirby_speed (stores $f8 x kirby_speed)
-
 # func_800F6830 (ovl2, the level's per-frame update): widescreen_objects.
 [[patches.instruction]]
 func = "func_800F6830"
 vram = 0x800F68F0
-value = 0x0C3C000E # jal HS64_PerspectiveF -> jal halberd_hook_logic_perspective (widens $a3, the aspect)
+value = 0x0C3C000C # jal HS64_PerspectiveF -> jal halberd_hook_logic_perspective (widens $a3, the aspect)
 
 # --- Coverage test aids (src/test_aids.cpp) -------------------------------------
 # Inert unless HALBERD_WARP / KIRBY_INPUT_SCRIPT wait steps are used.

@@ -230,20 +230,37 @@ if (NOT _sdl2_prefixed)
     endforeach()
 endif()
 
+# Mods written in C++ (src/native_mods.hpp): a folder's code is in the program
+# if the folder is there.
+# HALBERD's own lighting.toml, built in (src/lighting.cpp).
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/lighting.toml")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/lighting.toml" HALBERD_LIGHTING)
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/lighting_defaults.hpp"
+     CONTENT "constexpr char kDefaults[] = R\"lighting(@HALBERD_LIGHTING@)lighting\";\n" @ONLY)
+file(GLOB HALBERD_MOD_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/mods/*/src/*.cpp")
+
 add_executable(halberd-recomp
     src/main.cpp
     src/app_state.cpp
     src/app_icon.cpp
+    src/asset_dump.cpp
+    src/model_files.cpp
+    src/picture_packs.cpp
+    src/asset_packs.cpp
     src/settings.cpp
     src/test_pads.cpp
+    src/japanese.cpp
     src/rom.cpp
     src/sha1.cpp
     src/rt64_context.cpp
     src/s2dex_bg_copy.cpp
     src/texture_filter.cpp
-    src/coop.cpp
-    src/crystal_tracker.cpp
-    src/boss_battles.cpp
+    src/kirby_looks.cpp
+    src/lighting.cpp
+    src/kirby_draw.cpp
+    src/native_mods.cpp
+    ${HALBERD_MOD_SOURCES}
+    src/mod_exports.cpp
     src/achievements.cpp
     src/border_zoom.cpp
     src/interp_guard.cpp
@@ -254,14 +271,22 @@ add_executable(halberd-recomp
     src/restart.cpp
     src/frame_margins.cpp
     src/menu_widescreen.cpp
+    src/path_trace_capture.cpp
     src/input.cpp
     src/input_script.cpp
     src/test_aids.cpp
     src/rom_picker.cpp
     src/menu.cpp
     src/menu_render.cpp
+    src/path_trace_render.cpp
+    src/picture_effects.cpp
+    src/picture_tap.cpp
     src/shader_filters.cpp
     src/audio.cpp
+    src/sound_files.cpp
+    src/sound_packs.cpp
+    src/model_packs.cpp
+    "${RT64_DIR}/src/contrib/stb/stb_vorbis.c"
     src/rsp_ucode.cpp
     src/rsp_interp.cpp
     src/game_registration.cpp
@@ -273,7 +298,7 @@ add_executable(halberd-recomp
 )
 
 # ---------------------------------------------------------------- shaders
-# HALBERD's shaders (shaders/, src/shader_filters.cpp), compiled as
+# Path tracing's shaders (shaders/, src/path_trace_render.cpp), compiled as
 # RT64 compiles its own: its build_shader() runs RT64's DXC (SPIR-V
 # everywhere, DXIL on Windows, Metal on macOS) and file_to_c makes C arrays
 # of them. The DXC variables it reads are RT64's directory's, so they are
@@ -297,12 +322,39 @@ else()
 endif()
 set(DXC_DXIL_OPTS "-Wno-ignored-attributes")
 set(DXC_SPV_OPTS "-spirv" "-fspv-target-env=vulkan1.0" "-fvk-use-dx-layout")
+set(HALBERD_DXC_CS_OPTS "-E" "CSMain" "-T" "cs_6_3")
 set(HALBERD_DXC_VS_OPTS "-E" "VSMain" "-T" "vs_6_3" "-fvk-invert-y")
 set(HALBERD_DXC_PS_OPTS "-E" "PSMain" "-T" "ps_6_3")
 # -> <build>/halberd_shaders/<name>.hlsl.{spirv,dxil,metal}.h, <name>Blob{SPIRV,DXIL,MSL}
 function(halberd_shader name)
     build_shader(halberd-recomp "shaders/${name}.hlsl" "${ARGN}" "halberd_shaders/${name}.hlsl")
+    # build_shader() only knows the .hlsl itself.
+    set(out "${CMAKE_BINARY_DIR}/halberd_shaders/${name}.hlsl")
+    if (name MATCHES "^Effect")
+        string(REPLACE "MSPS" "PS" common "${name}")
+        set(common "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EffectCommon.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${common}.hlsl")
+    else()
+        set(common "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PathTraceCommon.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PathTraceLightPS.hlsl")
+    endif()
+    add_custom_command(OUTPUT "${out}.spv" APPEND DEPENDS ${common})
+    if (WIN32)
+        add_custom_command(OUTPUT "${out}.dxil" APPEND DEPENDS ${common})
+    endif()
 endfunction()
+halberd_shader(PathTraceTraceCS ${HALBERD_DXC_CS_OPTS})
+halberd_shader(PathTraceTemporalCS ${HALBERD_DXC_CS_OPTS})
+halberd_shader(PathTraceFilterCS ${HALBERD_DXC_CS_OPTS})
+halberd_shader(PathTraceLightVS ${HALBERD_DXC_VS_OPTS})
+halberd_shader(PathTraceLightPS ${HALBERD_DXC_PS_OPTS})
+halberd_shader(PathTraceLightMSPS ${HALBERD_DXC_PS_OPTS})
+halberd_shader(PathTraceLightWholePS ${HALBERD_DXC_PS_OPTS})
+halberd_shader(PathTraceFarVS ${HALBERD_DXC_VS_OPTS})
+halberd_shader(PathTraceFarPS ${HALBERD_DXC_PS_OPTS})
+# The picture's effects (src/picture_effects.cpp).
+halberd_shader(EffectMotionVS ${HALBERD_DXC_VS_OPTS})
+foreach (pass Behind BehindMS BlurLay Blur Bright BrightMS Copy CopyMS Down Focus FocusMS Glow GlowMS Half HalfMS Mirror MirrorMS MotionLay Motion MotionMS OcclusionLay OcclusionLayMS Occlusion OcclusionMS Up)
+    halberd_shader(Effect${pass}PS ${HALBERD_DXC_PS_OPTS})
+endforeach()
 # The screen filter's source image (src/shader_filters.cpp).
 halberd_shader(FilterSourceVS ${HALBERD_DXC_VS_OPTS})
 halberd_shader(FilterSourcePS ${HALBERD_DXC_PS_OPTS})
@@ -482,7 +534,7 @@ endif()
 # The filters folder, and librashader where src/shader_filters.cpp looks
 # from bin/: share/halberd-recomp/filters and lib/halberd-recomp (Linux).
 install(DIRECTORY "${HALBERD_FILTERS_DIR}/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/filters")
-install(DIRECTORY "${HALBERD_MODS_DIR}/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/mods")
+install(DIRECTORY "${HALBERD_MODS_DIR}/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/mods" PATTERN "src" EXCLUDE)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/cheats/" DESTINATION "${CMAKE_INSTALL_DATADIR}/halberd-recomp/cheats")
 if (HALBERD_LIBRASHADER)
     if (WIN32 OR APPLE)
@@ -513,6 +565,7 @@ set(HALBERD_THIRD_PARTY_LICENSES
     "hlslpp.txt|${RT64_DIR}/src/contrib/hlslpp/LICENSE"
     "ddspp.txt|${RT64_DIR}/src/contrib/ddspp/LICENSE"
     "stb.txt|${RT64_DIR}/src/contrib/stb/LICENSE"
+    "DynaPuff.txt|${CMAKE_CURRENT_SOURCE_DIR}/dist/licenses/DynaPuff.txt"   # the menu's title font
     "xBRZ.txt|${XBRZ_DIR}/xbrz.h"   # GPL-3.0 notice at its top (as HALBERD's COPYING)
     "RecompAchievements.txt|${RECOMPACHIEVEMENTS_DIR}/LICENSE"
     "rcheevos.txt|${RECOMPACHIEVEMENTS_DIR}/sdk/third_party/rcheevos/LICENSE"

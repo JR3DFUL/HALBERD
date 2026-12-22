@@ -137,7 +137,7 @@ def macos_bundle(stage, binary):
     shutil.copyfile(binary, exe)
     exe.chmod(0o755)
     shutil.copytree(FILTERS, app / "Resources" / "filters")
-    shutil.copytree(MODS, app / "Resources" / "mods")
+    shutil.copytree(MODS, app / "Resources" / "mods", ignore=shutil.ignore_patterns("src"))
     shutil.copytree(CHEATS, app / "Resources" / "cheats")
     # librashader is loaded at run time (src/shader_filters.cpp), not linked.
     librashader = binary.parent / "librashader.dylib"
@@ -317,7 +317,7 @@ def main():
                 libs.append("librashader.so")
         common_files(stage, build_dir)
         shutil.copytree(FILTERS, stage / "filters")
-        shutil.copytree(MODS, stage / "mods")
+        shutil.copytree(MODS, stage / "mods", ignore=shutil.ignore_patterns("src"))
         shutil.copytree(CHEATS, stage / "cheats")
         if sysname == "Windows" and (stage / "librashader.dll").exists():
             libs.append("librashader.dll")

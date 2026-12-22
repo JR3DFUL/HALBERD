@@ -1,0 +1,15 @@
+[manifest]
+id = "halberd_back_to_main_menu"
+version = "1.0.0"
+display_name = "Back to Main Menu"
+short_description = "Leave the planet select."
+description = "B on the planet select goes back to the file select."
+authors = ["HALBERD"]
+game_id = "kirby64"
+minimum_recomp_version = "0.3.1"
+
+[inputs]
+elf_path = "build/mod.elf"
+mod_filename = "back-to-main-menu"
+func_reference_syms_file = "../../../symbols/kirby.us.syms.toml"
+data_reference_syms_files = ["../../../symbols/kirby.us.data.syms.toml"]

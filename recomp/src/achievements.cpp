@@ -19,6 +19,8 @@
 // every scene: menus, levels, cutscenes), on the game thread while no other
 // game thread runs, so the rules see a whole frame's memory.
 //
+// Not once a cheat has been on, until the next start.
+//
 // Memory. Rules use N64 addresses (RDRAM offsets 0x000000-0x7FFFFF, as
 // emulators and the decomp's symbol map give them; KSEG0/KSEG1 addresses
 // work too) and console byte order. RDRAM here is native-endian 32-bit
@@ -67,5 +69,6 @@ void halberd::achievements_frame(uint8_t* rdram, recomp_context*) {
             fflush(stdout);
         }
     }
+    if (cheats_used()) return;  // (none are earned with a cheat on, until the next start)
     rl_ach_frame();
 }

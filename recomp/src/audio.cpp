@@ -89,6 +89,7 @@
 #include <SDL2/SDL.h>
 
 #include "halberd.hpp"
+#include "sound_packs.hpp"
 
 namespace {
 
@@ -307,6 +308,7 @@ void audio_callback(void*, Uint8* stream, int len) {
             g_read_pos += step;
         }
     }
+    halberd::sound_packs::mix(out, i);
     apply_volume(out, static_cast<size_t>(2 * i));
     std::fill(out + 2 * i, out + 2 * frames, 0.0f);
     if (g_ever_primed) {
@@ -547,6 +549,8 @@ size_t halberd::audio_frames_remaining() {
     std::lock_guard lock{g_ai_mutex};
     return ai_len_bytes_locked(ai_now()) / (kChannels * sizeof(int16_t));
 }
+
+int halberd::audio_output_rate() { return g_device != 0 ? g_out_rate : 0; }
 
 void halberd::audio_set_volume(float volume) {
     g_volume.store(std::clamp(volume, 0.0f, 1.0f), std::memory_order_relaxed);

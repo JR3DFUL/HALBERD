@@ -33,6 +33,7 @@
 set -euo pipefail
 
 RECOMP=$(cd "$(dirname "$0")/.." && pwd)
+included_mods() { (cd "$RECOMP/mods" && for m in */mod.json; do echo "$1$m"; done); }
 ROOT=$(cd "$RECOMP/.." && pwd)
 DEPS=${1:-$ROOT/third_party}
 BUILD=${2:-$RECOMP/build-ci}
@@ -151,8 +152,8 @@ cmp -s "$WORK/bad.toml" "$WORK/bad.orig" || fail "the broken settings file was r
 step "cmake --install"
 cmake --install "$BUILD" --prefix "$WORK/prefix"
 for f in bin/halberd-recomp share/doc/halberd-recomp/README.md share/doc/halberd-recomp/COPYING \
-         share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt \
-         share/halberd-recomp/mods/co-op/mod.json share/halberd-recomp/cheats/crystals.toml share/halberd-recomp/filters/texture/scalefx.slangp share/halberd-recomp/filters/screen/crt-lottes.slangp \
+         share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/DynaPuff.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt \
+         $(included_mods share/halberd-recomp/mods/) share/halberd-recomp/cheats/crystals.toml share/halberd-recomp/filters/texture/scalefx.slangp share/halberd-recomp/filters/screen/crt-lottes.slangp \
          ${LIBRASHADER:+share/doc/halberd-recomp/licenses/librashader.txt lib/halberd-recomp/librashader.so} \
          share/applications/halberd-recomp.desktop share/icons/hicolor/256x256/apps/halberd-recomp.png; do
   [ -e "$WORK/prefix/$f" ] || fail "not installed: $f"
@@ -171,14 +172,14 @@ python3 "$RECOMP/tools/package.py" --build-dir "$BUILD" --out "$WORK/pkg" "${app
 pkg=$(ls "$WORK"/pkg/HALBERD-v*-Linux-*.tar.xz)
 mkdir "$WORK/pkgx" && tar -xJf "$pkg" -C "$WORK/pkgx"
 for f in halberd-recomp lib/libSDL2-2.0.so.0 recomplauncher.json README.txt COPYING licenses/rt64.txt \
-         mods/co-op/mod.json cheats/crystals.toml filters/texture/scalefx.slangp filters/screen/crt-lottes.slangp filters/LICENSES.txt ${LIBRASHADER:+lib/librashader.so licenses/librashader.txt}; do
+         $(included_mods mods/) cheats/crystals.toml filters/texture/scalefx.slangp filters/screen/crt-lottes.slangp filters/LICENSES.txt ${LIBRASHADER:+lib/librashader.so licenses/librashader.txt}; do
   [ -e "$WORK/pkgx/$f" ] || fail "not in the package: $f"
 done
 python3 - "$WORK/pkgx/recomplauncher.json" <<'PYEOF' || fail "recomplauncher.json is wrong"
 import json, sys
 m = json.load(open(sys.argv[1]))
 assert m["format"] == 1 and "halberd-recomp" in m["start"]["program"], m
-assert m["start"]["args"] == ["--rom={input:game}"] and m["inputs"][0]["id"] == "game", m
+assert m["start"]["args"] == ["--rom={input:game}", "--japanese-rom={input:japanese}"] and [i["id"] for i in m["inputs"]] == ["game", "japanese"], m
 PYEOF
 ldd "$WORK/pkgx/halberd-recomp" > "$WORK/pkgldd.txt"
 grep -q "$WORK/pkgx/lib/libSDL2-2.0.so.0" "$WORK/pkgldd.txt" \

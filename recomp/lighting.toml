@@ -1,0 +1,227 @@
+# HALBERD's lighting: what path tracing is told about the game's textures,
+# models and levels. A mod or an asset pack can have a file like this one
+# with only what it changes. How: docs/lighting.md.
+version = 1
+
+# Textures, by RT64's hash (the ones in the dump's rt64.json) or by the name Dump Assets gives them.
+
+[texture.fe38d47ec0e9aaad]
+name = "Lava"
+light = 3.0
+
+# (The boiling lava in 4-5: the game puts its dots in another order for each picture.)
+[texture.scrambled-3fc00f17c15]
+name = "Boiling lava"
+light = 3.0
+
+[texture.scrambled-3fc01503bde]
+name = "Boiling lava, with a hole"
+light = 3.0
+
+[texture.06fc4537a14d7939]
+name = "Stained glass (1-3)"
+light = 3.5
+
+[texture.96593d053ff35365]
+name = "Star lamps (1-3, 5-4)"
+lamp = 0.9
+
+[texture.7ea0b24b8f5d620c]
+name = "Hot ground (5-4)"
+light = 1.6
+
+[texture.0f0d310683354f26]
+name = "Lit tiles (5-4)"
+light = 2.5
+
+[texture.8f79013f1fcd59e9]
+name = "Lit tiles (5-4)"
+light = 2.5
+
+[texture.1cfd2a2cb6977121]
+name = "Lit tiles (5-4)"
+light = 2.5
+
+[texture.e7ff052eb893b3de]
+name = "Water (3-3)"
+shine = 0.9
+waves = 1.0
+
+[texture.5f395828fd3a4dfa]
+name = "Water (3-3)"
+shine = 0.9
+waves = 1.0
+
+[texture.fd33ee4f22d05208]
+name = "Water (3-2)"
+shine = 0.8
+waves = 1.0
+
+[texture.de75d7c9c97f9f8d]
+name = "Water over stones (3-1, 2-5)"
+shine = 0.7
+waves = 0.6
+
+[texture.60334e63dc169c71]
+name = "Water over stones (2-5)"
+shine = 0.7
+waves = 0.6
+
+[texture.c6d20d4079e4d152]
+name = "Water (2-3)"
+shine = 0.8
+waves = 1.0
+
+[texture.92802fbe86b2ab5f]
+name = "Water (1-3)"
+shine = 0.5
+waves = 1.0
+
+[texture.95885cc2fcb8c264]
+name = "Ice on a pond (5-1)"
+shine = 0.7
+
+[texture.4f4ece7c549a46d7]
+name = "Ice (5-1)"
+shine = 0.8
+bend = 0.3
+
+[texture.70baafb258d75d42]
+name = "Crystal, blue (5-2)"
+shine = 0.55
+bend = 0.6
+crystal = true
+
+[texture.25d802229a451ae6]
+name = "Crystal, blue (5-2)"
+shine = 0.55
+bend = 0.6
+crystal = true
+
+[texture.96311b11b9c45df7]
+name = "Crystal, blue (5-2)"
+shine = 0.55
+bend = 0.6
+crystal = true
+
+[texture.0765df8a567ce652]
+name = "Crystal, blue (5-2)"
+shine = 0.55
+bend = 0.6
+crystal = true
+
+[texture.1f9085432565ce12]
+name = "Crystal, pink (5-2)"
+shine = 0.55
+bend = 0.6
+crystal = true
+
+[texture.73742bcfed92492f]
+name = "Crystal, pink (5-2)"
+shine = 0.55
+bend = 0.6
+crystal = true
+
+[texture.26381566a73c91b6]
+name = "Crystal, pink (5-2)"
+shine = 0.55
+bend = 0.6
+crystal = true
+
+[texture.d8e3ed396e3534fc]
+name = "Crystal, pink (5-2)"
+shine = 0.55
+bend = 0.6
+crystal = true
+
+[texture.d3a17b69e2994ad0]
+name = "Crystal, yellow (5-2)"
+shine = 0.55
+bend = 0.6
+crystal = true
+
+[texture.d5c8b34d671520a4]
+name = "Crystal, yellow (5-2)"
+shine = 0.55
+bend = 0.6
+crystal = true
+
+[texture.0b62ae984ad77517]
+name = "Crystal, yellow (5-2)"
+shine = 0.55
+bend = 0.6
+crystal = true
+
+[texture.23d20ab34834ae34]
+name = "Crystal, yellow (5-2)"
+shine = 0.55
+bend = 0.6
+crystal = true
+
+# Models.
+
+[model.100cb]
+name = "Star"
+light = 0.35
+
+[model.100d2]
+name = "Blue star"
+light = 0.35
+
+[model.100cc]
+name = "Crystal shard"
+light = 1.0
+
+[model.10071]
+name = "Pix"
+light = 2.6
+
+[model.10032]
+name = "Flame enemy"
+light = 4.5
+
+[model.10007]
+name = "Spark enemy"
+light = 3.0
+
+[model.1004e]
+name = "Sparks of another enemy"
+effect_light = 1.5
+
+[model.3000b]
+name = "Pop Star (planet select)"
+light = 1.0
+
+[model.30010]
+name = "Ripple Star (planet select)"
+light = 1.0
+
+# Levels.
+
+[level.3-1]
+sea = true
+
+[level.3-3]
+sea = true
+
+[level.4-2]
+gems = true
+
+[level.5-1]
+snow = true
+
+[level.5-2]
+snow = true
+clouds = true
+
+[level.5-3]
+snow = true
+
+[level.5-4]
+snow = true
+
+[level.5-5]
+snow = true
+
+[level.title]
+sky_color = "#e69ec2"

@@ -85,6 +85,7 @@ struct Cheat {
 // The menu's thread adds to the list while the game's VI runs over it.
 std::mutex g_mutex;
 std::vector<std::shared_ptr<Cheat>> g_cheats;
+std::atomic<bool> g_used{false};  // one has been on since the start
 std::vector<halberd::CodeRange> g_functions;  // the game's functions, by address and part (cheats_apply_code)
 
 // Memory each of the game's overlays uses after its code and data (their
@@ -404,7 +405,7 @@ std::shared_ptr<Cheat> flight_cheat() {
     c->info.name = "Infinite Flight";
     auto& s = halberd::settings_for_menu();
     // Before it was a cheat: [enhancements] infinite_flight, with Kirby's movement on.
-    const bool before = s.kirby_speed_enabled && s.infinite_flight;
+    const bool before = s.infinite_flight;
     const bool listed = std::any_of(s.cheats.begin(), s.cheats.end(), [](const auto& e) { return e.first == kFlight; });
     if (!listed) settings_entry(kFlight) = before;
     c->enabled.store(settings_entry(kFlight));
@@ -533,11 +534,16 @@ void run_ops(uint8_t* rdram, const std::vector<Op>& ops, uint16_t pick) {
 }
 } // namespace
 
+bool halberd::cheats_used() {
+    return g_used;
+}
+
 void halberd::cheats_apply_ram(uint8_t* rdram) {
     if (rdram == nullptr) return;
     std::lock_guard lock{g_mutex};
     for (const auto& c : g_cheats) {
         if (!c->enabled.load(std::memory_order_relaxed)) continue;
+        g_used = true;
         run_ops(rdram, c->ops, static_cast<uint16_t>(c->value.load(std::memory_order_relaxed)));
     }
 }

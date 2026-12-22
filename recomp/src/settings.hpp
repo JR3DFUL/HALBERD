@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace halberd {
@@ -63,9 +64,39 @@ struct Hotkey {
     bool operator==(const Hotkey&) const = default;
 };
 
+// An effect: its switch, and how strong it is (kept while off).
+struct Effect {
+    bool on = false;
+    int amount = 50;  // percent
+    bool operator==(const Effect&) const = default;
+};
+
+inline constexpr int kPlayerCount = 4;
+
+enum class Device { Keyboard, Controller, Both, Off };
+
+// How one player plays: on the keyboard, with a controller of their own, on
+// both, or not at all. The buttons of the ones not used are kept.
+struct PlayerInput {
+    Device device = Device::Controller;
+    std::string gamepad;  // the controller picked for them (input.cpp, Pad::key; "" the next free one)
+    std::array<std::vector<int>, kControlCount> keys;      // per Control, SDL scancodes
+    std::array<std::vector<PadInput>, kControlCount> pad;  // per Control
+    StickSource stick = StickSource::Left;
+    double deadzone = 0.12;
+    double rumble = 100.0;      // percent
+    bool stick_as_dpad = true;  // the stick also presses the D-pad (Kirby walks on the D-pad bits)
+    bool operator==(const PlayerInput&) const = default;
+    bool keyboard() const { return device == Device::Keyboard || device == Device::Both; }
+    bool controller() const { return device == Device::Controller || device == Device::Both; }
+};
+
 struct Settings {
     // [window]
     bool menu_pauses_game = false;  // the game waits while the menu is open (menu.cpp, menu_hold_game)
+    int menu_opacity = 75;          // percent, of its window
+    int menu_scale = 90;            // percent: its text and controls
+    int menu_window_scale = 125;    // percent: its window
     int window_width = 960;
     int window_height = 720;
     bool fullscreen = false;
@@ -95,30 +126,34 @@ struct Settings {
     ColorFormat color_format = ColorFormat::Auto;
     Buffering display_buffering = Buffering::Triple;
     bool show_fps = false;
+    bool effects = false;                // all of these, path tracing too: off keeps them as they are set
+    bool path_tracing = false;           // path_trace_*.cpp
+    // Effects (picture_effects.cpp), percent.
+    Effect ambient_occlusion{false, 25}, bloom{true, 25}, depth_of_field{true, 50}, motion_blur{true, 10};
+    int bloom_threshold = 72;
 
     // [audio]
     double volume = 100.0;  // percent
 
-    // The mods HALBERD comes with: their switches and options, which are
-    // [mods] and librecomp's (mods.cpp copies them here). Older files have
-    // them in [enhancements].
-    bool kirby_speed_enabled = false;
-    double kirby_speed = 1.5;           // multiple of Kirby's own speed, 1 to 3 (game_code.cpp)
-    int kirby_max_health = 6;           // 1 to 6 (coop.cpp, "health")
+    // An older file's [enhancements], before they were mods: a mod's switch
+    // ("" for the option) or option (mods.cpp, take_old_settings).
+    struct OldModSetting {
+        std::string mod, option;
+        std::variant<bool, double> value;
+        bool operator==(const OldModSetting&) const = default;
+    };
+    std::vector<OldModSetting> old_mods;
+
     bool infinite_flight = false;       // a cheat of HALBERD's own (cheats.cpp): puffed up, Kirby never tires (game_code.cpp)
-    bool crystal_tracker = false;       // the level's crystal shards under the HUD's lives box (crystal_tracker.cpp)
-    int boss_battles_more = 0;          // Boss Battles too: 1 Waddle Doo, 2 Adeleine, 4 King Dedede (boss_battles.cpp)
-    bool boss_battles_random = false;   // Boss Battles in a new order every run
-    bool planets_back = false;          // B on the planet select goes back to the file select (game_code.cpp)
-    bool coop = false;                  // a second Kirby on controller 2 (coop.cpp)
-    int coop_boss_scale = 100;          // co-op: % of a boss's own health added per extra player
-    bool coop_deaths_use_lives = true;  // co-op: a Kirby going down costs a life (none left: back with half the health)
-    bool coop_leave_on_unplug = false;  // co-op: a player whose controller is unplugged leaves
-    bool coop_friendly_fire = false;    // co-op: a Kirby's ability attacks hurt the other Kirby
-    int coop_flight_exhaustion = 100;   // co-op: % of a floating Kirby's tiring added per Kirby on its head (coop.cpp, "ride")
 
     // [enhancements]
     bool remove_black_border = false;   // zoom the black frame out of view (border_zoom.cpp)
+
+    // [japanese]  pictures of the Japanese game (japanese.cpp)
+    bool japanese_hud = false, japanese_items = false, japanese_text = false, japanese_title = false;
+
+    // [assets]  the texture packs that are on, the first wins (asset_packs.cpp)
+    std::vector<std::string> asset_packs;
 
     // [mods]  a mod's id -> on (mods.cpp)
     std::vector<std::pair<std::string, bool>> mods;
@@ -127,19 +162,10 @@ struct Settings {
     std::vector<std::pair<std::string, int>> cheat_values;
 
     // [input]
-    int keyboard_port = 1;                       // 1-4, 0 = keyboard off
     int connected_ports = 0;                     // 1-4, 0 = auto
-
-    // [keyboard]  per Control, SDL scancodes
-    std::array<std::vector<int>, kControlCount> keys;
-
-    // [controller]
-    std::array<std::vector<PadInput>, kControlCount> pad;
-    StickSource stick = StickSource::Left;
-    double deadzone = 0.12;
+    // [input] player_1..4, [keyboard], [controller], and _2 to _4 of those
+    std::array<PlayerInput, kPlayerCount> players;
     double axis_threshold = 0.5;
-    double rumble = 100.0;  // percent
-    bool stick_as_dpad = true;  // the stick also presses the D-pad (Kirby walks on the D-pad bits)
 
     // [hotkeys]
     std::vector<Hotkey> hotkey_fullscreen;
@@ -179,7 +205,6 @@ bool save_settings_changes(const std::filesystem::path& file, const Settings& be
 int load_settings(const std::filesystem::path& file);
 
 // Kirby's speed multiple in effect: 1 unless the enhancement is on.
-double kirby_speed_now();
 bool infinite_flight_now();
 
 // One line describing the settings in effect, for the startup log.

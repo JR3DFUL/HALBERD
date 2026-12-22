@@ -56,6 +56,13 @@ fullscreen = false
 vsync = true
 # The game waits while HALBERD's menu (Esc) is open.
 menu_pauses_game = false
+# How solid the menu's window is, in percent, 25 to 100.
+menu_opacity = 75
+# Size of the menu's text and buttons in percent, 50 to 150.
+menu_scale = 90
+# Size of the menu's window in percent, 50 to 150. Both grow with the game's
+# window.
+menu_window_scale = 125
 
 [graphics]
 # Rendering API: "auto", "vulkan", "d3d12" (Windows only), "metal" (macOS
@@ -123,6 +130,25 @@ display_buffering = "triple"
 # Show the frame rate in the top left corner: pictures shown per second,
 # and the game's own frames per second.
 show_fps = false
+# All the effects below, path tracing included: false turns them off and
+# keeps how each is set.
+effects = false
+# Path tracing: ray traced sun and sky shadows and bounce light on top of
+# the game's picture (any GPU; HALBERD's own, RT64 has none yet).
+path_tracing = false
+# Effects on the 3D picture: on or off, and how much, in percent. Motion blur
+# needs a refresh rate above the game's own.
+ambient_occlusion_on = false
+ambient_occlusion = 25
+bloom_on = true
+bloom = 25
+# How bright something is that blooms: 100 is only what gives off light, less
+# takes in more of the picture.
+bloom_threshold = 72
+depth_of_field_on = true
+depth_of_field = 50
+motion_blur_on = true
+motion_blur = 10
 
 [audio]
 # Volume in percent: 0 (mute) to 100 (full).
@@ -131,6 +157,21 @@ volume = 100
 [enhancements]
 # Zoom the picture slightly so the game's black frame is out of view.
 remove_black_border = false
+
+[japanese]
+# Pictures of the Japanese game in place of the USA game's, from your own ROM
+# of it (chosen in the menu, General page): its HUD (Display 4), the
+# rice ball, its text, its title.
+hud = false
+items = false
+text = false
+title = false
+
+[assets]
+# Texture packs that are on, by the name of their folder or file in
+# "asset_packs" next to this file: the first wins over the others. The
+# menu's Assets page (Esc) lists them.
+packs = []
 
 [mods]
 # Mods from the "mods" folder next to this file, by id: on (true) or off
@@ -147,10 +188,19 @@ remove_black_border = false
 # The value picked for a cheat that has one to pick.
 
 [input]
-# N64 controller port (1-4) the keyboard plays on; 0 turns the keyboard off.
-keyboard_port = 1
-# How many controller ports the game sees as connected: "auto" (the
-# keyboard's port plus every controller connected, also one plugged in
+# What each player plays with: "keyboard", "controller", "both" or "off".
+player_1 = "keyboard"
+player_2 = "controller"
+player_3 = "controller"
+player_4 = "controller"
+# Each player's controller: "auto" (the controllers go to the players that
+# use one, in the order they are connected), or the one picked on the menu.
+gamepad_1 = "auto"
+gamepad_2 = "auto"
+gamepad_3 = "auto"
+gamepad_4 = "auto"
+# How many controller ports the game sees as connected: "auto" (each
+# keyboard player's port plus every controller connected, also one plugged in
 # while the game runs: it joins the game's count as the next player) or
 # 1 to 4 (at least that many from the start; a port holding a controller
 # always counts too).
@@ -162,7 +212,8 @@ connected_ports = "auto"
 # https://wiki.libsdl.org/SDL2/SDL_Scancode; letters and symbols name the
 # key in that position on a US keyboard). [] leaves a control unbound; a key
 # may drive several controls. The menu's Controls page (Esc) sets them too,
-# as it does [controller]'s.
+# as it does [controller]'s. These are player 1's; the others' are in
+# [keyboard_2] to [keyboard_4], and what is not there is as player 1's.
 a = ["X"]
 b = ["C"]
 z = ["Z"]
@@ -185,6 +236,8 @@ stick_left = ["A"]
 stick_right = ["D"]
 
 [controller]
+# Player 1's; the others' are in [controller_2] to [controller_4], and what
+# is not there is as player 1's (axis_threshold is everyone's).
 # Inputs of a game controller for each N64 control, as SDL names, which
 # name positions on an Xbox-style pad: buttons "a" (bottom face button),
 # "b", "x", "y", "back", "guide", "start", "leftstick", "rightstick",
@@ -283,6 +336,14 @@ const EnumName<Buffering> kBufferingNames[] = {
     {"triple", Buffering::Triple}, {"double", Buffering::Double}};
 const EnumName<StickSource> kStickNames[] = {
     {"left", StickSource::Left}, {"right", StickSource::Right}, {"none", StickSource::None}};
+const EnumName<Device> kDeviceNames[] = {
+    {"keyboard", Device::Keyboard}, {"controller", Device::Controller}, {"both", Device::Both}, {"off", Device::Off}};
+
+// Where each player's settings are.
+constexpr const char* kPlayerNames[kPlayerCount] = {"player_1", "player_2", "player_3", "player_4"};
+constexpr const char* kGamepadNames[kPlayerCount] = {"gamepad_1", "gamepad_2", "gamepad_3", "gamepad_4"};
+constexpr const char* kKeyboardSections[kPlayerCount] = {"keyboard", "keyboard_2", "keyboard_3", "keyboard_4"};
+constexpr const char* kControllerSections[kPlayerCount] = {"controller", "controller_2", "controller_3", "controller_4"};
 
 template <typename T, size_t N>
 const char* enum_name(const EnumName<T> (&names)[N], T v) {
@@ -440,6 +501,8 @@ public:
         graphics();
         audio();
         enhancements();
+        japanese();
+        assets();
         mods();
         cheats();
         input();
@@ -620,6 +683,20 @@ private:
         get_bool("window", "fullscreen", s_.fullscreen);
         get_bool("window", "vsync", s_.vsync);
         get_bool("window", "menu_pauses_game", s_.menu_pauses_game);
+        get_int("window", "menu_opacity", s_.menu_opacity, 25, 100);
+        get_int("window", "menu_scale", s_.menu_scale, 50, 150);
+        get_int("window", "menu_window_scale", s_.menu_window_scale, 50, 150);
+    }
+
+    // An effect's switch and strength; an older file has the strength alone, 0 for off.
+    void get_effect(const std::string& key, Effect& out) {
+        const std::string on = key + "_on";
+        if (find("graphics", key.c_str()) == nullptr) return get_bool("graphics", on.c_str(), out.on);
+        int amount = out.amount;
+        get_int("graphics", key.c_str(), amount, 0, 100);
+        out.on = amount > 0;
+        if (amount > 0) out.amount = amount;
+        get_bool("graphics", on.c_str(), out.on);
     }
 
     void graphics() {
@@ -660,8 +737,14 @@ private:
         get_enum(g, "color_format", s_.color_format, kColorNames);
         get_enum(g, "display_buffering", s_.display_buffering, kBufferingNames);
         get_bool(g, "show_fps", s_.show_fps);
-        bool path_tracing = false;  // (path tracing is on its own branch until it is finished; older files may name it)
-        get_bool(g, "path_tracing", path_tracing);
+        get_bool(g, "effects", s_.effects);
+        get_bool(g, "path_tracing", s_.path_tracing);
+        known_.insert("graphics.tilt_shift");  // (older files)
+        get_effect("ambient_occlusion", s_.ambient_occlusion);
+        get_effect("bloom", s_.bloom);
+        get_int(g, "bloom_threshold", s_.bloom_threshold, 0, 100);
+        get_effect("depth_of_field", s_.depth_of_field);
+        get_effect("motion_blur", s_.motion_blur);
 
         if (s_.supersampling > 1 && s_.resolution == ResolutionMode::Window) {
             problem(find(g, "supersampling"),
@@ -714,34 +797,62 @@ private:
 
     void enhancements() {
         const char* e = "enhancements";
-        get_double(e, "kirby_speed", s_.kirby_speed, 1.0, 3.0);
-        // Older files have only kirby_speed: a speed other than 1 meant on.
-        if (find(e, "kirby_speed_enabled") == nullptr && find(e, "kirby_speed") != nullptr) {
-            s_.kirby_speed_enabled = s_.kirby_speed != 1.0;
+        {  // older files: what became Kirby Tweaks and Crystal Tracker
+            double speed = 1.5;
+            get_double(e, "kirby_speed", speed, 1.0, 3.0);
+            bool on = find(e, "kirby_speed") != nullptr && speed != 1.0;  // (at first there was only the speed)
+            get_bool(e, "kirby_speed_enabled", on);
+            get_bool(e, "infinite_flight", s_.infinite_flight);
+            s_.infinite_flight = s_.infinite_flight && on;  // (it was part of it)
+            bool crystals = false;
+            get_bool(e, "crystal_tracker", crystals);
+            s_.old_mods = {{"halberd_kirby_tweaks", "", on}, {"halberd_kirby_tweaks", "speed", speed},
+                           {"halberd_crystal_tracker", "", crystals}};
         }
-        get_bool(e, "kirby_speed_enabled", s_.kirby_speed_enabled);
-        get_bool(e, "infinite_flight", s_.infinite_flight);
         known_.insert("enhancements.widescreen_objects");  // older files: now always on
         known_.insert("enhancements.menus_4_3");  // older files: menus are always widescreen now
         known_.insert("enhancements.cutscenes_4_3");  // older files: cutscenes always keep their 4:3 picture now
-        get_bool(e, "crystal_tracker", s_.crystal_tracker);
-        get_bool(e, "coop", s_.coop);
-        {
-            bool old = true;  // older files' coop_boss_health = false: no scaling
-            get_bool(e, "coop_boss_health", old);
-            if (!old) s_.coop_boss_scale = 0;
+        {  // and Co-Op
+            bool coop = false, friendly_fire = false;
+            bool scaled = true, tire = true;  // (at first there were no numbers for these two)
+            get_bool(e, "coop", coop);
+            get_bool(e, "coop_friendly_fire", friendly_fire);
+            get_bool(e, "coop_boss_health", scaled);
+            get_bool(e, "coop_riders_tire", tire);
+            int boss_health = scaled ? 100 : 0, exhaustion = tire ? 100 : 0;
+            get_int(e, "coop_boss_scale", boss_health, 0, 400);
+            get_int(e, "coop_flight_exhaustion", exhaustion, 0, 400);
+            const std::string id = "halberd_co_op";
+            s_.old_mods.push_back({id, "", coop});
+            s_.old_mods.push_back({id, "friendly_fire", friendly_fire});
+            s_.old_mods.push_back({id, "boss_health", static_cast<double>(boss_health)});
+            s_.old_mods.push_back({id, "flight_exhaustion", static_cast<double>(exhaustion)});
         }
-        get_int(e, "coop_boss_scale", s_.coop_boss_scale, 0, 400);
-        get_bool(e, "coop_friendly_fire", s_.coop_friendly_fire);
-        {
-            bool old = true;  // older files' coop_riders_tire = false: no exhaustion
-            get_bool(e, "coop_riders_tire", old);
-            if (!old) s_.coop_flight_exhaustion = 0;
-        }
-        get_int(e, "coop_flight_exhaustion", s_.coop_flight_exhaustion, 0, 400);
         bool cutscenes = true;  // older files' coop_cutscenes: partners are always in cutscenes now
         get_bool(e, "coop_cutscenes", cutscenes);
         get_bool(e, "remove_black_border", s_.remove_black_border);
+    }
+
+    void japanese() {
+        const char* j = "japanese";
+        get_bool(j, "hud", s_.japanese_hud);
+        get_bool(j, "items", s_.japanese_items);
+        get_bool(j, "text", s_.japanese_text);
+        get_bool(j, "title", s_.japanese_title);
+    }
+
+    void assets() {
+        const toml::node* n = find("assets", "packs");
+        if (n == nullptr) return;
+        if (!n->is_array()) {
+            bad(n, "assets", "packs", "expected a list of names in quotes", "[]");
+            return;
+        }
+        for (const toml::node& pack : *n->as_array()) {
+            if (const auto name = pack.value<std::string>(); name && std::find(s_.asset_packs.begin(), s_.asset_packs.end(), *name) == s_.asset_packs.end()) {
+                s_.asset_packs.push_back(*name);
+            }
+        }
     }
 
     // Any key: a mod's id, a cheat's file name. Ones that are not there are
@@ -785,7 +896,17 @@ private:
     }
 
     void input() {
-        get_int("input", "keyboard_port", s_.keyboard_port, 0, 4);
+        // Older files: the one port the keyboard plays on (0: none).
+        if (find("input", "keyboard_port") != nullptr) {
+            int port = 1;
+            get_int("input", "keyboard_port", port, 0, 4);
+            for (int p = 0; p < kPlayerCount; p++) s_.players[p].device = p == port - 1 ? Device::Keyboard : Device::Controller;
+        }
+        for (int p = 0; p < kPlayerCount; p++) {
+            get_enum("input", kPlayerNames[p], s_.players[p].device, kDeviceNames);
+            get_string("input", kGamepadNames[p], s_.players[p].gamepad);
+            if (lower(trim(s_.players[p].gamepad)) == "auto") s_.players[p].gamepad.clear();
+        }
         known_.insert("input.controllers_share_keyboard_port");  // older files; controllers never share now
         const toml::node* n = find("input", "connected_ports");
         if (n != nullptr) {
@@ -800,29 +921,44 @@ private:
         }
     }
 
+    // Player 1's first: what the others' sections leave out is as theirs.
     void keyboard() {
-        for (int c = 0; c < kControlCount; c++) {
-            get_list("keyboard", kControlNames[c], s_.keys[c], "key",
-                     [](const std::string& name, int& sc) {
-                         sc = parse_key_name(name);
-                         return sc != SDL_SCANCODE_UNKNOWN;
-                     },
-                     [](int sc) { return std::string(SDL_GetScancodeName(static_cast<SDL_Scancode>(sc))); });
+        for (int p = 0; p < kPlayerCount; p++) {
+            PlayerInput& player = s_.players[p];
+            if (p > 0) player.keys = s_.players[0].keys;
+            for (int c = 0; c < kControlCount; c++) {
+                get_list(kKeyboardSections[p], kControlNames[c], player.keys[c], "key",
+                         [](const std::string& name, int& sc) {
+                             sc = parse_key_name(name);
+                             return sc != SDL_SCANCODE_UNKNOWN;
+                         },
+                         [](int sc) { return std::string(SDL_GetScancodeName(static_cast<SDL_Scancode>(sc))); });
+            }
         }
     }
 
     void controller() {
-        const char* p = "controller";
-        for (int c = 0; c < kControlCount; c++) {
-            get_list(p, kControlNames[c], s_.pad[c], "controller input",
-                     [](const std::string& name, PadInput& in) { return parse_pad_input(name, in); },
-                     pad_input_name);
+        for (int p = 0; p < kPlayerCount; p++) {
+            PlayerInput& player = s_.players[p];
+            const char* section = kControllerSections[p];
+            if (p > 0) {
+                const PlayerInput own = player;
+                player = s_.players[0];
+                player.device = own.device;
+                player.gamepad = own.gamepad;
+                player.keys = own.keys;
+            }
+            for (int c = 0; c < kControlCount; c++) {
+                get_list(section, kControlNames[c], player.pad[c], "controller input",
+                         [](const std::string& name, PadInput& in) { return parse_pad_input(name, in); },
+                         pad_input_name);
+            }
+            get_enum(section, "stick", player.stick, kStickNames);
+            get_double(section, "deadzone", player.deadzone, 0.0, 0.9);
+            get_double(section, "rumble", player.rumble, 0.0, 100.0);
+            get_bool(section, "stick_as_dpad", player.stick_as_dpad);
         }
-        get_enum(p, "stick", s_.stick, kStickNames);
-        get_double(p, "deadzone", s_.deadzone, 0.0, 0.9);
-        get_double(p, "axis_threshold", s_.axis_threshold, 0.1, 1.0);
-        get_double(p, "rumble", s_.rumble, 0.0, 100.0);
-        get_bool(p, "stick_as_dpad", s_.stick_as_dpad);
+        get_double("controller", "axis_threshold", s_.axis_threshold, 0.1, 1.0);
     }
 
     void hotkeys() {
@@ -894,9 +1030,11 @@ int drop_conflicting_hotkeys(Settings& s, const char* what, std::vector<Hotkey>&
     for (auto it = list.begin(); it != list.end();) {
         int conflict = -1;
         if (it->mods == 0) {
-            for (int c = 0; c < kControlCount && conflict < 0; c++) {
-                if (std::find(s.keys[c].begin(), s.keys[c].end(), it->scancode) != s.keys[c].end()) {
-                    conflict = c;
+            for (const PlayerInput& player : s.players) {
+                for (int c = 0; c < kControlCount && conflict < 0; c++) {
+                    if (std::find(player.keys[c].begin(), player.keys[c].end(), it->scancode) != player.keys[c].end()) {
+                        conflict = c;
+                    }
                 }
             }
         }
@@ -982,11 +1120,6 @@ int load_settings(const std::filesystem::path& file) {
     problems += drop_conflicting_hotkeys(g_settings, "fullscreen", g_settings.hotkey_fullscreen);
     problems += drop_conflicting_hotkeys(g_settings, "quit", g_settings.hotkey_quit);
     problems += drop_conflicting_hotkeys(g_settings, "menu", g_settings.hotkey_menu);
-    if (g_settings.connected_ports != 0 && g_settings.keyboard_port > g_settings.connected_ports) {
-        fprintf(stderr, "[halberd] settings: [input] keyboard_port %d is beyond connected_ports %d, so the game "
-                        "will not see the keyboard\n", g_settings.keyboard_port, g_settings.connected_ports);
-        problems++;
-    }
     fprintf(stdout, "[halberd] settings: %s (%d problem%s)\n", label.c_str(), problems, problems == 1 ? "" : "s");
     return problems;
 }
@@ -1085,6 +1218,9 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.fullscreen != b.fullscreen, "window", "fullscreen", boolean(b.fullscreen));
     add(a.vsync != b.vsync, "window", "vsync", boolean(b.vsync));
     add(a.menu_pauses_game != b.menu_pauses_game, "window", "menu_pauses_game", boolean(b.menu_pauses_game));
+    add(a.menu_opacity != b.menu_opacity, "window", "menu_opacity", std::to_string(b.menu_opacity));
+    add(a.menu_scale != b.menu_scale, "window", "menu_scale", std::to_string(b.menu_scale));
+    add(a.menu_window_scale != b.menu_window_scale, "window", "menu_window_scale", std::to_string(b.menu_window_scale));
     add(a.api != b.api, "graphics", "api", quoted(enum_name(kApiNames, b.api)));
     add(a.resolution != b.resolution, "graphics", "resolution", quoted(enum_name(kResolutionNames, b.resolution)));
     add(a.resolution_scale != b.resolution_scale, "graphics", "resolution_scale", float_text(b.resolution_scale));
@@ -1115,20 +1251,47 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.display_buffering != b.display_buffering, "graphics", "display_buffering",
         quoted(enum_name(kBufferingNames, b.display_buffering)));
     add(a.show_fps != b.show_fps, "graphics", "show_fps", boolean(b.show_fps));
+    add(a.effects != b.effects, "graphics", "effects", boolean(b.effects));
+    add(a.path_tracing != b.path_tracing, "graphics", "path_tracing", boolean(b.path_tracing));
+    add(a.ambient_occlusion.on != b.ambient_occlusion.on, "graphics", "ambient_occlusion_on", boolean(b.ambient_occlusion.on));
+    add(a.ambient_occlusion.amount != b.ambient_occlusion.amount, "graphics", "ambient_occlusion", std::to_string(b.ambient_occlusion.amount));
+    add(a.bloom.on != b.bloom.on, "graphics", "bloom_on", boolean(b.bloom.on));
+    add(a.bloom.amount != b.bloom.amount, "graphics", "bloom", std::to_string(b.bloom.amount));
+    add(a.bloom_threshold != b.bloom_threshold, "graphics", "bloom_threshold", std::to_string(b.bloom_threshold));
+    add(a.depth_of_field.on != b.depth_of_field.on, "graphics", "depth_of_field_on", boolean(b.depth_of_field.on));
+    add(a.depth_of_field.amount != b.depth_of_field.amount, "graphics", "depth_of_field", std::to_string(b.depth_of_field.amount));
+    add(a.motion_blur.on != b.motion_blur.on, "graphics", "motion_blur_on", boolean(b.motion_blur.on));
+    add(a.motion_blur.amount != b.motion_blur.amount, "graphics", "motion_blur", std::to_string(b.motion_blur.amount));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
     add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
         boolean(b.remove_black_border));
-    add(a.keyboard_port != b.keyboard_port, "input", "keyboard_port", std::to_string(b.keyboard_port));
+    add(a.japanese_hud != b.japanese_hud, "japanese", "hud", boolean(b.japanese_hud));
+    add(a.japanese_items != b.japanese_items, "japanese", "items", boolean(b.japanese_items));
+    add(a.japanese_text != b.japanese_text, "japanese", "text", boolean(b.japanese_text));
+    add(a.japanese_title != b.japanese_title, "japanese", "title", boolean(b.japanese_title));
+    add(a.asset_packs != b.asset_packs, "assets", "packs", name_list(b.asset_packs));
     add(a.connected_ports != b.connected_ports, "input", "connected_ports",
         b.connected_ports == 0 ? quoted("auto") : std::to_string(b.connected_ports));
-    add(a.stick != b.stick, "controller", "stick", quoted(enum_name(kStickNames, b.stick)));
-    add(a.deadzone != b.deadzone, "controller", "deadzone", fmt_double(b.deadzone));
     add(a.axis_threshold != b.axis_threshold, "controller", "axis_threshold", fmt_double(b.axis_threshold));
-    add(a.rumble != b.rumble, "controller", "rumble", fmt_double(b.rumble));
-    add(a.stick_as_dpad != b.stick_as_dpad, "controller", "stick_as_dpad", boolean(b.stick_as_dpad));
-    for (int c = 0; c < kControlCount; c++) {
-        add(a.keys[c] != b.keys[c], "keyboard", kControlNames[c], key_list(b.keys[c]));
-        add(a.pad[c] != b.pad[c], "controller", kControlNames[c], pad_list(b.pad[c]));
+    // All the players' devices together (an older file has one keyboard_port).
+    const bool devices = !std::equal(a.players.begin(), a.players.end(), b.players.begin(),
+                                     [](const PlayerInput& x, const PlayerInput& y) { return x.device == y.device; });
+    // What the file leaves out is as player 1's: where theirs changes, the
+    // others' are written too, so they stay.
+    const PlayerInput &a1 = a.players[0], &b1 = b.players[0];
+    for (int p = 0; p < kPlayerCount; p++) {
+        const PlayerInput &x = a.players[p], &y = b.players[p];
+        add(devices, "input", kPlayerNames[p], quoted(enum_name(kDeviceNames, y.device)));
+        add(x.gamepad != y.gamepad, "input", kGamepadNames[p], toml_string(y.gamepad.empty() ? "auto" : y.gamepad));
+        const char* pad = kControllerSections[p];
+        add(x.stick != y.stick || a1.stick != b1.stick, pad, "stick", quoted(enum_name(kStickNames, y.stick)));
+        add(x.deadzone != y.deadzone || a1.deadzone != b1.deadzone, pad, "deadzone", fmt_double(y.deadzone));
+        add(x.rumble != y.rumble || a1.rumble != b1.rumble, pad, "rumble", fmt_double(y.rumble));
+        add(x.stick_as_dpad != y.stick_as_dpad || a1.stick_as_dpad != b1.stick_as_dpad, pad, "stick_as_dpad", boolean(y.stick_as_dpad));
+        for (int c = 0; c < kControlCount; c++) {
+            add(x.keys[c] != y.keys[c] || a1.keys[c] != b1.keys[c], kKeyboardSections[p], kControlNames[c], key_list(y.keys[c]));
+            add(x.pad[c] != y.pad[c] || a1.pad[c] != b1.pad[c], pad, kControlNames[c], pad_list(y.pad[c]));
+        }
     }
     // Named entries: the new and the changed ones.
     auto named = [&](const char* section, const auto& before, const auto& after, auto text) {
@@ -1286,10 +1449,6 @@ bool save_settings_changes(const std::filesystem::path& file, const Settings& be
     return true;
 }
 
-double kirby_speed_now() {
-    return g_settings.kirby_speed_enabled ? g_settings.kirby_speed : 1.0;
-}
-
 bool infinite_flight_now() {
     return g_settings.infinite_flight;
 }
@@ -1308,17 +1467,17 @@ std::string settings_summary() {
     if (s.aspect_ratio == AspectMode::Manual) {
         aspect += " " + fmt_double(s.aspect_ratio_target);
     }
+    std::string players;
+    for (const PlayerInput& p : s.players) players += (players.empty() ? "" : " ") + std::string(enum_name(kDeviceNames, p.device));
     std::string ports = s.connected_ports == 0 ? "auto" : std::to_string(s.connected_ports);
     snprintf(buf, sizeof(buf),
              "window %dx%d %s, vsync %s | api %s, resolution %s, msaa %s, aspect %s, filtering %s, "
-             "refresh %s | volume %s%% | kirby speed %sx | keyboard port %d, "
-             "connected ports %s, stick %s, deadzone %s, rumble %s%%",
+             "refresh %s | volume %s%% | players %s, connected ports %s",
              s.window_width, s.window_height, s.fullscreen ? "fullscreen" : "windowed", s.vsync ? "on" : "off",
              enum_name(kApiNames, s.api), res.c_str(), enum_name(kMsaaNames, s.msaa), aspect.c_str(),
              enum_name(kFilteringNames, s.filtering), enum_name(kRefreshNames, s.refresh_rate),
-             fmt_double(s.volume).c_str(), fmt_double(kirby_speed_now()).c_str(),
-             s.keyboard_port, ports.c_str(), enum_name(kStickNames, s.stick),
-             fmt_double(s.deadzone).c_str(), fmt_double(s.rumble).c_str());
+             fmt_double(s.volume).c_str(),
+             players.c_str(), ports.c_str());
     return buf;
 }
 

@@ -1,13 +1,12 @@
 {
-    "game_id": "kirby64",
-    "id": "halberd_back_to_main_menu",
-    "version": "1.0.0",
-    "display_name": "Back to Main Menu",
-    "short_description": "Leave the planet select.",
-    "description": "B on the planet select goes back to the file select.",
-    "authors": [
+    "authors" : [
         "HALBERD"
     ],
-    "minimum_recomp_version": "0.2.2",
-    "enabled_by_default": false
+    "description" : "B on the planet select goes back to the file select.",
+    "display_name" : "Back to Main Menu",
+    "game_id" : "kirby64",
+    "id" : "halberd_back_to_main_menu",
+    "minimum_recomp_version" : "0.3.1",
+    "short_description" : "Leave the planet select.",
+    "version" : "1.0.0"
 }

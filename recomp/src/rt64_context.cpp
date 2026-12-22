@@ -33,6 +33,9 @@
 
 #include "halberd.hpp"
 #include "menu.hpp"
+#include "path_trace.hpp"
+#include "picture_packs.hpp"
+#include "picture_tap.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -457,6 +460,8 @@ public:
             return;
         }
 
+        halberd::tap::attach(app_.get());
+
         // Window mode is SDL's alone (create_window, halberd::toggle_fullscreen):
         // RT64's setFullScreen restyles the window itself on Windows and keeps
         // the size it had then as the one to return to, behind SDL's back,
@@ -560,7 +565,9 @@ public:
         }
         halberd::stats().last_ucode.store(task->t.ucode, std::memory_order_relaxed);
         halberd::menu_widescreen(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
+        halberd::pictures::find_pictures(rdram_);
         halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);  // (also in menu_widescreen's lists)
+        halberd::pictures::find_pieces(app_.get(), rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
         filter_undo_.clear();
         if (halberd::texture_filter_active()) {
             halberd::texture_filter_apply(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF,
@@ -584,6 +591,12 @@ public:
         app_->state->rsp->reset();
         app_->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
         uint32_t start = zoomed != 0 ? zoomed : dl;
+        const uint32_t drawn = start;  // (what is added below is of RT64's own)
+        bodies_undo_.clear();
+        if (halberd::pt::enabled()) halberd::solid_bodies_apply(rdram_, drawn, task->t.ucode_data & 0x3FFFFFF, bodies_undo_);
+        if (halberd::pt::enabled() || (halberd::settings().effects && (halberd::settings().bloom.on || halberd::settings().depth_of_field.on))) {  // (what glows, what is see-through)
+            halberd::pt::capture(rdram_, start, task->t.ucode_data & 0x3FFFFFF, app_->state->workloadId + 1);  // (path_trace_capture.cpp)
+        }
         const uint32_t guarded = halberd::interp_guard(rdram_, start, dl);  // (interp_guard.cpp)
         halberd::texture_upscale_gfx(app_.get());                        // (texture_upscale.cpp)
         // Above the original refresh rate RT64 also matches each frame's
@@ -592,7 +605,9 @@ public:
         // leaves Ripple Star, the glow around the planet came out of that as a
         // white sheet over half the picture or a thin line, changing from frame
         // to frame. So while a cutscene plays RT64 is set to the original
-        // rate, which leaves the matching out.
+        // rate, which leaves the matching out. (Path tracing lights the
+        // in-between frames too: path_trace_render.cpp carries the last
+        // frame's light over to them.)
         if (const bool original = halberd::cutscene_playing();
             original != user_settings::g_original_rate) {
             user_settings::g_original_rate = original;
@@ -619,6 +634,7 @@ public:
         }
         rates_.tasks++;
         app_->processDisplayLists(app_->core.RDRAM, start, 0, true);
+        halberd::texture_filter_restore(rdram_, bodies_undo_);
         halberd::bg_blocks_restore(rdram_);
         halberd::texture_filter_restore(rdram_, filter_undo_);  // RT64 has read the list (texture_filter.cpp)
     }
@@ -829,7 +845,7 @@ private:
     // the game's three framebuffers with room for RT64 noticing late.
     static constexpr int kMarginFrames = 8;
     int margin_frames_ = kMarginFrames;
-    std::vector<halberd::FilterUndo> filter_undo_;
+    std::vector<halberd::FilterUndo> filter_undo_, bodies_undo_;
     ultramodern::renderer::ViRegs vi_shadow_{};  // what RT64 reads (update_vi_shadow)
     bool widescreen_applied_ = false;  // texture_filter.cpp, one task at a time
     bool discard_pending_ = false;     // apply_pending_discard

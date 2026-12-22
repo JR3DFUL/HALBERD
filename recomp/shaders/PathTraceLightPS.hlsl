@@ -1,0 +1,282 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// halberd-recomp: path tracing, lights the picture RT64 is drawing, once the
+// solid scene is in it (src/picture_tap.cpp). RT64's own depth and camera
+// say where in the world each pixel is and which way its surface faces;
+// the light is that of the traced pixels on the same surface, moved to
+// where it is in the picture. So it keeps the picture's edges, whatever the
+// tracer's resolution and however long ago the light was traced. The light
+// of two moments, one before the picture and one after it, is blended.
+//
+// More or less light is not only a brighter or darker colour, but as the title
+// screen's characters are lit (toned()): a highlight goes pale, and what is in
+// the shade gets deeper in its own colour, its strongest part staying strong.
+
+struct LightCB {
+    float4 worldFromTarget[4];  // columns: (pixel x, pixel y, depth, 1) -> the world
+    float4 pixelFromWorld[2][3];  // rows: the world -> a traced pixel's x * w, y * w, w, for either moment
+    uint4 sizes;                // the traced pictures: width, height, of either moment
+    float4 times;               // how many of the game's frames the picture is after either moment; how much of the second one's light; how much light there is
+    float4 widths;              // how wide a traced pixel is at w = 1, for either moment; x to be lit up to; 1: a debug view, as it is
+    float4 target;              // width, height; 1: some of the level's far side is lit too (gFar)
+    float4 look;                // how pale highlights go, how much colour the shade has (lighting.toml)
+};
+ConstantBuffer<LightCB> gLight : register(b1);
+StructuredBuffer<float4> gFirst : register(t2);   // 5 x pixels: the light + what is there (-1 nothing, 0 still, 1 moving); place + which way it faces; how far it goes in one of the game's frames + 1 on a round thing; its colour over the game's shading of it; the light that comes off what is around it + how much of all its light that is
+StructuredBuffer<float4> gSecond : register(t3);
+#ifdef PT_SAMPLES
+Texture2DMS<float> gDepth : register(t4);
+Texture2DMS<float4> gPicture : register(t5);  // the picture before
+#else
+Texture2D<float> gDepth : register(t4);
+Texture2D<float4> gPicture : register(t5);
+#endif
+Texture2D<float> gFar : register(t6);  // the depth of what the game draws without any
+
+float3 unpackNormal(uint v) {
+    const float2 p = float2(v & 0xFFFF, v >> 16) * (2.0f / 65535.0f) - 1.0f;
+    float3 n = float3(p, 1.0f - abs(p.x) - abs(p.y));
+    if (n.z < 0.0f) {
+        n.xy = (1.0f - abs(n.yx)) * float2(n.x >= 0.0f ? 1.0f : -1.0f, n.y >= 0.0f ? 1.0f : -1.0f);
+    }
+    return normalize(n);
+}
+
+float depthAt(int2 c, uint s) {
+    c = clamp(c, int2(0, 0), int2(gLight.target.xy) - 1);
+#ifdef PT_SAMPLES
+    const float d = gDepth.Load(c, s);
+#else
+    const float d = gDepth.Load(int3(c, 0));
+#endif
+    return ((d >= 1.0f) && (gLight.target.z > 0.0f)) ? gFar.Load(int3(c, 0)) : d;
+}
+
+float3 worldAt(float2 at, float depth) {
+    const float4 v = gLight.worldFromTarget[0] * at.x + gLight.worldFromTarget[1] * at.y + gLight.worldFromTarget[2] * depth + gLight.worldFromTarget[3];
+    return v.xyz / v.w;
+}
+
+// How the depth goes on to one side of the pixel: along its own surface.
+// Depth is linear across a flat one, so of the two sides the one that keeps
+// to a line is it.
+float slope(int2 c, int2 d, float centre, uint s) {
+    const float a1 = depthAt(c - d, s), a2 = depthAt(c - d * 2, s);
+    const float b1 = depthAt(c + d, s), b2 = depthAt(c + d * 2, s);
+    const float a = abs(2.0f * a1 - a2 - centre), b = abs(2.0f * b1 - b2 - centre);
+    return (a < b) ? centre - a1 : b1 - centre;
+}
+
+#ifdef PT_SAMPLES
+// Whether an outline goes through the pixel: its samples lie further apart
+// than one surface has them.
+bool outline(int2 c) {
+    uint w, h, samples;
+    gDepth.GetDimensions(w, h, samples);
+    const float first = depthAt(c, 0u);
+    float low = first, high = first;
+    for (uint i = 1u; i < samples; i++) {
+        const float d = depthAt(c, i);
+        low = min(low, d);
+        high = max(high, d);
+    }
+    const float across = abs(slope(c, int2(1, 0), first, 0u)) + abs(slope(c, int2(0, 1), first, 0u));
+    return high - low > across * 1.2f + 1e-7f;
+}
+#endif
+
+float4 traced(uint which, uint i) {
+    return (which == 0u) ? gFirst[i] : gSecond[i];
+}
+
+// The traced pixels around `at` that lie on the surface through p facing n,
+// added up. `way`: how the likeliest moving one goes, `near`: how near.
+struct Found {
+    float3 sum;
+    float3 undo;
+    float weight;
+    float4 around;
+    float3 way;
+    float best;
+    bool moving;
+};
+
+void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, float width) {
+    const int2 size = int2((which == 0u) ? gLight.sizes.xy : gLight.sizes.zw);
+    if (any(c < 0) || any(c >= size)) {
+        return;
+    }
+    const uint count = uint(size.x * size.y);
+    const uint i = uint(c.y * size.x + c.x);
+    const float4 light = traced(which, i);
+    if (light.w < 0.0f) {
+        return;
+    }
+    const float4 place = traced(which, count + i);
+    float3 at = place.xyz;
+    const float4 goes = traced(which, count * 2u + i);
+    float3 way = 0.0f;
+    if (light.w > 0.5f) {
+        way = goes.xyz * gLight.times[which];
+        at += way;
+    }
+    const float3 facing = unpackNormal(asuint(place.w));
+    const float3 off = p - at;
+    // Off the surface, in traced pixels, and turned away from it.
+    const float out1 = max(abs(dot(off, facing)), abs(dot(off, n))) / width;
+    const float same = abs(dot(facing, n));  // (two-sided things face either way)
+    // (A round thing's flat pieces go over into each other: its light too.)
+    const bool curved = goes.w > 0.5f;
+    const float fit = curved ? exp(-out1 * out1) * same * same : exp(-out1 * out1 * 4.0f) * pow(same, 12.0f);
+    const float w = share * fit + share * 1e-7f / (1.0f + out1 * out1);
+    r.sum += light.rgb * w;
+    r.undo += traced(which, count * 3u + i).rgb * w;
+    r.weight += w;
+    r.around += traced(which, count * 4u + i) * w;
+    if (fit * share > r.best) {
+        r.best = fit * share;
+        r.way = way;
+        r.moving = light.w > 0.5f;
+    }
+}
+
+// The light, what takes the game's own shading off the surface, and what of
+// the light comes off the things around it (`w`: how much).
+struct Light {
+    float3 all, undo;
+    float4 around;
+};
+
+Light lightOf(uint which, float3 p, float3 n) {
+    const float4 h = float4(p, 1.0f);
+    const float w = dot(gLight.pixelFromWorld[which][2], h);
+    float2 at = float2(dot(gLight.pixelFromWorld[which][0], h), dot(gLight.pixelFromWorld[which][1], h)) / w - 0.5f;
+    const float width = max(w, 1e-3f) * gLight.widths[which];
+    Found r;
+    [loop]
+    for (uint round = 0u; round < 2u; round++) {
+        r.sum = 0.0f;
+        r.undo = 0.0f;
+        r.weight = 0.0f;
+        r.around = 0.0f;
+        r.way = 0.0f;
+        r.best = 0.0f;
+        r.moving = false;
+        const int2 b = int2(floor(at));
+        const float2 f = at - float2(b);
+        [unroll]
+        for (int k = 0; k < 4; k++) {
+            const float share = ((k & 1) ? f.x : 1.0f - f.x) * ((k >> 1) ? f.y : 1.0f - f.y);
+            look(r, which, b + int2(k & 1, k >> 1), max(share, 1e-3f), p, n, width);
+        }
+        if (r.best < 0.02f) {
+            // None of them: a little further out.
+            [loop]
+            for (int j = 0; j < 12; j++) {
+                const int2 ring[12] = { int2(-1, 0), int2(-1, 1), int2(2, 0), int2(2, 1), int2(0, -1), int2(1, -1), int2(0, 2), int2(1, 2),
+                                        int2(-1, -1), int2(2, -1), int2(-1, 2), int2(2, 2) };
+                look(r, which, b + ring[j], 0.05f, p, n, width);
+            }
+        }
+        if (!r.moving || (dot(r.way, r.way) <= width * width * 0.04f)) {
+            break;
+        }
+        // It moved since: again, where it was then.
+        const float4 then = float4(p - r.way, 1.0f);
+        at = float2(dot(gLight.pixelFromWorld[which][0], then), dot(gLight.pixelFromWorld[which][1], then)) / dot(gLight.pixelFromWorld[which][2], then) - 0.5f;
+    }
+    Light l;
+    l.all = (r.weight > 0.0f) ? r.sum / r.weight : 1.0f;
+    l.undo = (r.weight > 0.0f) ? r.undo / r.weight : 1.0f;
+    l.around = (r.weight > 0.0f) ? r.around / r.weight : 0.0f;
+    return l;
+}
+
+float3 toned(float3 colour, float3 factor, float4 around) {
+    float light = max(dot(factor, float3(0.299f, 0.587f, 0.114f)), 1e-3f);
+    float3 tint = factor / light;
+    light = (light > 1.0f) ? 1.0f + (light - 1.0f) * gLight.look.x : light;
+    const float high = max(max(colour.r, max(colour.g, colour.b)), 1e-4f);
+    const float over = saturate((light - 1.06f) * 4.0f), under = saturate(1.0f - light);
+    // The weaker parts, next to the strongest: nearer to it in a highlight
+    // (not a pure red's or green's: it would turn orange or yellow), further from it in the shade.
+    float3 hue = pow(max(colour / high, 1e-4f), 1.25f + 1.25f * under * gLight.look.y);
+    hue += (1.0f - hue) * hue * hue * over;
+    // Pink, skin and white have a rosy shade, not a grey one, nor much of the
+    // yellow that comes off a path; where the light has a clear colour, that.
+    const float3 own = colour / high;
+    const float3 glow = around.rgb / max(max(around.r, max(around.g, around.b)), 1e-3f);
+    const float clear_colour = smoothstep(0.1f, 0.6f, max(glow.g, glow.b) - glow.r) * around.w;
+    const float rosy = smoothstep(0.8f, 1.0f, own.r) * smoothstep(0.35f, 0.65f, own.b) * (1.0f - clear_colour);
+    hue *= lerp(1.0f, float3(1.0f, 0.74f, 0.9f), rosy * saturate((1.15f - light) * 2.2f * gLight.look.y));
+    tint.b = lerp(tint.b, max(tint.b, 1.0f), 0.7f * rosy * smoothstep(0.6f, 0.85f, tint.b));
+    // The strongest: brighter up to where it is full, darker less than the light is.
+    const float knee = 0.9f, rest = 1.0f - knee;
+    float bright = high * ((light > 1.0f) ? light : pow(light, 0.55f));
+    bright = (bright > max(knee, high)) ? max(high, 1.0f - rest * exp((knee - bright) / rest)) : bright;
+    // The light's own colour: half of it on the surface's, and what comes off
+    // the things around it laid over that, from whatever side it comes and as
+    // much as there is of it (multiplied alone, it would only turn a pink thing
+    // over water grey).
+    const float colourful = 1.0f - min(glow.r, min(glow.g, glow.b));
+    // (Not so much of a green on what is pink: they do not go together.)
+    const float clash = rosy * saturate((glow.g - max(glow.r, glow.b)) * 3.0f);
+    const float laid = (1.0f - 0.7f * clash) * colourful * around.w * around.w * 0.8f * gLight.look.y;
+    // (A little brighter half way: pink and green mixed are dull.)
+    return saturate(lerp(hue * bright * lerp(1.0f, tint, 0.5f - 0.4f * clash), glow * bright, saturate(laid)) * (1.0f + 0.6f * laid * (1.0f - laid)));
+}
+
+float4 PSMain(in float4 pos : SV_Position
+#if defined(PT_SAMPLES) && !defined(PT_WHOLE)
+    , in uint s : SV_SampleIndex
+#endif
+    ) : SV_TARGET {
+#if !defined(PT_SAMPLES) || defined(PT_WHOLE)
+    const uint s = 0u;
+#endif
+    if (pos.x >= gLight.widths.z) {
+        discard;
+    }
+    const int2 c = int2(pos.xy);
+#ifdef PT_SAMPLES
+#ifdef PT_WHOLE
+    if (outline(c)) {
+        discard;
+        return 0.0f;
+    }
+#else
+    if (!outline(c)) {
+        discard;
+        return 0.0f;
+    }
+#endif
+#endif
+    const float depth = depthAt(c, s);
+    if (depth >= 1.0f) {  // (the sky)
+        discard;
+        return 0.0f;
+    }
+    const float2 middle = float2(c) + 0.5f;
+    const float3 p = worldAt(middle, depth);
+    const float3 across = worldAt(middle + float2(1.0f, 0.0f), depth + slope(c, int2(1, 0), depth, s)) - p;
+    const float3 down = worldAt(middle + float2(0.0f, 1.0f), depth + slope(c, int2(0, 1), depth, s)) - p;
+    const float3 n = normalize(cross(across, down));
+    Light found = lightOf((gLight.times.z < 1.0f) ? 0u : 1u, p, n);
+    if ((gLight.times.z > 0.0f) && (gLight.times.z < 1.0f)) {
+        const Light other = lightOf(1u, p, n);
+        found.all = lerp(found.all, other.all, gLight.times.z);
+        found.undo = lerp(found.undo, other.undo, gLight.times.z);
+        found.around = lerp(found.around, other.around, gLight.times.z);
+    }
+    const float3 factor = found.all;
+    if (gLight.widths.w != 0.0f) {
+        return float4(factor, 1.0f);
+    }
+#ifdef PT_SAMPLES
+    const float3 colour = gPicture.Load(c, s).rgb;
+#else
+    const float3 colour = gPicture.Load(int3(c, 0)).rgb;
+#endif
+    return float4(toned(min(colour * lerp(1.0f, found.undo, gLight.times.w), 1.0f), lerp(1.0f, max(factor, 0.0f), gLight.times.w), found.around), 1.0f);
+}

@@ -53,7 +53,7 @@ file, or a `.zip` containing one. Other versions are rejected.
 | Fullscreen    | F11 or Alt+Enter |                  |
 | Quit          | Ctrl+Q           |                  |
 
-All N64 buttons can be remapped in Esc > Controls. Up to four controllers are supported.
+Esc > Controls has a page for each of the four players: keyboard or controller, and their own buttons.
 
 ## Features
 
@@ -61,11 +61,21 @@ All N64 buttons can be remapped in Esc > Controls. Up to four controllers are su
   (interpolated), texture filtering, FPS counter, 2D texture filters (xBRZ, ScaleFX) and
   screen filters (CRT, LCD, ScaleFX, xBRZ) from RetroArch slang presets; add your own in
   the data folder's `filters/texture` and `filters/screen`.
-- **Mods:** Back to Main Menu, Boss Battles Extended, Co-Op, Crystal Tracker and Kirby Tweaks are
-  included; add others to the `mods` folder ([making one](docs/mod-template)).
+- **Effects:** ambient occlusion, bloom, depth of field, and motion blur.
+- **Path tracing (experimental):** sun and sky shadows, bounced light, light from stars, flames, lava and
+  lamps, and reflections on water, ice and crystals, on any GPU.
+- **Japanese version:** its title, text, HUD and rice ball in the USA game, from your own
+  Japanese ROM (Esc > General).
+- **Mods:** Back to Main Menu, Boss Battles Extended, Co-Op, Crystal Tracker, Kirby Colors and
+  Kirby Tweaks are included; add others, or `.bps` ROM hacks, to the `mods` folder
+  ([making one](docs/mod-template)).
+- **Asset packs:** textures, pictures, models, music, sounds, and lighting for path tracing; switch
+  them on and put them in order in Esc > Assets. **Dump Assets** there saves the game's own, to
+  [make a pack](recomp/README.md#asset-packs) from.
 - **Cheats:** infinite health, lives and flight, any power, all stages and more; or paste
   GameShark codes for the USA version in Esc > Cheats.
-- **Audio and controls:** volume, button remapping, stick deadzone, rumble.
+- **Audio and controls:** volume; keyboard and controller switched on for each player, button remapping
+  with the names on Xbox, PlayStation and Switch controllers, stick deadzone, rumble.
 - **General:** portable mode, and an option to pause the game while the menu is open.
 - **RecompLauncher support:** setup, settings on the game page, save backups, logs in crash
   reports, fullscreen in Big Picture mode, and

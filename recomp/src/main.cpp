@@ -41,6 +41,7 @@
 #else
 #include <ucontext.h>
 #endif
+#include <dlfcn.h>
 #include <unistd.h>
 extern char** environ;
 #endif
@@ -96,6 +97,7 @@ void print_usage(FILE* out) {
 "  --quit-after-frames N      exit after N VIs of game time (also\n"
 "                             $HALBERD_QUIT_AFTER_FRAMES)\n"
 "  --rom ROM                  the ROM (same as the positional argument)\n"
+"  --japanese-rom ROM         the Japanese game's, for Japanese Version (Esc > General)\n"
 "  --data-dir DIR             saves, stored ROM, settings.toml (default\n"
 "                             $HALBERD_DATA_DIR, else $RECOMPLAUNCHER_DATA,\n"
 "                             else halberd-data/ next to the program if a\n"
@@ -185,6 +187,10 @@ bool parse_args(int argc, char** argv, int& exit_now) {
                 return false;
             }
             opt.rom_path = std::filesystem::u8path(v);
+        } else if (a == "--japanese-rom" || a.rfind("--japanese-rom=", 0) == 0) {
+            const char* v = a == "--japanese-rom" ? need_value("--japanese-rom") : argv[i] + strlen("--japanese-rom=");
+            if (v == nullptr) return false;
+            opt.japanese_rom = std::filesystem::u8path(v);
         } else if (a == "--fullscreen") {
             opt.fullscreen = true;
         } else if (a == "--windowed") {
@@ -247,6 +253,9 @@ ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
     SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_NAME, "HALBERD recomp");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
+    // (Without these a PlayStation controller does not rumble over Bluetooth.)
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4_RUMBLE, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5_RUMBLE, "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) {
         fprintf(stderr, "[halberd] SDL_Init failed: %s\n", SDL_GetError());
         std::exit(1);
@@ -793,7 +802,15 @@ void on_fault_signal(int sig, siginfo_t* info, void* context) {
     (void)context;
     char where[200] = "the program";
     if (pc != 0 && !halberd::game_code_describe(reinterpret_cast<const void*>(pc), where, sizeof(where))) {
-        snprintf(where, sizeof(where), "code at %p", reinterpret_cast<void*>(pc));
+        // (The file it is in and how far, which stays the same from run to run.)
+        Dl_info in{};
+        if (dladdr(reinterpret_cast<const void*>(pc), &in) != 0 && in.dli_fname != nullptr) {
+            const char* name = std::strrchr(in.dli_fname, '/');
+            snprintf(where, sizeof(where), "%s+0x%zx", name != nullptr ? name + 1 : in.dli_fname,
+                     static_cast<size_t>(pc - reinterpret_cast<uintptr_t>(in.dli_fbase)));
+        } else {
+            snprintf(where, sizeof(where), "code at %p", reinterpret_cast<void*>(pc));
+        }
     }
     char what[400];
     snprintf(what, sizeof(what), "Signal %d (%s) at address %p, in %s.", sig,
@@ -1390,6 +1407,7 @@ int main(int argc, char** argv) {
                 rom->path.string().c_str(), rom->byte_order.c_str(), rom->sha1.c_str(),
                 rom->internal_name.c_str());
 
+        halberd::mods_patch_rom(rom->image);
         halberd::rsp_audio_load(rom->image);
         std::string code_why;
         if (!halberd::game_code_build(std::move(rom->image), code_why)) {
@@ -1398,6 +1416,7 @@ int main(int argc, char** argv) {
             return 3;
         }
         halberd::register_game_code();
+        halberd::register_mod_exports();
         recomp::register_game(halberd::make_game_entry(*rom));
         recomp::RomValidationError err = recomp::select_rom(rom->path, halberd::kGameId);
         if (rom->unpacked) {

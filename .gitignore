@@ -1,4 +1,7 @@
 baserom*.z64
+*.z64
+*.n64
+*.v64
 build/
 third_party/
 __pycache__/
@@ -12,3 +15,8 @@ recomp/RecompiledFuncs/
 
 # CI keeps the librashader it built here (recomp/tools/librashader.sh)
 /librashader/
+
+# Textures saved with Dump Textures (portable mode keeps them beside the program): never commit
+asset_dump/
+asset_packs/
+halberd-data/

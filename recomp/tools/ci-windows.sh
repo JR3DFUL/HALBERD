@@ -45,6 +45,7 @@
 set -euo pipefail
 
 RECOMP=$(cd "$(dirname "$0")/.." && pwd)
+included_mods() { (cd "$RECOMP/mods" && for m in */mod.json; do echo "$1$m"; done); }
 ROOT=$(cd "$RECOMP/.." && pwd)
 DEPS=${1:-$ROOT/third_party}
 BUILD=${2:-$RECOMP/build-ci}
@@ -104,7 +105,7 @@ cmake -S "$(win "$RECOMP")" -B "$(win "$BUILD")" -G Ninja \
 step "build"
 ninja -C "$(win "$BUILD")" halberd-recomp
 BIN=$BUILD/halberd-recomp.exe
-for f in halberd-recomp.exe SDL2.dll dxcompiler.dll dxil.dll mods/co-op/mod.json cheats/crystals.toml filters/texture/scalefx.slangp filters/screen/crt-lottes.slangp ${LIBRASHADER:+librashader.dll}; do
+for f in halberd-recomp.exe SDL2.dll dxcompiler.dll dxil.dll $(included_mods mods/) cheats/crystals.toml filters/texture/scalefx.slangp filters/screen/crt-lottes.slangp ${LIBRASHADER:+librashader.dll}; do
   [ -f "$BUILD/$f" ] || fail "not in the build directory: $f"
 done
 
@@ -205,7 +206,7 @@ fi
 
 step "cmake --install"
 cmake --install "$(win "$BUILD")" --prefix "$(win "$WORK/prefix")"
-for f in bin/halberd-recomp.exe bin/SDL2.dll bin/dxcompiler.dll bin/dxil.dll share/halberd-recomp/mods/co-op/mod.json share/halberd-recomp/cheats/crystals.toml share/halberd-recomp/filters/texture/scalefx.slangp share/halberd-recomp/filters/screen/crt-lottes.slangp \
+for f in bin/halberd-recomp.exe bin/SDL2.dll bin/dxcompiler.dll bin/dxil.dll $(included_mods share/halberd-recomp/mods/) share/halberd-recomp/cheats/crystals.toml share/halberd-recomp/filters/texture/scalefx.slangp share/halberd-recomp/filters/screen/crt-lottes.slangp \
          ${LIBRASHADER:+bin/librashader.dll share/doc/halberd-recomp/licenses/librashader.txt} \
          share/doc/halberd-recomp/README.md share/doc/halberd-recomp/COPYING \
          share/doc/halberd-recomp/licenses/rt64.txt share/doc/halberd-recomp/licenses/N64ModernRuntime.txt \
@@ -221,7 +222,7 @@ step "portable package (tools/package.py)"
 pkg=$(ls "$WORK"/pkg/HALBERD-v*-Windows-*.zip)
 "$PY" -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$(win "$pkg")" "$(win "$WORK/pkgx")"
 for f in halberd-recomp.exe SDL2.dll dxcompiler.dll dxil.dll recomplauncher.json README.txt COPYING licenses/rt64.txt \
-         mods/co-op/mod.json cheats/crystals.toml filters/texture/scalefx.slangp filters/screen/crt-lottes.slangp filters/LICENSES.txt ${LIBRASHADER:+librashader.dll licenses/librashader.txt}; do
+         $(included_mods mods/) cheats/crystals.toml filters/texture/scalefx.slangp filters/screen/crt-lottes.slangp filters/LICENSES.txt ${LIBRASHADER:+librashader.dll licenses/librashader.txt}; do
   [ -e "$WORK/pkgx/$f" ] || fail "not in the package: $f"
 done
 grep -q '"halberd-recomp.exe"' "$WORK/pkgx/recomplauncher.json" || fail "recomplauncher.json does not start halberd-recomp.exe"

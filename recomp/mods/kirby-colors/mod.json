@@ -1,0 +1,76 @@
+{
+    "authors" : [
+        "HALBERD"
+    ],
+    "config_schema" : {
+        "options" : [
+            {
+                "default" : "Default",
+                "description" : "Kirby's color: in the levels, the story and the minigames.",
+                "id" : "p1",
+                "name" : "P1 Kirby Color",
+                "options" : [
+                    "Default",
+                    "Pink",
+                    "Yellow",
+                    "Green",
+                    "Blue"
+                ],
+                "options_from" : "colors.txt",
+                "type" : "Enum"
+            },
+            {
+                "default" : "Default",
+                "description" : "Player 2's Kirby in the minigames and in Co-Op.",
+                "id" : "p2",
+                "name" : "P2 Kirby Color",
+                "options" : [
+                    "Default",
+                    "Pink",
+                    "Yellow",
+                    "Green",
+                    "Blue"
+                ],
+                "options_from" : "colors.txt",
+                "type" : "Enum"
+            },
+            {
+                "default" : "Default",
+                "description" : "Player 3's Kirby in the minigames and in Co-Op.",
+                "id" : "p3",
+                "name" : "P3 Kirby Color",
+                "options" : [
+                    "Default",
+                    "Pink",
+                    "Yellow",
+                    "Green",
+                    "Blue"
+                ],
+                "options_from" : "colors.txt",
+                "type" : "Enum"
+            },
+            {
+                "default" : "Default",
+                "description" : "Player 4's Kirby in the minigames and in Co-Op.",
+                "id" : "p4",
+                "name" : "P4 Kirby Color",
+                "options" : [
+                    "Default",
+                    "Pink",
+                    "Yellow",
+                    "Green",
+                    "Blue"
+                ],
+                "options_from" : "colors.txt",
+                "type" : "Enum"
+            }
+        ]
+    },
+    "description" : "Each player's Kirby color. Minigames change from the next one started.",
+    "display_name" : "Kirby Colors",
+    "game_id" : "kirby64",
+    "id" : "halberd_kirby_colors",
+    "minimum_recomp_version" : "0.3.1",
+    "short_description" : "Each player's Kirby color.",
+    "version" : "1.0.0"
+}

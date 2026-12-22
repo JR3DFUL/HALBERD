@@ -7,7 +7,8 @@
 //
 //   HALBERD_TEST_PADS="<frame>:<action>,..."
 //
-//   <frame>:attach                 plug in a virtual controller; they are
+//   <frame>:attach[:<kind>]        plug in a virtual controller (as a
+//                                  "ps4", "ps5" or "switch" one); they are
 //                                  numbered 1, 2, ... in attach order
 //   <frame>:detach:<n>             unplug virtual controller n
 //   <frame>:<n>:<inputs>[:<hold>]  hold inputs on controller n for <hold>
@@ -54,6 +55,7 @@ struct Entry {
     int pad = 0;  // 1-based
     uint64_t hold = 6;
     std::vector<Press> presses;
+    std::string style;  // Attach: which kind
     bool done = false;
 };
 
@@ -112,7 +114,8 @@ bool parse_press(const std::string& name, Press& out) {
     return false;
 }
 
-void attach() {
+// `kind`: "ps4", "ps5" or "switch", as one of those; else a pad of ours.
+void attach(const std::string& kind) {
     SDL_VirtualJoystickDesc desc;
     SDL_zero(desc);
     desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
@@ -125,6 +128,9 @@ void attach() {
     // mapping and name, as different physical controllers would have.
     desc.vendor_id = 0x4842;  // "HB"
     desc.product_id = static_cast<Uint16>(g_vpads.size() + 1);
+    if (kind == "ps4") desc.vendor_id = 0x054C, desc.product_id = 0x09CC;
+    if (kind == "ps5") desc.vendor_id = 0x054C, desc.product_id = 0x0CE6;
+    if (kind == "switch") desc.vendor_id = 0x057E, desc.product_id = 0x2009;
     int index = SDL_JoystickAttachVirtualEx(&desc);
     if (index < 0) {
         fprintf(stderr, "[halberd] test pads: attach failed: %s\n", SDL_GetError());
@@ -174,7 +180,8 @@ bool halberd::test_pads_init(const char* text) {
             fprintf(stderr, "[halberd] HALBERD_TEST_PADS: bad entry \"%s\"\n", raw.c_str());
             return false;
         }
-        if (f[1] == "attach" && f.size() == 2) {
+        if (f[1] == "attach" && f.size() <= 3) {
+            if (f.size() == 3) e.style = f[2];
             e.kind = Entry::Kind::Attach;
         } else if (f[1] == "detach" && f.size() == 3) {
             uint64_t n = 0;
@@ -220,7 +227,7 @@ void halberd::test_pads_update() {
             continue;
         }
         if (e.kind == Entry::Kind::Attach) {
-            attach();
+            attach(e.style);
             e.done = true;
         } else if (e.kind == Entry::Kind::Detach) {
             detach(e.pad);
