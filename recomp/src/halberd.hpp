@@ -414,6 +414,7 @@ namespace halberd {
     void around_change_hp(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // change_kirby_hp: Max Health
     void coop_around_hud_tick(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800BD6E0
     void coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);     // func_8011D40C
+    void coop_around_crush(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
     void coop_around_death(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);    // Kirby's death
     void coop_around_camera_focus(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800FA5C0
     void coop_around_camera_limits(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // func_800FA92C

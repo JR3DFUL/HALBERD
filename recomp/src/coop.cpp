@@ -351,6 +351,7 @@ struct Kirby {
     // any place
     Down down;
     float hp_seen = -1.0f;  // its health last frame (-1: not yet)
+    bool squeezed = false;   // under a door closing as it came in: to the lead
     Footing footing[2];      // where it last stood: [0] lately, [1] the one before ("footing")
     int footing_frames = 0;
 };
@@ -5348,6 +5349,14 @@ void halberd::coop_frame(uint8_t* rdram, recomp_context* ctx) {
     for_partners([&](int i) {
         Kirby& p = g.k[i];
         if (!playing(rdram, i) || p.ret.active) return;
+        if (std::exchange(p.squeezed, false)) {  // (coop_around_crush)
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: player %d out from under a closing door\n", std::max(0, p.person) + 1);
+                fflush(stdout);
+            }
+            catch_up(rdram, i);
+            return;
+        }
         if (p.fell) {  // a pit: one health, and back to the lead
             p.fell = false;
             const float hp = health(rdram, i) - 1.0f;
@@ -5788,6 +5797,21 @@ void halberd::coop_around_effect(uint8_t* rdram, recomp_context* ctx, recomp_fun
 // func_8011D40C: Kirby is out (a pit, or no health) -- the level ends.
 // While another Kirby plays on, a pit costs one health and brings the
 // Kirby back by the others; with no health left it goes down (out at once).
+void halberd::coop_around_crush(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    // A partner that came in with the lead may stand under the door closing
+    // behind them (5-4's fourth room; the game keeps its own Kirby clear of it):
+    // to the lead instead of crushed.
+    constexpr uint32_t kSqueezed[] = {0x8012E8A4, 0x8012E8A8, 0x8012E8AC, 0x8012E8B0};  // gKirbyState: ceiling, floor, right, left
+    constexpr int kArriving = 150;
+    if (settings().coop && g.swapped && g.frames < kArriving && !going_down(g.in) &&
+        ((word(rdram, kSqueezed[0]) != 0 && word(rdram, kSqueezed[1]) != 0) || (word(rdram, kSqueezed[2]) != 0 && word(rdram, kSqueezed[3]) != 0))) {
+        word(rdram, kSqueezed[0]) = word(rdram, kSqueezed[2]) = 0;
+        g.k[g.in].squeezed = true;
+        return;
+    }
+    original(rdram, ctx);
+}
+
 void halberd::coop_around_lost(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (dedede_carries(rdram)) {  // everyone aboard King Dedede: the game's own
         original(rdram, ctx);
@@ -10373,6 +10397,40 @@ void draw_riders(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint3
     for (uint32_t k = 0; k < 3; k++) word(rdram, root + kDObjPosX + 4 * k) = pos[k];
 }
 
+// The ride's end (4-4, 5-4): Dedede throws the Kirby he carries into the next
+// room, a helper of its own (func_8022E224_ovl19). The riders follow it
+// one after another, each where it was kThrowGap frames before the one in front.
+constexpr uint32_t kThrownSlot = 1, kThrownHelper = 9;
+constexpr int kThrowGap = 2, kThrowMost = kThrowGap * kPlayers;
+struct Throw {
+    uint32_t gobj = 0;
+    int last = -1, count = 0;  // the frame seen last, how many so far
+    float at[kThrowMost][3] = {};
+} g_throw;
+
+void draw_thrown(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint32_t gobj) {
+    const uint32_t root = word(rdram, gobj + kGObjDObj);
+    if (root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
+    Throw& t = g_throw;
+    if (t.gobj != gobj || g.frames < t.last || g.frames > t.last + 10) t = {gobj, -1, 0, {}};
+    float now[3];
+    for (uint32_t k = 0; k < 3; k++) now[k] = word_float(rdram, root + kDObjPosX + 4 * k);
+    if (t.last != g.frames) {
+        t.last = g.frames;
+        std::copy(now, now + 3, t.at[t.count++ % kThrowMost]);
+    }
+    for_partners([&](int i) {
+        const int back = kThrowGap * rider_rank(i);
+        if (!g_dedede.aboard[i] || back >= t.count || back >= kThrowMost) return;
+        const float* at = t.at[(t.count - 1 - back) % kThrowMost];
+        for (uint32_t k = 0; k < 3; k++) word(rdram, root + kDObjPosX + 4 * k) = float_bits(at[k]);
+        swap_region(rdram, i, kLight, kLightSize);  // its own light
+        draw_copy(rdram, ctx, draw, gobj, kThrownSlot, std::max(0, g.k[i].person), 0.0f, 0.0f);
+        swap_region(rdram, i, kLight, kLightSize);
+    });
+    for (uint32_t k = 0; k < 3; k++) word(rdram, root + kDObjPosX + 4 * k) = float_bits(now[k]);
+}
+
 // After a Kirby's draw (coop_around_draw): the riders. The lead's model
 // (Dedede's carried Kirby alone; the lead itself in a helper's scene), a
 // vehicle's Kirby.
@@ -10383,6 +10441,7 @@ void dedede_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint3
     if (d.mode == 0 || g.swapped || gobj == 0 || !any) return;
     if (gobj != word(rdram, kGObjOf)) {
         if (d.mode == kVehicleActions && helper_is(rdram, kSeatSlot, gobj, kSeatHelper)) draw_riders(rdram, ctx, draw, gobj, kSeatSlot);
+        if (d.mode == kDededeActions && helper_is(rdram, kThrownSlot, gobj, kThrownHelper)) draw_thrown(rdram, ctx, draw, gobj);
         return;
     }
     const uint32_t model = word(rdram, kModelIdOf);
@@ -10393,6 +10452,7 @@ void dedede_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, uint3
     }
     const uint32_t root = word(rdram, gobj + kGObjDObj);
     if (model != kDededeModel || root == 0 || (root & 0x00FFFFFF) >= 0x00800000) return;
+    if (helper_is(rdram, kThrownSlot, word(rdram, kGObjOf + 4 * kThrownSlot), kThrownHelper)) return;  // thrown: no longer on him
     uint32_t parts[kPoseDObjs];
     const int n = pose_parts(rdram, root, parts);
     if (n <= kCarriedKirby) return;

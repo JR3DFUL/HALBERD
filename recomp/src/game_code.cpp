@@ -274,6 +274,7 @@ constexpr Wrap kWraps[] = {
     {"func_800BDAA8", nullptr, halberd::coop_around_hud_power},
     {"func_800BD6E0", nullptr, halberd::coop_around_hud_tick},  // the HUD's health tick
     {"func_8011D40C", nullptr, halberd::coop_around_lost},
+    {"func_801212A4", nullptr, halberd::coop_around_crush},  // Kirby squeezed between two walls
     {"func_80176490_ovl3", nullptr, halberd::coop_around_death},   // Kirby's death in a level
     {"func_800FA5C0", nullptr, halberd::coop_around_camera_focus},
     {"func_800FA92C", nullptr, halberd::coop_around_camera_limits},  // the camera's eye and look-at point

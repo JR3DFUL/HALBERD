@@ -1023,7 +1023,10 @@ supported yet.
   claims it is first put at the partner's feet (it hung in the air, a
   softlock). Whoever walks up to a raft, sled or helper gets on it
   first, in their own colour (of a stack, the one on the ground), and
-  leads from then on (`boards_another`; the game only looks at slot 0). In piggyback riders turn with their carrier, but an ability's
+  leads from then on (`boards_another`; the game only looks at slot 0). At the end of
+  4-4's and 5-4's ride King Dedede throws every Kirby aboard, one after
+  another (`draw_thrown`). A partner coming into a room under a door
+  that closes behind them goes to the lead instead of being crushed. In piggyback riders turn with their carrier, but an ability's
   side pose or aim turns only the Kirby using it, and an
   ability ending with the stick still held stands on the head instead of
   walking off. A Kirby whose model changes on a head (sitting down,
