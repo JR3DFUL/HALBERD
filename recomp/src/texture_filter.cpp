@@ -16,12 +16,6 @@
 // send_dl runs (processDisplayLists is synchronous), so the original words
 // are put back right after: game memory ends up as the game left it.
 //
-// Smooth Edges needs the same for cut-out pictures (soft_edges_apply). The
-// N64 mixes such a picture's rim into what is behind it, by the texture's
-// alpha, which goes from 0 to 1 over a texel; RT64 draws every pixel of that
-// rim in full, so its outline is the texels' own stairs. The render modes
-// that draw them (coverage times alpha) are set to blend by that alpha.
-//
 // Path tracing lights what is solid. The body of the cactus enemy is a disc of
 // one colour that the game draws last, as if it were see-through: it is drawn
 // as the bodies of other enemies are, a cut-out picture (solid_bodies_apply).
@@ -58,17 +52,6 @@ struct FilterCommand {
     bool feeds_2d = false;
     bool in_w0 = false;  // G_RDPSETOTHERMODE keeps othermode H in w0; G_SETOTHERMODE_H its data in w1
 };
-
-// A render mode (othermode L) as drawn by triangles: solid, with depth, and
-// its coverage times its alpha. The same blended by that alpha, or 0.
-uint32_t softened(uint32_t mode, bool two_cycles) {
-    constexpr uint32_t kZCmp = 0x10, kZUpd = 0x20, kZMode = 0xC00, kCvgXAlpha = 0x1000, kForceBl = 0x4000;
-    if ((mode & (kZCmp | kZUpd | kCvgXAlpha)) != (kZCmp | kZUpd | kCvgXAlpha) || (mode & (kZMode | kForceBl)) != 0) return 0;
-    // The last cycle's p, a, m, b: its colour by its alpha over what is there.
-    const uint32_t shift = two_cycles ? 16 : 18;
-    if ((mode >> shift & 0x3330) != 0x0010) return 0;
-    return (mode & ~(3u << shift)) | kForceBl;
-}
 
 // Walks a task's display list as the RSP would: see(address, op, w0, w1, s2dex)
 // for each command, those that lead elsewhere or end a list done here.
@@ -219,32 +202,6 @@ void halberd::solid_bodies_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_dat
                 wr32(rdram, mode_at, kCutout | (word & 7));
                 break;
             }
-        }
-    });
-}
-
-void halberd::soft_edges_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, std::vector<FilterUndo>& undo) {
-    undo.clear();
-    const Settings& s = settings();
-    if (!s.effects || !s.smooth_edges.on) return;
-    uint32_t current = 0;  // the address of the render mode in effect, 0 if none in this task
-    bool two_cycles = false;
-    walk(rdram, dl, ucode_data, [&](uint32_t here, uint8_t op, uint32_t w0, uint32_t w1, bool s2dex) {
-        if (op == kOpSetOtherModeL || op == kOpSetOtherModeH) {
-            const uint32_t len = (w0 & 0xFF) + 1;
-            const uint32_t shift = 32 - ((w0 >> 8) & 0xFF) - len;
-            if (op == kOpSetOtherModeL && shift + len == 32) current = shift <= 3 ? here + 4 : 0;
-            if (op == kOpSetOtherModeH && shift <= 20 && shift + len >= 22) two_cycles = (w1 >> 20 & 3) == 1;
-        } else if (op == kOpRdpSetOtherMode) {
-            current = here + 4;
-            two_cycles = (w0 >> 20 & 3) == 1;
-        } else if (draws_triangles(op, s2dex) && current != 0) {
-            const uint32_t word = rd32(rdram, current);
-            if (const uint32_t soft = softened(word, two_cycles); soft != 0) {
-                undo.push_back({current, word});
-                wr32(rdram, current, soft);
-            }
-            current = 0;  // (looked at)
         }
     });
 }

@@ -7,16 +7,14 @@
 // real queue the real list. RT64 sets a draw's index (RasterParams) before
 // each draw, in the order of the workload's calls, so what is about to be
 // drawn is known, with the game's own render mode.
-// Cut-out pictures that fade at their rim (soft_edges_apply) need what is
-// behind them, and the game draws many before that. So they wait until the
-// solid things of their view are done, then go from far to near, and the
-// shadows and other decals that came after them go last. See-through things
-// in focus wait too, for the depth of field: the blur is of what is behind
-// them, and they are drawn over it (effects::in_focus).
+//
+// See-through things in focus wait for the depth of field: the blur is of what
+// is behind them, and they are drawn over it (effects::in_focus). So do those
+// the game draws before an enemy's body, for the light (solid_bodies_apply).
 //
 // HALBERD_TAP_LOG=1 prints what the frames draw, each new kind of frame once:
-// S solid with depth, C a cut-out that waits, s solid without writing depth, D decal, X see-through
-// with depth, x see-through without, n solid without depth, r rectangle,
+// S solid with depth, s solid without writing depth, D decal, X see-through with depth,
+// x see-through without, n solid without depth, r rectangle,
 // f fill; '|' where the picture is handed over.
 
 #include "picture_tap.hpp"
@@ -68,11 +66,6 @@ Kind kind_of(const RT64::Projection& proj, const RT64::GameCall& call) {
     return mode.zUpd() ? kSolid : kSolidOver;
 }
 
-bool cutout(const RT64::GameCall& call) {
-    const interop::OtherMode& mode = call.callDesc.otherMode;
-    return mode.forceBlend() && mode.cvgXAlpha() && mode.zCmp() && mode.zUpd() && mode.zMode() == ZMODE_OPA;
-}
-
 class Tap final : public plume::RenderCommandList {
 public:
     Tap(RT64::Application* app, plume::RenderCommandList* own)
@@ -87,7 +80,6 @@ public:
         planned_ = waiting_ = false;
         holding_ = kNo;
         storage_ = nullptr;
-        held_.clear();
         unlit_.clear();
         sharp_.clear();
         sharp_triangles_.clear();
@@ -95,15 +87,11 @@ public:
         own_->begin();
     }
     void end() override {
-        draw_held();
         own_->end();
     }
     using plume::RenderCommandList::barriers;
     void barriers(plume::RenderBarrierStages stages, const plume::RenderBufferBarrier* buffers, uint32_t buffer_count,
                   const plume::RenderTextureBarrier* textures, uint32_t texture_count) override {
-        for (uint32_t i = 0; i < texture_count && !held_.empty(); i++) {
-            if (textures[i].texture == held_storage_->colorTarget->texture.get()) draw_held();
-        }
         if (waiting_ && textures != nullptr) {
             // Nothing is drawn over the scene in this picture: the target goes
             // to whoever shows it.
@@ -231,12 +219,11 @@ private:
         Kind kind;
         bool perspective;
         uint32_t triangles;
-        bool cutout;            // a cut-out picture made to fade at its rim (soft_edges_apply)
         uint32_t faces = 0;     // its first in the workload's faceIndices
-        uint32_t until = 0;     // that waits for this draw
         float distance = 0.0f, nearest = 0.0f, farthest = 0.0f;  // how far off it is (measure())
         bool writes_depth = false;
         bool body = false;      // an enemy's, solid out of turn (solid_bodies_apply)
+        bool lit = false;       // see-through, but flat on something solid and lit with it
     };
 
     // A draw that waits, with all that was set for it.
@@ -244,8 +231,6 @@ private:
         interop::RasterParams raster;
         const plume::RenderPipeline* pipeline;
         plume::RenderDescriptorSet* depth_set;
-        const plume::RenderFramebuffer* framebuffer;
-        plume::RenderTextureLayout depth_layout;
         plume::RenderViewport viewport;
         plume::RenderRect scissor;
         bool indexed;
@@ -254,8 +239,6 @@ private:
         const plume::RenderInputSlot* slots;
         uint32_t count, first;
         int32_t base;
-        bool decal;
-        float distance;
         uint32_t index;  // which draw it is
     };
 
@@ -275,7 +258,7 @@ private:
                 if (proj.scissorRect.isNull()) continue;
                 for (uint32_t c = 0; c < proj.gameCallCount; c++) {
                     const RT64::GameCall& call = proj.gameCalls[c];
-                    draws_.push_back({f, p, kind_of(proj, call), proj.type == RT64::Projection::Type::Perspective, call.callDesc.triangleCount, cutout(call)});
+                    draws_.push_back({f, p, kind_of(proj, call), proj.type == RT64::Projection::Type::Perspective, call.callDesc.triangleCount});
                     draws_.back().faces = call.meshDesc.faceIndicesStart;
                     draws_.back().writes_depth = call.callDesc.otherMode.zUpd();
                     draws_.back().body = call.callDesc.otherMode.cvgXAlpha() && call.callDesc.colorCombiner.L == halberd::kBodyCombine[0] &&
@@ -315,20 +298,14 @@ private:
             }
             workload_ = &workload;
         }
-        cutouts_.clear();
-        for (uint32_t i = 0; i < draws_.size(); i++) {
-            Draw& d = draws_[i];
-            if (!d.cutout) continue;
-            if (main_ != ~0u && d.pair == draws_[main_].pair && same_view(workload, d)) cutouts_.push_back({d.faces / 3, d.triangles});
-            measure(workload, d);
-            if (main_ != ~0u && d.pair == draws_[main_].pair && i < over_ && same_view(workload, d)) {
-                d.until = over_;
-                continue;
-            }
-            for (d.until = i + 1; d.until < draws_.size(); d.until++) {
-                const Draw& next = draws_[d.until];
-                if (next.pair != d.pair || next.projection != d.projection || (next.kind != kSolid && next.kind != kDecal)) break;
-            }
+        // The level select's drawings are see-through things flat on the
+        // notebook: they are lit with it.
+        uint32_t state;
+        std::memcpy(&state, app_->core.RDRAM + 0xBE4F0, 4);
+        for (uint32_t i = over_; state == 12 && main_ != ~0u && i < hud_; i++) {
+            if (draws_[i].kind != kGlass || !same_view(workload, draws_[i]) || !lies_on_solid(workload, draws_[i])) continue;
+            draws_[i].lit = true;
+            over_ = i + 1;
         }
         if (log_) describe();
         // (Numbered some other way: nothing is known about these.)
@@ -347,6 +324,47 @@ private:
             sum += w, nearest = std::min(nearest, w), farthest = std::max(farthest, w);
         }
         if (count != 0) d.distance = sum / float(count), d.nearest = nearest, d.farthest = farthest;
+    }
+
+    // Whether each of a draw's triangles has its middle on one of the solid scene's.
+    bool lies_on_solid(const RT64::Workload& workload, const Draw& d) const {
+        constexpr uint32_t kMost = 16;  // triangles
+        constexpr float kNear = 0.006f;
+        const RT64::DrawData& data = workload.drawData;
+        const auto corners = [&](const Draw& of, uint32_t t, float (&at)[3][3]) {  // x, y, w
+            for (uint32_t k = 0; k < 3; k++) {
+                const size_t face = size_t(of.faces) + t * 3 + k;
+                if (face >= data.faceIndices.size() || data.faceIndices[face] >= data.posTransformed.size()) return false;
+                const auto& v = data.posTransformed[data.faceIndices[face]];
+                at[k][2] = float(v.w);
+                if (!(at[k][2] > 1.0f)) return false;
+                at[k][0] = float(v.x) / at[k][2], at[k][1] = float(v.y) / at[k][2];
+            }
+            return true;
+        };
+        if (d.triangles == 0 || d.triangles > kMost) return false;
+        for (uint32_t t = 0; t < d.triangles; t++) {
+            float own[3][3], at[3][3];
+            if (!corners(d, t, own)) return false;
+            float x = 0.0f, y = 0.0f, w = 0.0f;  // of its middle
+            for (const auto& c : own) x += c[0] * c[2], y += c[1] * c[2], w += c[2];
+            x /= w, y /= w, w /= 3.0f;
+            bool on = false;
+            for (size_t s = 0; s < solid_.size() && !on; s++) {
+                const Draw& solid = draws_[solid_[s]];
+                for (uint32_t u = 0; u < solid.triangles && !on; u++) {
+                    if (!corners(solid, u, at)) continue;
+                    const float area = (at[1][0] - at[0][0]) * (at[2][1] - at[0][1]) - (at[2][0] - at[0][0]) * (at[1][1] - at[0][1]);
+                    if (std::fabs(area) < 1e-9f) continue;
+                    const float b = ((x - at[0][0]) * (at[2][1] - at[0][1]) - (y - at[0][1]) * (at[2][0] - at[0][0])) / area;
+                    const float c = ((y - at[0][1]) * (at[1][0] - at[0][0]) - (x - at[0][0]) * (at[1][1] - at[0][1])) / area;
+                    if (b < 0.0f || c < 0.0f || b + c > 1.0f) continue;
+                    on = std::fabs(1.0f / ((1.0f - b - c) / at[0][2] + b / at[1][2] + c / at[2][2]) - w) < kNear * w;
+                }
+            }
+            if (!on) return false;
+        }
+        return true;
     }
 
     // Whether a draw is seen with the main view's camera.
@@ -384,7 +402,7 @@ private:
                 pair = d.pair, projection = d.projection;
                 last = 0;
             }
-            const char kind = d.cutout ? 'C' : char(d.kind);
+            const char kind = char(d.kind);
             if (kind != last) {
                 flush();
                 last = kind;
@@ -403,16 +421,6 @@ private:
         if (!planned_) plan();
         holding_ = kNo;
         if (!trusted_ || index >= draws_.size()) return;
-        if (!held_.empty() && index >= held_until_) draw_held();
-        if (draws_[index].cutout) {
-            if (held_.empty()) {
-                held_storage_ = storage_of(framebuffer_);
-                held_until_ = draws_[index].until;
-            }
-            if (held_storage_ != nullptr) holding_ = kForSolid;
-        } else {
-            if (!held_.empty() && draws_[index].kind == kDecal) holding_ = kForSolid;
-        }
         if (main_ == ~0u) return;
         if (!waiting_ && !scene_done_ && index < over_ && draws_[index].pair == draws_[main_].pair) {
             if (storage_ == nullptr) find_storage();
@@ -421,7 +429,7 @@ private:
         if (waiting_ && !scene_done_ && index >= over_) hand_over();
         if (waiting_ && scene_done_ && index >= hud_) hand_over();
         Draw& d = draws_[index];
-        if (waiting_ && !scene_done_ && index >= solid_until_ && (d.kind == kGlass || d.kind == kGlassFlat) && d.pair == draws_[main_].pair) {
+        if (waiting_ && !scene_done_ && index >= solid_until_ && !d.lit && (d.kind == kGlass || d.kind == kGlassFlat) && d.pair == draws_[main_].pair) {
             holding_ = kForLight;
             return;
         }
@@ -457,14 +465,12 @@ private:
     }
 
     void hold(bool indexed, uint32_t count, uint32_t first, int32_t base) {
-        const Draw& d = draws_[raster_.renderIndex];
-        const RT64::RenderFramebufferStorage& storage = holding_ == kForSolid ? *held_storage_ : *storage_;
-        (holding_ == kForSolid ? held_ : holding_ == kForLight ? unlit_ : sharp_).push_back({raster_, pipeline_, sets_[3], framebuffer_, layout_of(storage), viewport_, scissor_, indexed,
-                                                            indices_, vertices_, slots_, count, first, base, !d.cutout, d.distance, raster_.renderIndex});
+        (holding_ == kForLight ? unlit_ : sharp_).push_back({raster_, pipeline_, sets_[3], viewport_, scissor_, indexed, indices_, vertices_, slots_,
+                                                            count, first, base, raster_.renderIndex});
     }
 
-    void play(const Held& h, const plume::RenderFramebuffer* framebuffer) {
-        own_->setFramebuffer(framebuffer);
+    void play(const Held& h) {
+        own_->setFramebuffer(storage_->colorWriteDepthRead.get());
         own_->setGraphicsPipelineLayout(layout_);
         for (uint32_t i = 0; i < sets_.size(); i++) {
             if (sets_[i] != nullptr) own_->setGraphicsDescriptorSet(i == 3 ? h.depth_set : sets_[i], i);
@@ -479,31 +485,9 @@ private:
         else own_->drawInstanced(h.count, 1, h.first, 0);
     }
 
-    void draw_held() {
-        holding_ = kNo;
-        if (held_.empty()) return;
-        std::stable_sort(held_.begin(), held_.end(), [](const Held& a, const Held& b) {
-            return a.decal != b.decal ? b.decal : !a.decal && a.distance > b.distance;
-        });
-        plume::RenderTexture* depth = held_storage_->depthTarget->texture.get();
-        const plume::RenderTextureLayout before =
-            storage_of(framebuffer_) == held_storage_ ? layout_of(*held_storage_) : held_.back().depth_layout;
-        plume::RenderTextureLayout now = before;
-        for (const Held& h : held_) {
-            if (h.depth_layout != now) {
-                own_->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(depth, h.depth_layout));
-                now = h.depth_layout;
-            }
-            play(h, h.framebuffer);
-        }
-        held_.clear();
-        if (now != before) own_->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(depth, before));
-        put_back();
-    }
-
     // See-through things in focus, over the depth of field (Picture::draw_sharp).
     void draw_sharp() {
-        for (const Held& h : sharp_) play(h, storage_->colorWriteDepthRead.get());
+        for (const Held& h : sharp_) play(h);
         sharp_.clear();
     }
 
@@ -511,7 +495,7 @@ private:
     void draw_unlit() {
         for (const Held& h : unlit_) {
             if (sharp(draws_[h.index])) sharp_.push_back(h);
-            else play(h, storage_->colorWriteDepthRead.get());
+            else play(h);
         }
         unlit_.clear();
     }
@@ -563,7 +547,6 @@ private:
         p.game_width = pair.colorImage.width;
         p.color_image = pair.colorImage.address;
         p.solid = &solid_;
-        p.cutouts = &cutouts_;
         p.sharp = &sharp_triangles_;
         p.draw_sharp = [this] { draw_sharp(); };
         if (!view(p, pair)) {
@@ -713,17 +696,14 @@ private:
     interop::RasterParams raster_ = {};
     std::unordered_set<std::string> seen_;
 
-    // The cut-outs that wait, and the decals after them.
+    // The see-through things that wait.
     bool trusted_ = false;  // draws_ is numbered as RT64's are
-    enum Holding { kNo, kForSolid, kForLight, kForSharp } holding_ = kNo;  // the draw to come is one
-    std::vector<Held> held_;
+    enum Holding { kNo, kForLight, kForSharp } holding_ = kNo;  // the draw to come is one
     std::vector<Held> unlit_;               // see-through things that wait for the light
     uint32_t solid_until_ = 0;              // over_, but for enemies' bodies (Draw::body)
     std::vector<Held> sharp_;               // see-through things that wait for the depth of field
-    std::vector<halberd::tap::Triangles> cutouts_, sharp_triangles_;
+    std::vector<halberd::tap::Triangles> sharp_triangles_;
     Picture picture_;                       // as it was with the solid scene (app null: not yet)
-    uint32_t held_until_ = 0;
-    const RT64::RenderFramebufferStorage* held_storage_ = nullptr;
 };
 
 class TapQueue final : public plume::RenderCommandQueue {

@@ -9,9 +9,9 @@
 // tracer's resolution and however long ago the light was traced. The light
 // of two moments, one before the picture and one after it, is blended.
 //
-// A colour that light takes past the brightest there is would bleach: its
-// strongest part stays where it is while the others go on. So it is only as
-// bright as it can be with its hue (vivid()).
+// More or less light is not only a brighter or darker colour, but as the title
+// screen's characters are lit (toned()): a highlight goes pale, and what is in
+// the shade gets deeper in its own colour, its strongest part staying strong.
 
 struct LightCB {
     float4 worldFromTarget[4];  // columns: (pixel x, pixel y, depth, 1) -> the world
@@ -170,13 +170,26 @@ float3 lightOf(uint which, float3 p, float3 n) {
     return (r.weight > 0.0f) ? r.sum / r.weight : 1.0f;
 }
 
-float3 vivid(float3 colour, float3 factor) {
-    const float3 lit = colour * factor;
-    const float high = max(lit.r, max(lit.g, lit.b));
+float3 toned(float3 colour, float3 factor) {
+    const float light = max(dot(factor, float3(0.299f, 0.587f, 0.114f)), 1e-3f);
+    const float high = max(max(colour.r, max(colour.g, colour.b)), 1e-4f);
+    const float over = saturate((light - 1.06f) * 4.0f), under = saturate(1.0f - light);
+    // The weaker parts, next to the strongest: nearer to it in a highlight
+    // (not a pure red's or green's: it would turn orange or yellow), further from it in the shade.
+    float3 hue = pow(max(colour / high, 1e-4f), 1.0f + 1.5f * under);
+    hue += (1.0f - hue) * hue * hue * over;
+    // Pink, skin and white have a rosy shade, not a grey one, nor much of the
+    // yellow that comes off a path.
+    const float3 own = colour / high;
+    const float rosy = smoothstep(0.8f, 1.0f, own.r) * smoothstep(0.35f, 0.65f, own.b);
+    hue *= lerp(1.0f, float3(1.0f, 0.74f, 0.9f), rosy * saturate((1.15f - light) * 2.2f));
+    float3 tint = factor / light;
+    tint.b = lerp(tint.b, max(tint.b, 1.0f), 0.7f * rosy * smoothstep(0.6f, 0.85f, tint.b));
+    // The strongest: brighter up to where it is full, darker less than the light is.
     const float knee = 0.9f, rest = 1.0f - knee;
-    const float3 shown = (high > knee) ? lit * ((knee + rest * (1.0f - exp((knee - high) / rest))) / high) : lit;
-    const float grey = dot(shown, float3(0.299f, 0.587f, 0.114f));
-    return saturate(lerp(grey.xxx, shown, 1.08f));
+    float bright = high * ((light > 1.0f) ? light : pow(light, 0.55f));
+    bright = (bright > max(knee, high)) ? max(high, 1.0f - rest * exp((knee - bright) / rest)) : bright;
+    return saturate(hue * bright * tint);
 }
 
 float4 PSMain(in float4 pos : SV_Position
@@ -222,5 +235,5 @@ float4 PSMain(in float4 pos : SV_Position
 #else
     const float3 colour = gPicture.Load(int3(c, 0)).rgb;
 #endif
-    return float4(vivid(colour, lerp(1.0f, max(factor, 0.0f), gLight.times.w)), 1.0f);
+    return float4(toned(colour, lerp(1.0f, max(factor, 0.0f), gLight.times.w)), 1.0f);
 }

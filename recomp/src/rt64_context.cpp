@@ -630,9 +630,7 @@ public:
             start = kRateListAddr;
         }
         rates_.tasks++;
-        halberd::soft_edges_apply(rdram_, drawn, task->t.ucode_data & 0x3FFFFFF, edges_undo_);
         app_->processDisplayLists(app_->core.RDRAM, start, 0, true);
-        halberd::texture_filter_restore(rdram_, edges_undo_);
         halberd::texture_filter_restore(rdram_, bodies_undo_);
         halberd::bg_blocks_restore(rdram_);
         halberd::texture_filter_restore(rdram_, filter_undo_);  // RT64 has read the list (texture_filter.cpp)
@@ -844,8 +842,7 @@ private:
     // the game's three framebuffers with room for RT64 noticing late.
     static constexpr int kMarginFrames = 8;
     int margin_frames_ = kMarginFrames;
-    std::vector<halberd::FilterUndo> filter_undo_, edges_undo_;
-    std::vector<halberd::FilterUndo> bodies_undo_;
+    std::vector<halberd::FilterUndo> filter_undo_, bodies_undo_;
     ultramodern::renderer::ViRegs vi_shadow_{};  // what RT64 reads (update_vi_shadow)
     bool widescreen_applied_ = false;  // texture_filter.cpp, one task at a time
     bool discard_pending_ = false;     // apply_pending_discard

@@ -505,6 +505,7 @@ private:
     void reset_frame();
     void walk(uint32_t dl, uint32_t ucode_data);
     void finish();
+    float looked_at(const Frame& f, bool planets) const;
 
     uint32_t resolve(uint32_t a) const { return (seg_[(a >> 24) & 0xF] + (a & 0x00FFFFFF)) & 0x00FFFFFF; }
     void load_vertices(uint32_t addr, int n, int v0);
@@ -619,6 +620,8 @@ private:
     Backdrop backdrop_;
     uint32_t backdrop_key_ = 0;   // material_key_ of backdrop_texel_
     C4 backdrop_texel_{1, 1, 1, 1};
+    std::array<float, 6> room_light_{}, room_light_seen_{};  // direction, colour: the one used, the last one read
+    bool room_light_set_ = false;
     bool scene_started_ = false;  // a scene triangle was drawn (later 2D is not backdrop)
     // Vertex motion: each G_VTX load is known by its address and how many
     // loads of that address came before it in the frame (one mesh drawn in
@@ -628,6 +631,7 @@ private:
     std::vector<float> load_pos_, prev_load_pos_;
     float prev_clip_[16] = {};  // the last frame's clip_from_world
     bool prev_clip_set_ = false;
+    float looked_at_ = 0.0f;  // the last frame's (Frame::looked_at)
     uint64_t material_hash_ = 0;  // the drawn material's key in materials_
     uint32_t lit_from_ = UINT32_MAX, lit_shade_ = 0, lit_result_ = 0;  // lit_material()'s last answer
     std::unordered_map<uint64_t, uint32_t> materials_;
@@ -1169,7 +1173,8 @@ void Capturer::triangle(int ia, int ib, int ic) {
             m.push_back({number, 1, 1.0f});
         }
     }
-    if (!scene_started_ && tri_kind_ == 1 && valid) backdrop_triangle(xy, v);
+    // (A room's walls without depth may come after its first things.)
+    if (tri_kind_ == 1 && valid && !away && (!scene_started_ || (behind && cv.perspective && object_.level))) backdrop_triangle(xy, v);
 
     if (cv.perspective && v[0]->object && ((om_h_ >> 20) & 3) < 2) {
         if (tri_kind_ == 2 && object_.shapes > 0.0f && (om_l_ & kZModeMask) != kZModeDec) {
@@ -1456,7 +1461,7 @@ C4 Capturer::triangle_color(VtxSlot* const v[3]) {
 // What gives off light, by what the game says it is drawing: an object sets
 // its model as segment 4, and the object lists have its kind.
 //   - stars to pick up, power stars, crystals, the enemy that is a flame,
-//     Pix's three (each in its colour), and on the planet select Pop Star;
+//     Pix's three (each in its colour), and on the planet select Pop Star and Ripple Star;
 //   - what is see-through of Kirby's and his helpers' models and of what they
 //     throw: the flames, ice and sparks of the powers, bombs;
 //   - the game's particles (func_8009E8F4), but a level's own (its petals and
@@ -1467,7 +1472,7 @@ C4 Capturer::triangle_color(VtxSlot* const v[3]) {
 void Capturer::object_drawn(uint32_t model) {
     constexpr uint32_t kJob = 0x800DD710, kModelAt = 0x800DF4D0, kModelId = 0x800E02D0;  // by slot
     constexpr uint32_t kSlots = 0x70;
-    constexpr uint32_t kStar = 0x100CB, kBlueStar = 0x100D2, kCrystal = 0x100CC, kPix = 0x10071, kSpace = 0x3000A, kPopStar = 0x3000B;
+    constexpr uint32_t kStar = 0x100CB, kBlueStar = 0x100D2, kCrystal = 0x100CC, kPix = 0x10071, kSpace = 0x3000A, kPopStar = 0x3000B, kRippleStar = 0x30010;
     constexpr uint32_t kFlame = 0x10032;  // the enemy that is a flame (kind 28)
     constexpr uint32_t kSpark = 0x10007;  // the one that is a spark, on chains and rails (kind 6)
     constexpr uint32_t kSparky = 0x1004E;  // its sparks alone (kind 65)
@@ -1485,7 +1490,7 @@ void Capturer::object_drawn(uint32_t model) {
         object_.sprites = id == kSpace;
         if (id == kStar || id == kBlueStar || job == 0x1F) {
             object_.solid = 0.35f;
-        } else if (id == kCrystal || id == kPopStar) {
+        } else if (id == kCrystal || id == kPopStar || id == kRippleStar) {
             object_.solid = 1.0f;
         } else if (id == kPix) {
             object_.solid = 2.6f;
@@ -1958,6 +1963,45 @@ void find_dome(Frame& f) {
     }
 }
 
+// How far from the camera what is chosen is. The level select's notebook lies
+// at the origin. On the planet select it is the planet, and on the way to
+// another one moves from this to that as they come and go in the picture.
+float Capturer::looked_at(const Frame& f, bool planets) const {
+    constexpr uint32_t kModelId = 0x800E02D0, kPlaces[3] = {0x800E25D0, 0x800E2790, 0x800E2950};  // by slot
+    constexpr uint32_t kChosen = 0x800D6B98, kChooser = 0x8015C718, kNext = 0x800E9E20;  // (func_80158428_ovl4)
+    constexpr uint32_t kSlots = 0x70, kModels[7] = {0x3000B, 0x3000C, 0x3000D, 0x3000E, 0x3000F, 0x30010, 0x30012};
+    constexpr uint32_t kDarkened = 0x30011;  // Ripple Star, before it is saved
+    const float* m = f.clip_from_world;
+    if (!planets) return m[15];
+    struct Seen {
+        float distance = 0.0f, off = 0.0f;  // its distance, and how far from the middle of the picture (squared)
+    };
+    const auto see = [&](uint32_t planet) {
+        Seen seen;
+        for (uint32_t s = 0; s < kSlots && planet < 7; s++) {
+            const uint32_t id = rd32(rdram_, kModelId + 4 * s);
+            if (id != kModels[planet] && !(planet == 5 && id == kDarkened)) continue;
+            float at[4] = {0.0f, 0.0f, 0.0f, 1.0f}, clip[4] = {};
+            for (int k = 0; k < 3; k++) {
+                const uint32_t w = rd32(rdram_, kPlaces[k] + 4 * s);
+                std::memcpy(&at[k], &w, 4);
+            }
+            for (int r = 0; r < 4; r++) {
+                for (int c = 0; c < 4; c++) clip[r] += m[c * 4 + r] * at[c];
+            }
+            if (!std::isfinite(clip[0] + clip[1] + clip[3]) || clip[3] <= 1.0f) break;
+            seen = {clip[3], (clip[0] * clip[0] + clip[1] * clip[1]) / (clip[3] * clip[3]) + 1e-6f};
+            break;
+        }
+        return seen;
+    };
+    const uint32_t chosen = rd32(rdram_, kChosen), chooser = rd32(rdram_, kChooser);
+    const uint32_t next = chooser < kSlots ? rd32(rdram_, kNext + 4 * chooser) : chosen;
+    const Seen from = see(chosen), to = next == chosen ? from : see(next);
+    if (from.distance <= 0.0f || to.distance <= 0.0f) return std::max(from.distance, to.distance);
+    return from.distance + (to.distance - from.distance) * from.off / (from.off + to.off);
+}
+
 void Capturer::finish() {
     Frame& f = *frame_;
     f.number = ++number_;
@@ -1980,6 +2024,7 @@ void Capturer::finish() {
     f.color_image = task_cimg_ & 0x3FFFFFF;
     if (main_view < 0) {
         prev_clip_set_ = false;
+        looked_at_ = 0.0f;
         f.vertices.clear();
         f.triangles.clear();
         return;
@@ -2004,6 +2049,9 @@ void Capturer::finish() {
             f.camera_pos[2] = hz / hw;
         }
     }
+    f.looked_at = state == 11 || state == 12 ? looked_at(f, state == 11) : 0.0f;
+    f.prev_looked_at = looked_at_ > 0.0f ? looked_at_ : f.looked_at;
+    looked_at_ = f.looked_at;
     if (vw.sun_count > 0) {
         float s[3] = {vw.sun[0], vw.sun[1], vw.sun[2]};
         normalize3(s);
@@ -2012,19 +2060,45 @@ void Capturer::finish() {
                             vw.sun_col[2] / float(vw.sun_count)};
         if (c[0] + c[1] + c[2] > 0.05f) std::memcpy(f.sun_color, c, sizeof(c));
     }
+    if (state == 15 || state == 33) {
+        // In a level, the light of the place on the path where player 1 is
+        // (func_80120E74): what is in view has its own, each another one.
+        // (The game goes on meanwhile, with a partner's in co-op: one that is
+        // there for a moment only is not taken.)
+        constexpr uint32_t kRoomLight = 0x800D7058;  // ambient, colour (+8), direction (+0x10)
+        std::array<float, 6> now;
+        for (int k = 0; k < 3; k++) now[k] = float(int8_t(rd8(rdram_, kRoomLight + 0x10 + k))), now[3 + k] = float(rd8(rdram_, kRoomLight + 8 + k)) / 255.0f;
+        if (now[0] != 0.0f || now[1] != 0.0f || now[2] != 0.0f) {
+            normalize3(now.data());
+            float off = 0.0f;
+            for (int k = 0; k < 6; k++) off = std::max(off, std::fabs(now[k] - room_light_seen_[k]));
+            if (off < 0.15f || !room_light_set_) room_light_ = now, room_light_set_ = true;
+            room_light_seen_ = now;
+            std::memcpy(f.sun_dir, room_light_.data(), sizeof(f.sun_dir));
+            if (room_light_[3] + room_light_[4] + room_light_[5] > 0.05f) std::memcpy(f.sun_color, &room_light_[3], sizeof(f.sun_color));
+        }
+    } else {
+        room_light_set_ = false;
+    }
     if (state == 12) {
         // The level select is a table seen from above, its things held a little
-        // over the notebook: lit from beside the camera, their shadows are close.
+        // over the notebook: lit from above the camera's place, their shadows are
+        // close, and below them wherever on the notebook they lie.
         float to[3], up[3], right[3];
         for (int k = 0; k < 3; k++) right[k] = f.clip_from_world[k * 4], up[k] = f.clip_from_world[k * 4 + 1], to[k] = f.clip_from_world[k * 4 + 3];
         normalize3(right), normalize3(up), normalize3(to);
-        for (int k = 0; k < 3; k++) f.sun_dir[k] = -to[k] + up[k] * 0.3f - right[k] * 0.22f;
+        for (int k = 0; k < 3; k++) f.sun_dir[k] = -to[k] + up[k] * 0.8f - right[k] * 0.15f;
         normalize3(f.sun_dir);
     }
     if (backdrop_.area >= 0.1f * float(f.fb_width) * float(f.fb_height)) {
         for (int k = 0; k < 3; k++) f.sky_color[k] = backdrop_.sum[k] / backdrop_.area;
         // (Hills drawn as a backdrop are no sky: it is not green.)
         f.sky_color[1] = std::min(f.sky_color[1], std::max(f.sky_color[0], f.sky_color[2]) * 1.1f);
+        f.sky_found = true;
+    }
+    if (state == 3) {  // the title screen: a wall, not a sky; rosy light suits its characters
+        constexpr float kRosy[3] = {0.9f, 0.62f, 0.76f};
+        std::memcpy(f.sky_color, kRosy, sizeof(kRosy));
         f.sky_found = true;
     }
 

@@ -114,6 +114,8 @@ constexpr Region kPlayerGlobals[] = {
     {0x800D6FE8, 0xA},    // gKirbyController
     {0x8012D930, 0x4},    // platform flags
     {0x800D7010, 0x18},   // Kirby's light: colour and the hurt blink tint (func_80120E74), read when drawn
+    {0x800D7058, 0x18},   // the light of the place on the path where Kirby is (func_80120E74): the room's is player 1's
+    {0x800D7B98, 0x6},    // and its colour
     {0x800D7090, 0x4},    // the enemy in Kirby's mouth (ovl7)
 };
 

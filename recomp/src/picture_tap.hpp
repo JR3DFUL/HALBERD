@@ -51,7 +51,6 @@ struct Picture {
     uint32_t game_width = 320;                 // of the game's framebuffer
     uint32_t color_image = 0;                  // its address
     float rect[4] = {};                        // the 3D area in it: left, top, right, bottom
-    const std::vector<Triangles>* cutouts = nullptr;  // cut-out pictures that fade at their rim (soft_edges_apply)
     const std::vector<Triangles>* sharp = nullptr;    // see-through things in focus: not drawn yet,
     std::function<void()> draw_sharp;                 // this does, over the depth of field
     const std::vector<uint32_t>* solid = nullptr;  // the scene's draws (RT64's instanceDrawCallVector)

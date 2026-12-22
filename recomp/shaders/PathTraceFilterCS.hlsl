@@ -17,7 +17,8 @@ float3 totalLight(Surface s, float4 v, uint2 id) {
     primaryRay(gParams, float2(id) + 0.5f, origin, dir);
     const float nl = sunCosine(s, gParams.sunDir.xyz);
     const float nv = s.twoSided ? abs(dot(s.normal, dir)) : max(-dot(s.normal, dir), 0.0f);
-    const float3 light = gParams.sunColor.rgb * (nl * v.x) + v.yzw + gParams.ambient.rgb + gParams.ambient.w * nv;
+    const float around = 1.0f - gParams.compose.y * nl * v.x;
+    const float3 light = gParams.sunColor.rgb * (nl * v.x) + v.yzw + gParams.ambient.rgb * around + gParams.ambient.w * nv;
     return glows(s.material) ? max(light, gParams.colour.w) : light;
 }
 

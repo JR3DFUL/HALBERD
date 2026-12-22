@@ -164,6 +164,7 @@ struct Scene {
     // The light, as aim_sun sets it.
     float sun[3] = {0.0f, 1.0f, 0.0f};  // toward the sun
     float sun_reach = 1e30f;            // how far off something still shades (more or less)
+    float walled = 0.0f;                // how much of its light is its surroundings' alone
     float fill = 0.0f;                  // light every surface gets, besides the ambient
     float glare[3] = {};                // light from everywhere where much of the place gives it off (lava)
     float snow = 0.0f;                  // how much of the place is white: its light is cold
@@ -455,18 +456,33 @@ float cast(const Scene& s, const float* o, const float* d, bool sun, float front
 struct SunAim {
     bool set = false;
     float eye[3] = {};
+    float dir[3] = {};                    // the game's light, followed slowly
     float turn = 0.0f, turn_goal = 0.0f;  // radians
     int turned_away = 0;                  // frames
     int here = 0;                         // frames in this place
     float reach = 0.0f, reach_goal = 0.0f;  // log2
     float fill = 0.0f, facing = 0.0f, snow = 0.0f, glare[3] = {};
     float sun_color[3] = {}, sky_color[3] = {};
+    bool few = false;                     // last lit as a place with next to nothing in view
+    float last[5] = {}, from[5] = {};     // the sun, the fill and how it faces: of the last trace, and before that changed
+    float change = 0.0f;                  // how much of `from` is left
 };
 
+// How much of a place's light is its surroundings' alone: a backdrop that is
+// dark and all of one colour (Dark Star's red, Miracle Matter's blue) is no
+// sky with a sun in it.
+float walled_in(const float* sky) {
+    const float luma = 0.299f * sky[0] + 0.587f * sky[1] + 0.114f * sky[2];
+    const float most = std::max({sky[0], sky[1], sky[2]}), least = std::min({sky[0], sky[1], sky[2]});
+    const float dark = std::clamp((0.16f - luma) / 0.08f, 0.0f, 1.0f);
+    const float vivid = most > 0.04f ? std::clamp(((most - least) / most - 0.5f) / 0.3f, 0.0f, 1.0f) : 0.0f;
+    return dark * vivid;
+}
+
 // The game's light, not too low, turned about the vertical.
-void sun_turned(const pt::Frame& f, float by, float* out) {
+void sun_turned(const float* dir, float by, float* out) {
     constexpr float kLeastHeight = 0.55f;  // over the horizon (its sine)
-    float base[3] = {f.sun_dir[0], std::max(std::fabs(f.sun_dir[1]), kLeastHeight), f.sun_dir[2]};
+    float base[3] = {dir[0], std::max(std::fabs(dir[1]), kLeastHeight), dir[2]};
     const float length = std::sqrt(base[0] * base[0] + base[1] * base[1] + base[2] * base[2]);
     for (float& c : base) c = std::isfinite(length) && length > 0.0f ? c / length : 0.57735f;
     const float c = std::cos(by), s = std::sin(by);
@@ -484,7 +500,8 @@ void aim_sun(Scene& s, SunAim& aim) {
 
     float moved = 0.0f;
     for (int k = 0; k < 3; k++) moved += (f.camera_pos[k] - aim.eye[k]) * (f.camera_pos[k] - aim.eye[k]);
-    const bool fresh = !aim.set || !(moved < 300.0f * 300.0f);
+    const bool cut = !(moved < 300.0f * 300.0f);
+    const bool fresh = !aim.set || cut;
     std::memcpy(aim.eye, f.camera_pos, sizeof(aim.eye));
     aim.here = fresh ? 0 : aim.here + 1;
     // It is set as a place comes into view, and then stays: only where all in
@@ -493,7 +510,9 @@ void aim_sun(Scene& s, SunAim& aim) {
     const float kTurnStep = settled ? 0.008f : 0.4f, kEase = settled ? 0.02f : 0.4f;
     const int away_most = settled ? 90 : 3;
 
-    auto turned = [&](float by, float* out) { sun_turned(f, by, out); };
+    // (Each place along a path has its own light: from one to the next it goes slowly.)
+    for (int k = 0; k < 3; k++) aim.dir[k] += (f.sun_dir[k] - aim.dir[k]) * (fresh ? 1.0f : settled ? 0.06f : 0.4f);
+    auto turned = [&](float by, float* out) { sun_turned(aim.dir, by, out); };
 
     struct Point {
         float at[3], normal[3], off;
@@ -584,25 +603,44 @@ void aim_sun(Scene& s, SunAim& aim) {
     }
     std::memcpy(s.sun_color, aim.sun_color, sizeof(s.sun_color));
     std::memcpy(s.sky_color, aim.sky_color, sizeof(s.sky_color));
+    s.walled = walled_in(s.sky_color);
     turned(aim.turn, s.sun);
     s.sun_reach = std::exp2(aim.set ? aim.reach : kFarthest);
     s.fill = aim.fill;
     s.facing = aim.facing;
     s.snow = aim.snow;
     std::memcpy(s.glare, aim.glare, sizeof(s.glare));
-    if (points.size() < 20) {
+    // A place that comes into view is not lit another way at once.
+    auto change = [&](bool few) {
+        float* const now[5] = {&s.sun[0], &s.sun[1], &s.sun[2], &s.fill, &s.facing};
+        if (cut) {
+            aim.change = 0.0f;
+        } else if (few != aim.few) {
+            aim.change = 1.0f;
+            std::memcpy(aim.from, aim.last, sizeof(aim.from));
+        }
+        aim.few = few;
+        aim.change = std::max(aim.change - 0.04f, 0.0f);
+        for (int k = 0; k < 5; k++) *now[k] += (aim.from[k] - *now[k]) * aim.change;
+        const float length = std::sqrt(s.sun[0] * s.sun[0] + s.sun[1] * s.sun[1] + s.sun[2] * s.sun[2]);
+        for (int k = 0; k < 3 && length > 1e-3f; k++) s.sun[k] /= length;
+        for (int k = 0; k < 5; k++) aim.last[k] = *now[k];
+    };
+    if (points.empty() && !fresh) return change(false);  // (a wipe, a flash)
+    if (points.size() < (fresh ? 20 : 8)) {
+        aim.set = false;
         // A black screen, the sky, or a planet in space: lit from over the
         // camera's shoulder, and never dark.
         float ahead[3] = {f.clip_from_world[3], f.clip_from_world[7], f.clip_from_world[11]};  // (w grows ahead)
         const float al = std::sqrt(ahead[0] * ahead[0] + ahead[1] * ahead[1] + ahead[2] * ahead[2]);
-        if (points.empty() || !(al > 0.0f)) return;
+        if (!(al > 0.0f)) return;
         for (float& c : ahead) c /= al;
         const float right[3] = {-ahead[2], 0.0f, ahead[0]};
         float sun[3] = {right[0] * -0.5f - ahead[0], 0.7f - ahead[1], right[2] * -0.5f - ahead[2]};
         const float length = std::sqrt(sun[0] * sun[0] + sun[1] * sun[1] + sun[2] * sun[2]);
         for (int k = 0; k < 3 && length > 1e-3f; k++) s.sun[k] = sun[k] / length;
         s.fill = kMostFill, s.facing = 0.75f, s.sun_reach = 1e30f;
-        return;
+        return change(true);
     }
 
     auto cosine = [](const Point& p, const float* sun) {
@@ -657,7 +695,7 @@ void aim_sun(Scene& s, SunAim& aim) {
     if (!settled || std::fabs(goal - aim.reach_goal) > 1.4f) aim.reach_goal = goal;
     aim.reach = fresh ? goal : aim.reach + (aim.reach_goal - aim.reach) * kEase;
     s.sun_reach = aim.reach > kFarthest - 0.25f ? 1e30f : std::exp2(aim.reach);
-    const float fill = std::clamp(kLeastLight - sunny(s.sun_reach) / float(points.size()), 0.0f, kMostFill);
+    const float fill = std::clamp(kLeastLight - sunny(s.sun_reach) / float(points.size()), kMostFill * s.walled, kMostFill);
     aim.fill = fresh ? fill : aim.fill + (fill - aim.fill) * kEase;
     s.fill = aim.fill;
     float lit = 0.0f, lit_square = 0.0f;
@@ -679,6 +717,7 @@ void aim_sun(Scene& s, SunAim& aim) {
     }
     std::memcpy(s.glare, aim.glare, sizeof(s.glare));
     aim.set = true;
+    change(false);
 }
 
 // The surfaces the game does not light have no normals of their own, and come
@@ -750,7 +789,7 @@ void find_sprites(const pt::Frame& f, const SunAim& aim, std::vector<float>& nor
     const float al = std::sqrt(ahead[0] * ahead[0] + ahead[1] * ahead[1] + ahead[2] * ahead[2]);
     const float ah = std::sqrt(ahead[0] * ahead[0] + ahead[2] * ahead[2]);
     float sun[3];
-    sun_turned(f, aim.turn, sun);
+    sun_turned(aim.dir, aim.turn, sun);
     const float sh = std::sqrt(sun[0] * sun[0] + sun[2] * sun[2]);
     if (!(al > 0.0f) || !(ah > 1e-3f * al) || !(sh > 1e-3f)) return;
     // A cut-out triangle turned to the camera, all of it or about the vertical.
@@ -1341,7 +1380,7 @@ struct Gpu {
     // it, in their colours, a little deeper than they are. A curve for
     // contrast, and brightening is eased.
     float sun = 0.86f, sun_radius = 5.0f, ambient = 0.08f, eye = 0.08f, sky = 0.34f, bounce = 0.9f,
-          bounce_ambient = 0.35f, tint = 0.8f, sky_tint = 1.15f, exposure = 1.0f, curve = 1.2f, highlights = 0.5f,
+          bounce_ambient = 0.35f, tint = 0.8f, sky_tint = 1.15f, exposure = 1.0f, curve = 1.2f, highlights = 0.8f,
           factor_floor = 0.0f,
           max_factor = 2.0f, sky_length = 0.35f, bounce_hue = 0.25f, sunlit = 1.0f, most_sun = 1.8f, glow = 1.0f, glow_own = 1.2f;
     double stat_ms[kQueryCount] = {};
@@ -1819,6 +1858,7 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
     p.colour[2] = g.glow;
     p.colour[3] = g.glow_own;
     p.compose[0] = g.curve;
+    p.compose[1] = 0.8f * scene->walled;
     p.compose[3] = g.max_factor;
     void* mapped = g.params->map();
     std::memcpy(mapped, &p, sizeof(p));

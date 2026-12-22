@@ -163,8 +163,6 @@ namespace halberd {
     void texture_filter_restore(uint8_t* rdram, const std::vector<FilterUndo>& undo);
     // Path tracing: enemies' see-through bodies as solid cut-outs (put back the same way).
     void solid_bodies_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, std::vector<FilterUndo>& undo);
-    // Smooth Edges: cut-out pictures fade out at their rim (put back the same way).
-    void soft_edges_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, std::vector<FilterUndo>& undo);
 
     // ------------------------------------------------------------ cheats.cpp
     struct CheatInfo {

@@ -822,7 +822,6 @@ void effect_rows(halberd::Settings& s) {
     effect("Motion Blur", s.motion_blur);
     sub_row("Path Tracing (Beta)", s.effects && s.path_tracing);
     ImGui::Checkbox("##rt", &s.path_tracing);
-    effect("Smooth Edges", s.smooth_edges);
     ImGui::EndDisabled();
 }
 

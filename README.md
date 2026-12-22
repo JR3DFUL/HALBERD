@@ -61,7 +61,7 @@ Esc > Controls has a page for each of the four players: keyboard or controller, 
   (interpolated), texture filtering, FPS counter, 2D texture filters (xBRZ, ScaleFX) and
   screen filters (CRT, LCD, ScaleFX, xBRZ) from RetroArch slang presets; add your own in
   the data folder's `filters/texture` and `filters/screen`.
-- **Effects:** ambient occlusion, bloom, depth of field, motion blur and smooth edges.
+- **Effects:** ambient occlusion, bloom, depth of field, and motion blur.
 - **Path tracing (beta):** sun and sky shadows, bounced light, light from stars, flames, lava and
   lamps, and reflections on water, ice and crystals, on any GPU.
 - **Japanese version:** its title, text, HUD and rice ball in the USA game, from your own

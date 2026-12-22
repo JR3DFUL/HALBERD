@@ -125,25 +125,23 @@ display_buffering = "triple"
 show_fps = false
 # All the effects below, path tracing included: false turns them off and
 # keeps how each is set.
-effects = true
+effects = false
 # Path tracing: ray traced sun and sky shadows and bounce light on top of
 # the game's picture (any GPU; HALBERD's own, RT64 has none yet).
-path_tracing = false
+path_tracing = true
 # Effects on the 3D picture: on or off, and how much, in percent. Motion blur
 # needs a refresh rate above the game's own.
 ambient_occlusion_on = false
-ambient_occlusion = 50
-bloom_on = false
-bloom = 50
+ambient_occlusion = 25
+bloom_on = true
+bloom = 25
 # How bright something is that blooms: 100 is only what gives off light, less
 # takes in more of the picture.
-bloom_threshold = 100
-depth_of_field_on = false
+bloom_threshold = 72
+depth_of_field_on = true
 depth_of_field = 50
-motion_blur_on = false
-motion_blur = 50
-smooth_edges_on = false
-smooth_edges = 50
+motion_blur_on = true
+motion_blur = 10
 
 [audio]
 # Volume in percent: 0 (mute) to 100 (full).
@@ -730,7 +728,6 @@ private:
         get_int(g, "bloom_threshold", s_.bloom_threshold, 0, 100);
         get_effect("depth_of_field", s_.depth_of_field);
         get_effect("motion_blur", s_.motion_blur);
-        get_effect("smooth_edges", s_.smooth_edges);
 
         if (s_.supersampling > 1 && s_.resolution == ResolutionMode::Window) {
             problem(find(g, "supersampling"),
@@ -1243,8 +1240,6 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.depth_of_field.amount != b.depth_of_field.amount, "graphics", "depth_of_field", std::to_string(b.depth_of_field.amount));
     add(a.motion_blur.on != b.motion_blur.on, "graphics", "motion_blur_on", boolean(b.motion_blur.on));
     add(a.motion_blur.amount != b.motion_blur.amount, "graphics", "motion_blur", std::to_string(b.motion_blur.amount));
-    add(a.smooth_edges.on != b.smooth_edges.on, "graphics", "smooth_edges_on", boolean(b.smooth_edges.on));
-    add(a.smooth_edges.amount != b.smooth_edges.amount, "graphics", "smooth_edges", std::to_string(b.smooth_edges.amount));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
     add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
         boolean(b.remove_black_border));

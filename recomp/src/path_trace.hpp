@@ -121,6 +121,8 @@ struct Frame {
     float clip_from_world[16] = {};    // column-major: clip = M * (x, y, z, 1), the main view
     float prev_clip_from_world[16] = {};  // the frame before's (this one's after a frame without a scene)
     float camera_pos[3] = {};          // world space
+    float looked_at = 0.0f;            // on the planet and the level select: how far from the camera what is chosen is (0: not known)
+    float prev_looked_at = 0.0f;       // in the frame before
     float viewport[4] = {};            // N64 viewport: scale x, y and translate x, y, framebuffer pixels
     uint16_t fb_width = 320, fb_height = 240;  // the game's framebuffer as the VI shows it
     float sun_dir[3] = {0.3f, 0.8f, 0.5f};  // world space, toward the sun, unit

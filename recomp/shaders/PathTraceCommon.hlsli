@@ -46,7 +46,7 @@ struct Params {
     uint4 size;                   // internal width, height, frame index, history valid
     uint4 counts;                 // nodes, triangles, 1 bounce shadow rays + how the picture's textures are filtered (2 nearest, 4 as the N64), parity (current half of the ping-pong buffers)
     uint4 debug;                  // x: debug view
-    float4 compose;               // light curve (exponent), -, -, largest factor
+    float4 compose;               // light curve (exponent), how much less light comes from all around where the sun shines, -, largest factor
     float4 colour;                // how much of its hue bounced light keeps (1: all, more: deeper), how many glows, how strong they are, light a glowing surface has of its own
 };
 
