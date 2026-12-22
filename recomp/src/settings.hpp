@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // halberd-recomp: the user settings file (settings.toml in the data
-// directory). See settings.cpp for the file format and README.md,
-// "Settings", for the user documentation.
+// directory). See settings.cpp for the file format; the file
+// itself explains each setting.
 
 #ifndef HALBERD_SETTINGS_HPP
 #define HALBERD_SETTINGS_HPP

@@ -61,17 +61,18 @@ All N64 buttons can be remapped in Esc > Controls. Up to four controllers are su
   (interpolated), texture filtering, FPS counter, 2D texture filters (xBRZ, ScaleFX) and
   screen filters (CRT, LCD, ScaleFX, xBRZ) from RetroArch slang presets; add your own in
   the data folder's `filters/texture` and `filters/screen`.
-- **Mods:** co-op, Kirby Tweaks (speed, max health), Boss Battles Extended, Back to Main Menu and a
-  crystal tracker are included; add others to the `mods` folder ([making one](docs/mod-template)).
+- **Mods:** Back to Main Menu, Boss Battles Extended, Co-Op, Crystal Tracker and Kirby Tweaks are
+  included; add others to the `mods` folder ([making one](docs/mod-template)).
 - **Cheats:** infinite health, lives and flight, any power, all stages and more; or paste
   GameShark codes for the USA version in Esc > Cheats.
 - **Audio and controls:** volume, button remapping, stick deadzone, rumble.
+- **General:** portable mode, and an option to pause the game while the menu is open.
 - **RecompLauncher support:** setup, settings on the game page, save backups, logs in crash
   reports, fullscreen in Big Picture mode, and
   [Recomp Achievements](https://github.com/elripalda/RecompAchievements) (once a list for Kirby 64
   exists).
 
-Settings apply immediately.
+Some settings need a restart.
 
 ## Co-op (experimental)
 
@@ -93,10 +94,11 @@ Enable it in Esc > Mods.
 - After eating food, touch another player to share health.
 - Players can inhale and spit each other, and combine ability stars.
 - Everyone can ride King Dedede and Waddle Dee's vehicles.
-- Settings: Boss Health (per extra player), Friendly Fire, and Piggyback Flight Exhaustion (riders shorten the carrier's flight).
+- Boss Battles works in co-op, with one life each per run.
+- Settings: Boss Health, Deaths Use Lives, Friendly Fire, Leave When Unplugged and Piggyback Flight Exhaustion.
 
 Known issues: little testing with more than two controllers, and some boss and helper scenes were
-only partly tested. Details are in [`recomp/README.md`](recomp/README.md).
+only partly tested.
 
 ## Saves
 

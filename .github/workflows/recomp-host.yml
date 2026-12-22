@@ -7,8 +7,8 @@
 # settings file handling and `cmake --install`, and runs `--renderer-test`
 # on what the GPU-less runners offer: Vulkan on Mesa lavapipe on Linux (under
 # Xvfb) and on Windows, where D3D12 on WARP is only checked to come up; on
-# macOS, Metal on the VM's virtual GPU, also only checked to come up (see
-# recomp/README.md, "Other platforms", for why). The steps are
+# macOS, Metal on the VM's virtual GPU, also only checked to come up (both
+# stop inside RT64 on these virtual GPUs). The steps are
 # recomp/tools/ci-{linux,windows,macos}.sh, which run the same way on a
 # developer machine.
 #

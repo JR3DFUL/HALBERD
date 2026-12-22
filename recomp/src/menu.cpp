@@ -959,7 +959,14 @@ void mod_option_rows(const std::string& id) {
             if (ImGui::SliderFloat("##number", &v, static_cast<float>(n->min), static_cast<float>(n->max),
                                    number_format(id, o.id, *n).c_str())) {
                 double d = v;
-                if (n->step > 0.0) d = n->min + std::round((d - n->min) / n->step) * n->step;
+                if (n->step > 0.0) {
+                    const double before = now != nullptr ? *now : n->default_value;
+                    d = n->min + std::round((d - n->min) / n->step) * n->step;
+                    // A press of a key or button moves it less than a step: a whole one.
+                    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && std::abs(d - before) < n->step * 0.5) {
+                        d = before + (v > static_cast<float>(before) ? n->step : -n->step);
+                    }
+                }
                 changed = std::clamp(d, n->min, n->max);
             }
         } else if (const auto* b = std::get_if<rc::ConfigOptionBool>(&o.variant)) {

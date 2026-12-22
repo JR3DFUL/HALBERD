@@ -470,10 +470,21 @@ inline gpr bits_of(float f) {
 // theirs). The instruction becomes `jal <this>`; its delay slot (`lhu $t2,
 // 0x160($a3)`) runs first and is untouched. Same spot as Kaze Emanuar's
 // double-speed GameShark code (810B54C8 ...), any multiple.
+//
+// Not in the title's demos (game states 4, 6 and 8: recorded buttons, which
+// a faster Kirby runs into enemies with) nor in King Dedede's launch in 3-3
+// (action 0x4C, func_80159164_ovl3): he walked past the platform there.
+bool speed_applies(uint8_t* rdram, gpr slot_word) {
+    const uint32_t state = static_cast<uint32_t>(MEM_W(0, static_cast<gpr>(static_cast<int32_t>(0x800BE4F0u))));
+    if (state == 4 || state == 6 || state == 8) return false;
+    const uint32_t offset = static_cast<uint32_t>(slot_word) - 0x800E64D0u;  // his slot * 4
+    return MEM_W(0, static_cast<gpr>(static_cast<int32_t>(0x800DDFD0u + offset))) != 0x4C;
+}
+
 void hook_kirby_speed(uint8_t* rdram, recomp_context* ctx) {
     float speed = ctx->f8.fl;
     const double k = halberd::kirby_speed_now();
-    if (k > 1.0 && k <= 3.0) {
+    if (k > 1.0 && k <= 3.0 && speed_applies(rdram, ctx->r1 + 0x64D0)) {
         speed = static_cast<float>(speed * k);
     }
     uint32_t bits;

@@ -232,7 +232,7 @@ Each area after a stage's first, entered with `HALBERD_WARP=<w>-<s>@<area>` and 
    it just does not crash there. With the `disk` driver the period stays at
    480 frames and valgrind shows no invalid write, so the harness uses
    `disk`. Users with a real device are probably unaffected (not checked on
-   real hardware). The headless instructions (README "Headless (CI)") use `dummy`, so
+   real hardware). The headless instructions (README "Testing") use `dummy`, so
    anyone running them hits this. Fix in `audio.cpp` (e.g. ask for a
    power-of-two period, or no `SDL_AUDIO_ALLOW_SAMPLES_CHANGE`).
 2. **Bounded since: the process could hang on exit (RT64 shutdown race).**
