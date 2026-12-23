@@ -18,9 +18,12 @@
 //     moves over to there (a Kirby pulling it in leads before all).
 //   - items: gone for everyone. Stars and crystals count for everyone, food
 //     and lives for who took them.
-// Not what enemies and bosses throw and call: that is each PC's own.
+// What a large guarder's room sends in beside it (helper_of) counts as entries
+// after the list's. Not what else enemies and bosses throw and call: that is
+// each PC's own.
 
-constexpr uint32_t kThings = 64;                    // entries of a room the game keeps flags for
+constexpr uint32_t kListed = 64;                    // entries of a room the game keeps flags for
+constexpr uint32_t kThings = kListed + 8;           // and a guarder's helpers, by row
 constexpr uint32_t kThingList = 0x801290E0, kThingCount = 0x80129124, kThingBytes = 0x2C;
 constexpr uint32_t kThingActive = 0x800D6C90;       // u8 each: bit 0 there, bit 7 its place is in the picture
 constexpr uint32_t kThingTaken = 0x800D6CD0;        // u8 each: bit 0 taken for good
@@ -110,8 +113,24 @@ bool things_on(uint8_t* rdram) {
 }
 uint32_t thing_entry(uint8_t* rdram, uint32_t i) { return word(rdram, kThingList) + kThingBytes * i; }
 uint32_t thing_count(uint8_t* rdram) {
-    const uint32_t list = word(rdram, kThingList), n = std::min(word(rdram, kThingCount), kThings);
+    const uint32_t list = word(rdram, kThingList), n = std::min(word(rdram, kThingCount), kListed);
     return halberd::game_ram(list) && halberd::game_ram(list + kThingBytes * n) ? n : 0;
+}
+// A guarder's room (ovl18) has rows that send in enemies by a script, the next
+// when the last one is gone (func_8021E978_ovl18): the row of one of them.
+// Not the large one itself (its bar is shared), nor those the bar counts.
+uint32_t helper_of(uint8_t* rdram, uint32_t slot) {
+    constexpr uint32_t kRowJob = 0x21, kRowSort = 0x800E7880, kRowOf = 0x800E98E0;  // (kRowSort: 1, a row)
+    constexpr uint32_t kSentIn = 0x8022BCD8, kSentHow = 0x8022BD18;                 // u8 [8][4]: slots; 0x80: the bar counts it
+    const uint32_t area = word(rdram, 0x801290D8), row = word(rdram, kParentOf + 4 * slot);
+    if (!in_kseg0(area) || half(rdram, area + 0x16) != 10 || byte_at(rdram, kThingOf + slot) != 0xFF || byte_at(rdram, kThingBank + slot) != 0) return kThings;
+    if (row == 0 || row >= kSlots || word(rdram, kGObjOf + 4 * row) == 0 || word(rdram, kJobKind + 4 * row) != kRowJob || byte_at(rdram, kRowSort + row) != 1) return kThings;
+    const uint32_t kind = half(rdram, kThingKind + 2 * slot), r = word(rdram, kRowOf + 4 * row);
+    if ((kind >= 0x4E && kind <= 0x5E) || r >= 8) return kThings;
+    for (uint32_t k = 0; k < 4; k++) {
+        if (byte_at(rdram, kSentIn + 4 * r + k) == slot && (byte_at(rdram, kSentHow + 4 * r + k) & 0x80) == 0) return kListed + r;
+    }
+    return kThings;
 }
 // The entry of what is in a slot, kThings: none of the list.
 uint32_t thing_of(uint8_t* rdram, uint32_t slot) {
@@ -119,7 +138,7 @@ uint32_t thing_of(uint8_t* rdram, uint32_t slot) {
     const uint32_t job = word(rdram, kJobKind + 4 * slot);
     if (!((job >= kJobsFirst && job <= kJobsLast) || job == kGimmickJob) || word(rdram, kGObjOf + 4 * slot) == 0) return kThings;
     const uint32_t i = byte_at(rdram, kThingOf + slot);
-    return i < thing_count(rdram) ? i : kThings;
+    return i < thing_count(rdram) ? i : job == kJobsFirst ? helper_of(rdram, slot) : kThings;
 }
 // What a thing does by chance (which move a boss makes next, which way an enemy
 // goes) is the same on every PC: it has random numbers of its own, that begin
@@ -402,7 +421,7 @@ void things_hear(uint8_t* rdram, const recomp_context* ctx, uint8_t what, Reads&
         const uint8_t life = static_cast<uint8_t>(in.u8()), how = static_cast<uint8_t>(in.u8());
         if (!in.ok || i >= kThings) return;
         Thing& t = g_things[i];
-        if ((how & 2) != 0) byte_at(rdram, kThingTaken + i) |= 1;
+        if ((how & 2) != 0 && i < kListed) byte_at(rdram, kThingTaken + i) |= 1;
         if (!later(life, (how & 1) != 0, t)) continue;
         t.life = life;
         t.dead = (how & 1) != 0;
@@ -417,7 +436,7 @@ void things_hear(uint8_t* rdram, const recomp_context* ctx, uint8_t what, Reads&
         const int32_t node = static_cast<int16_t>(in.u16());
         const float along = in.real(), facing = (how & 2) != 0 ? -1.0f : 1.0f, angle = in.real();
         if (!in.ok || i >= kThings) return;
-        of.here |= uint64_t(1) << i;
+        if (i < kListed) of.here |= uint64_t(1) << i;
         Thing& t = g_things[i];
         const bool pulls = (how & 1) != 0;
         // (Who pulls it in leads, else the first PC that has it.)
@@ -506,7 +525,8 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
         if (const uint32_t i = thing_of(rdram, s); i < kThings && (slots[i] == 0 || s == g_things[i].slot)) slots[i] = s;
     }
     const int me = halberd::online::session_me();
-    for (uint32_t i = 0; i < n; i++) {
+    for (uint32_t i = 0; i < kThings; i++) {
+        if (i >= n && i < kListed) continue;
         Thing& t = g_things[i];
         const uint32_t gobj = slots[i] != 0 ? word(rdram, kGObjOf + 4 * slots[i]) : 0;
         if (t.slot != 0 && (slots[i] != t.slot || gobj != t.gobj)) {  // it is no more
@@ -541,7 +561,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
             } else if (++t.asked > 60 && g_despawn != nullptr) {  // (it never asked: around_off_screen)
                 things_say("put away", i);
                 call(rdram, ctx, g_despawn, t.slot);
-                byte_at(rdram, kThingActive + i) &= 0x80;
+                if (i < kListed) byte_at(rdram, kThingActive + i) &= 0x80;
             }
             continue;
         }
@@ -551,7 +571,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
             const uint32_t job = word(rdram, kJobKind + 4 * t.slot);
             // (Not a boss: its moves are this PC's own.)
             if (job == kJobsFirst || t.leader_pulls) thing_moves_over(rdram, t);
-        } else if (g_spawn_thing != nullptr && g_things_wait == 0 && (byte_at(rdram, thing_entry(rdram, i) + 5) & 8) == 0 &&
+        } else if (i < kListed && g_spawn_thing != nullptr && g_things_wait == 0 && (byte_at(rdram, thing_entry(rdram, i) + 5) & 8) == 0 &&
                    (byte_at(rdram, kThingTaken + i) & 1) == 0 && !t.leader_pulls && thing_in_picture(rdram, t.pos)) {
             // It walked into this picture from a place that is not in it.
             const int32_t slot = call(rdram, ctx, g_spawn_thing, i, thing_entry(rdram, i));
@@ -579,7 +599,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
     static uint32_t updates = 0;
     if (g_trace && updates % 60 == 0) {
         fprintf(stdout, "[halberd] co-op trace: things at %.1f:", word_float(rdram, kPosX));
-        for (uint32_t i = 0; i < n; i++) {
+        for (uint32_t i = 0; i < kThings; i++) {
             const Thing& t = g_things[i];
             if (t.slot != 0) fprintf(stdout, " %u(%.0f %.0f %.0f hp %.0f%s)", i, word_float(rdram, kPosX + 4 * t.slot), word_float(rdram, kPosY + 4 * t.slot), word_float(rdram, kPosZ + 4 * t.slot),
                                      word_float(rdram, kHpOfSlot + 4 * t.slot), t.leader >= 0 && t.leader < me ? ", led" : "");
@@ -592,9 +612,10 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
     Bytes b;
     uint64_t seen = 0;
     uint32_t told = 0, there = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        seen |= uint64_t((byte_at(rdram, kThingActive + i) & 0x80) != 0 && g_things_wait == 0) << i;
-        told += g_things[i].life != 0 || g_things[i].dead || (byte_at(rdram, kThingTaken + i) & 1) != 0;
+    const auto taken = [&](uint32_t i) { return i < n && (byte_at(rdram, kThingTaken + i) & 1) != 0; };
+    for (uint32_t i = 0; i < kThings; i++) {
+        if (i < n) seen |= uint64_t((byte_at(rdram, kThingActive + i) & 0x80) != 0 && g_things_wait == 0) << i;
+        told += g_things[i].life != 0 || g_things[i].dead || taken(i);
         there += g_things[i].slot != 0 && !g_things[i].dead;
     }
     bool down = false;
@@ -603,14 +624,13 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
     b.u8(g_elements.gobj != 0 ? kElements : 0);
     for (uint32_t e = 0; e < kElements && g_elements.gobj != 0; e++) b.u8(std::min(g_elements.own[e], 255));
     b.u32(static_cast<uint32_t>(seen >> 32)).u32(static_cast<uint32_t>(seen)).u8(told);
-    for (uint32_t i = 0; i < n; i++) {
-        const bool taken = (byte_at(rdram, kThingTaken + i) & 1) != 0;
-        if (g_things[i].life != 0 || g_things[i].dead || taken) b.u8(i).u8(g_things[i].life).u8((g_things[i].dead ? 1 : 0) | (taken ? 2 : 0));
+    for (uint32_t i = 0; i < kThings; i++) {
+        if (g_things[i].life != 0 || g_things[i].dead || taken(i)) b.u8(i).u8(g_things[i].life).u8((g_things[i].dead ? 1 : 0) | (taken(i) ? 2 : 0));
     }
     there = std::min(there, 36u);
     if (static_cast<int32_t>(word(rdram, kPauseObj)) > 0) there = 0;  // (paused: they stand still only here)
     b.u8(there);
-    for (uint32_t i = 0; i < n && there > 0; i++) {
+    for (uint32_t i = 0; i < kThings && there > 0; i++) {
         const Thing& t = g_things[i];
         if (t.slot == 0 || t.dead) continue;
         there--;
