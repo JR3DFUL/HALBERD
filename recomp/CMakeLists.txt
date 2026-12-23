@@ -275,6 +275,7 @@ add_executable(halberd-recomp
     src/achievements.cpp
     src/border_zoom.cpp
     src/interp_guard.cpp
+    src/list_guard.cpp
     src/texture_upscale.cpp
     src/cheats.cpp
     src/mods.cpp

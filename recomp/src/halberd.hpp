@@ -219,6 +219,9 @@ namespace halberd {
     // out to the widened sides (in the game's list, as fix_bg_copy).
     void menu_widescreen(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
 
+    // list_guard.cpp: whether a list leads back into itself (RT64 would follow it until memory is out).
+    bool list_never_ends(const uint8_t* rdram, uint32_t dl_address);
+
     // interp_guard.cpp: while a cutscene plays, a list that sends `dl`
     // without RT64's in-between frames (0: send `dl` as it is).
     uint32_t interp_guard(uint8_t* rdram, uint32_t dl_address, uint32_t game_dl);  // (game_dl: the game's own list, `dl` may be border_zoom's copy)

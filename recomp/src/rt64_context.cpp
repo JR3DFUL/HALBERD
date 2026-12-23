@@ -564,6 +564,7 @@ public:
             fflush(stdout);
         }
         halberd::stats().last_ucode.store(task->t.ucode, std::memory_order_relaxed);
+        if (halberd::list_never_ends(rdram_, task->t.data_ptr & 0x3FFFFFF)) return;
         halberd::menu_widescreen(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
         halberd::pictures::find_pictures(rdram_);
         halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);  // (also in menu_widescreen's lists)

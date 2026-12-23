@@ -693,7 +693,17 @@ void frame(uint8_t* rdram, recomp_context* ctx) {
         add_on_apply(line);
     }
     if (online::session_me() == 0 && updates % 60 == 0) send_changes(0);
-    const Place own = place(rdram);
+    Place own = place(rdram);
+    // On the way through a door for longer than one takes: the story's scene
+    // before a fight plays. The others hear where it goes, and come along now.
+    static int in_door = 0;
+    static bool early = false;
+    in_door = own.state == kInLevel && word(rdram, kLevelResult) == 2 && word(rdram, kNextHow) == 2 ? in_door + 1 : 0;
+    if (in_door > 75) {
+        Place next = own;
+        next.room = static_cast<uint16_t>(word(rdram, kNextRoom)), next.entrance = static_cast<uint8_t>(word(rdram, kNextEntrance));
+        if (place_there(rdram, next)) own = next, early = true;
+    }
     const bool in_level = (own.state == kInLevel || own.state == kBattles) && word(rdram, kLevelResult) == 1;
     bool others = false;
     {
@@ -717,6 +727,7 @@ void frame(uint8_t* rdram, recomp_context* ctx) {
         result = 1;
     }
     if (const uint32_t now = word(rdram, kLevelResult); own.state == kInLevel && now != 1) result = now;
+    if (early && in_door == 0) result = 1, early = false;  // (there; it had moved already)
     const uint32_t kind = word(rdram, kRoomKind);
     const bool goal = in_level && game_ram(kind) && game_ram(kind + 0x17) && *reinterpret_cast<uint16_t*>(rdram + ((kind + 0x16 - 0x80000000u) ^ 2)) == 3;
     // Finished: told to the others, who are in the same level.
