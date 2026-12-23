@@ -1815,6 +1815,10 @@ void around_boarding(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origina
 void around_level_frame(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     others_frame(rdram, ctx);
     level_frame(rdram, ctx);
+    // The shapes of the hit lists, which are made anew now. The game leaves that
+    // to Kirby's own update (func_80111534): with him held (in a mouth, a kiss)
+    // what he had made went on adding to them until they were full.
+    word(rdram, kShapeCount) = 0;
     original(rdram, ctx);
 }
 // A game from the file select: no one carries a power.

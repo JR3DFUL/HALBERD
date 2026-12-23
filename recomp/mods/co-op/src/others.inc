@@ -652,6 +652,8 @@ void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, i
 
 void shows_hear(Reads& in, int pc);  // ("shows")
 void puffs_hear(uint8_t* rdram, const recomp_context* ctx, Reads& in, int pc);  // ("puffs")
+void blocks_hear(uint8_t* rdram, const recomp_context* ctx, uint32_t what, Reads& in);  // ("blocks")
+void blocks_say();
 void shows_frame(uint8_t* rdram, const recomp_context* ctx, bool on);
 
 // What was said to a Kirby that is not here any more: a star thrown at it goes
@@ -691,6 +693,7 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
         else if (what == kSayOpens) g_zero_asked = 150;
         else if (what == kSayShow) shows_hear(in, m.from);
         else if (what == kSayPuffs) puffs_hear(rdram, ctx, in, m.from);
+        else if (what == kSayBreak || what == kSayBroken) blocks_hear(rdram, ctx, what, in);
     }
     g_others = halberd::visitors::others();
     const std::vector<Other>& all = g_others;
@@ -701,4 +704,5 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
     for (int h = 0; h < kPlayers; h++) update_far_gulp(rdram, ctx, h, all);
     if (word(rdram, kLevelEndKindAt) == 1 && !all.empty()) far_catches(rdram, all);
     shows_frame(rdram, ctx, g_things_room != ~0u);
+    if (static uint32_t updates = 0; ++updates % 45 == 0 && !all.empty() && g_things_room != ~0u) blocks_say();
 }

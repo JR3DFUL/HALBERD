@@ -241,6 +241,7 @@ constexpr uint32_t kModelSpecOf = 0x800E02D0;  // D_800E02D0, per slot: the mode
 #include "rides.inc"
 #include "shows.inc"
 #include "puffs.inc"
+#include "blocks.inc"
 
 // ---------------------------------------------------------------- the mod
 
@@ -306,6 +307,9 @@ void bind(const std::function<recomp_func_t*(uint32_t vram)>& game_function) {
         {g_effect_end, 0x800A22D4},
         {g_puff_make, 0x800A19EC},
         {g_puff_placed, 0x800A0558},
+        {g_block_break, 0x8011BB98},
+        {g_block_crack, 0x8011BD30},
+        {g_part_place, 0x800A4794},
         {g_play_sound, 0x800A7678},
         {g_sleep, 0x8000B6BC},
         {g_overlap, 0x8010FC30},
@@ -404,6 +408,10 @@ const halberd::AddNativeMod g_mod{{
         {"func_800A19EC", around_puff_made},  // particles (Online: "puffs")
         {"func_800A2080", around_puff_stopped},
         {"func_8009B550", around_places_made},
+        {"func_8011BABC", around_block_gone},  // blocks and walls that break (Online: "blocks")
+        {"func_8011BB98", around_block_gone},
+        {"func_8011BD30", around_block_cracks},
+        {"func_8011BA10", around_block_fell},
         {"func_800A9F98", around_set_anim},
         {"func_800AA0C4", around_set_anim},
         {"request_track_general", around_request_track},

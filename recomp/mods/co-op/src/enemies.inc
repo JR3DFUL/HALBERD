@@ -1946,21 +1946,19 @@ void around_hurt(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     leave(rdram);
 }
 
-// A hit list entry for a partner (or what it made), when the list or the
-// shapes are full: the game would stop (an endless loop), so the entry is
-// left out instead -- the caller gets a spare empty one.
+// A hit list entry when the list or the shapes are full: the game would stop
+// (an endless loop), so the entry is left out instead -- the caller gets a
+// spare empty one.
 void add_hit_entry(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, const HitList& list) {
-    if (g.swapped) {
-        const uint32_t entry = static_cast<uint32_t>(ctx->r4);
-        const uint32_t n = word(rdram, entry) != 0 ? 1 : 0;
-        if (n + word(rdram, kShapeCount) + word(rdram, entry + 4) >= kShapeCapacity ||
-            word(rdram, list.count) >= list.capacity) {
-            for (uint32_t i = 0; i < 0x40; i += 4) word(rdram, kSpareBodyEntry + i) = 0;
-            word(rdram, kSpareBodyEntry + 0x1C) = 0;                     // no shapes
-            word(rdram, kSpareBodyEntry + 0x20) = kSpareBodyEntry + 0x24;  // (pointer the caller may read)
-            ctx->r2 = static_cast<gpr>(static_cast<int32_t>(kSpareBodyEntry));
-            return;
-        }
+    const uint32_t entry = static_cast<uint32_t>(ctx->r4);
+    const uint32_t n = word(rdram, entry) != 0 ? 1 : 0;
+    if (n + word(rdram, kShapeCount) + word(rdram, entry + 4) >= kShapeCapacity ||
+        word(rdram, list.count) >= list.capacity) {
+        for (uint32_t i = 0; i < 0x40; i += 4) word(rdram, kSpareBodyEntry + i) = 0;
+        word(rdram, kSpareBodyEntry + 0x1C) = 0;                     // no shapes
+        word(rdram, kSpareBodyEntry + 0x20) = kSpareBodyEntry + 0x24;  // (pointer the caller may read)
+        ctx->r2 = static_cast<gpr>(static_cast<int32_t>(kSpareBodyEntry));
+        return;
     }
     original(rdram, ctx);
 }

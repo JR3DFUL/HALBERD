@@ -68,6 +68,7 @@ struct ThingsOf {  // a PC's
     int fresh = 0;
     uint16_t number = 0;  // its last kSayThings
 };
+void blocks_forget();  // ("blocks")
 Thing g_things[kThings];
 ThingsOf g_things_of[halberd::online::kSeats];
 uint16_t g_says = 0;  // kSayThings sent
@@ -84,7 +85,7 @@ size_t pieces_waiting(uint32_t slot) { return slot < kSlots ? g_piece_hits[slot]
 uint32_t g_things_room = ~0u;
 int g_things_wait = 0;  // a room others are in: nothing comes until they said what is there
 
-enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut, kSayKiss, kSayBack, kSayPower, kSayTakeStar, kSayOpens, kSayShow, kSayPuffs };
+enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut, kSayKiss, kSayBack, kSayPower, kSayTakeStar, kSayOpens, kSayShow, kSayPuffs, kSayBreak, kSayBroken };
 
 struct Bytes {  // a message
     std::vector<uint8_t> data;
@@ -498,6 +499,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
         for (Thing& t : g_things) t = {};
         for (ThingsOf& o : g_things_of) o = {};
         for (auto& hits : g_piece_hits) hits.clear();
+        blocks_forget();
         g_boss_theirs = {}, g_boss_down = {};
         g_elements = {}, g_elements_theirs = {}, g_elements_applied = {};
         bool others = false;
