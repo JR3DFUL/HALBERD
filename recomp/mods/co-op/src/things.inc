@@ -620,22 +620,3 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     halberd::visitors::post(b.data);
 }
-
-// func_801133C8: the level's moving pieces (platforms, pillars), each a record
-// (D_8012D948) with its shape. One whose shape is no more makes the game write
-// over all its memory; then there are none until the room is made anew.
-void around_moving_pieces(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    constexpr uint32_t kCount = 0x8012D940, kRecords = 0x8012D948, kRecordBytes = 0xB8, kShape = 4, kSeen = 0x10, kVertices = 0x10, kMostVertices = 4000;
-    const uint32_t n = word(rdram, kCount);
-    for (uint32_t i = 0; i < n; i++) {
-        const uint32_t r = kRecords + kRecordBytes * i, shape = word(rdram, r + kShape), seen = word(rdram, r + kSeen);
-        if (n < 64 && halberd::game_ram(shape) && word(rdram, shape + kVertices) <= kMostVertices && halberd::game_ram(seen)) continue;
-        fprintf(stderr, "[halberd] co-op: a moving piece without a shape (%u of %u, slot %u, shape %08X:", i, n, byte_at(rdram, r + 1), shape);
-        for (uint32_t k = 0; k < 8 && halberd::game_ram(shape); k++) fprintf(stderr, " %08X", word(rdram, shape + 4 * k));
-        fprintf(stderr, "), seen %08X\n", seen);
-        halberd::write_memory(rdram);
-        word(rdram, kCount) = 0;
-        break;
-    }
-    original(rdram, ctx);
-}

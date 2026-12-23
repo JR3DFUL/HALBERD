@@ -396,7 +396,6 @@ const halberd::AddNativeMod g_mod{{
         {"func_800A8358", around_pool_take},
         {"func_801DBBCC_ovl16", around_element_hit},
         {"func_801E073C_ovl17", around_zero_hit},
-        {"func_801133C8", around_moving_pieces},
         {"func_800A8D64", around_model_let_go},
         {"func_800A9F98", around_set_anim},
         {"func_800AA0C4", around_set_anim},
