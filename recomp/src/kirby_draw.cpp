@@ -57,6 +57,7 @@ constexpr uint32_t kDisplayListHead = 0x8004A3D0;  // gDisplayListHeads[0]
 
 // Kirby's models by where they are drawn (kModelIdOf).
 constexpr uint32_t kLevelKirby = 0x20007;     // a level's; the title's and the Boss Battles' results' too
+constexpr uint32_t kLevelKirbyToo = 0x20009;  // in some rooms this one (D_80196D48_ovl3)
 constexpr uint32_t kSelectKirby = 0x300B8;    // the stage select's
 constexpr uint32_t kPerfectKirby = 0x30009;   // a perfect run's result
 constexpr uint32_t kGameOverCast = 0x300B7;   // the game over screen's, everyone in one
@@ -96,7 +97,7 @@ struct State {
     ModelCopy visitor_models[halberd::kKirbyVisitors];
     // The Kirby they are drawn as, from the last time slot 0's was one: his
     // model, which room, and how many parts.
-    uint32_t visitor_src = 0, visitor_room = 0, visitor_gobj = 0;
+    uint32_t visitor_id = kLevelKirby, visitor_src = 0, visitor_room = 0, visitor_gobj = 0;
     int visitor_parts = 0;
 } g;
 
@@ -923,12 +924,20 @@ void halberd::kirby_draw::draw_visitor(uint8_t* rdram, recomp_context* ctx, reco
     const uint32_t gobj = word(rdram, kGObjOf), room = word(rdram, kRoom), current = word(rdram, kModelOf);
     if (gobj == 0 || !game_ram(gobj)) return;
     const uint32_t src = is_copy(current) ? g.slot_model[0] : current;
-    if (word(rdram, kModelIdOf) == kLevelKirby && src != 0 && game_ram(src)) {
+    // Where the game has a model, 0: it has not (D_800D00C4, by bank). One of
+    // before may be gone, and another at the same place.
+    const auto loaded = [&](uint32_t id) {
+        constexpr uint32_t kModelsLoaded = 0x800D00C4;
+        const uint32_t bank = word(rdram, kModelsLoaded + 4 * (id >> 16));
+        return bank != 0 && game_ram(bank) ? word(rdram, bank + 4 * (id & 0xFFFF)) : 0u;
+    };
+    if (const uint32_t id = word(rdram, kModelIdOf); (id == kLevelKirby || id == kLevelKirbyToo) && src != 0 && game_ram(src) && loaded(id) == src) {
+        g.visitor_id = id;
         g.visitor_src = src;
         g.visitor_room = room;
         g.visitor_gobj = gobj;
         g.visitor_parts = copy_tree(rdram, gobj, tree);
-    } else if (g.visitor_room != room || g.visitor_gobj != gobj || word(rdram, tree + kGObjDObj) != tree + kGObjBytes) {
+    } else if (g.visitor_room != room || g.visitor_gobj != gobj || word(rdram, tree + kGObjDObj) != tree + kGObjBytes || g.visitor_src == 0 || loaded(g.visitor_id) != g.visitor_src) {
         return;  // (he has another form, and was not seen here as himself)
     }
     if (g.visitor_src == 0 || g.visitor_parts == 0) return;
@@ -943,7 +952,7 @@ void halberd::kirby_draw::draw_visitor(uint8_t* rdram, recomp_context* ctx, reco
         copy = {g.visitor_src, sum, 0, player};
     }
     // The pose; of a form that has another model only where it is.
-    const bool same = pose.model == kLevelKirby && pose.count == g.visitor_parts;
+    const bool same = pose.model == g.visitor_id && pose.count == g.visitor_parts;
     for (int i = 0; i < (same ? pose.count : 1); i++) {
         const Pose::Part& p = pose.part[i];
         const uint32_t d = tree + kGObjBytes + kDObjBytes * static_cast<uint32_t>(i);
