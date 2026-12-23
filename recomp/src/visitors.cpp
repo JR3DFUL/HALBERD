@@ -86,6 +86,7 @@ struct Kirby {
     bool looks = false;
     Info info{};
     bool hidden = false, moved = false;  // (hide, place_at)
+    bool form = false;                   // shown as an object of its own (in_form)
     float to[3] = {};
 };
 // A level somebody finished: the how-many-eth of that PC's, and how.
@@ -132,6 +133,7 @@ uint32_t g_told_number = 1;
 struct Heard {
     Place at;  // where it was said
     Message message;
+    Clock::time_point came = Clock::now();
 };
 std::deque<Heard> g_heard;
 // The host's changes to mods and cheats, by what they change: told again and
@@ -516,6 +518,8 @@ void send_told(const Place& own, uint32_t updates) {
     for (const Out& o : all_out) online::visit_send(o.data);
 }
 
+const uint32_t g_run = std::random_device{}() | 1;  // which start of HALBERD this is
+
 // Where this PC is, and what it has of the others' messages.
 bool g_said_door = false, g_said_goal = false;
 void say_where(const Place& own) {
@@ -524,14 +528,13 @@ void say_where(const Place& own) {
     std::unique_lock lock(g_mutex);
     const Place t = g_target;
     const bool on = g_target_on && online::session_me() == 0;
-    static const uint32_t run = std::random_device{}() | 1;
-    o.u32(run), o.u32(g_told_number), o.u32(++number);
+    o.u32(g_run), o.u32(g_told_number), o.u32(++number);
     o.u8(own.entrance), o.u8((g_said_door ? 1 : 0) | (g_said_goal ? 2 : 0));
     o.u8(g_finish.number), o.u8(g_finish.result), o.u8(g_finish.world), o.u8(g_finish.level);
     o.u8(on ? 1 : 0), o.u8(t.world), o.u8(t.level), o.u16(t.room), o.u8(t.entrance);
     o.u8(static_cast<uint32_t>(std::count_if(g_pcs.begin(), g_pcs.end(), [](const Pc& p) { return p.next != 0; })));
     for (int pc = 0; pc < kPcs; pc++) {
-        if (g_pcs[pc].next != 0) o.u8(static_cast<uint32_t>(pc)), o.u32(g_pcs[pc].next);
+        if (g_pcs[pc].next != 0) o.u8(static_cast<uint32_t>(pc)), o.u32(g_pcs[pc].run), o.u32(g_pcs[pc].next);
     }
     lock.unlock();
     if (online::Rules rules{}; online::session_me() == 0) {  // (the host's word: its bounds and Co-Op's options)
@@ -554,11 +557,19 @@ void still_here() {
 // stages that are open, enemy cards. (Only the host's save is kept.) Each PC
 // says what its file holds; what lacks here is added. In one room a crystal
 // is counted as it is taken (co-op's things.inc), before this.
+// The host can erase a file and start it again: from then on that file has
+// another age, only what is of the same age is added, and a guest's takes the
+// host's place as it is.
 
 constexpr uint32_t kFile = 0x800D6B88, kOpenWorld = 0x800D6B90, kOpenLevel = 0x800D6B94;  // (from 1; the last one open)
 constexpr uint32_t kFlags = 0x800D6BC0, kFlagCount = 8, kShards = 0x800D6BC8, kShardCount = 24;  // u8 each (a bit each of a stage's three)
 constexpr uint32_t kCards = 0x800D6C10, kCardCount = 88;                                          // u8 each, 2 bits
-constexpr size_t kProgressBytes = 3 + kFlagCount + kShardCount + kCardCount / 4;
+constexpr size_t kProgressBytes = 3 +  // the file and its age (kAgeAt), the last open stage
+                                   kFlagCount + kShardCount + kCardCount / 4;
+
+constexpr uint32_t kAgeAt = 2;
+std::array<uint8_t, 3> g_ages{};                       // of the files here
+std::array<std::vector<uint8_t>, 3> g_host_progress;  // the host's, by file
 
 uint8_t& byte(uint8_t* rdram, uint32_t a) { return rdram[(a - 0x80000000u) ^ 3]; }
 
@@ -567,13 +578,34 @@ void share_progress(uint8_t* rdram, const recomp_context* ctx, const Place& own,
     static Clock::time_point lacked_since{};
     const int32_t file = static_cast<int32_t>(word(rdram, kFile));
     if (file < 0 || file > 2 || (own.state != kPlanets && own.state != kStages && own.state != kInLevel) || updates % 10 != 0) return;
-    std::vector<uint8_t> mine = {static_cast<uint8_t>(file), static_cast<uint8_t>(word(rdram, kOpenWorld)), static_cast<uint8_t>(word(rdram, kOpenLevel))};
+    std::vector<uint8_t> mine = {static_cast<uint8_t>(file | g_ages[file] << kAgeAt), static_cast<uint8_t>(word(rdram, kOpenWorld)), static_cast<uint8_t>(word(rdram, kOpenLevel))};
     for (uint32_t i = 0; i < kFlagCount; i++) mine.push_back((i == 5 || i == 6) && mine[1] >= 6 ? byte(rdram, kFlags + i) & 1 : 0);  // (saveVerify works out the others)
     for (uint32_t i = 0; i < kShardCount; i++) mine.push_back(i == 3 || i == 23 ? 0 : byte(rdram, kShards + i) & 7);  // (no such stages)
     for (uint32_t i = 0; i < kCardCount; i += 4) {
         uint32_t v = 0;
         for (uint32_t k = 0; k < 4; k++) v |= (byte(rdram, kCards + i + k) & 3u) << (2 * k);
         mine.push_back(static_cast<uint8_t>(v));
+    }
+    if (online::session_me() == 0) {  // less than there was: erased, and begun again
+        static std::array<std::vector<uint8_t>, 3> had;
+        static std::vector<uint8_t> last;
+        static int same = 0;
+        same = mine == last ? same + 1 : 0;  // (for a moment another file's are still there)
+        last = mine;
+        if (same >= 3) {
+            std::vector<uint8_t>& was = had[file];
+            bool less = false;
+            if (!was.empty()) {
+                less = mine[1] < was[1] || (mine[1] == was[1] && mine[2] < was[2]);
+                for (size_t i = 3 + kFlagCount; i < 3 + kFlagCount + kShardCount; i++) less = less || (was[i] & ~mine[i]) != 0;
+            }
+            if (less && g_ages[file] < 63) {
+                mine[0] = static_cast<uint8_t>(file | ++g_ages[file] << kAgeAt);
+                fprintf(stdout, "[halberd] online: file %d was begun again\n", file + 1);
+                fflush(stdout);
+            }
+            was = mine;
+        }
     }
     if (mine != said || updates % 120 == 0) {
         said = mine;
@@ -582,17 +614,22 @@ void share_progress(uint8_t* rdram, const recomp_context* ctx, const Place& own,
         online::visit_send(o.data);
     }
     std::vector<uint8_t> all = mine;
+    bool anew = false;
     {
         std::lock_guard lock(g_mutex);
+        if (const std::vector<uint8_t>& host = g_host_progress[file]; !host.empty() && host[0] >> kAgeAt > g_ages[file]) all = host, anew = true;
         for (const Pc& pc : g_pcs) {
-            if (pc.progress.size() != kProgressBytes || pc.progress[0] != mine[0]) continue;  // (another file's)
+            if (pc.progress.size() != kProgressBytes || pc.progress[0] != all[0]) continue;  // (another file's, or of before it was erased)
             const std::vector<uint8_t>& p = pc.progress;
             if (p[1] > all[1] || (p[1] == all[1] && p[2] > all[2])) all[1] = p[1], all[2] = p[2];
             for (size_t i = 3; i < all.size(); i++) all[i] |= p[i] & (i < 3 + kFlagCount ? 1 : i < 3 + kFlagCount + kShardCount ? 7 : 0xFF);
         }
     }
     // (Who plays the stage that opens the next one opens it at its end, as the game does.)
-    if (own.state == kInLevel && own.world + 1 == mine[1] && own.level + 1 == mine[2]) all[1] = mine[1], all[2] = mine[2];
+    if (!anew && own.state == kInLevel && own.world + 1 == mine[1] && own.level + 1 == mine[2]) {
+        all[1] = mine[1], all[2] = mine[2];
+        all[3 + 5] = mine[3 + 5], all[3 + 6] = mine[3 + 6];
+    }
     if (all == mine) return lacked.clear();
     if (all != lacked) {
         lacked = all;
@@ -603,12 +640,13 @@ void share_progress(uint8_t* rdram, const recomp_context* ctx, const Place& own,
     lacked.clear();
     if (all[1] < 1 || all[1] > 8 || all[2] < 1 || all[2] > 8) return;
     word(rdram, kOpenWorld) = all[1], word(rdram, kOpenLevel) = all[2];
-    for (uint32_t i = 0; i < kFlagCount; i++) byte(rdram, kFlags + i) |= all[3 + i];
-    for (uint32_t i = 0; i < kShardCount; i++) byte(rdram, kShards + i) |= all[3 + kFlagCount + i];
+    for (uint32_t i = 0; i < kFlagCount; i++) byte(rdram, kFlags + i) = (anew ? 0 : byte(rdram, kFlags + i)) | all[3 + i];
+    for (uint32_t i = 0; i < kShardCount; i++) byte(rdram, kShards + i) = (anew ? 0 : byte(rdram, kShards + i)) | all[3 + kFlagCount + i];
     for (uint32_t i = 0; i < kCardCount; i++) byte(rdram, kCards + i) = all[3 + kFlagCount + kShardCount + i / 4] >> (2 * (i % 4)) & 3;
     recomp_context c = *ctx;
     c.r4 = static_cast<gpr>(file);
     g_save_file(rdram, &c);
+    g_ages[file] = all[0] >> kAgeAt;
     fprintf(stdout, "[halberd] online: what the others got is in the save (open: %d-%d)", all[1], all[2]);
     for (size_t i = 3; i < all.size(); i++) {
         if (all[i] != mine[i]) fprintf(stdout, " %zu:%X>%X", i - 3, mine[i], all[i]);
@@ -778,6 +816,18 @@ int room_owner() {
     }
     return me;
 }
+void in_form(int pc, int pad, bool on) {
+    std::lock_guard lock(g_mutex);
+    if (pc >= 0 && pc < kPcs && pad >= 0 && pad < kPads) g_pcs[pc].kirbys[pad].form = on;
+}
+int player_of(int pc, int pad) {
+    std::lock_guard lock(g_mutex);
+    if (pc < 0 || pc >= kPcs || pad < 0 || pad >= kPads) return -1;
+    const int visitor = visitor_of(pc, pad);
+    if (visitor < 0) return -1;
+    if (const Kirby& k = g_pcs[pc].kirbys[pad]; k.looks) kirby_visitor_look(visitor, k.look);
+    return kKirbyPlayers + visitor;
+}
 void hide(int pc, int pad, bool hidden) {
     std::lock_guard lock(g_mutex);
     if (pc >= 0 && pc < kPcs && pad >= 0 && pad < kPads) g_pcs[pc].kirbys[pad].hidden = hidden;
@@ -822,7 +872,9 @@ bool hear(Message& message) {
     std::lock_guard lock(g_mutex);
     if (g_heard.empty()) return false;
     message = std::move(g_heard.front().message);
-    message.here = g_there && same_room(g_heard.front().at, g_own);  // (now: it may have come while this room was loaded)
+    // (Now: it may have come while this room was loaded. What waited longer, on
+    // a map or the title, is not for who comes into the room only now.)
+    message.here = g_there && same_room(g_heard.front().at, g_own) && since(g_heard.front().came) < 3.0;
     message.world = g_heard.front().at.world, message.level = g_heard.front().at.level;
     g_heard.pop_front();
     return true;
@@ -848,7 +900,7 @@ void draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* kirby_draw_func) {
             for (int pad = 0; pad < kPads; pad++) {
                 Kirby& k = g_pcs[pc].kirbys[pad];
                 const double age = since(k.at);
-                if (k.now.count == 0 || age > 0.7 || k.hidden) continue;
+                if (k.now.count == 0 || age > 0.7 || k.hidden || k.form) continue;
                 const int visitor = visitor_of(pc, pad);
                 if (visitor < 0) continue;
                 if (k.looks) kirby_visitor_look(visitor, k.look);
@@ -900,8 +952,8 @@ void take(int pc, const uint8_t* data, size_t size) {
         t.entrance = static_cast<uint8_t>(in.u8());
         uint32_t got = 0;
         for (uint32_t n = in.u8(); n > 0 && in.ok; n--) {
-            const uint32_t whose = in.u8(), next = in.u32();
-            if (static_cast<int>(whose) == online::session_me()) got = next;
+            const uint32_t whose = in.u8(), of_run = in.u32(), next = in.u32();
+            if (static_cast<int>(whose) == online::session_me() && of_run == g_run) got = next;  // (not of who had this seat before)
         }
         if (pc == 0 && online::session_me() != 0) {
             const uint32_t share = in.u8();
@@ -931,7 +983,9 @@ void take(int pc, const uint8_t* data, size_t size) {
         return;
     }
     if (kind == kProgress) {
-        if (in.left == kProgressBytes) other.progress.assign(in.at, in.at + in.left);
+        if (in.left != kProgressBytes) return;
+        other.progress.assign(in.at, in.at + in.left);
+        if (pc == 0 && (in.at[0] & 3) < 3) g_host_progress[in.at[0] & 3] = other.progress;
         return;
     }
     if (kind == kChange) {
@@ -953,6 +1007,7 @@ void take(int pc, const uint8_t* data, size_t size) {
             Message m;
             m.from = pc;
             m.data.assign(from, from + n);
+            while (g_heard.size() > 200 && since(g_heard.front().came) > 30.0) g_heard.pop_front();  // (nobody in a level here)
             g_heard.push_back({at, std::move(m)});
         };
         if (kind == kPost) {

@@ -76,7 +76,7 @@ void piece_hit(uint32_t slot, uint8_t result, float damage) {
 uint32_t g_things_room = ~0u;
 int g_things_wait = 0;  // a room others are in: nothing comes until they said what is there
 
-enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut };
+enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut, kSayShow };
 
 struct Bytes {  // a message
     std::vector<uint8_t> data;

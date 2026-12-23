@@ -35,6 +35,8 @@ std::vector<Other> others();
 bool in_my_room(int pc);
 bool goes_there(int pc);       // it is in the room this PC's game is going into, or in
 int room_owner();  // the first PC of those in this one's room (this one, alone)
+void in_form(int pc, int pad, bool on);                     // an object stands for it (co-op's shows.inc)
+int player_of(int pc, int pad);                             // whose colors those are (kirby_draw.hpp), -1: none now
 void hide(int pc, int pad, bool hidden);                    // not drawn
 void place_at(int pc, int pad, const float* pos);           // drawn there, not where it says (nullptr: where it says)
 using InfoOf = Info(uint8_t* rdram, uint32_t slot, int player);

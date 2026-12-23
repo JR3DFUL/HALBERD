@@ -82,11 +82,13 @@
 #include <string>
 #include <utility>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "halberd.hpp"
 #include "kirby_draw.hpp"
 #include "native_mods.hpp"
+#include "rom_files.hpp"
 #include "same_math.hpp"
 #include "online_sync.hpp"
 #include "settings.hpp"
@@ -236,6 +238,7 @@ constexpr uint32_t kModelOf = 0x800DF4D0;  // gSegment4StartArray: per slot, its
 #include "scenes.inc"
 #include "spots.inc"
 #include "rides.inc"
+#include "shows.inc"
 
 // ---------------------------------------------------------------- the mod
 
@@ -382,6 +385,15 @@ const halberd::AddNativeMod g_mod{{
         {"func_801DDBA4_ovl11", around_small_tree_hit},  // hits on Whispy Woods' small trees
         {"func_801F0050_ovl10", around_goal_game},  // the goal room's game
         {"func_800AF27C", around_anim_wait},
+        {"func_800A9864", around_model_set},   // an object's model, and its animations (Online: "shows")
+        {"func_800A9760", around_model_set},
+        {"func_800A8EC0", around_model_set},
+        {"func_800A9088", around_model_set},
+        {"func_800AF9B8", around_model_drawn},
+        {"omGDeleteObj", around_object_gone},
+        {"func_800A8D64", around_model_let_go},
+        {"func_800A9F98", around_set_anim},
+        {"func_800AA0C4", around_set_anim},
         {"request_track_general", around_request_track},
         {"func_801F0EC8_ovl10", around_goal_hit},  // the goal game's prize under a Kirby
         {"ohSleep", around_sleep},

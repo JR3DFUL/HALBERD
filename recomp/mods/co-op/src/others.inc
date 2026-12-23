@@ -569,6 +569,9 @@ void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, i
     else far_out(rdram, ctx, i, (how & 1) != 0, (how & 2) != 0, (how & 4) != 0);
 }
 
+void shows_hear(Reads& in, int pc);  // ("shows")
+void shows_frame(uint8_t* rdram, const recomp_context* ctx, bool on);
+
 // Once an update (around_level_frame), before the level's.
 void others_frame(uint8_t* rdram, recomp_context* ctx) {
     if (!halberd::online::own_games()) return;
@@ -577,6 +580,7 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
     if (!on) {
         if (std::exchange(was, false)) std::fill(std::begin(g_far_held), std::end(g_far_held), FarHeld{}), std::fill(std::begin(g_far_gulps), std::end(g_far_gulps), FarGulp{});
         g_others.clear();
+        shows_frame(rdram, ctx, false);
         for (halberd::visitors::Message m; halberd::visitors::hear(m);) {}
         return;
     }
@@ -588,6 +592,7 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
         const uint8_t what = static_cast<uint8_t>(in.u8());
         if (what == kSayThings || what == kSayHit) things_hear(rdram, ctx, what, in, m.from);
         else if (what <= kSayOut) others_hear(rdram, ctx, what, in, m.from);
+        else if (what == kSayShow) shows_hear(in, m.from);
     }
     g_others = halberd::visitors::others();
     const std::vector<Other>& all = g_others;
@@ -597,4 +602,5 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
     update_boss_shared(rdram);
     for (int h = 0; h < kPlayers; h++) update_far_gulp(rdram, ctx, h, all);
     if (word(rdram, kLevelEndKindAt) == 1 && !all.empty()) far_catches(rdram, all);
+    shows_frame(rdram, ctx, g_things_room != ~0u);
 }

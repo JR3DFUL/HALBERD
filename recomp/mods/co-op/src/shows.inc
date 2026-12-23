@@ -1,0 +1,324 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Co-Op, part of co_op.cpp: what other PCs' Kirbys make (Online with a game each).
+
+// ---------------------------------------------------------------- shows
+//
+// Kirby's shots, his powers' flames and blades, the star he spits and the
+// forms with a model of their own (the stone, a rider's seat) are objects with
+// a model and animations, by numbers that are the same on every PC. Each PC
+// says which its Kirbys have and where they are; the others make objects that
+// only show them: no code of the game's runs in one, and nothing touches it.
+// (What a power does to the others is told by "things" and "others".)
+
+constexpr uint32_t kShotJob = 0x14, kEffectJob = 0x15;
+constexpr uint32_t kShowFirst = 0x3C, kShowLast = 0x50;  // the slots of effects
+constexpr uint32_t kPlainKirby = 0x20007;                // a level's Kirby (visitors.cpp shows his pose)
+constexpr uint32_t kDraws = 48;                        // gDrawFuncList's functions
+constexpr size_t kShowMost = 12;                         // stand-ins here
+constexpr int kShowFree = 6;                             // slots left for the game's own effects
+
+struct MadeOf {  // how an object got its model, and how it moves
+    uint32_t model = 0;
+    uint32_t draw = 0, link = 0;  // func_800AF9B8's: how it is drawn, and in which list
+    std::array<std::pair<uint32_t, uint32_t>, 2> anims{};  // number, time (a float's bits): the last ones
+    uint8_t anim_count = 0;
+    uint8_t made = 0, moved = 0;  // counted up with a new model, a new animation
+};
+std::unordered_map<uint32_t, MadeOf> g_made_of;  // by GObj
+
+struct Shown {  // one told by another PC
+    uint8_t from = 0;   // its slot there
+    int pad = 0;
+    bool itself = false;  // the Kirby himself, in another form
+    MadeOf of;
+    float pos[3] = {}, turn[3] = {}, size[3] = {};
+};
+struct Stand {  // and what stands for it here
+    int pc = 0;
+    Shown is;
+    uint32_t slot = 0, gobj = 0;
+    int fresh = 0;
+    float at[3] = {};
+};
+std::vector<Stand> g_stands;
+
+void around_model_set(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t model = static_cast<uint32_t>(ctx->r4);
+    if (halberd::online::own_games()) {
+        MadeOf& m = g_made_of[word(rdram, kOmCurrentObj)];
+        m.model = model, m.anim_count = 0, m.made++;
+    }
+    original(rdram, ctx);
+}
+void around_model_drawn(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (halberd::online::own_games()) {
+        MadeOf& m = g_made_of[word(rdram, kOmCurrentObj)];
+        m.draw = static_cast<uint32_t>(ctx->r4) & 0xFFFF, m.link = static_cast<uint32_t>(ctx->r5) & 0xFF;
+    }
+    original(rdram, ctx);
+}
+void around_object_gone(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
+    g_made_of.erase(gobj != 0 ? gobj : word(rdram, kOmCurrentObj));
+    original(rdram, ctx);
+}
+// Of Kirby's forms (func_80122F08) the game keeps the last three it had loaded,
+// and lets go of the one before those, which another Kirby can still be in
+// (four players, each with another power; a stand-in): not while one is.
+void around_model_let_go(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t model = static_cast<uint32_t>(ctx->r4);
+    for (uint32_t slot = 0; slot < kSlots; slot++) {
+        if (word(rdram, kJobKind + 4 * slot) != 0xFFFFFFFF && word(rdram, kGObjOf + 4 * slot) != 0 && word(rdram, kModelSpecOf + 4 * slot) == model) return;
+    }
+    original(rdram, ctx);
+}
+void around_set_anim(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t anim = static_cast<uint32_t>(ctx->r4), time = static_cast<uint32_t>(ctx->r5);
+    if (things_on(rdram)) {
+        if (const auto it = g_made_of.find(word(rdram, kOmCurrentObj)); it != g_made_of.end()) {
+            MadeOf& m = it->second;
+            if (m.anim_count == 2) m.anims[0] = m.anims[1], m.anim_count = 1;
+            m.anims[m.anim_count++] = {anim, time};
+            m.moved++;
+        }
+    }
+    original(rdram, ctx);
+}
+
+// The most a file can have in one of the level's four pools (D_800D7BC0: its
+// CacheLines, in a ring). The game looks for room with no end.
+uint32_t pool_room(uint8_t* rdram, uint32_t pool) {
+    constexpr uint32_t kPools = 0x800D7BC0, kNext = 4, kSize = 8, kUsed = 0xC;
+    const uint32_t first = word(rdram, kPools + 4 * pool);
+    uint32_t most = 0, at = first;
+    for (int k = 0; k < 20000 && halberd::game_ram(at) && halberd::game_ram(at + 0x10); k++) {
+        if (word(rdram, at + kUsed) == 0) most = std::max(most, word(rdram, at + kSize));
+        at = word(rdram, at + kNext);
+        if (at == first) return most;
+    }
+    return 0;
+}
+bool pools_have_room(uint8_t* rdram) {
+    return pool_room(rdram, 0) >= 0x80 && pool_room(rdram, 1) >= 0x300 && pool_room(rdram, 2) >= 0x2000 && pool_room(rdram, 3) >= 0x30000;
+}
+
+// Whose it is, of the players here: -1 nobody's.
+int shown_by(uint8_t* rdram, uint32_t slot) {
+    for (int k = 0; k < 4; k++) {
+        const uint32_t parent = word(rdram, kParentOf + 4 * slot);
+        if (parent == 0) return lead_person();
+        if (parent >= kSlots) return -1;
+        if (const int i = partner_of_slot(parent); i != 0) return g.k[i].person;
+        slot = parent;
+    }
+    return -1;
+}
+
+void say_shows(uint8_t* rdram) {
+    static int quiet = 0;
+    Bytes b;
+    b.u8(kSayShow).u8(0);
+    uint32_t n = 0;
+    const auto add = [&](uint32_t slot, int pad, bool itself) {
+        const uint32_t gobj = word(rdram, kGObjOf + 4 * slot);
+        if (n >= 8 || pad < 0 || pad >= kPlayers || gobj == 0 || (word(rdram, kObjFlags + 4 * slot) & 0x40) != 0 || (word(rdram, gobj + kGObjFlags) & 1) != 0) return;
+        const auto it = g_made_of.find(gobj);
+        const uint32_t root = word(rdram, gobj + kGObjDObj);
+        if (it == g_made_of.end() || it->second.draw == 0 || it->second.model != word(rdram, kModelSpecOf + 4 * slot) || root == 0 || !halberd::game_ram(root)) return;
+        const MadeOf& m = it->second;
+        b.u8(slot).u8(static_cast<uint32_t>(pad) | (itself ? 8 : 0)).u8(m.made).u8(m.moved);
+        b.u8(m.model >> 16).u16(m.model).u16(m.draw).u8(m.link).u8(m.anim_count);
+        for (uint32_t k = 0; k < m.anim_count; k++) b.u8(m.anims[k].first >> 16).u16(m.anims[k].first).u32(m.anims[k].second);
+        for (const uint32_t a : {kDObjPosX, kDObjPosY, kDObjPosZ}) b.real(word_float(rdram, root + a));
+        for (uint32_t k = 0; k < 3; k++) {
+            const float t = word_float(rdram, root + kDObjAngleX + 4 * k);
+            b.u16(static_cast<uint32_t>(static_cast<int32_t>(std::isfinite(t) ? std::remainder(t, 6.2831853f) * 10000.0f : 0.0f)));
+        }
+        for (uint32_t k = 0; k < 3; k++) {
+            const float v = word_float(rdram, root + kDObjScale + 4 * k);
+            b.u16(static_cast<uint32_t>(std::isfinite(v) ? std::clamp(v, 0.0f, 60.0f) * 1000.0f : 0.0f));
+        }
+        n++;
+    };
+    for (int i = 0; i < kPlayers; i++) {
+        const uint32_t slot = kSlotOf[i];
+        if ((i != 0 && !playing(rdram, i)) || word(rdram, kJobKind + 4 * slot) != kKirbyJob || held(i) || held_far(i)) continue;
+        if (word(rdram, kModelSpecOf + 4 * slot) != kPlainKirby) add(slot, g.k[i].person, true);
+    }
+    for (uint32_t slot = 1; slot < kSlots; slot++) {
+        const uint32_t job = word(rdram, kJobKind + 4 * slot);
+        if (job == kShotJob || job == kEffectJob || job == kStarJob) add(slot, shown_by(rdram, slot), false);
+    }
+    b.data[1] = static_cast<uint8_t>(n);
+    if (static const bool all = std::getenv("HALBERD_SHOWS_TRACE") != nullptr; all) {
+        fprintf(stdout, "[halberd] shows: pools have %X %X %X %X\n", pool_room(rdram, 0), pool_room(rdram, 1), pool_room(rdram, 2), pool_room(rdram, 3));
+        for (uint32_t slot = 0; slot < kSlots; slot++) {
+            const uint32_t job = word(rdram, kJobKind + 4 * slot), gobj = word(rdram, kGObjOf + 4 * slot);
+            if (job == 0xFFFFFFFF || gobj == 0) continue;
+            const auto it = g_made_of.find(gobj);
+            fprintf(stdout, "[halberd] shows: slot %u job %X model %X made of %X parent %d flags %X/%X by %d\n", slot, job, word(rdram, kModelSpecOf + 4 * slot), it == g_made_of.end() ? 0 : it->second.model,
+                    static_cast<int>(word(rdram, kParentOf + 4 * slot)), word(rdram, kObjFlags + 4 * slot), word(rdram, gobj + kGObjFlags), shown_by(rdram, slot));
+        }
+    }
+    quiet = n == 0 ? quiet + 1 : 0;
+    if (quiet <= 3) halberd::visitors::post(b.data);
+}
+
+void shows_hear(Reads& in, int pc) {
+    std::vector<Shown> all;
+    for (uint32_t n = in.u8(); n > 0 && in.ok; n--) {
+        Shown s;
+        s.from = static_cast<uint8_t>(in.u8());
+        const uint32_t how = in.u8();
+        s.pad = static_cast<int>(how & 3), s.itself = (how & 8) != 0;
+        s.of.made = static_cast<uint8_t>(in.u8()), s.of.moved = static_cast<uint8_t>(in.u8());
+        const uint32_t bank = in.u8();
+        s.of.model = bank << 16 | in.u16();
+        s.of.draw = in.u16(), s.of.link = in.u8();
+        s.of.anim_count = static_cast<uint8_t>(in.u8());
+        if (s.of.anim_count > 2) return;
+        for (uint32_t k = 0; k < s.of.anim_count; k++) {
+            const uint32_t b = in.u8(), number = in.u16();
+            s.of.anims[k] = {b << 16 | number, in.u32()};
+        }
+        for (float& v : s.pos) v = in.real();
+        for (float& v : s.turn) v = static_cast<float>(static_cast<int16_t>(in.u16())) / 10000.0f;
+        for (float& v : s.size) v = static_cast<float>(in.u16()) / 1000.0f;
+        if (in.ok) all.push_back(s);
+    }
+    if (!in.ok) return;
+    for (Stand& st : g_stands) {
+        if (st.pc == pc) st.fresh = 0;  // (not told any more: gone)
+    }
+    for (const Shown& s : all) {
+        const auto it = std::find_if(g_stands.begin(), g_stands.end(), [&](const Stand& st) { return st.pc == pc && st.is.from == s.from; });
+        Stand& st = it != g_stands.end() ? *it : g_stands.emplace_back();
+        const MadeOf was = st.is.of;
+        st.pc = pc, st.is = s, st.fresh = 20;
+        if (st.slot != 0) {  // (what it is made of here: show_stand sees to the difference)
+            const MadeOf told = st.is.of;
+            st.is.of = was;
+            if (told.made != was.made || told.model != was.model) st.is.of = told, st.gobj |= 1;
+            else if (told.moved != was.moved) st.is.of = told, st.gobj |= 2;
+        }
+    }
+}
+
+bool stand_there(uint8_t* rdram, const Stand& st) {
+    return st.slot != 0 && word(rdram, kGObjOf + 4 * st.slot) == (st.gobj & ~3u) && word(rdram, kJobKind + 4 * st.slot) == kEffectJob &&
+           word(rdram, kParentOf + 4 * st.slot) == 0xFFFFFFFF && word(rdram, kUpdateOf + 4 * st.slot) == 0 && (word(rdram, kObjFlags + 4 * st.slot) & (kNoUpdate | kNoMove)) == (kNoUpdate | kNoMove);
+}
+
+// Whether the game has such a file (a number from another PC): rom_files.hpp's tables.
+bool file_there(uint8_t* rdram, uint32_t id, halberd::rom_files::Kind kind) {
+    const uint32_t bank = id >> 16, number = id & 0xFFFF, step = kind == halberd::rom_files::kModels ? 8 : 4;
+    if (bank >= halberd::rom_files::kBanks) return false;
+    const uint32_t header = word(rdram, halberd::rom_files::kTable + 4 * bank);
+    if (!halberd::game_ram(header) || !halberd::game_ram(header + 0x1C)) return false;
+    const uint32_t from = word(rdram, header + 8 * kind), to = word(rdram, header + 8 * (kind + 1)), at = from + step * number;
+    if (!halberd::game_ram(at) || !halberd::game_ram(at + 4) || (to > from && at + 4 >= to)) return false;
+    const uint32_t start = word(rdram, at), end = word(rdram, at + 4);
+    return end > start && end - start < 0x100000;
+}
+
+void stand_anims(uint8_t* rdram, const recomp_context* ctx, const Stand& st) {
+    for (uint32_t k = 0; k < st.is.of.anim_count; k++) {
+        const auto [anim, time] = st.is.of.anims[k];
+        if (file_there(rdram, anim, halberd::rom_files::kAnimations)) call(rdram, ctx, g_anim_set, anim, time);
+    }
+}
+
+void stand_made(uint8_t* rdram, const recomp_context* ctx, Stand& st) {
+    const uint32_t saved = word(rdram, kOmCurrentObj);
+    word(rdram, kOmCurrentObj) = word(rdram, kGObjOf + 4 * st.slot);
+    const MadeOf& m = st.is.of;
+    call(rdram, ctx, g_set_model, m.model, m.draw, m.link);
+    stand_anims(rdram, ctx, st);
+    word(rdram, kOmCurrentObj) = saved;
+    if (const uint32_t model = word(rdram, kModelOf + 4 * st.slot); halberd::game_ram(model)) word(rdram, model - 4)++;  // (kept until the room's end)
+}
+
+void show_stands(uint8_t* rdram, const recomp_context* ctx) {
+    for (size_t i = 0; i < g_stands.size();) {
+        Stand& st = g_stands[i];
+        const bool there = stand_there(rdram, st);
+        if (st.fresh-- <= 0 || (st.slot != 0 && !there) || !halberd::visitors::in_my_room(st.pc)) {
+            if (there && g_despawn != nullptr) call(rdram, ctx, g_despawn, st.slot);
+            if (st.is.itself) halberd::visitors::in_form(st.pc, st.is.pad, false);
+            g_stands.erase(g_stands.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        i++;
+        const MadeOf& m = st.is.of;
+        if (st.slot != 0 && (st.gobj & 1) != 0) {  // another model: another object
+            if (g_despawn != nullptr) call(rdram, ctx, g_despawn, st.slot);
+            st.slot = st.gobj = 0;
+            if (st.is.itself) halberd::visitors::in_form(st.pc, st.is.pad, false);  // (until there is one)
+        }
+        if (st.slot == 0) {
+            int unused = 0;
+            for (uint32_t s = kShowFirst; s < kShowLast; s++) unused += word(rdram, kJobKind + 4 * s) == 0xFFFFFFFF;
+            const auto made = std::count_if(g_stands.begin(), g_stands.end(), [](const Stand& o) { return o.slot != 0; });
+            if (unused <= kShowFree || made >= static_cast<std::ptrdiff_t>(kShowMost) || word(rdram, kGObjOf) == 0 || g_assign_process == nullptr || g_set_model == nullptr ||
+                g_model_set == nullptr || g_anim_set == nullptr || m.draw >= kDraws || !file_there(rdram, m.model, halberd::rom_files::kModels) || !pools_have_room(rdram)) continue;
+            const uint32_t saved = word(rdram, kOmCurrentObj);
+            word(rdram, kOmCurrentObj) = word(rdram, kGObjOf);
+            const int32_t slot = call(rdram, ctx, g_request_track_general, kEffectJob, kShowFirst, kShowLast);
+            word(rdram, kOmCurrentObj) = saved;
+            if (slot <= 0 || static_cast<uint32_t>(slot) >= kSlots || word(rdram, kJobKind + 4 * slot) != kEffectJob) continue;
+            st.slot = static_cast<uint32_t>(slot);
+            st.gobj = word(rdram, kGObjOf + 4 * st.slot);
+            call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * st.slot), kNoProcess);
+            word(rdram, kParentOf + 4 * st.slot) = 0xFFFFFFFF;
+            word(rdram, kUpdateOf + 4 * st.slot) = 0;
+            word(rdram, kObjFlags + 4 * st.slot) |= kNoUpdate | kNoMove;
+            constexpr uint32_t kOwnLight = 0x800E0650;  // D_800E0650: lit by lights of its own
+            word(rdram, kOwnLight + 4 * st.slot) = 0;
+            stand_made(rdram, ctx, st);
+            std::copy(std::begin(st.is.pos), std::end(st.is.pos), st.at);
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: shows: PC %d's player %d has %X%s (slot %u)\n", st.pc + 1, st.is.pad + 1, m.model, st.is.itself ? ", himself" : "", st.slot);
+                fflush(stdout);
+            }
+        } else if ((st.gobj & 2) != 0) {
+            st.gobj &= ~3u;
+            const uint32_t saved = word(rdram, kOmCurrentObj);
+            word(rdram, kOmCurrentObj) = st.gobj;
+            stand_anims(rdram, ctx, st);
+            word(rdram, kOmCurrentObj) = saved;
+        }
+        float gap = 0.0f;
+        for (int k = 0; k < 3; k++) gap = std::max(gap, std::fabs(st.is.pos[k] - st.at[k]));
+        for (int k = 0; k < 3; k++) st.at[k] += (st.is.pos[k] - st.at[k]) * (gap > 250.0f ? 1.0f : 0.5f);
+        const uint32_t root = word(rdram, st.gobj + kGObjDObj);
+        constexpr uint32_t kDrawn[3] = {kDObjPosX, kDObjPosY, kDObjPosZ}, kTurns[3] = {kTurnX, kTurnY, kTurnZ}, kNow[3] = {kCurPosX, kCurPosY, kCurPosZ};
+        for (uint32_t k = 0; k < 3; k++) {
+            word(rdram, kPosOf[k] + 4 * st.slot) = word(rdram, kNow[k] + 4 * st.slot) = float_bits(st.at[k]);
+            word(rdram, kTurns[k] + 4 * st.slot) = float_bits(st.is.turn[k]);
+            word(rdram, kScaleOf[k] + 4 * st.slot) = float_bits(st.is.size[k]);
+            if (root == 0 || !halberd::game_ram(root)) continue;
+            word(rdram, root + kDrawn[k]) = float_bits(st.at[k]);
+            word(rdram, root + kDObjAngleX + 4 * k) = float_bits(st.is.turn[k]);
+            word(rdram, root + kDObjScale + 4 * k) = float_bits(st.is.size[k]);
+        }
+        if (st.is.itself) halberd::visitors::in_form(st.pc, st.is.pad, true);
+        if (const int player = halberd::visitors::player_of(st.pc, st.is.pad); player >= 0) colour_slot(rdram, st.slot, st.is.itself, player);
+    }
+}
+
+// Once an update (others_frame). `on`: in a room, playing.
+void shows_frame(uint8_t* rdram, const recomp_context* ctx, bool on) {
+    static uint32_t room = ~0u, updates = 0;
+    if (!on || room != g_things_room) {  // (the room's objects are gone)
+        room = on ? g_things_room : ~0u;
+        for (const Stand& st : g_stands) {
+            if (st.is.itself) halberd::visitors::in_form(st.pc, st.is.pad, false);
+        }
+        g_stands.clear();
+        if (!on) return;
+    }
+    show_stands(rdram, ctx);
+    if (++updates % 2 == 0 && !g_others.empty()) say_shows(rdram);
+}

@@ -2293,7 +2293,7 @@ void page_online(halberd::Settings& s) {
     }
     if (!v.note.empty()) hint(v.note.c_str());
     ImGui::Spacing();
-    ImGui::BeginDisabled(v.place == Place::Starting);
+    ImGui::BeginDisabled(v.place == Place::Starting && v.host);  // (a guest can give up)
     if (v.host) {
         ImGui::BeginDisabled(v.pcs < 2 && v.want_in.empty());
         const bool due = playing && restart_needed(s);

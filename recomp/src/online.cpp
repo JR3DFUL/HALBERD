@@ -259,6 +259,7 @@ struct Link {  // a PC this one talks to: the host's three guests, a guest's hos
     Clock::time_point heard = Clock::now(), pinged{}, sent{};
     bool known = false;  // the address is
     bool met = false;    // it was heard from (not yet: its HALBERD may still be starting)
+    int count = 1;       // players it asked for
     size_t need = 0;     // parts it has
     bool full = false;   // all of them
     bool joins = false;  // comes into a game that goes on: it is sent the game, and starts
@@ -298,6 +299,7 @@ struct State {
     Bytes pack;                 // the host's
     std::vector<Bytes> parts;   // a guest's, as they come
     size_t have_parts = 0, size = 0;
+    uint32_t pack_id = 0;       // which pack that is (id_of)
     Clock::time_point go{};     // the host said Go from then on
     bool gone = false;          // on the way to the next HALBERD
     bool waits = false;         // a guest, until the host's Start Again
@@ -514,6 +516,18 @@ void lost_host(const char* why) {  // (locked) a guest
     }
 }
 
+// A pack by what is in it: two are not mixed up, though of one size.
+uint32_t id_of(const Bytes& pack) {
+    static Bytes last;
+    static uint32_t id = 0;
+    if (pack != last) {
+        last = pack;
+        id = 2166136261u;
+        for (const uint8_t b : pack) id = (id ^ b) * 16777619u;
+    }
+    return id;
+}
+
 // ---------------------------------------------------------------- what comes in
 
 void take_inputs(Reader& r, Link& link, int from) {  // (locked)
@@ -581,12 +595,18 @@ void refuse(const Address& to, const std::string& why) {
     g_socket->send(to, w.data);
 }
 
-// Places for a PC that comes in. "", or why not.
+// Places for a PC that comes in. "", or why not. (A controller that lies there
+// is a player as long as nobody needs the place.)
 std::string seat_pc(uint32_t nonce, const std::string& name, int count, float wide, const Address& from) {  // (locked)
     std::vector<int> places;
     for (int p = 1; p < seats() && static_cast<int>(places.size()) < count; p++) {
         if (!g.people[p].here) places.push_back(p);
     }
+    for (int p = seats() - 1; p > 0 && static_cast<int>(places.size()) < count && !(playing() && own_games()); p--) {
+        const Person& o = g.people[p];
+        if (o.here && o.pad >= (o.pc == 0 ? g.count : g.links[o.pc].count)) places.push_back(p);
+    }
+    std::sort(places.begin(), places.end());
     if (places.empty()) return "The room is full.";
     if (static_cast<int>(places.size()) < count) return "The room has no place for " + std::to_string(count) + " more.";
     const int at = places[0];
@@ -598,6 +618,9 @@ std::string seat_pc(uint32_t nonce, const std::string& name, int count, float wi
     l.known = true;
     l.name = name;
     l.wide = wide;
+    l.count = count;
+    for (const int p : places) g.people[p] = {};
+    if (g.note.ends_with(" left.")) g.note.clear();
     add_people(at, count, name, places);
     say(name + " joined" + (count > 1 ? " with " + std::to_string(count) + " players" : ""));
     return "";
@@ -624,6 +647,8 @@ void take_join(Reader& r, const Address& from) {  // (locked) the host
         if (g.place == Place::Starting || (playing() && shared_game())) {
             auto w = std::find_if(g.waiting_room.begin(), g.waiting_room.end(), [&](const Waiting& o) { return o.nonce == nonce; });
             if (w == g.waiting_room.end()) {
+                std::erase_if(g.waiting_room, [](const Waiting& o) { return ms_since(o.heard) > 3000; });  // (gave up)
+                w = g.waiting_room.end();
                 if (g.waiting_room.size() >= 8) return refuse(from, "The room is full.");
                 w = g.waiting_room.insert(w, Waiting{});
                 say(name + " waits for Start Again");
@@ -633,11 +658,16 @@ void take_join(Reader& r, const Address& from) {  // (locked) the host
             g_socket->send(from, out.data);
             return;
         }
+        for (int p = 1; p < kSeats; p++) {  // (it was on its way in, and starts over)
+            const Link& l = g.links[p];
+            if (g.people[p].here && g.people[p].pc == p && l.joins && l.name == name && l.address.ip == from.ip && ms_since(l.heard) > 3000) drop(p, "starts over");
+        }
         if (const std::string why = seat_pc(nonce, name, count, wide, from); !why.empty()) return refuse(from, why);
         if (playing()) {  // (a game each: right into it)
             g.links[seat()].joins = true;
             g.late_since = Clock::now();
             g.late_pack.clear();
+            for_links([&](int, Link& l) { if (l.joins && !l.full) l.need = 0; });
             g_late_wanted.store(true);
         }
         g.tell = true;
@@ -729,7 +759,7 @@ void take(const Address& from, const Bytes& data) {
         }
         return;
     }
-    if (g.place == Place::None || token != g.token) return;
+    if (g.place == Place::None || token != g.token || g.alone) return;
     // (Whoever has the token is in the room. By number, not by address: that
     // is another one after the start, and may be in one's own network.)
     const int who = g.host ? sender : 0;
@@ -758,10 +788,11 @@ void take(const Address& from, const Bytes& data) {
             break;
         }
         case Type::Part: {
-            const uint32_t size = r.u32(), index = r.u32();
+            const uint32_t id = r.u32(), size = r.u32(), index = r.u32();
             const size_t count = (size + kPartSize - 1) / kPartSize;
             if (g.host || !r.ok || size == 0 || count > kMostParts || index >= count) break;
-            if (g.size != size || g.parts.size() != count) {
+            if (g.pack_id != id || g.size != size || g.parts.size() != count) {
+                g.pack_id = id;
                 g.size = size;
                 g.parts.assign(count, {});
                 g.have_parts = 0;
@@ -776,7 +807,8 @@ void take(const Address& from, const Bytes& data) {
             break;
         }
         case Type::Need:
-            if (g.host) {
+            // (Not of a pack before this one, late.)
+            if (const Bytes& pack = l.joins ? g.late_pack : g.pack; g.host && !pack.empty() && r.u32() == id_of(pack)) {
                 l.need = std::max<size_t>(l.need, r.u32());
                 l.full = l.full || r.u8() != 0;
             }
@@ -963,8 +995,10 @@ void go_there(Pack pack) {  // (locked)
 
 void send_parts(const Link& l, const Bytes& pack) {  // (locked) the next ones it lacks
     const size_t count = (pack.size() + kPartSize - 1) / kPartSize;
+    const uint32_t id = id_of(pack);
     for (size_t i = l.need; i < std::min(count, l.need + 24); i++) {
         Writer w(Type::Part, g.token, g.me);
+        w.u32(id);
         w.u32(static_cast<uint32_t>(pack.size()));
         w.u32(static_cast<uint32_t>(i));
         const size_t from = i * kPartSize, to = std::min(from + kPartSize, pack.size());
@@ -1013,6 +1047,7 @@ void starting() {  // (locked)
     }
     const bool full = g.size != 0 && g.have_parts == g.parts.size();
     Writer w(Type::Need, g.token, g.me);
+    w.u32(g.pack_id);
     w.u32(static_cast<uint32_t>(g.have_parts));
     w.u8(full ? 1 : 0);
     g_socket->send(g.links[0].address, w.data);
@@ -1118,7 +1153,8 @@ void turn() {  // (locked) every few milliseconds
         }
     }
     // A PC that answers but whose game does not go on: not for ever.
-    if (g.waiting >= 0 && g.step >= 60 && !g.alone && ms_since(g.waiting_since) > (g.host ? 15000 : 25000)) {
+    // (At first the others' HALBERDs are still starting.)
+    if (g.waiting >= 0 && !g.alone && ms_since(g.waiting_since) > (g.host ? 15000 : 25000) + (g.step < 60 ? 75000 : 0)) {
         const int pc = g.people[g.waiting].pc;
         g.waiting_since = Clock::now();
         if (g.host && pc != g.me && g.people[pc].here) {
@@ -1218,7 +1254,7 @@ void forget() {  // (locked)
     g.links = {};
     g.pack.clear(), g.parts.clear();
     for (auto& in : g.inputs) in.clear();
-    g.have_parts = g.size = 0;
+    g.have_parts = g.size = 0, g.pack_id = 0;
     g.go = {};
     g.gone = false;
     g.since = Clock::now();
@@ -1392,6 +1428,10 @@ void start() {
     if (const double left = 1.3 - mod_options_changed_ago(); left > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(left));
     Pack p = make_pack();  // (not locked: it asks the mods and cheats)
     std::lock_guard lock{g.mutex};
+    if (to_bytes(p).size() + 8192 > kPartSize * kMostParts) {  // (fill_session adds a little)
+        g.note = "Your cheats and colors are too large to send.";
+        return;
+    }
     for (const Waiting& w : std::exchange(g.waiting_room, {})) {  // (they come in now)
         if (ms_since(w.heard) < 3000 && seat_pc(w.nonce, w.name, w.count, w.wide, w.address).empty()) g.tell = true;
     }
@@ -1400,10 +1440,6 @@ void start() {
     fill_session(p);
     p.set("next_token", std::to_string(chance()() | 1));
     g.pack = to_bytes(p);
-    if (g.pack.size() > kPartSize * kMostParts) {
-        g.note = "Your cheats and colors are too large to send.";
-        return;
-    }
     for (Link& l : g.links) l.need = 0, l.full = false, l.joins = false;
     g.go = {};
     g.since = Clock::now();
@@ -1428,6 +1464,12 @@ void shut_down() {
         on = !g.gone;  // (else the next HALBERD goes on)
     }
     stop(on);
+    if (!g_session.on) return;
+    std::error_code ec;  // (librecomp's copy of the player's ROM: 32 MB of no use after the game)
+    for (const auto& f : fs::directory_iterator(online_dir(g_session.me), ec)) {
+        std::error_code failed;
+        if (f.path().extension() == ".z64") fs::remove(f.path(), failed);
+    }
 }
 
 // ---------------------------------------------------------------- the session
