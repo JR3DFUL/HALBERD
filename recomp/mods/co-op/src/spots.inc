@@ -1015,6 +1015,7 @@ bool trade(uint8_t* rdram, const recomp_context* ctx, uint32_t mine, uint32_t th
 // place `owner` (only a Kirby's newest star lives). Its slot, or 0.
 uint32_t loose_star(uint8_t* rdram, const recomp_context* ctx, uint32_t at, int owner, uint32_t power) {
     if (power == 0 || power > kLastPower || g_dump_star == nullptr || g_mix_star == nullptr || at >= kSlots) return 0;
+    if (!halberd::game_ram(word(rdram, kGObjOf + 4 * at)) || word(rdram, kGObjOf + 4 * at) == 0) return 0;  // (a partner as a room begins)
     const uint32_t saved = word(rdram, kOmCurrentObj), catch_arg = word(rdram, kCatchArg + 4 * at);
     const uint32_t newest = word(rdram, kTheStar);
     word(rdram, kOmCurrentObj) = word(rdram, kGObjOf + 4 * at);
