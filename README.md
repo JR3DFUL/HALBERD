@@ -20,7 +20,7 @@
 <table>
   <tr>
     <td width="50%"><a href="assets/screenshots/piggyback-mine-cart.jpg"><img alt="Four Kirbys riding on each other in a mine cart, among glowing crystals" src="assets/screenshots/piggyback-mine-cart.jpg"></a></td>
-    <td width="50%"><a href="assets/screenshots/abilities-ripple-star.jpg"><img alt="Four Kirbys using their abilities on Ripple Star" src="assets/screenshots/abilities-ripple-star.jpg"></a></td>
+    <td width="50%"><a href="assets/screenshots/kirby-forest.jpg"><img alt="Kirby walking through an autumn forest" src="assets/screenshots/kirby-forest.jpg"></a></td>
   </tr>
   <tr>
     <td width="50%"><a href="assets/screenshots/abilities-water.jpg"><img alt="Four Kirbys using their abilities by reflecting water" src="assets/screenshots/abilities-water.jpg"></a></td>
@@ -28,7 +28,7 @@
   </tr>
 </table>
 
-<p align="center">Four-player co-op, with path tracing, bloom, depth of field and motion blur.</p>
+<p align="center">One player and four-player co-op, with path tracing, bloom, depth of field and motion blur.</p>
 
 > [!IMPORTANT]
 > HALBERD does not include the game. You need a legal dump of **Kirby 64: The Crystal Shards
