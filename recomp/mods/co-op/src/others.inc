@@ -647,6 +647,7 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
         const uint8_t what = static_cast<uint8_t>(in.u8());
         if (what == kSayThings || what == kSayHit) things_hear(rdram, ctx, what, in, m.from);
         else if (what <= kSayTakeStar) others_hear(rdram, ctx, what, in, m.from);
+        else if (what == kSayOpens) g_zero_asked = 150;
         else if (what == kSayShow) shows_hear(in, m.from);
     }
     g_others = halberd::visitors::others();

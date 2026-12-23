@@ -470,7 +470,7 @@ namespace halberd {
     // 8 MB, or what is added to its frames and pools (kirby_draw.cpp, Co-Op).
     inline bool game_ram(uint32_t a) {
         a &= 0x00FFFFFF;
-        return a < 0x00800000 || (a >= 0x00810000 && a < 0x00A00000);
+        return a < 0x00800000 || (a >= 0x00810000 && a < 0x00A00000) || (a >= 0x00DE8000 && a < 0x00E68000);
     }
 
     // Names a code address inside the recompiled code ("func+0x1C"), for

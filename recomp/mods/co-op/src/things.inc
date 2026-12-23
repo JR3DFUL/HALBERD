@@ -79,7 +79,7 @@ size_t pieces_waiting(uint32_t slot) { return slot < kSlots ? g_piece_hits[slot]
 uint32_t g_things_room = ~0u;
 int g_things_wait = 0;  // a room others are in: nothing comes until they said what is there
 
-enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut, kSayKiss, kSayPower, kSayTakeStar, kSayShow };
+enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut, kSayKiss, kSayPower, kSayTakeStar, kSayOpens, kSayShow };
 
 struct Bytes {  // a message
     std::vector<uint8_t> data;
@@ -226,10 +226,41 @@ void hit_outcome(uint8_t* rdram, recomp_context* ctx, uint32_t slot, const Thing
     ctx->r2 = 1;
 }
 
+// Zero-Two. func_801E073C_ovl17, once an update, asks for hits twice: first
+// against his body, which means something only once he is beaten, and then,
+// while he is open (D_800EA1A0, 5 and more), against where he can be hurt. He
+// opens when a piece of him is broken, by shots of this PC's Kirbys only: so
+// one that opens says so, and all open (D_800E9FE0, what the piece sets).
+bool g_zero_body = false;
+int g_zero_asked = 0;  // to open here, updates it still counts
+void around_zero_hit(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    constexpr uint32_t kOpenFor = 0x800EA1A0, kBroken = 0x800E9FE0, kDoes = 0x800DDC50;  // gEntityFuncListIDArray: 1 and 2 he moves and attacks, 3 open
+    static uint32_t gobj = 0;
+    static bool was = false, asked = false;
+    const uint32_t slot = current_slot(rdram), now = word(rdram, kOmCurrentObj);
+    if (slot < kSlots && things_on(rdram)) {
+        if (std::exchange(gobj, now) != now) was = asked = false, g_zero_asked = 0;
+        const bool open = static_cast<int32_t>(word(rdram, kOpenFor + 4 * slot)) >= 5;
+        if (open && !was && !asked) halberd::visitors::tell(Bytes{}.u8(kSayOpens).data);
+        if (!open && was) asked = false;
+        was = open;
+        const uint32_t does = word(rdram, kDoes + 4 * slot);
+        if (g_zero_asked > 0 && --g_zero_asked >= 0 && (does == 1 || does == 2) && word_float(rdram, kHpOfSlot + 4 * slot) > 0.0f) {
+            word(rdram, kBroken + 4 * slot) = 1;
+            asked = true;
+            g_zero_asked = 0;
+        }
+    }
+    g_zero_body = true;
+    original(rdram, ctx);
+    g_zero_body = false;
+}
+
 // Before the game's own check: one another PC's Kirby did.
 bool thing_hit(uint8_t* rdram, recomp_context* ctx) {
     if (!things_on(rdram)) return false;
     const uint32_t slot = current_slot(rdram);
+    if (std::exchange(g_zero_body, false)) return false;
     if (slot > 0 && slot < kSlots && !g_piece_hits[slot].empty()) {
         ThingHit h = g_piece_hits[slot].front();
         g_piece_hits[slot].pop_front();
