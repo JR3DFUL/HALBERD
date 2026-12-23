@@ -197,6 +197,7 @@ struct Coop {
         uint32_t sparkle = 0;
         int sparkle_frames = 0;
         bool waited = false;  // (trace)
+        int candy_far[kPlayers] = {};  // by place: frames of it another PC's Kirby shares (0 none)
         int candy_seen[kPlayers] = {-1, -1, -1, -1};  // by place: its invincibility frames left last frame (0 none)
         // a partner's health pips, by person, ticking to its health as the
         // game's own do (tick_partner_pips); -1 shown as it is

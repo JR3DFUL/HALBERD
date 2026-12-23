@@ -20,7 +20,7 @@ constexpr float kFarMiddle = 14.0f, kFarReach = 16.0f;
 // What a Kirby's PC says of it (Info): these, and in the first word whom it
 // rides on (its PC and player there, 0xFF nobody); its piece of the path, how
 // far along, the top of its head above its feet, the way it goes.
-enum InfoBits : uint32_t { kInfoCatch = 1, kInfoHurt = 2, kInfoStill = 4, kInfoCarries = 8, kInfoLeft = 16, kInfoHungry = 32, kInfoKisses = 64, kInfoBusy = 128, kInfoTakes = 1u << 24 };
+enum InfoBits : uint32_t { kInfoCatch = 1, kInfoHurt = 2, kInfoStill = 4, kInfoCarries = 8, kInfoLeft = 16, kInfoHungry = 32, kInfoKisses = 64, kInfoBusy = 128, kInfoTakes = 1u << 24, kInfoCandy = 1u << 25 };
 
 using halberd::visitors::Info;
 using halberd::visitors::Other;
@@ -61,7 +61,7 @@ uint32_t touch_info(uint8_t* rdram, uint32_t slot) {
     const float hp = health(rdram, i);
     const int kisses = smooch_ready(rdram, i);
     return (gulp_free(rdram, i) && !holding(i) && gulp_catchable(rdram, i) ? kInfoCatch : 0u) | (guarded ? 0u : kInfoHurt) | (hp > 0.0f && hp < full_health() && can_share(rdram, i) ? kInfoHungry : 0u) |
-           (takes_power(rdram, i) ? kInfoTakes : 0u) | (kisses > 0 ? kInfoKisses : 0u) | (kisses < 0 || ride_under(i) >= 0 ? kInfoBusy : 0u);
+           (takes_power(rdram, i) ? kInfoTakes : 0u) | (candy_left(rdram, i) > 0 ? kInfoCandy : 0u) | (kisses > 0 ? kInfoKisses : 0u) | (kisses < 0 || ride_under(i) >= 0 ? kInfoBusy : 0u);
 }
 
 // ---- hurt
@@ -516,26 +516,28 @@ void star_taken(uint8_t* rdram, const recomp_context* ctx, int pc, int pad, int 
 // ---- the health share ("share", "smooch")
 
 // Who ate here touches a Kirby of another PC who lacks health: each PC has its
-// own one kiss, and the other one's gives the health. (Not the candy's
-// invincibility.)
+// own one kiss, and the other one's gives the health; the candy's
+// invincibility goes over at once.
 void far_share(uint8_t* rdram, const recomp_context* ctx, const float hp[]) {
     Coop::Share& s = g.share;
-    if (!(s.amount > 0.0f) || g_others.empty() || s.giver < 0 || !(hp[s.giver] >= 0.0f)) return;
+    const int candy = s.candy && s.giver >= 0 ? candy_left(rdram, s.giver) : 0;
+    if ((!(s.amount > 0.0f) && candy == 0) || g_others.empty() || s.giver < 0 || !(hp[s.giver] >= 0.0f)) return;
     const int from = stack_base(s.giver);
     for (const Other& o : g_others) {
-        if ((o.info[0] & kInfoHungry) == 0) continue;
+        const bool hungry = s.amount > 0.0f && (o.info[0] & kInfoHungry) != 0, takes_candy = candy > 0 && (o.info[0] & kInfoCandy) == 0;
+        if (!hungry && !takes_candy) continue;
         float at[3], d2 = 0.0f;
         for (uint32_t k = 0; k < 3; k++) at[k] = word_float(rdram, kPosOf[k] + 4 * kSlotOf[from]), d2 += (o.pos[k] - at[k]) * (o.pos[k] - at[k]);
         if (!(d2 < kShareReach * kShareReach)) continue;
         const int ready = smooch_ready(rdram, from);
-        const bool at_once = ready < 0 || (o.info[0] & kInfoBusy) != 0 || d2 < kSmoochNearest * kSmoochNearest;
+        const bool at_once = !hungry || ready < 0 || (o.info[0] & kInfoBusy) != 0 || d2 < kSmoochNearest * kSmoochNearest;
         if (!at_once && (ready == 0 || (o.info[0] & kInfoKisses) == 0)) {
             s.frames++;  // (one in the air or busy: the while waits for them)
             return;
         }
-        halberd::visitors::tell(Bytes{}.u8(kSayKiss).u8(o.pc).u8(o.pad).u8(std::max(0, place_person(from))).u8(at_once ? 0 : 1).real(s.amount).real(at[0]).real(at[1]).real(at[2]).data);
+        halberd::visitors::tell(Bytes{}.u8(kSayKiss).u8(o.pc).u8(o.pad).u8(std::max(0, place_person(from))).u8(at_once ? 0 : 1).real(hungry ? s.amount : 0.0f).real(at[0]).real(at[1]).real(at[2]).u16(takes_candy ? static_cast<uint32_t>(candy) : 0).data);
         if (g_trace) {
-            fprintf(stdout, "[halberd] co-op trace: health share of %.0f with PC %d's player %d%s\n", s.amount, o.pc + 1, o.pad + 1, at_once ? ", at once" : "");
+            fprintf(stdout, "[halberd] co-op trace: health share of %.0f, invincibility of %d with PC %d's player %d%s\n", hungry ? s.amount : 0.0f, takes_candy ? candy : 0, o.pc + 1, o.pad + 1, at_once ? ", at once" : "");
             fflush(stdout);
         }
         s.frames = 0;
@@ -548,8 +550,17 @@ void kissed_here(uint8_t* rdram, const recomp_context* ctx, int i, Reads& in) {
     const float gain = std::clamp(in.real(), 0.0f, 6.0f);
     float from[3], mid[3];
     for (float& v : from) v = in.real();
-    if (!in.ok || !(gain > 0.0f) || !can_share(rdram, i) || !(health(rdram, i) > 0.0f)) return;
+    const int candy = static_cast<int>(std::min(in.u16(), kCandyFrames));
+    if (!in.ok || !can_share(rdram, i) || !(health(rdram, i) > 0.0f)) return;
     const int base = stack_base(i);
+    for (int t = 0; t < kPlayers && candy > 0; t++) {  // (as if it ate one, func_80121F14; update_share sees to how long)
+        if (stack_base(t) != base || !can_share(rdram, t) || !(health(rdram, t) > 0.0f) || (ks_get(rdram, t, kKsCandyOn, 1) & 1) != 0) continue;
+        ks_set(rdram, t, kKsCandyLeft, 2, 0);
+        ks_set(rdram, t, kKsCandyOn, 1, ks_get(rdram, t, kKsCandyOn, 1) | 1);
+        ks_set(rdram, t, kKsCandyTaken, 4, ks_get(rdram, t, kKsCandyTaken, 4) & ~1u);
+        g.share.candy_far[t] = candy;
+    }
+    if (!(gain > 0.0f)) return;
     if (kiss && g.share.kiss_frame < 0 && smooch_ready(rdram, base) == 1) return smooch_begin_far(rdram, ctx, base, gain, from);
     for (uint32_t k = 0; k < 3; k++) mid[k] = (word_float(rdram, kPosOf[k] + 4 * kSlotOf[i]) + from[k]) * 0.5f;
     for (int t = 0; t < kPlayers; t++) {

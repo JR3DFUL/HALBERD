@@ -433,7 +433,22 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
         const float meal = std::exchange(g.k[i].meal, 0.0f);
         const bool ate = hp[i] >= 0.0f && g.k[i].hp_seen >= 0.0f && (hp[i] > g.k[i].hp_seen + 0.01f || meal > 0.0f);
         // the candy: its frames start (or start again), func_80121D3C
-        const int left = hp[i] >= 0.0f ? candy_left(rdram, i) : 0;
+        int left = hp[i] >= 0.0f ? candy_left(rdram, i) : 0;
+        if (s.candy_far[i] > 0 && (left > 0 || (ks_get(rdram, i, kKsCandyOn, 1) & 1) == 0)) {  // another PC's, just started: as long as that one has it
+            if (left > 0) {
+                left = std::min(left, s.candy_far[i]);
+                ks_set(rdram, i, kKsCandyLeft, 2, static_cast<uint32_t>(left));
+                s.candy_seen[i] = left;  // (not as if it ate one)
+                for (int o = 0; o < kPlayers; o++) {  // (the level's song again after it, not the candy's)
+                    if (o != i && can_share(rdram, o) && candy_left(rdram, o) > 0) ks_set(rdram, i, kKsCandySong, 4, ks_get(rdram, o, kKsCandySong, 4));
+                }
+                if (g_trace) {
+                    fprintf(stdout, "[halberd] co-op trace: invincibility from another PC for player %d, %d frames left\n", (i == 0 ? lead_person() : g.k[i].person) + 1, left);
+                    fflush(stdout);
+                }
+            }
+            s.candy_far[i] = 0;
+        }
         const bool candy = left > 0 && s.candy_seen[i] >= 0 && left > s.candy_seen[i] + 2;
         s.candy_seen[i] = hp[i] >= 0.0f ? left : -1;
         if (!ate && !candy) continue;
