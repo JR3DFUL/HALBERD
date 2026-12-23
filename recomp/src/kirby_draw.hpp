@@ -81,8 +81,12 @@ struct Pose {
     } part[kPoseParts];
     uint16_t face[2] = {};  // its material's pictures
     float palette = 0.0f;
+    std::array<uint8_t, 6> light{};  // the colours of the light on it (hurt or burning it blinks): around, and from the side
 };
 bool read_pose(uint8_t* rdram, uint32_t slot, Pose& pose);
+// Kirby's light is that of the one in slot 0, but while a partner's own is in
+// its place: then this keeps it for read_pose.
+void note_light(uint8_t* rdram, uint32_t slot);
 // As visitor 0-14, in kirby_visitor_look's colours; after the Kirby in slot 0
 // was drawn (it lends the model).
 void draw_visitor(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, int visitor, const Pose& pose);

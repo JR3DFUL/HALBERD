@@ -210,6 +210,7 @@ void write_pose(Out& o, const Pose& p) {
     o.u8(static_cast<uint32_t>(p.count));
     o.u16(p.face[0]), o.u16(p.face[1]);
     o.real(p.palette);
+    for (const uint8_t v : p.light) o.u8(v);
     for (int i = 0; i < p.count; i++) {
         const Pose::Part& q = p.part[i];
         for (const float v : q.pos) i == 0 ? o.real(v) : o.fixed(v, kPosBy);  // (the first: in the level)
@@ -226,6 +227,7 @@ bool read(In& in, Pose& p) {
     p.count = static_cast<int>(in.u8());
     p.face[0] = static_cast<uint16_t>(in.u16()), p.face[1] = static_cast<uint16_t>(in.u16());
     p.palette = in.real();
+    for (uint8_t& v : p.light) v = static_cast<uint8_t>(in.u8());
     if (p.count < 1 || p.count > kirby_draw::kPoseParts) return false;
     for (int i = 0; i < p.count; i++) {
         Pose::Part& q = p.part[i];

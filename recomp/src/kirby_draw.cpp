@@ -885,6 +885,10 @@ int copy_tree(uint8_t* rdram, uint32_t gobj, uint32_t to) {
             const uint32_t from = word(rdram, d + kDObjMatrices + 4 * m);
             if (from == 0 || !game_ram(from) || free + kMtxBytes > end) return 0;
             copy_words(rdram, from, free, kMtxBytes);
+            // (Made anew for each picture, in its own memory, as FreshMatrices
+            // has it. In here the next copy of these parts would be over it
+            // before RT64 draws it: the visitor would be where the Kirby here is.)
+            byte_at(rdram, free + kMtxKeep) = 3;
             word(rdram, d + kDObjMatrices + 4 * m) = free;
             for (const uint32_t at : {0x18u, 0x28u, 0x3Cu}) {
                 if (word(rdram, d + at) == from) word(rdram, d + at) = free;
@@ -916,6 +920,21 @@ bool halberd::kirby_draw::drawing_visitor() {
     return g_visitor_drawn;
 }
 
+constexpr uint32_t kLight = 0x800D7010;  // D_800D7010, Kirby's: a colour, the same again, another, it again, its way
+constexpr uint32_t kLightColours[2] = {kLight, kLight + 8};
+std::array<std::array<uint8_t, 6>, kSlots> g_lights{};  // note_light
+std::array<uint8_t, 6> light_now(uint8_t* rdram) {
+    std::array<uint8_t, 6> l;
+    for (uint32_t i = 0; i < 6; i++) l[i] = byte_at(rdram, kLightColours[i / 3] + i % 3);
+    return l;
+}
+void light_with(uint8_t* rdram, const std::array<uint8_t, 6>& l) {
+    for (uint32_t i = 0; i < 6; i++) byte_at(rdram, kLightColours[i / 3] + i % 3) = byte_at(rdram, kLightColours[i / 3] + 4 + i % 3) = l[i];
+}
+void halberd::kirby_draw::note_light(uint8_t* rdram, uint32_t slot) {
+    if (slot < kSlots) g_lights[slot] = light_now(rdram);
+}
+
 bool halberd::kirby_draw::read_pose(uint8_t* rdram, uint32_t slot, Pose& pose) {
     const uint32_t gobj = slot < kSlots ? word(rdram, kGObjOf + 4 * slot) : 0;
     if (gobj == 0 || !game_ram(gobj)) return false;
@@ -930,6 +949,7 @@ bool halberd::kirby_draw::read_pose(uint8_t* rdram, uint32_t slot, Pose& pose) {
     }
     pose.model = word(rdram, kModelIdOf + 4 * slot);
     pose.shown = (word(rdram, kHiddenOf + 4 * slot) & 0x40) == 0;
+    pose.light = slot == 0 ? light_now(rdram) : g_lights[slot];
     for (int i = 0; i < pose.count; i++) {
         Pose::Part& p = pose.part[i];
         for (uint32_t k = 0; k < 3; k++) {
@@ -1060,9 +1080,13 @@ void halberd::kirby_draw::draw_visitor(uint8_t* rdram, recomp_context* ctx, reco
     const uint32_t from = word(rdram, kDisplayListHead);
     recomp_context c = *ctx;
     c.r4 = static_cast<gpr>(static_cast<int32_t>(tree));
+    byte_at(rdram, tree + kGObjLastDrawn) = static_cast<uint8_t>(word(rdram, kDrawnFrame));
+    const std::array<uint8_t, 6> light = light_now(rdram);
+    if (pose.light != std::array<uint8_t, 6>{}) light_with(rdram, pose.light);  // (none: not known yet)
     g_visitor_drawn = true;
     draw(rdram, &c);
     g_visitor_drawn = false;
+    light_with(rdram, light);
     if (recoloured(player)) colour_drawn(rdram, from, word(rdram, kDisplayListHead), 0, player);
     word(rdram, kModelOf) = current;
     word(rdram, kHiddenOf) = hidden;

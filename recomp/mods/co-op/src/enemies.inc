@@ -1874,7 +1874,7 @@ void around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
         if (partner) colour_slot(rdram, kSlotOf[i], true, g.k[i].person);
         if (i == 0) helper_colours(rdram, gobj);  // (a helper's Kirby is the lead's, "dedede")
     }
-    if (partner) swap_region(rdram, i, kLight, kLightSize);
+    if (partner) swap_region(rdram, i, kLight, kLightSize), halberd::kirby_draw::note_light(rdram, kSlotOf[i]);
     // A partner is drawn a little to Kirby's left, away from the camera on
     // the ground plane (the view x projection's depth row), each a little
     // further, so where they overlap one clips into the other instead of
