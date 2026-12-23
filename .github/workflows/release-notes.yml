@@ -1,0 +1,37 @@
+# Puts the notes in docs/releases on releases that are out already: Actions >
+# release notes > Run workflow, with their tags. The downloads, the tag, the
+# date and which release is the latest stay as they are.
+
+name: release notes
+
+on:
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: "Tags, e.g. v0.3.0 v0.3.1"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  notes:
+    name: Update the notes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Update each release
+        run: |
+          for tag in $TAGS; do
+            [ -f "docs/releases/$tag.md" ] || { echo "::error::no docs/releases/$tag.md"; exit 1; }
+          done
+          for tag in $TAGS; do
+            id=$(gh api "repos/$GH_REPO/releases/tags/$tag" --jq .id)
+            gh api -X PATCH "repos/$GH_REPO/releases/$id" -F "body=@docs/releases/$tag.md" -f make_latest=legacy --jq '.tag_name + " updated"'
+          done
+        env:
+          TAGS: ${{ inputs.tags }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
