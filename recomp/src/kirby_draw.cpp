@@ -838,6 +838,22 @@ void copy_words(uint8_t* rdram, uint32_t from, uint32_t to, uint32_t bytes) {
     std::memcpy(rdram + (to & 0x00FFFFFF), rdram + (from & 0x00FFFFFF), bytes);
 }
 
+// Whether a drawing list is at `offset` in the model at `model`. The offsets of
+// another PC's Kirby are those of the model there: with an asset pack that has
+// another Kirby, one can be in the middle of anything here.
+bool list_in(uint8_t* rdram, uint32_t model, uint32_t offset, int depth = 0) {
+    for (uint32_t o = offset; o + 8 <= kVisitorModelBytes && depth < 4; o += 8) {
+        const uint32_t w0 = word(rdram, model + o), w1 = word(rdram, model + o + 4), op = w0 >> 24;
+        if (op == 0xDF) return w0 == 0xDF000000 && w1 == 0;  // G_ENDDL
+        const bool drawing = op <= 0x07 || (op >= 0xD7 && op <= 0xDE) || (op >= 0xE1 && op <= 0xE3) || (op >= 0xE6 && op <= 0xE8) || op == 0xF0 || (op >= 0xF2 && op <= 0xF5) || (op >= 0xF7 && op <= 0xFD);
+        if (!drawing || (op == 0 && w0 != 0)) return false;
+        if (op != 0xDE) continue;  // G_DL
+        if ((w1 >> 24) == 0x04 && ((w1 & 7) != 0 || !list_in(rdram, model, w1 & 0x00FFFFFF, depth + 1))) return false;
+        if ((w0 >> 16 & 0xFF) != 0) return true;
+    }
+    return false;
+}
+
 // The parts, matrices and material of the Kirby in slot 0, once more at `to`:
 // the object, its parts at to + kGObjBytes, the rest after them.
 int copy_tree(uint8_t* rdram, uint32_t gobj, uint32_t to) {
@@ -963,7 +979,9 @@ void halberd::kirby_draw::draw_visitor(uint8_t* rdram, recomp_context* ctx, reco
         return i == 0 ? kVisitorModels + kVisitorModelBytes * static_cast<uint32_t>(visitor)
                       : kVisitorMoreModels + kVisitorModelBytes * (halberd::kKirbyVisitors * (i - 1) + static_cast<uint32_t>(visitor));
     };
-    if (set == kVisitorModelSets) {
+    // (An asset pack's Kirby can be larger than there is room for: then as he is.)
+    const bool fits = word(rdram, g.visitor_src - 8) <= kVisitorModelBytes;
+    if (fits && set == kVisitorModelSets) {
         for (uint32_t i = 0; i < kVisitorModelSets; i++) {
             if (drawn[i] != 0 && frame - drawn[i] < 3) continue;
             if (set == kVisitorModelSets || drawn[i] < drawn[set]) set = i;
@@ -975,8 +993,8 @@ void halberd::kirby_draw::draw_visitor(uint8_t* rdram, recomp_context* ctx, reco
         g.body_palettes = body;
         copies[set] = {g.visitor_src, sum, 0, player};
     }
-    drawn[set] = frame;
-    const uint32_t model = place(set);
+    if (fits) drawn[set] = frame;
+    const uint32_t model = fits ? place(set) : g.visitor_src;
     // The pose; of a form that has another model only where it is.
     const bool same = pose.model == g.visitor_id && pose.count == g.visitor_parts;
     for (int i = 0; i < (same ? pose.count : 1); i++) {
@@ -988,7 +1006,12 @@ void halberd::kirby_draw::draw_visitor(uint8_t* rdram, recomp_context* ctx, reco
             word(rdram, d + kDObjScale + 4 * k) = float_bits(p.scale[k]);
         }
         if (!same) break;
-        if (p.list != kSameList) word(rdram, d + kDObjDisplayList) = p.list == kNoList ? 0 : 0x04000000u | p.list;
+        if (p.list == kNoList) {
+            word(rdram, d + kDObjDisplayList) = 0;
+        } else if (p.list != kSameList) {
+            if (list_in(rdram, model, p.list)) word(rdram, d + kDObjDisplayList) = 0x04000000u | p.list;
+            else if (static int told = 0; told++ < 5) fprintf(stderr, "[halberd] visitors: no drawing list at %X of the Kirby here\n", p.list);
+        }
         byte_at(rdram, d + kDObjFlags) = p.flags;
         if (const uint32_t m = word(rdram, d + kDObjMaterial); m != 0) {
             half(rdram, m + kMObjPictures) = pose.face[0];
