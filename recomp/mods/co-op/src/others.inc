@@ -511,7 +511,9 @@ void far_catches(uint8_t* rdram, const std::vector<Other>& all) {
 // ---- what came
 
 // ---- powers ("shows")
-void power_here(uint8_t* rdram, const recomp_context* ctx, int i, Reads& in);
+void power_here(uint8_t* rdram, const recomp_context* ctx, int i, int pc, int theirs, Reads& in);
+void power_back(int pc, int pad, int to, uint32_t power);
+uint32_t loose_star(uint8_t* rdram, const recomp_context* ctx, uint32_t at, int owner, uint32_t power);
 void star_taken(uint8_t* rdram, const recomp_context* ctx, int pc, int pad, int theirs, Reads& in);
 
 // ---- the health share ("share", "smooch")
@@ -591,7 +593,12 @@ void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, i
     const int theirs = in.u8();
     if (!in.ok || theirs >= kPlayers) return;
     if (what == kSayKiss) return kissed_here(rdram, ctx, i, in);
-    if (what == kSayPower) return power_here(rdram, ctx, i, in);
+    if (what == kSayPower) return power_here(rdram, ctx, i, pc, theirs, in);
+    if (what == kSayBack) {
+        const uint32_t power = in.u8();
+        if (in.ok) loose_star(rdram, ctx, kSlotOf[i], i, power);
+        return;
+    }
     if (what == kSayTakeStar) return star_taken(rdram, ctx, pc, pad, theirs, in);
     if (what == kSayCatch) {  // answered either way
         const bool can = (touch_info(rdram, kSlotOf[i]) & kInfoCatch) != 0 && word(rdram, kLevelEndKindAt) == 1;
@@ -644,6 +651,7 @@ void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, i
 }
 
 void shows_hear(Reads& in, int pc);  // ("shows")
+void puffs_hear(uint8_t* rdram, const recomp_context* ctx, Reads& in, int pc);  // ("puffs")
 void shows_frame(uint8_t* rdram, const recomp_context* ctx, bool on);
 
 // Once an update (around_level_frame), before the level's.
@@ -661,13 +669,23 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
     was = true;
     things_frame(rdram, ctx);
     for (halberd::visitors::Message m; halberd::visitors::hear(m);) {
-        if (!m.here || g_things_room == ~0u || m.data.empty()) continue;
+        if (m.data.empty()) continue;
+        if (!m.here || g_things_room == ~0u) {
+            // (A star thrown at one who is in another room by now: back; and that one comes there too.)
+            Reads away{m.data};
+            const uint32_t what = away.u8(), to = away.u8(), pad = away.u8(), theirs = away.u8(), power = away.u8();
+            if (!away.ok || to != static_cast<uint32_t>(halberd::online::session_me()) || theirs >= kPlayers || pad >= kPlayers) continue;
+            if (what == kSayPower) power_back(m.from, static_cast<int>(theirs), static_cast<int>(pad), power);
+            else if (const int i = place_of_person(static_cast<int>(pad)); what == kSayBack && i >= 0 && g_things_room != ~0u) loose_star(rdram, ctx, kSlotOf[i], i, power);
+            continue;
+        }
         Reads in{m.data};
         const uint8_t what = static_cast<uint8_t>(in.u8());
         if (what == kSayThings || what == kSayHit) things_hear(rdram, ctx, what, in, m.from);
         else if (what <= kSayTakeStar) others_hear(rdram, ctx, what, in, m.from);
         else if (what == kSayOpens) g_zero_asked = 150;
         else if (what == kSayShow) shows_hear(in, m.from);
+        else if (what == kSayPuffs) puffs_hear(rdram, ctx, in, m.from);
     }
     g_others = halberd::visitors::others();
     const std::vector<Other>& all = g_others;

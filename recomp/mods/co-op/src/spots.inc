@@ -495,8 +495,10 @@ Meet g_leftover[kSlots];
 struct FarMeet {  // a star held up here that one thrown on another PC met, by its slot
     Meet meet;
     int updates = 0;  // it still counts
+    int pc = 0, pad = 0;  // whose star it was
+    uint32_t power = 0;
 } g_far_meet[kSlots];
-Meet g_far_left;  // and the power left over there (far_powers makes its star)
+void power_back(int pc, int pad, int to, uint32_t power);  // ("shows")
 
 bool power_star(uint8_t* rdram, uint32_t slot) {
     if (slot == 0 || slot >= kSlots || word(rdram, kJobKind + 4 * slot) != kStarJob || byte_at(rdram, kItemKind + slot) != 6) {
@@ -1273,12 +1275,14 @@ void around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
         if (made != -1) {
             word(rdram, kCatchArg + 4 * made) = 1;
             call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * made), kInMouth);
-            (elsewhere ? g_far_left : g_leftover[star]) = meet;  // (with a combined one: the power left over, next frame, out of the thrower)
+            if (elsewhere) power_back(g_far_meet[self].pc, g_far_meet[self].pad, g.swapped ? g.k[g.in].person : lead_person(), meet.left);
+            else g_leftover[star] = meet;  // (with a combined one: the power left over, next frame, out of the thrower)
             if (!elsewhere) word(rdram, kHitEvent + 4 * star) = kStarMixed;
             word(rdram, kUpdateOf + 4 * self) = 0;
             call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * self), kGoneQuietly);
             if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kCombineSound);
         }
+        if (made == -1 && elsewhere) power_back(g_far_meet[self].pc, g_far_meet[self].pad, g.swapped ? g.k[g.in].person : lead_person(), g_far_meet[self].power);
         if (g_trace && mine != 0 && theirs != 0) {
             fprintf(stdout, "[halberd] co-op trace: held star %u (power %u, in place %d) and %u in flight (power %u): held star %d (power %u), frame %d\n",
                     self, mine, g.swapped ? g.in : 0, star, theirs, made, now, g.frames);

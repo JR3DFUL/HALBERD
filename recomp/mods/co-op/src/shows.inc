@@ -182,22 +182,30 @@ int shown_by(uint8_t* rdram, uint32_t slot) {
 // A star thrown at a Kirby of another PC gives it its power, as one here would
 // (far_powers); and a Kirby here inhales one that lies about on another PC: it
 // asks for it (kSayTakeStar), and gets the power if the star is still there.
-void power_here(uint8_t* rdram, const recomp_context* ctx, int i, Reads& in) {
+// What he can't take (any more), and the power left over of two, goes back
+// (kSayBack): a star out of who threw it, as here.
+void power_back(int pc, int pad, int to, uint32_t power) {
+    if (power != 0 && g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: others: power %u goes back to PC %d's player %d\n", power, pc + 1, pad + 1);
+        fflush(stdout);
+    }
+    if (power != 0) halberd::visitors::tell(Bytes{}.u8(kSayBack).u8(pc).u8(pad).u8(std::max(0, to)).u8(power).data);
+}
+void power_here(uint8_t* rdram, const recomp_context* ctx, int i, int pc, int theirs, Reads& in) {
     const uint32_t power = in.u8();
     if (!in.ok || power == 0 || power > kLastPower) return;
+    const int person = g.k[i].person;
     uint32_t now = power, left = 0;
     if (const uint32_t star = held_up(rdram, i); star != 0) {  // (around_held makes the two one)
-        if (trade(rdram, ctx, carried_power(rdram, star), power, now, left)) g_far_meet[star] = {{now, left, i}, 3};
-        return;
-    }
-    if (!takes_power(rdram, i)) {  // (not any more: it lies there)
-        loose_star(rdram, ctx, kSlotOf[i], i, power);
+        FarMeet& m = g_far_meet[star];
+        if (m.updates > 0 || !trade(rdram, ctx, carried_power(rdram, star), power, now, left)) return power_back(pc, theirs, person, power);
+        m = {{now, left, i}, 3, pc, theirs, power};
         return;
     }
     const uint32_t own = ks_get(rdram, i, kAbility, 4);
-    if (own != 0 && !trade(rdram, ctx, own, power, now, left)) return;
+    if (!takes_power(rdram, i) || (own != 0 && !trade(rdram, ctx, own, power, now, left))) return power_back(pc, theirs, person, power);
     give_power(rdram, ctx, i, now, own != 0);
-    loose_star(rdram, ctx, kSlotOf[i], i, left);
+    power_back(pc, theirs, person, left);
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: others: player %d gets power %u from another PC (%u -> %u)\n", g.k[i].person + 1, power, own, now);
         fflush(stdout);
@@ -442,8 +450,9 @@ void show_stands(uint8_t* rdram, const recomp_context* ctx) {
 
 // Power stars between PCs ("others", powers).
 void far_powers(uint8_t* rdram, const recomp_context* ctx) {
-    for (FarMeet& m : g_far_meet) m.updates -= m.updates > 0;
-    if (const Meet left = std::exchange(g_far_left, {}); left.left != 0 && (left.by == 0 || alive(rdram, left.by))) loose_star(rdram, ctx, kSlotOf[left.by], left.by, left.left);
+    for (FarMeet& m : g_far_meet) {  // (one he threw before the two were made one: back)
+        if (m.updates > 0 && --m.updates == 0) power_back(m.pc, m.pad, g.k[m.meet.by].person, m.power);
+    }
     static std::array<uint32_t, kSlots> given{};  // by star: its GObj, once somebody got it
     for (uint32_t star = 1; star < kSlots; star++) {
         const uint32_t update = word(rdram, kUpdateOf + 4 * star), gobj = word(rdram, kGObjOf + 4 * star);
@@ -490,9 +499,12 @@ void around_pool_take(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origin
     original(rdram, ctx);
 }
 
+void puffs_frame(uint8_t* rdram, const recomp_context* ctx, bool on, bool fresh);  // ("puffs")
+
 // Once an update (others_frame). `on`: in a room, playing.
 void shows_frame(uint8_t* rdram, const recomp_context* ctx, bool on) {
     static uint32_t room = ~0u, updates = 0;
+    puffs_frame(rdram, ctx, on, room != g_things_room);
     if (!on || room != g_things_room) {  // (the room's objects are gone)
         room = on ? g_things_room : ~0u;
         for (const Stand& st : g_stands) {
@@ -502,7 +514,6 @@ void shows_frame(uint8_t* rdram, const recomp_context* ctx, bool on) {
         }
         g_stands.clear();
         std::fill(std::begin(g_far_meet), std::end(g_far_meet), FarMeet{});
-        g_far_left = {};
         if (!on) return;
     }
     show_stands(rdram, ctx);

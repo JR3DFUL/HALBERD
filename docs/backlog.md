@@ -36,8 +36,7 @@ Next, in this order
 6. Online: done, to test over the real internet, through routers, and between Windows, Linux and macOS.
    Later: ROM hacks and players' own mods.
    HUD: Own (a game on each PC, up to 16 players) has enemies, items, bosses, hits, inhaling,
-   piggyback, powers and forms across PCs. Still missing there: particles (fire, ice breath) of
-   other PCs' Kirbys. Bosses do the same on every PC as long as they are hit at the same moment. To test: spitting and food across PCs.
+   piggyback, powers and forms across PCs. Bosses do the same on every PC as long as they are hit at the same moment. To test: spitting and food across PCs.
 
 Later
 - Custom levels, mod option pages for more types.
