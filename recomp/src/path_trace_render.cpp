@@ -825,6 +825,29 @@ void find_sprites(const pt::Frame& f, const SunAim& aim, std::vector<float>& nor
         return std::memcmp(f.vertices[a].pos, f.vertices[b].pos, sizeof(f.vertices[a].pos)) == 0;
     };
     const uint32_t count = uint32_t(f.triangles.size());
+    // Whether a piece is one side of a solid thing (a planet's, turned to the
+    // camera just now): others of the same material go on from its corners
+    // another way.
+    auto of_a_solid = [&](uint32_t from, uint32_t to) {
+        constexpr uint32_t kAround = 256;
+        const uint32_t material = f.triangles[from].material;
+        auto goes_on = [&](uint32_t i) {
+            bool joined = false;
+            for (uint32_t k = from; k < to && !joined; k++) {
+                for (const uint32_t v : f.triangles[i].v) {
+                    for (const uint32_t o : f.triangles[k].v) joined = joined || (v < f.vertices.size() && same(v, o));
+                }
+            }
+            return joined && !faces(f.triangles[i]);
+        };
+        for (uint32_t i = to; i < count && i < to + kAround && f.triangles[i].material == material; i++) {
+            if (goes_on(i)) return true;
+        }
+        for (uint32_t i = from; i > 0 && i + kAround > from && f.triangles[i - 1].material == material; i--) {
+            if (goes_on(i - 1)) return true;
+        }
+        return false;
+    };
     for (uint32_t from = 0, to; from < count; from = to) {
         to = from + 1;
         if (!faces(f.triangles[from])) continue;
@@ -842,7 +865,7 @@ void find_sprites(const pt::Frame& f, const SunAim& aim, std::vector<float>& nor
         }
         const float x = (box.lo[0] + box.hi[0]) * 0.5f, z = (box.lo[2] + box.hi[2]) * 0.5f;
         const float size = std::max({box.hi[0] - box.lo[0], box.hi[1] - box.lo[1], box.hi[2] - box.lo[2]});
-        if (to - from > kMostTriangles || !(size > 0.0f) || size > kMostSize) continue;
+        if (to - from > kMostTriangles || !(size > 0.0f) || size > kMostSize || of_a_solid(from, to)) continue;
         // About the vertical, from the way to the camera to the way to the sun.
         const float c = (-ahead[0] * sun[0] - ahead[2] * sun[2]) / (ah * sh), s = (-ahead[2] * sun[0] + ahead[0] * sun[2]) / (ah * sh);
         float lit[3];

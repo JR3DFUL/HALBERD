@@ -35,6 +35,9 @@ Next, in this order
 
 6. Online: done, to test over the real internet, through routers, and between Windows, Linux and macOS.
    Later: joining after the start, ROM hacks and players' own mods.
+   A second way to play, each PC with a game of its own: everyone goes where they like (or stays in the
+   host's level or world), sees the others where they meet, and each PC can have four players. Shared
+   play cannot have more than four: the game's lists of what can be hit have room for five Kirbys.
 
 Later
 - Custom levels, mod option pages for more types.
