@@ -453,7 +453,7 @@ void things_hear(uint8_t* rdram, const recomp_context* ctx, uint8_t what, Reads&
         for (int k = 0; k < 3; k++) t.pos[k] = pos[k];
         t.node = node, t.along = along, t.facing = facing, t.angle = angle;
     }
-    if (const uint32_t ran = in.u32(); in.ok) of.ran = ran;
+    if (const uint32_t ran = in.u32(); in.ok && ran < 1u << 20) of.ran = ran;
 }
 
 // Whether a place is in the picture, as the list's are asked (func_800F7578).

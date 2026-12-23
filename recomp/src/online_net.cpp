@@ -247,6 +247,8 @@ bool public_ip(uint32_t ip) {
 
 namespace {
 
+std::atomic<bool> g_hurry{false};
+
 struct Router {
     Address address;
     std::string path, service;
@@ -329,7 +331,7 @@ bool find_router(Router& r) {
         s->send({0xEFFFFFFA, 1900}, {ask.begin(), ask.end()});
     }
     const auto until = Clock::now() + std::chrono::milliseconds(2500);
-    while (Clock::now() < until) {
+    while (Clock::now() < until && !g_hurry.load()) {
         Address from;
         std::vector<uint8_t> data;
         if (!s->receive(100, from, data)) continue;
@@ -376,12 +378,12 @@ std::atomic<uint64_t> g_stun{0};  // the server that answered: address and port
 bool seen_as(Socket& socket, Address& out) {
     for (const auto& [host, port] : {std::pair{"stun.cloudflare.com", 3478}, std::pair{"stun.l.google.com", 19302}}) {
         Address server;
-        if (!look_up(host, static_cast<uint16_t>(port), server)) continue;
+        if (g_hurry.load() || !look_up(host, static_cast<uint16_t>(port), server)) continue;
         const std::vector<uint8_t> ask = stun_request();
-        for (int turn = 0; turn < 3; turn++) {
+        for (int turn = 0; turn < 3 && !g_hurry.load(); turn++) {
             socket.send(server, ask);
             const auto until = Clock::now() + std::chrono::milliseconds(500);
-            while (Clock::now() < until) {
+            while (Clock::now() < until && !g_hurry.load()) {
                 Address from;
                 std::vector<uint8_t> d;
                 if (!socket.receive(50, from, d) || !(from == server) || d.size() < 20 || !std::equal(ask.begin() + 4, ask.end(), d.begin() + 4)) continue;
@@ -405,6 +407,8 @@ uint64_t seen_by() { return g_stun.load(); }
 void stay_seen(Socket& socket, uint64_t server) {
     if (server != 0) socket.send({static_cast<uint32_t>(server >> 16), static_cast<uint16_t>(server)}, stun_request());
 }
+
+void hurry(bool on) { g_hurry.store(on); }
 
 Way open_way(Socket& socket) {
     Way way;

@@ -58,6 +58,7 @@ struct Way {
     bool opened = false;  // the router was asked to let them in, and does
 };
 Way open_way(Socket& socket);
+void hurry(bool on);  // open_way and seen_as end at once: nobody waits for what they find
 void close_way(uint16_t port);
 
 // A room's code: where it is, and 12 bits only its host knows.

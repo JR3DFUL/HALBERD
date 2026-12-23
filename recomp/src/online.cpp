@@ -285,6 +285,7 @@ struct State {
     std::mutex mutex;
     std::vector<Knock> knocks;
     uint64_t seen_by = 0;  // the host, when its router did not open the port (stay_seen)
+    bool opened = false;   // it did, and is told when the room closes
     std::vector<Waiting> waiting_room;
     Bytes late_pack;            // the game for who joins now
     Clock::time_point late_since{};
@@ -669,7 +670,7 @@ void take_join(Reader& r, const Address& from) {  // (locked) the host
         }
         for (int p = 1; p < kSeats; p++) {  // (it was on its way in, or its HALBERD ended, and it starts over)
             const Link& l = g.links[p];
-            if (g.people[p].here && g.people[p].pc == p && (l.joins ? l.name : g.people[p].name) == name && l.address.ip == from.ip && ms_since(l.heard) > (l.joins && l.full ? 45000 : 3000)) drop(p, "starts over");  // (full: its HALBERD is starting)
+            if (g.people[p].here && g.people[p].pc == p && (l.joins ? l.name : g.people[p].name) == name && l.address.ip == from.ip && ms_since(l.heard) > (l.joins && l.full ? 45000 : playing() && !l.joins ? 10000 : 3000)) drop(p, "starts over");  // (full: its HALBERD is starting; one that plays may only have lost its connection for a moment)
         }
         if (const std::string why = seat_pc(nonce, name, count, wide, from); !why.empty()) return refuse(from, why);
         if (playing()) {  // (a game each: right into it)
@@ -754,6 +755,7 @@ void take(const Address& from, const Bytes& data) {
         } else if (type == Type::Wait) {
             g.since = Clock::now();  // (as long as the host answers)
             g.waits = true;
+            g.own_code.clear();
         } else if (type == Type::Welcome) {
             const int me = static_cast<int>(r.u8());
             if (me < 1 || me >= kSeats) return;
@@ -981,6 +983,7 @@ void go_there(Pack pack) {  // (locked)
             if (l.known) pack.set("at" + std::to_string(p), std::to_string(uint64_t(l.address.ip) << 16 | l.address.port));
         });
         pack.set("seen_by", std::to_string(g.seen_by));
+        pack.set("opened", g.opened ? "1" : "0");
     } else {
         pack.set("own_port", std::to_string(g_socket->port()));
     }
@@ -1223,6 +1226,7 @@ void run(bool open) {
             g.code = make_code(way.address, g.key);
             g.place = Place::Room;
             if (!public_ip(way.address.ip)) g.note = "Only players in your own network can join: your address on the internet could not be found.";
+            g.opened = way.opened;
             g.seen_by = way.opened ? 0 : seen_by();
             say("room open" + std::string(way.opened ? ", the router lets others in" : ", the router did not open UDP port " + std::to_string(g_socket->port())));
         }
@@ -1275,7 +1279,9 @@ void start_thread(bool open) {
 void stop(bool say_bye) {
     if (g_thread.joinable()) {
         g_stop.store(true);
+        hurry(true);
         g_thread.join();
+        hurry(false);
     }
     if (g_socket == nullptr) return;
     std::unique_lock lock{g.mutex};
@@ -1284,7 +1290,7 @@ void stop(bool say_bye) {
             for_links([&](int, Link& l) { if (l.known) g_socket->send(l.address, Writer(Type::Bye, g.token, g.me).data); });
         }
     }
-    const uint16_t open = say_bye && g.host && g.place != Place::Opening ? g_socket->port() : 0;
+    const uint16_t open = say_bye && g.host && g.opened ? g_socket->port() : 0;
     g_socket.reset();
     lock.unlock();
     if (open != 0) close_way(open);  // (asks the router: may take seconds)
@@ -1298,6 +1304,7 @@ void forget() {  // (locked)
     g.code.clear(), g.own_code.clear(), g.note.clear(), g.problem.clear();
     g.knocks.clear();
     g.seen_by = 0;
+    g.opened = false;
     g.people = {};
     g.links = {};
     g.pack.clear(), g.parts.clear();
@@ -1599,6 +1606,7 @@ void session_begin() {
     const uint16_t port = static_cast<uint16_t>(number("port"));
     if (s.host) {
         g.seen_by = number("seen_by");
+        g.opened = number("opened") != 0;
         for (int p = 1; p < kSeats; p++) {
             const uint64_t at = number(("at" + std::to_string(p)).c_str());
             if (at != 0) g.knocks.push_back({{static_cast<uint32_t>(at >> 16), static_cast<uint16_t>(at)}, Clock::now() + std::chrono::minutes(5)});

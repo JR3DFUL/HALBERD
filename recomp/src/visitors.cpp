@@ -512,7 +512,7 @@ void send_told(const Place& own, uint32_t updates) {
         std::set<uint32_t> starts;
         uint32_t all = g_told_number;
         for (int pc = 0; pc < kPcs; pc++) {
-            if (pc == online::session_me() || since(g_pcs[pc].heard) > 15.0) continue;
+            if (pc == online::session_me() || since(g_pcs[pc].heard) > 65.0) continue;  // (online.cpp waits as long)
             const uint32_t got = std::max(g_pcs[pc].got, 1u);
             all = std::min(all, got);
             if (got < g_told_number) starts.insert(got);

@@ -27,7 +27,12 @@ recomp_func_t* g_block_break = nullptr;      // func_8011BB98(triangle, which)
 recomp_func_t* g_block_crack = nullptr;      // func_8011BD30
 recomp_func_t* g_part_place = nullptr;       // utilGetTransformSRT(Vector*, DObj*)
 
-void blocks_forget() { g_blocks.clear(), g_blocks_told.clear(); }
+std::array<std::vector<bool>, kRoomPiece + 1> g_block_groups;  // which there are (others tell numbers)
+
+void blocks_forget() {
+    g_blocks.clear(), g_blocks_told.clear();
+    for (auto& of : g_block_groups) of.clear();
+}
 
 // A triangle of the group, 0 if the room has none such, and its part of the model.
 uint32_t block_triangle(uint8_t* rdram, uint32_t which, uint32_t group, uint32_t& part) {
@@ -36,10 +41,20 @@ uint32_t block_triangle(uint8_t* rdram, uint32_t which, uint32_t group, uint32_t
     if (!halberd::game_ram(col)) return 0;
     const uint32_t triangles = word(rdram, col + 0x04), groups = word(rdram, col + 0x30), indices = word(rdram, col + 0x34);
     if (!halberd::game_ram(triangles) || !halberd::game_ram(groups) || !halberd::game_ram(indices)) return 0;
+    const uint32_t count = std::min(word(rdram, col + 0x08), 1u << 16);
+    auto& there = g_block_groups[which];
+    if (there.empty()) {
+        there.resize(1u << 16);
+        for (uint32_t t = 1; t < count && halberd::game_ram(triangles + kTriBytes * (t + 1) - 1); t++) there[half(rdram, triangles + kTriBytes * t + kTriGroup)] = true;
+    }
+    if (!there[group & 0xFFFF]) return 0;
     const uint32_t g = groups + 6 * group;
     if (!halberd::game_ram(g + 5) || half(rdram, g) == 0) return 0;
     const uint32_t index = indices + 2 * half(rdram, g + 2);
-    if (!halberd::game_ram(index + 1)) return 0;
+    if (!halberd::game_ram(index + 2 * half(rdram, g) - 1)) return 0;
+    for (uint32_t k = 0; k < half(rdram, g); k++) {
+        if (half(rdram, index + 2 * k) >= count) return 0;
+    }
     const uint32_t triangle = triangles + kTriBytes * half(rdram, index);
     if (!halberd::game_ram(triangle + kTriBytes - 1) || half(rdram, triangle + kTriGroup) != group) return 0;
     const uint32_t slot = which == kRoomPiece ? word(rdram, kRoomModelSlot) : byte_at(rdram, piece + 1);
@@ -149,7 +164,15 @@ struct PieceRan {
     uint32_t gobj, slot, proc;  // (proc 0: its update)
 };
 std::vector<PieceRan> g_pieces_ran;  // this update, in order
-void pieces_forget() { g_pieces_ran.clear(); }
+constexpr uint32_t kStepOf[] = {0x800E3050, 0x800E3210, 0x800E33D0};  // per slot: how far it went this update, for who stands on it
+constexpr uint32_t kNextOf[] = {0x800E25D0, 0x800E2790, 0x800E2950};
+struct PieceMore {
+    uint32_t slot;
+    float went[3], step[3];  // in the runs more; what its own run left
+    bool on;                 // `went` is in there now
+};
+std::vector<PieceMore> g_pieces_more;
+void pieces_forget() { g_pieces_ran.clear(), g_pieces_more.clear(); }
 
 bool moving_piece(uint8_t* rdram, uint32_t gobj, uint32_t& slot) {
     if (!halberd::online::own_games() || g.swapped || gobj == 0 || !halberd::game_ram(gobj)) return false;
@@ -191,8 +214,19 @@ struct NearPiece {
 };
 
 void piece_run_once(uint8_t* rdram, recomp_context* ctx, const PieceRan& r) {
-    const NearPiece near_one(rdram, r.slot);
-    run_object(rdram, ctx, r.original, r.gobj, r.proc != 0 ? word(rdram, r.proc + 8) : word(rdram, r.gobj + 4));
+    // (Its own run says how far that went only: those more go to it, for Kirby, and off again.)
+    const auto more = std::find_if(g_pieces_more.begin(), g_pieces_more.end(), [&](const PieceMore& m) { return m.slot == r.slot; });
+    const bool any = more != g_pieces_more.end();
+    for (int k = 0; k < 3 && any && more->on; k++) word(rdram, kStepOf[k] + 4 * r.slot) = float_bits(more->step[k]);
+    {
+        const NearPiece near_one(rdram, r.slot);
+        run_object(rdram, ctx, r.original, r.gobj, r.proc != 0 ? word(rdram, r.proc + 8) : word(rdram, r.gobj + 4));
+    }
+    for (int k = 0; k < 3 && any; k++) {
+        more->step[k] = word_float(rdram, kStepOf[k] + 4 * r.slot);
+        word(rdram, kStepOf[k] + 4 * r.slot) = float_bits(more->step[k] + more->went[k]);
+    }
+    if (any) more->on = true;
 }
 // A piece's update, or its process (`proc`), as the game runs it.
 void piece_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj, uint32_t slot, uint32_t proc) {
@@ -214,14 +248,25 @@ bool piece_lives(uint8_t* rdram, const PieceRan& r) {
 // room's here so far; `most`: the most of the other PCs in it.
 void pieces_pace(uint8_t* rdram, const recomp_context* ctx, uint32_t& ran, uint32_t updates, uint32_t most) {
     constexpr uint32_t kStands = 12, kComing = 60;  // (Kirby comes to stand; the room is only fading in: at once)
-    constexpr uint32_t kCarry = 4;                  // (what one here stands on takes it along)
+    constexpr uint32_t kCarry = 4, kRide = 900;     // (what one here stands on takes it along; not for long)
+    constexpr uint32_t kFar = 120;                  // (longer than that: at once)
     const std::vector<PieceRan> pieces = std::exchange(g_pieces_ran, {});
     const uint32_t behind = most > ran + 1 && updates >= kStands ? most - ran : 0;
     bool carries = false;
     for (int p = 0; p < kPlayers && behind != 0; p++) {
         carries = carries || (other_plays(rdram, p) && word(rdram, kGrounded + 4 * kSlotOf[p]) == 1 && ks_get(rdram, p, kStandsOn, 1) < 0x14);
     }
-    const uint32_t more = behind == 0 ? 0 : carries ? std::min({behind, 1 + behind / 10, kCarry}) : updates < kComing ? std::min(behind, 300u) : std::min({behind, 1 + behind / 10, 8u});
+    const uint32_t more = behind == 0 ? 0 : carries ? (behind > kRide ? 0 : std::min({behind, 1 + behind / 10, kCarry}))
+                          : updates < kComing ? std::min(behind, 300u) : behind > kFar ? std::min(behind, kFar) : std::min({behind, 1 + behind / 10, 8u});
+    for (const PieceMore& m : g_pieces_more) {
+        for (int k = 0; k < 3 && m.on; k++) word(rdram, kStepOf[k] + 4 * m.slot) = float_bits(m.step[k]);
+    }
+    g_pieces_more.clear();
+    std::vector<PieceMore> moved;
+    for (const PieceRan& r : pieces) {
+        if (more == 0 || std::any_of(moved.begin(), moved.end(), [&](const PieceMore& m) { return m.slot == r.slot; })) continue;
+        moved.push_back({r.slot, {word_float(rdram, kNextOf[0] + 4 * r.slot), word_float(rdram, kNextOf[1] + 4 * r.slot), word_float(rdram, kNextOf[2] + 4 * r.slot)}, {}, false});
+    }
     for (uint32_t n = 0; n < more; n++) {
         for (const PieceRan& r : pieces) {
             if (!piece_lives(rdram, r)) continue;
@@ -230,5 +275,9 @@ void pieces_pace(uint8_t* rdram, const recomp_context* ctx, uint32_t& ran, uint3
             piece_run_once(rdram, &call, r);
         }
     }
+    for (PieceMore& m : moved) {
+        for (int k = 0; k < 3; k++) m.went[k] = word_float(rdram, kNextOf[k] + 4 * m.slot) - m.went[k];
+    }
+    g_pieces_more = std::move(moved);
     ran += 1 + more;
 }
