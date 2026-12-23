@@ -113,6 +113,8 @@ std::mutex g_mutex;
 std::array<Pc, kPcs> g_pcs;
 Place g_own;
 uint32_t g_luck = 0;  // of this PC's run of Boss Battles
+uint8_t g_runs = 0;   // how many of them there were, of any PC
+Clock::time_point g_room_since{};  // when this PC came to g_own
 bool g_there = false;  // this PC's Kirbys are in a level
 std::atomic<bool> g_here{false};
 // The room all have to be in. The host says which: where the first of those in it
@@ -545,7 +547,7 @@ void say_where(const Place& own) {
     std::unique_lock lock(g_mutex);
     const Place t = g_target;
     const bool on = g_target_on && online::session_me() == 0;
-    o.u32(g_run), o.u32(g_told_number), o.u32(++number), o.u32(g_luck);
+    o.u32(g_run), o.u32(g_told_number), o.u32(++number), o.u32(g_luck), o.u8(g_runs);
     o.u8(own.entrance), o.u8((g_said_door ? 1 : 0) | (g_said_goal ? 2 : 0));
     o.u8(g_finish.number), o.u8(g_finish.result), o.u8(g_finish.world), o.u8(g_finish.level);
     o.u8(on ? 1 : 0), o.u8(t.world), o.u8(t.level), o.u16(t.room), o.u8(t.entrance);
@@ -702,6 +704,10 @@ void frame(uint8_t* rdram, recomp_context* ctx) {
     static bool door = false;
     const bool moved = own != last;
     if (moved) {
+        {
+            std::lock_guard lock(g_mutex);
+            g_room_since = Clock::now();
+        }
         const bool pulled = std::exchange(g_pulled, false);
         door = result == 2 && last.state == kInLevel && !pulled;
         result = 1;
@@ -890,8 +896,8 @@ bool hear(Message& message) {
     if (g_heard.empty()) return false;
     message = std::move(g_heard.front().message);
     // (Now: it may have come while this room was loaded. What waited longer, on
-    // a map or the title, is not for who comes into the room only now.)
-    message.here = g_there && same_room(g_heard.front().at, g_own) && since(g_heard.front().came) < 3.0;
+    // a map or the title, is not for who came into the room only then.)
+    message.here = g_there && same_room(g_heard.front().at, g_own) && g_heard.front().came > g_room_since - std::chrono::seconds(3);
     message.world = g_heard.front().at.world, message.level = g_heard.front().at.level;
     g_heard.pop_front();
     return true;
@@ -947,6 +953,7 @@ void take(int pc, const uint8_t* data, size_t size) {
     Pc& other = g_pcs[pc];
     if (kind == kWhere) {
         const uint32_t run = in.u32(), told = in.u32(), where = in.u32(), luck = in.u32();
+        const uint8_t runs = static_cast<uint8_t>(in.u8());
         if (!in.ok) return;
         if (run != other.run) {  // new here (or its HALBERD was started again): what was told before is not for this one
             if (other.run != 0 && run == other.run_before) return;  // (an old one, late)
@@ -981,6 +988,7 @@ void take(int pc, const uint8_t* data, size_t size) {
         if (!in.ok) return;
         other.where = where;
         other.luck = luck;
+        if (static_cast<int8_t>(runs - g_runs) > 0 && other.place.state != kBattles) g_runs = runs;
         other.got = std::max(other.got, got);
         if (pc == 0) g_target = t, g_target_on = on;
         other.door = (how & 1) != 0;
@@ -1089,14 +1097,13 @@ void gone(int pc) {
 }
 
 uint32_t battle_luck() {
-    static uint32_t runs = 0;
     std::lock_guard lock(g_mutex);
-    runs++;
+    g_runs++;
     for (int pc = 0; pc < kPcs; pc++) {
         const Pc& p = g_pcs[pc];
         if (pc != online::session_me() && p.luck != 0 && p.place.state == kBattles && since(p.heard) < 3.0) return g_luck = p.luck;
     }
-    uint32_t h = (online::session_seed() ^ runs * 0x9E3779B1u) * 0x85EBCA6Bu;
+    uint32_t h = (online::session_seed() ^ g_runs * 0x9E3779B1u) * 0x85EBCA6Bu;
     h ^= h >> 15;
     return g_luck = h | 1u;
 }

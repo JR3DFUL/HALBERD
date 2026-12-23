@@ -61,9 +61,11 @@ struct Thing {
 struct ThingsOf {  // a PC's
     uint64_t seen = 0, here = 0;
     int fresh = 0;
+    uint16_t number = 0;  // its last kSayThings
 };
 Thing g_things[kThings];
 ThingsOf g_things_of[halberd::online::kSeats];
+uint16_t g_says = 0;  // kSayThings sent
 std::deque<ThingHit> g_piece_hits[kSlots];  // for what is in no list (a boss's pieces), by slot
 void piece_hit(uint32_t slot, uint8_t result, float damage) {
     ThingHit h;
@@ -323,10 +325,21 @@ void things_hear(uint8_t* rdram, const recomp_context* ctx, uint8_t what, Reads&
         return;
     }
     ThingsOf& of = g_things_of[pc];
+    if (Reads ahead = in; true) {  // (an older one that comes late says nothing new)
+        ahead.real(), ahead.u8(), ahead.u8(), ahead.u16();
+        const uint16_t number = static_cast<uint16_t>(ahead.u16());
+        if (!ahead.ok || (of.fresh > 0 && static_cast<int16_t>(number - of.number) <= 0)) return;
+        of.number = number;
+    }
     const float off = std::max(0.0f, in.real());
     const bool down = in.u8() != 0;
     // (A fight may have several bars. One that is further on there is beaten there.)
     const int8_t ahead = static_cast<int8_t>(in.u8() - g_boss_bars);
+    if (const uint16_t fight = static_cast<uint16_t>(in.u16()); in.ok && fight != g_fight_of[pc]) {
+        g_fight_of[pc] = fight;
+        g_boss_applied[pc] = 0.0f, g_elements_applied[pc] = {};
+    }
+    in.u16();  // (its number)
     g_boss_theirs[pc] = ahead == 0 ? off : 0.0f;
     const bool was = std::exchange(g_boss_down[pc], ahead == 0 ? down : ahead > 0);
     if (g_trace && was != g_boss_down[pc]) fprintf(stdout, "[halberd] co-op trace: boss: PC %d says down %d, bars %d ahead of %u\n", pc + 1, down, ahead, g_boss_bars);
@@ -438,7 +451,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
     bool all = true, any = false;
     for (int pc = 0; pc < halberd::online::kSeats; pc++) {
         ThingsOf& o = g_things_of[pc];
-        if (!halberd::visitors::in_my_room(pc)) o = {}, g_boss_theirs[pc] = g_boss_applied[pc] = 0.0f, g_boss_down[pc] = false, g_elements_theirs[pc] = g_elements_applied[pc] = {};
+        if (!halberd::visitors::in_my_room(pc)) o = {}, g_boss_down[pc] = false;  // (what it did counts, and is not forgotten: it may only not be heard)
         else any = true, all = all && o.fresh > 0;
         if (o.fresh > 0) o.fresh--;
     }
@@ -531,7 +544,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     bool down = false;
     const float taken_off = boss_own(rdram, down);
-    b.u8(kSayThings).real(taken_off).u8(down ? 1 : 0).u8(g_boss_bars);
+    b.u8(kSayThings).real(taken_off).u8(down ? 1 : 0).u8(g_boss_bars).u16(g_fight).u16(++g_says);
     b.u8(g_elements.gobj != 0 ? kElements : 0);
     for (uint32_t e = 0; e < kElements && g_elements.gobj != 0; e++) b.u8(std::min(g_elements.own[e], 255));
     b.u32(static_cast<uint32_t>(seen >> 32)).u32(static_cast<uint32_t>(seen)).u8(told);

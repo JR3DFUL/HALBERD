@@ -225,32 +225,38 @@ void around_entrance(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origina
     original(rdram, ctx);
 }
 
-// Whether the game has such a file (a number from another PC): rom_files.hpp's tables.
-bool file_there(uint8_t* rdram, uint32_t id, halberd::rom_files::Kind kind) {
+// How large such a file is (a number from another PC), 0: none. rom_files.hpp's tables.
+uint32_t file_size(uint8_t* rdram, uint32_t id, halberd::rom_files::Kind kind) {
     const uint32_t bank = id >> 16, number = id & 0xFFFF, step = kind == halberd::rom_files::kModels ? 8 : 4;
-    if (bank >= halberd::rom_files::kBanks) return false;
+    if (bank >= halberd::rom_files::kBanks) return 0;
     const uint32_t header = word(rdram, halberd::rom_files::kTable + 4 * bank);
-    if (!halberd::game_ram(header) || !halberd::game_ram(header + 0x1C)) return false;
+    if (!halberd::game_ram(header) || !halberd::game_ram(header + 0x1C)) return 0;
     const uint32_t from = word(rdram, header + 8 * kind), to = word(rdram, header + 8 * (kind + 1)), at = from + step * number;
-    if (!halberd::game_ram(at) || !halberd::game_ram(at + 4) || (to > from && at + 4 >= to)) return false;
+    if (!halberd::game_ram(at) || !halberd::game_ram(at + 4) || (to > from && at + 4 >= to)) return 0;
     const uint32_t start = word(rdram, at), end = word(rdram, at + 4);
-    return end > start && end - start < 0x100000;
+    return end > start && end - start < 0x100000 ? end - start : 0;
 }
+bool file_there(uint8_t* rdram, uint32_t id, halberd::rom_files::Kind kind) { return file_size(rdram, id, kind) != 0; }
 
 void stand_anims(uint8_t* rdram, const recomp_context* ctx, const Stand& st) {
+    constexpr uint32_t kLeft = 0x4000;  // for the game's own
     for (uint32_t k = 0; k < st.is.of.anim_count; k++) {
         const auto [anim, time] = st.is.of.anims[k];
-        if (file_there(rdram, anim, halberd::rom_files::kAnimations)) call(rdram, ctx, g_anim_set, anim, time);
+        const uint32_t size = file_size(rdram, anim, halberd::rom_files::kAnimations);
+        if (size != 0 && pool_room(rdram, 2) >= size + 0x20 + kLeft) call(rdram, ctx, g_anim_set, anim, time);
     }
 }
 
+bool g_making_stand = false;
 void stand_made(uint8_t* rdram, const recomp_context* ctx, Stand& st) {
+    g_making_stand = true;
     const uint32_t saved = word(rdram, kOmCurrentObj);
     word(rdram, kOmCurrentObj) = word(rdram, kGObjOf + 4 * st.slot);
     const MadeOf& m = st.is.of;
     call(rdram, ctx, g_set_model, m.model, m.draw, m.link);
     stand_anims(rdram, ctx, st);
     word(rdram, kOmCurrentObj) = saved;
+    g_making_stand = false;
     if (const uint32_t model = word(rdram, kModelOf + 4 * st.slot); halberd::game_ram(model)) word(rdram, model - 4)++;  // (kept until the room's end)
 }
 
@@ -300,7 +306,9 @@ void show_stands(uint8_t* rdram, const recomp_context* ctx) {
             st.gobj &= ~3u;
             const uint32_t saved = word(rdram, kOmCurrentObj);
             word(rdram, kOmCurrentObj) = st.gobj;
+            g_making_stand = true;
             stand_anims(rdram, ctx, st);
+            g_making_stand = false;
             word(rdram, kOmCurrentObj) = saved;
         }
         float gap = 0.0f;
@@ -322,6 +330,23 @@ void show_stands(uint8_t* rdram, const recomp_context* ctx) {
     }
 }
 
+// func_800A8358(size | pool): the game's own files come first. It would look for
+// room with no end: before that, every stand-in goes.
+void around_pool_take(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (!g_making_stand && !g_stands.empty() && g_despawn != nullptr && things_on(rdram)) {
+        const uint32_t asked = static_cast<uint32_t>(ctx->r4), pool = asked & 3, need = ((asked - pool + 0xC) & ~0xFu) + 0x10;
+        if (pool_room(rdram, pool) < need) {
+            const recomp_context before = *ctx;
+            for (Stand& st : g_stands) {
+                if (stand_there(rdram, st)) call(rdram, &before, g_despawn, st.slot);
+                st.slot = st.gobj = 0, st.fresh = 0;
+            }
+            if (g_trace) fprintf(stdout, "[halberd] co-op trace: shows: all gone, the game needs %X of pool %u\n", need, pool);
+        }
+    }
+    original(rdram, ctx);
+}
+
 // Once an update (others_frame). `on`: in a room, playing.
 void shows_frame(uint8_t* rdram, const recomp_context* ctx, bool on) {
     static uint32_t room = ~0u, updates = 0;
@@ -329,6 +354,8 @@ void shows_frame(uint8_t* rdram, const recomp_context* ctx, bool on) {
         room = on ? g_things_room : ~0u;
         for (const Stand& st : g_stands) {
             if (st.is.itself) halberd::visitors::in_form(st.pc, st.is.pad, false);
+            // (At a level's end its room is still in the picture.)
+            if (!on && g_despawn != nullptr && word(rdram, kGObjOf) != 0 && stand_there(rdram, st)) call(rdram, ctx, g_despawn, st.slot);
         }
         g_stands.clear();
         if (!on) return;

@@ -440,6 +440,8 @@ bool give_place(int pc, int pad, const Person& look) {  // (locked)
     p.pc = pc;
     p.pad = pad;
     p.ping = g.people[pc].ping;
+    int& count = pc == g.me ? g.count : g.links[pc].count;  // (asked for: not one that only lies there)
+    count = std::max(count, pad + 1);
     p.from = static_cast<uint32_t>(from);
     if (pc == g.me) g_local[at] = pad;
     say(p.name + " joined as player " + std::to_string(at + 1));
@@ -660,7 +662,7 @@ void take_join(Reader& r, const Address& from) {  // (locked) the host
         }
         for (int p = 1; p < kSeats; p++) {  // (it was on its way in, and starts over)
             const Link& l = g.links[p];
-            if (g.people[p].here && g.people[p].pc == p && l.joins && l.name == name && l.address.ip == from.ip && ms_since(l.heard) > 3000) drop(p, "starts over");
+            if (g.people[p].here && g.people[p].pc == p && l.joins && l.name == name && l.address.ip == from.ip && ms_since(l.heard) > (l.full ? 45000 : 3000)) drop(p, "starts over");  // (full: its HALBERD is starting)
         }
         if (const std::string why = seat_pc(nonce, name, count, wide, from); !why.empty()) return refuse(from, why);
         if (playing()) {  // (a game each: right into it)
@@ -1211,6 +1213,7 @@ void run(bool open) {
                 std::lock_guard lock{g.mutex};
                 fill_session(p);
                 p.set("next_token", std::to_string(g.token));
+                p.set("seed", std::to_string(g_session.seed));  // (the game that goes on)
                 g.late_pack = to_bytes(p);
                 if (g.late_pack.size() > kPartSize * kMostParts) g.late_pack.clear();
             }
@@ -1403,6 +1406,7 @@ void fill_session(Pack& p) {  // (locked)
             p.set("color_name" + number, g.people[i].color_name);
             p.set("color_line" + number, g.people[i].color_line);
         }
+        if (g.people[i].pc == i) p.set("count" + number, std::to_string(i == g.me ? g.count : g.links[i].count));
         if (i == 0 || g.people[i].pc != i) continue;
         wide = std::max(wide, g.links[i].wide);
         const int ping = g.links[i].ping;
@@ -1431,6 +1435,12 @@ void start() {
     if (to_bytes(p).size() + 8192 > kPartSize * kMostParts) {  // (fill_session adds a little)
         g.note = "Your cheats and colors are too large to send.";
         return;
+    }
+    for (int i = 0; i < kPeople && playing() && shared_game(); i++) {  // (who pressed anything plays: that place is not free)
+        const Person& who = g.people[i];
+        if (!who.here || std::none_of(g.inputs[i].begin(), g.inputs[i].end(), [](const StepInput& in) { return in.buttons != 0; })) continue;
+        int& count = who.pc == g.me ? g.count : g.links[who.pc].count;
+        count = std::max(count, who.pad + 1);
     }
     for (const Waiting& w : std::exchange(g.waiting_room, {})) {  // (they come in now)
         if (ms_since(w.heard) < 3000 && seat_pc(w.nonce, w.name, w.count, w.wide, w.address).empty()) g.tell = true;
@@ -1512,6 +1522,7 @@ void session_begin() {
         g.people[p].here = s.pack.get("gone" + std::to_string(p)).empty();
         const std::string pc = s.pack.get("pc" + std::to_string(p));
         g.people[p].pc = pc.empty() ? p : std::clamp(std::atoi(pc.c_str()), 0, kSeats - 1);
+        if (const std::string count = s.pack.get("count" + std::to_string(p)); !count.empty()) (p == g.me ? g.count : g.links[p].count) = std::clamp(std::atoi(count.c_str()), 1, kPeople);
         g.people[p].color = std::atoi(s.pack.get("color" + std::to_string(p)).c_str());
         g.people[p].color_name = clean_color(s.pack.get("color_name" + std::to_string(p)));
         g.people[p].color_line = clean_color(s.pack.get("color_line" + std::to_string(p)), 100);

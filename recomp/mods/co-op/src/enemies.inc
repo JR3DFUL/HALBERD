@@ -799,6 +799,17 @@ struct BossShared {
 BossShared g_boss_shared;
 std::array<float, halberd::online::kSeats> g_boss_theirs{}, g_boss_applied{};  // by PC, as it says; as taken off here
 std::array<bool, halberd::online::kSeats> g_boss_down{};
+// Which fight what a PC says is of: another number each time its count begins
+// anew. As long as it is the same, nothing of it is taken off twice, also not
+// after it was not heard of for a while, or if an older message comes late.
+uint16_t g_fight = 0;
+std::array<uint16_t, halberd::online::kSeats> g_fight_of{};
+void fight_begins() {
+    static std::mt19937 any{std::random_device{}()};
+    uint16_t next = g_fight;
+    while (next == g_fight || next == 0) next = static_cast<uint16_t>(any());
+    g_fight = next;
+}
 constexpr uint32_t kHudBossPips = 0x800D6E94;  // what the bar shows, of 30
 void piece_hit(uint32_t slot, uint8_t result, float damage);  // ("things")
 size_t pieces_waiting(uint32_t slot);
@@ -929,6 +940,7 @@ void elements_shared(uint8_t* rdram) {
         s = {};
         s.gobj = g_boss_join.gobj;
         g_elements_applied = {};
+        fight_begins();
         for (uint32_t e = 0; e < kElements; e++) s.last[e] = hits(e);
     }
     int gone = 0;
@@ -937,7 +949,7 @@ void elements_shared(uint8_t* rdram) {
         s.last[e] = hits(e);  // (more: another player)
         for (size_t pc = 0; pc < g_elements_theirs.size(); pc++) {
             s.due[e] += std::max(0, g_elements_theirs[pc][e] - g_elements_applied[pc][e]);
-            g_elements_applied[pc][e] = g_elements_theirs[pc][e];
+            g_elements_applied[pc][e] = std::max(g_elements_applied[pc][e], g_elements_theirs[pc][e]);
         }
         if (hits(e) <= 0) s.due[e] = 0;
         if (s.due[e] <= 0 || e == word(rdram, kElementNow)) continue;
@@ -967,7 +979,7 @@ void around_element_hit(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
     const uint32_t gobj = word(rdram, kOmCurrentObj), e = word(rdram, kElementNow);
     if (gobj == 0 || s.gobj != gobj || e >= kElements || !halberd::online::own_games()) return;
     const int32_t result = static_cast<int32_t>(ctx->r2);
-    if (result == 1 || result == 2 || static_cast<int32_t>(word(rdram, kElementHits + 4 * e)) <= 0) return;
+    if (result == 1 || result == 2 || (!s.beaten && static_cast<int32_t>(word(rdram, kElementHits + 4 * e)) <= 0)) return;
     // (Test aid, as in update_boss_shared: a hit of here.)
     static const int often = std::getenv("HALBERD_COOP_TEST_BOSS_HIT") != nullptr ? std::atoi(std::getenv("HALBERD_COOP_TEST_BOSS_HIT")) : 0;
     static int n = 0;
@@ -1009,7 +1021,7 @@ void update_boss_shared(uint8_t* rdram) {
         const bool grew = s.gobj == g_boss_join.gobj && s.bars == g_boss_bars;
         s.bars = g_boss_bars;
         s.gobj = g_boss_join.gobj, s.most = most, s.last = hp;
-        if (!grew) s.own = s.coming = s.owed = 0.0f, s.down_for = 0, g_boss_applied = {};
+        if (!grew) s.own = s.coming = s.owed = 0.0f, s.down_for = 0, g_boss_applied = {}, fight_begins();
     }
     if (hp < s.last) {
         const float lost = s.last - hp, theirs = std::min(lost, s.coming);
@@ -1035,7 +1047,7 @@ void update_boss_shared(uint8_t* rdram) {
     bool down = false;
     for (size_t pc = 0; pc < g_boss_theirs.size(); pc++) {
         if (g_boss_theirs[pc] > g_boss_applied[pc]) by += g_boss_theirs[pc] - g_boss_applied[pc];
-        g_boss_applied[pc] = g_boss_theirs[pc];
+        g_boss_applied[pc] = std::max(g_boss_applied[pc], g_boss_theirs[pc]);
         down = down || g_boss_down[pc];
     }
     s.down_for = down ? s.down_for + 1 : 0;
