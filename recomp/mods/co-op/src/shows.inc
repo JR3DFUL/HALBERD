@@ -62,6 +62,9 @@ void around_model_drawn(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
 void around_object_gone(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     g_made_of.erase(gobj != 0 ? gobj : word(rdram, kOmCurrentObj));
+    for (Seed& s : g_seeds) {
+        if (s.gobj == (gobj != 0 ? gobj : word(rdram, kOmCurrentObj))) s = {};
+    }
     original(rdram, ctx);
 }
 // Of Kirby's forms (func_80122F08) the game keeps the last three it had loaded,

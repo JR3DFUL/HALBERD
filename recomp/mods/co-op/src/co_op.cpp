@@ -225,6 +225,7 @@ constexpr uint32_t kPanelX[2] = {228, 264};
 // it; its halves meet at line 23, the panels' middle.
 constexpr uint32_t kBoxX = 220, kBoxY = 0, kBoxW = 76, kBoxH = 47, kBoxMiddle = 23;
 constexpr uint32_t kModelOf = 0x800DF4D0;  // gSegment4StartArray: per slot, its model
+constexpr uint32_t kModelSpecOf = 0x800E02D0;  // D_800E02D0, per slot: the model func_800A9864 set
 
 // The parts, in order (each uses the ones before).
 #include "state.inc"

@@ -1490,7 +1490,15 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
 // partner's slot its parent). `next`: what the object manager's call
 // returns (the next object or process in its list), which it walks on
 // with; a call left out returns it.
+struct Luck {  // the same random numbers for it on every PC ("things")
+    Luck(uint8_t* mem, uint32_t gobj);
+    ~Luck();
+    uint8_t* rdram;
+    uint32_t slot = kSlots, saved = 0;
+    uint16_t saved_soft = 0;
+};
 void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj, uint32_t next) {
+    const Luck luck(rdram, gobj);
     auto skip = [&] { ctx->r2 = static_cast<gpr>(static_cast<int32_t>(next)); };
     if (g.stutter > 0 || smooch_holds(gobj) || far_holds(gobj)) {  // the moment's freeze when a Kirby goes down; a kiss (smooch)
         skip();

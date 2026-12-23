@@ -648,7 +648,7 @@ constexpr uint32_t kFlybackDraw = 0x2B, kFlybackDrawArg = 0x10;  // (func_800AF9
 constexpr float kFlybackScale = 0.8f;        // as spat (held up, 1.0: D_801C7EA4_ovl7)
 constexpr float kFlybackSpin = 0.3f;         // radians a frame in the picture (flyback_star_face)
 constexpr uint32_t kNoProcess = 0x800B1878;  // objSleepForever: sleeps for good
-constexpr uint32_t kModelSpecOf = 0x800E02D0;  // D_800E02D0, per slot: the model func_800A9864 set
+
 constexpr uint32_t kObjFlags = 0x800DD8D0;   // D_800DD8D0, per slot
 constexpr uint32_t kNoUpdate = 8, kNoMove = 4;
 constexpr uint32_t kTurnY = 0x800E41D0, kTurnX = 0x800E4010, kTurnZ = 0x800E4390;  // gEntitiesAngle*Array

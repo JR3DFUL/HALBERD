@@ -117,6 +117,48 @@ uint32_t thing_of(uint8_t* rdram, uint32_t slot) {
     const uint32_t i = byte_at(rdram, kThingOf + slot);
     return i < thing_count(rdram) ? i : kThings;
 }
+// What a thing does by chance (which move a boss makes next, which way an enemy
+// goes) is the same on every PC: it has random numbers of its own, that begin
+// with what it is, and what it makes goes on from there. (Two are apart once
+// they were hit at different moments: no more than that.)
+constexpr uint32_t kRandomSeed = 0x8003E324;  // mathRNGSeed
+constexpr uint32_t kSoftSeed = 0x8003E320;    // mathDetRNGSeed, u16: where in its list of numbers
+struct Seed {
+    uint32_t gobj = 0, now = 0, made = 0;
+    uint16_t soft = 0;
+};
+std::array<Seed, kSlots> g_seeds;
+
+uint32_t mix(uint32_t a, uint32_t b) {
+    uint32_t h = (a ^ b * 0x9E3779B1u) * 0x85EBCA6Bu;
+    h ^= h >> 13;
+    h *= 0xC2B2AE35u;
+    return (h ^ h >> 16) | 1u;
+}
+Luck::Luck(uint8_t* mem, uint32_t gobj) : rdram(mem) {
+    if (!things_on(rdram) || g_things_room == ~0u || gobj == 0) return;
+    const uint32_t at = word(rdram, gobj + kGObjObjId);
+    if (at == 0 || at >= kSlots) return;
+    Seed& s = g_seeds[at];
+    if (s.gobj != gobj) s = {gobj};
+    if (s.now == 0) {
+        const uint32_t parent = word(rdram, kParentOf + 4 * at);
+        if (const uint32_t i = thing_of(rdram, at); i < kThings) s.now = mix(mix(g_things_room, i), g_things[i].life);
+        else if (parent < kSlots && parent != 0 && g_seeds[parent].now != 0 && g_seeds[parent].gobj == word(rdram, kGObjOf + 4 * parent)) s.now = mix(g_seeds[parent].now, ++g_seeds[parent].made);
+        if (s.now == 0) return;
+        s.soft = s.now >> 7 & 0x3FF;
+    }
+    slot = at;
+    saved = std::exchange(word(rdram, kRandomSeed), s.now);
+    saved_soft = std::exchange(half(rdram, kSoftSeed), s.soft);
+}
+Luck::~Luck() {
+    if (slot == kSlots) return;
+    g_seeds[slot].now = word(rdram, kRandomSeed) == 0 ? 1 : word(rdram, kRandomSeed);
+    word(rdram, kRandomSeed) = saved;
+    g_seeds[slot].soft = half(rdram, kSoftSeed);
+    half(rdram, kSoftSeed) = saved_soft;
+}
 uint32_t current_slot(uint8_t* rdram) {
     const uint32_t cur = word(rdram, kOmCurrentObj);
     return cur != 0 ? word(rdram, cur + kGObjObjId) : 0;
@@ -445,6 +487,19 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
                 things_say("came from another PC", i);
             }
         }
+    }
+    if (static const bool moves = std::getenv("HALBERD_BOSS_TRACE") != nullptr; moves) {
+        static uint32_t was[kThings], since_came = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t slot = g_things[i].slot;
+            if (slot == 0 || word(rdram, kJobKind + 4 * slot) != kBossJob) continue;
+            const uint32_t now = mix(mix(word(rdram, 0x800DDC50 + 4 * slot), word(rdram, kModelSpecOf + 4 * slot)), word(rdram, 0x800DDE10 + 4 * slot));
+            if (std::exchange(was[i], now) != now || since_came % 50 == 0) {
+                fprintf(stdout, "[halberd] boss: %u: %u %X %X %X at %.0f %.0f\n", since_came, i, word(rdram, 0x800DDC50 + 4 * slot), word(rdram, 0x800DDE10 + 4 * slot), word(rdram, kModelSpecOf + 4 * slot),
+                        word_float(rdram, kPosX + 4 * slot), word_float(rdram, kPosY + 4 * slot));
+            }
+        }
+        since_came += n != 0;
     }
     static uint32_t updates = 0;
     if (g_trace && updates % 60 == 0) {
