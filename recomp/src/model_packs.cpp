@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <set>
 #include <mutex>
 
 #include "librecomp/game.hpp"
@@ -39,6 +40,7 @@ struct Set {
 
 std::mutex g_mutex;  // these
 std::map<std::string, std::string> g_problems;
+std::set<std::string> g_with;  // the packs whose models are used
 Set g_ready;
 bool g_new = false;
 
@@ -109,6 +111,7 @@ void halberd::model_packs::load(const std::vector<sound_packs::Source>& packs) {
     Tables tables;
     Set set;
     std::map<std::string, std::string> problems;
+    std::set<std::string> with;
     const bool known = tables.read(rom, kUsaTableRom, kTable);
     for (const auto& [id, from] : use) {
         const auto& [pack, file] = from;
@@ -130,9 +133,11 @@ void halberd::model_packs::load(const std::vector<sound_packs::Source>& packs) {
         set.data.resize(at);
         set.data.insert(set.data.end(), bytes.begin(), bytes.end());
         set.models.push_back({id, at, uint32_t(bytes.size())});
+        with.insert(pack->name);
     }
     std::lock_guard lock(g_mutex);
     g_problems = std::move(problems);
+    g_with = std::move(with);
     g_ready = std::move(set);
     g_new = true;
 }
@@ -141,6 +146,11 @@ std::string halberd::model_packs::problem(const std::string& pack) {
     std::lock_guard lock(g_mutex);
     const auto it = g_problems.find(pack);
     return it == g_problems.end() ? "" : it->second;
+}
+
+bool halberd::model_packs::any(const std::string& pack) {
+    std::lock_guard lock(g_mutex);
+    return g_with.count(pack) != 0;
 }
 
 void halberd::model_packs::boot(uint32_t at) { g_room = at; }

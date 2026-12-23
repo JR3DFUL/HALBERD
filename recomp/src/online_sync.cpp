@@ -11,6 +11,7 @@
 // HALBERD_SYNC_TEST=<players>:<seed>:<file> plays made-up input, a function of
 // the update alone, and writes what the game's variables hold at each update
 // (hashes of kParts): two runs' files are the same as far as the game is.
+// HALBERD_SYNC_JOIN (Test::joins): one more player on this PC for a while.
 
 #include "online_sync.hpp"
 
@@ -21,6 +22,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 extern "C" void yield_self_1ms(uint8_t* rdram);  // ultramodern: lets the game's other threads go on
@@ -41,6 +43,9 @@ struct Test {
     int players = 0;
     uint32_t seed = 0;
     FILE* out = nullptr;
+    int joins = 0;  // HALBERD_SYNC_JOIN=<which of this PC's players>:<step>:<step they leave at>
+    uint32_t from = 0, to = 0;
+    bool there(int local, uint32_t step) const { return joins != local || (step >= from && step < to); }
 };
 Test& test() {
     static Test t = [] {
@@ -48,6 +53,7 @@ Test& test() {
         char file[512] = "";
         if (const char* e = std::getenv("HALBERD_SYNC_TEST"); e != nullptr && std::sscanf(e, "%d:%u:%511s", &t.players, &t.seed, file) == 3) {
             t.out = std::fopen(file, "wb");
+            if (const char* j = std::getenv("HALBERD_SYNC_JOIN"); j != nullptr) std::sscanf(j, "%d:%u:%u", &t.joins, &t.from, &t.to);
         }
         return t;
     }();
@@ -55,6 +61,7 @@ Test& test() {
 }
 
 StepInputs g_now;
+uint32_t g_seen = 0;  // who was there at some step, a bit each
 std::array<uint16_t, 4> g_held{};
 std::array<int, 4> g_long{};
 uint32_t g_step = 0;
@@ -73,6 +80,25 @@ uint32_t sum_of(uint8_t* rdram) {
     return h;
 }
 
+// This PC's other players: START on a controller with no place asks for one, and
+// the place goes back a while after its controller did.
+void others_here(const Test& t, const StepInputs& own, const bool (&has)[4]) {
+    constexpr int kGivenBack = 30 * 60;  // steps
+    static std::array<int, 4> away{};
+    static std::array<bool, 4> held{};
+    for (int i = 1; i < 4; i++) {
+        if (has[i]) {
+            away[i] = own[i].here ? 0 : away[i] + 1;
+            if (away[i] == (t.out != nullptr ? 60 : kGivenBack)) player_gone(i);
+            held[i] = true;
+            continue;
+        }
+        const bool start = t.out != nullptr ? t.joins == i && t.there(i, g_step) : (input_own(i).buttons & 0x1000) != 0;
+        if (start && !std::exchange(held[i], start)) want_player(i);
+        held[i] = start;
+    }
+}
+
 uint32_t mix(uint32_t v) {
     v = (v ^ (v >> 16)) * 0x45D9F3Bu;
     v = (v ^ (v >> 16)) * 0x45D9F3Bu;
@@ -85,7 +111,7 @@ StepInputs made_up(const Test& t, uint32_t step, uint32_t state) {
         if (step % 40 < 4) in[0].buttons = state == 10 ? 0x1000 : 0x8000;
         return in;
     }
-    for (int p = 0; p < t.players; p++) {
+    for (int p = 0; p < (in_session() ? 4 : t.players); p++) {
         const uint32_t r = mix(mix(t.seed * 31 + p) + step / 20);
         uint16_t b = 0;
         if (r % 100 < 55) b |= 0x0100;
@@ -126,7 +152,7 @@ void record(uint8_t* rdram, const Test& t) {
 
 bool in_step() { return in_session() || test().out != nullptr; }
 StepInput step_input(int player) { return player >= 0 && player < 4 ? g_now[player] : StepInput{}; }
-uint32_t step_players() { return in_session() ? session_players() : (1u << test().players) - 1u; }
+uint32_t step_players() { return in_session() ? session_players() | g_seen : (1u << test().players) - 1u; }
 uint32_t step_chance() {
     static uint32_t n = 0;
     return mix(session_seed() + g_step * 64 + n++);
@@ -143,10 +169,17 @@ void around_pads(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
         // (HALBERD_SYNC_TEST too: each PC plays its own player's.)
         StepInputs own;
         const StepInputs made = t.out != nullptr ? made_up(t, g_step, state) : StepInputs{};
+        bool has[4] = {};
         for (int p = 0; p < 4; p++) {
-            if (const int local = session_local(p); local >= 0) own[local] = t.out != nullptr ? made[p] : input_own(local);
+            const int local = session_local(p);
+            if (local < 0) continue;
+            has[local] = true;
+            own[local] = t.out != nullptr ? made[p] : input_own(local);
+            own[local].here = local == 0 || (t.out != nullptr ? t.there(local, g_step) : input_own_plugged(local));
         }
+        others_here(t, own, has);
         g_now = take_step(g_step, own, yield_self_1ms, rdram);
+        for (int p = 0; p < 4; p++) g_seen |= g_now[p].here ? 1u << p : 0;
     } else {
         g_now = made_up(t, g_step, state);
     }

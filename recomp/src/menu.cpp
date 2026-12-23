@@ -32,6 +32,7 @@
 
 #include "asset_dump.hpp"
 #include "asset_packs.hpp"
+#include "model_packs.hpp"
 #include "button_icons.hpp"
 #include "halberd.hpp"
 #include "native_mods.hpp"
@@ -453,11 +454,11 @@ private:
 
 // `restart`: the setting takes effect the next time HALBERD starts.
 // Small, after what it is about: a change is for the next start.
-void restart_tag() {
+void restart_tag(const char* when = "Restart") {
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
     ImGui::PushFont(nullptr, ImGui::GetFontSize() * 0.75f);
-    ImGui::TextUnformatted("Restart");
+    ImGui::TextUnformatted(when);
     ImGui::PopFont();
     ImGui::PopStyleColor();
 }
@@ -1313,10 +1314,10 @@ void page_cheats() {
 void japanese_entry() {
     halberd::Settings& s = halberd::settings_for_menu();
     const std::pair<const char*, bool*> parts[] = {
-        {"HUD", &s.japanese_hud}, {"Items", &s.japanese_items}, {"Text", &s.japanese_text}, {"Title", &s.japanese_title}};
+        {"HUD Style 4", &s.japanese_hud}, {"Rice Ball Replaces Sandwich", &s.japanese_items}, {"Text", &s.japanese_text}, {"Title", &s.japanese_title}};
     const bool ready = halberd::japanese_ready();
     bool on = ready && std::any_of(std::begin(parts), std::end(parts), [](const auto& p) { return *p.second; });
-    if (entry("Japanese Version", on, ready ? " " : "Needs its ROM", ready, false, true)) {
+    if (entry("Japanese Version", on, ready ? " " : "ROM Missing", ready, false, true)) {
         for (const auto& [name, part] : parts) *part = on;
     }
     const bool shown = fold("japanese");
@@ -1328,6 +1329,7 @@ void japanese_entry() {
         ImGui::BeginDisabled(!ready);
         ImGui::Checkbox("##on", part);
         ImGui::EndDisabled();
+        if (part == &s.japanese_items && ready) restart_tag("Next Level");
         ImGui::PopID();
     }
     sub_row("Japanese ROM", true);
@@ -1354,6 +1356,7 @@ void page_assets() {
             ImGui::PushID(p.name.c_str());
             bool on = p.on;
             if (entry(p.name.c_str(), on, " ")) ha::set_on(p.name, on);
+            if (p.on && halberd::model_packs::any(p.name)) restart_tag("Models: Next Level");
             if (p.on) {
                 problem_line(p.problem);
                 if (on_count > 1) {
@@ -2063,6 +2066,9 @@ void page_online(halberd::Settings& s) {
             }
         }
     }
+    if (v.place == Place::Playing && std::any_of(v.people.begin(), v.people.end(), [](const auto& p) { return !p.here; })) {
+        hint("START on one more controller joins.");
+    }
     if (!v.note.empty()) hint(v.note.c_str());
     if (v.place == Place::Room) {
         hint(v.host ? "HALBERD starts again for everyone, with your save, mods and cheats. Everyone brings their own Kirby color." : "The game starts when the host starts it. Your own save stays as it is.");
@@ -2624,7 +2630,14 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
                         stop_rebinding();
                     }
                     g_frame.tab = i;
-                    ImGui::BeginChild("##page", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened);
+                    // Always room for the scroll bar, so that nothing moves when
+                    // it comes; not seen while there is nothing to scroll.
+                    static bool scrolls = false;
+                    const int unseen = scrolls ? 0 : 3;
+                    for (int c = 0; c < unseen; c++) ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab + c, IM_COL32_BLACK_TRANS);
+                    ImGui::BeginChild("##page", ImVec2(0, -footer), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+                    ImGui::PopStyleColor(unseen);
+                    scrolls = ImGui::GetScrollMaxY() > 0.0f;
                     keep_place();
                     switch (i) {
                         case 0: page_display(s); break;

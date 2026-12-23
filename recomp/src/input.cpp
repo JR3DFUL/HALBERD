@@ -597,6 +597,10 @@ bool halberd::input_get_player(int player, uint16_t* buttons, float* x, float* y
 
 bool halberd::input_player_plugged(int player) {
     if (online::in_step()) return player >= 0 && player < kPorts && online::step_input(player).here;
+    return input_own_plugged(player);
+}
+
+bool halberd::input_own_plugged(int player) {
     std::lock_guard lock{g_pads_mutex};
     return player >= 0 && player < kPorts && (in_use_mask_locked() & (1 << player)) != 0;
 }

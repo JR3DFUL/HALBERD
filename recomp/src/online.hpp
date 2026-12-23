@@ -30,6 +30,8 @@ struct Person {
     int ping = 0;      // ms to the host and back
     bool here = false;
     int pc = 0;        // the first player on their PC
+    int pad = 0;       // which of the players there (0 the first)
+    uint32_t from = 0; // the step their input starts at (who joined while playing)
     int color = 0;     // Kirby Colors' pick: 0 Default, 1-4 the game's own, 5 a line of colors.txt
     std::string color_name, color_line;
 };
@@ -64,6 +66,9 @@ std::filesystem::path state_dir();
 void session_settings();  // after the settings are read: the host's mods and cheats
 bool session_mod_allowed(const std::string& id);
 Person session_color(int player);  // (color and color_line)
+// Someone else on this PC: joins if a place is free, and gives it back.
+void want_player(int local);
+void player_gone(int local);
 float session_wide(float own);  // how wide the game thinks the picture is: the widest one's
 
 // ---- the steps (online_sync.cpp), on the game's threads
@@ -71,7 +76,7 @@ float session_wide(float own);  // how wide the game thinks the picture is: the 
 struct StepInput {
     uint16_t buttons = 0;
     int8_t x = 0, y = 0;  // the stick, -80 to 80
-    bool here = false;    // the player is still there
+    bool here = false;    // the player is there
 };
 using StepInputs = std::array<StepInput, kPeople>;
 
