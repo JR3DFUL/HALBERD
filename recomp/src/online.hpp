@@ -72,6 +72,12 @@ bool in_session();
 Share session_share();
 bool shared_game();  // in one, and it is everyone's (online_sync.cpp)
 bool own_games();    // in one, each PC with its own
+// Co-Op's options: the host's are everyone's, also as they change while
+// playing. `own` in, those that count for this update out.
+using Rules = std::array<uint16_t, 8>;
+Rules session_rules(const Rules& own);
+bool host_rules(Rules& rules);                    // with a game each: what the host's PC tells the others (visitors.cpp)
+void take_rules(const Rules& rules, Share share);  // and what a guest hears
 void visit_send(const std::vector<uint8_t>& data);  // to the others (visitors.cpp)
 void local_players(uint32_t pads);  // who plays here (a bit each), for the room's list
 bool seat_free(int pad);            // whether this one of this PC's players may join

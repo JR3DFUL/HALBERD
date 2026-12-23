@@ -721,6 +721,9 @@ bool scale_whispy(uint8_t* rdram, uint32_t slot, float factor) {
     return true;
 }
 
+int others_here();  // ("others")
+int boss_players(uint8_t* rdram) { return 1 + playing_count(rdram) + others_here(); }  // (of all PCs in the room)
+
 struct BossJoin {
     uint32_t gobj = 0, slot = 0;
     int players = 0;  // its health is for this many
@@ -748,7 +751,7 @@ void update_boss_join(uint8_t* rdram) {
         b = {};
         return;
     }
-    const int players = 1 + playing_count(rdram);
+    const int players = boss_players(rdram);
     if (players <= b.players) return;
     // where the boss keeps the health the bar shows (as around_boss_health finds it)
     constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
@@ -776,6 +779,118 @@ void update_boss_join(uint8_t* rdram) {
         break;
     }
     b.players = players;
+}
+
+// ---- one boss for the PCs in its room (Online: "things"): each says how much
+// health its Kirbys took off it, and takes off its own what the others did.
+struct BossShared {
+    uint32_t gobj = 0;
+    float most = 0.0f, last = 0.0f;  // the bar as last seen
+    float own = 0.0f;                // taken off here
+    float coming = 0.0f;             // on its way through a hit (piece_hit), not this PC's
+    int down_for = 0;
+};
+BossShared g_boss_shared;
+std::array<float, halberd::online::kSeats> g_boss_theirs{}, g_boss_applied{};  // by PC, as it says; as taken off here
+std::array<bool, halberd::online::kSeats> g_boss_down{};
+constexpr uint32_t kHudBossPips = 0x800D6E94;  // what the bar shows, of 30
+void piece_hit(uint32_t slot, uint8_t result, float damage);  // ("things")
+
+void boss_loses(uint8_t* rdram, float by) {
+    BossJoin& b = g_boss_join;
+    constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
+    if (b.trees) {  // (his small trees have it: one of them is hit)
+        uint32_t trees[3];
+        float sum = 0.0f;
+        if (const int n = small_trees(rdram, b.slot, trees, sum); n > 0) {
+            float left = by;
+            for (int k = 0; k < n && left > 0.0f; k++) {
+                const float hp = word_float(rdram, kHpArray + 4 * trees[k]), d = std::min(hp, left);
+                piece_hit(trees[k], hp - d > 0.0f ? 2 : 1, d);
+                left -= d;
+            }
+            g_boss_shared.coming += by - left;
+            return;
+        }
+    }
+    const uint32_t link = word(rdram, kEntityLink + 4 * b.slot);
+    const uint32_t sources[4] = {kEntityHp + 4 * b.slot, kEntityHp2 + 4 * b.slot, link < kSlots ? kEntityHp2 + 4 * link : kEntityHp + 4 * b.slot, kWhispyHp};
+    const float shown = word_float(rdram, kBossHp);
+    for (const uint32_t a : sources) {
+        const float f = word_float(rdram, a);
+        if (!(f > 0.0f) || std::fabs(f - shown) >= 0.5f || (a != kWhispyHp && whispy(rdram))) continue;
+        const float now = std::max(0.0f, f - by);
+        // As his own hits do it, so he takes it as one: most bosses are asked
+        // by the game's hit check (D_800E83E0: 2 hurt, 1 beaten).
+        const bool magman = word(rdram, 0x800BE500) == 3 && word(rdram, 0x800BE504) == 4;
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: boss hit on other PCs: %.1f -> %.1f\n", f, now);
+            fflush(stdout);
+        }
+        if (a == kEntityHp + 4 * b.slot) {
+            g_boss_shared.coming += f - now;
+            if (magman) word(rdram, 0x800EC660 + 4 * b.slot) = float_bits(word_float(rdram, 0x800EC660 + 4 * b.slot) + f - now);
+            else piece_hit(b.slot, now > 0.0f ? 2 : 1, f - now);
+            return;
+        }
+        word(rdram, a) = float_bits(now);
+        if (a == kWhispyHp) word(rdram, 0x800E98E0 + 4 * b.slot) = 1;  // (func_801DC83C_ovl11: he was hurt)
+        word(rdram, kBossHp) = float_bits(now);
+        if (word_float(rdram, kBossHpMost) > 0.0f) word(rdram, kHudBossPips) = now > 0.0f ? static_cast<uint32_t>(std::clamp(now / word_float(rdram, kBossHpMost) * 30.0f, 1.0f, 30.0f)) : 0;
+        if (g.boss_gobj == b.gobj) g.boss_hp_bits = word(rdram, a);
+        g_boss_shared.last = now;
+        return;
+    }
+}
+
+float boss_own(uint8_t* rdram, bool& down) {
+    down = g_boss_shared.gobj != 0 && word_float(rdram, kBossHpMost) > 0.0f && !(word_float(rdram, kBossHp) > 0.0f);
+    return g_boss_shared.own;
+}
+
+void update_boss_shared(uint8_t* rdram) {
+    BossShared& s = g_boss_shared;
+    const float most = word_float(rdram, kBossHpMost), hp = word_float(rdram, kBossHp);
+    if (!(most > 0.0f) || g_boss_join.gobj == 0 || g_boss_join.count || g_boss_join.elements) {
+        s = {};
+        g_boss_applied = {};
+        return;
+    }
+    if (s.gobj != g_boss_join.gobj || s.most != most) {  // (a new one, or it grew)
+        const bool grew = s.gobj == g_boss_join.gobj;
+        s.gobj = g_boss_join.gobj, s.most = most, s.last = hp;
+        if (!grew) s.own = s.coming = 0.0f, g_boss_applied = {};
+    }
+    if (hp < s.last) {
+        const float lost = s.last - hp, theirs = std::min(lost, s.coming);
+        s.coming -= theirs;
+        s.own += lost - theirs;
+        if (g_trace && lost > theirs) {
+            fprintf(stdout, "[halberd] co-op trace: boss hit here: %.1f -> %.1f\n", s.last, hp);
+            fflush(stdout);
+        }
+    }
+    s.last = hp;
+    if (!(hp > 0.0f)) return;
+    // Test aid: HALBERD_COOP_TEST_BOSS_HIT=<updates>: a hit of 3 on the boss that
+    // often, as if a Kirby here did it.
+    static const int often = std::getenv("HALBERD_COOP_TEST_BOSS_HIT") != nullptr ? std::atoi(std::getenv("HALBERD_COOP_TEST_BOSS_HIT")) : 0;
+    if (static int n = 0; often > 0 && ++n % often == 0) {
+        const float before = s.coming;
+        boss_loses(rdram, 3.0f);
+        s.coming = before;
+        if (word_float(rdram, kBossHp) < hp) s.last = hp;
+    }
+    float by = 0.0f;
+    bool down = false;
+    for (size_t pc = 0; pc < g_boss_theirs.size(); pc++) {
+        if (g_boss_theirs[pc] > g_boss_applied[pc]) by += g_boss_theirs[pc] - g_boss_applied[pc];
+        g_boss_applied[pc] = g_boss_theirs[pc];
+        down = down || g_boss_down[pc];
+    }
+    s.down_for = down ? s.down_for + 1 : 0;
+    if (s.down_for > 30) by = std::max(by, hp), s.down_for = 0;  // (theirs is beaten)
+    if (by > 0.0f) boss_loses(rdram, by);
 }
 
 // ---------------------------------------------------------------- stood on
@@ -2165,7 +2280,7 @@ void around_boss_health(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
             fflush(stdout);
         }
     }
-    const int players = 1 + playing_count(rdram);
+    const int players = boss_players(rdram);
     boss_bar_started(rdram, cur, players);  // ("boss join")
     if (hp == 20 && fresh_elements(rdram)) g_boss_join.elements = true;
     if (g_options.on && g_options.boss_health > 0 && players > 1 && hp > 0 && cur != 0 && !g.swapped && !g_boss_join.count) {

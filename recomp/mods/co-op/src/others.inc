@@ -25,6 +25,7 @@ enum InfoBits : uint32_t { kInfoCatch = 1, kInfoHurt = 2, kInfoStill = 4, kInfoC
 using halberd::visitors::Info;
 using halberd::visitors::Other;
 std::vector<Other> g_others;  // this update's
+int others_here() { return static_cast<int>(g_others.size()); }
 
 int other_carrier_pc(const Other& o) { return static_cast<int>(o.info[0] >> 8 & 0xFF); }
 int other_carrier_pad(const Other& o) { return static_cast<int>(o.info[0] >> 16 & 0xFF); }
@@ -568,13 +569,15 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
         if (!m.here || g_things_room == ~0u || m.data.empty()) continue;
         Reads in{m.data};
         const uint8_t what = static_cast<uint8_t>(in.u8());
-        if (what == kSayThings || what == kSayHit) things_hear(rdram, what, in, m.from);
+        if (what == kSayThings || what == kSayHit) things_hear(rdram, ctx, what, in, m.from);
         else if (what <= kSayOut) others_hear(rdram, ctx, what, in, m.from);
     }
     g_others = halberd::visitors::others();
     const std::vector<Other>& all = g_others;
     hurt_others(rdram, ctx, all);
     update_far_held(rdram, ctx);
+    update_boss_join(rdram);
+    update_boss_shared(rdram);
     for (int h = 0; h < kPlayers; h++) update_far_gulp(rdram, ctx, h, all);
     if (word(rdram, kLevelEndKindAt) == 1 && !all.empty()) far_catches(rdram, all);
 }

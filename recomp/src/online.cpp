@@ -296,6 +296,11 @@ struct State {
     bool apart = false;
     bool alone = false;        // a guest whose host is gone
     uint32_t pads = 0;         // with a game each: who plays on this PC
+    // Co-Op's options: those now, and those from a step on (with one game for
+    // everyone they go with the inputs: who has the inputs of that step has them).
+    Rules rules{}, next_rules{};
+    uint32_t rules_from = 0;
+    bool rules_known = false;
 };
 State g;
 std::unique_ptr<Socket> g_socket;  // the thread's
@@ -313,6 +318,7 @@ struct Session {
     Pack pack;
 };
 Session g_session;
+std::atomic<int> g_share{0};  // the session's now (the host may change the bounds while playing)
 // Which of this PC's players has each place, -1: none (any thread).
 std::array<std::atomic<int>, kPeople> g_local{-1, -1, -1, -1};
 
@@ -459,6 +465,19 @@ void take_inputs(Reader& r, Link& link, int from) {  // (locked)
     for (int p = 0; p < kPeople; p++) link.late[p] = static_cast<uint16_t>(r.u16());
     const uint16_t made_late = static_cast<uint16_t>(r.u16());
     const uint32_t sum_step = r.u32(), sum = r.u32();
+    if (!g.host) {
+        const bool known = r.u8() != 0;
+        const uint32_t rules_from = r.u32();
+        Rules now, next;
+        for (uint16_t& v : now) v = static_cast<uint16_t>(r.u16());
+        for (uint16_t& v : next) v = static_cast<uint16_t>(r.u16());
+        if (r.ok && known && (!g.rules_known || rules_from >= g.rules_from)) {
+            if (g.step < rules_from || !g.rules_known) g.rules = now;
+            g.next_rules = next;
+            g.rules_from = rules_from;
+            g.rules_known = true;
+        }
+    }
     if (!r.ok) return;
     if (!g.host) g.made_late = made_late;
     if (g.host && sum_step != 0) g.their_sum[from] = {sum_step, sum};
@@ -733,6 +752,12 @@ void send_inputs(int to, Link& l) {  // (locked) all the other one lacks
     w.u16(made_late);
     w.u32(g.summed);
     w.u32(g.sums[g.summed / kCheckEvery % g.sums.size()]);
+    if (g.host) {
+        w.u8(g.rules_known ? 1 : 0);
+        w.u32(g.rules_from);
+        for (const uint16_t v : g.rules) w.u16(v);
+        for (const uint16_t v : g.next_rules) w.u16(v);
+    }
     const size_t count_at = w.data.size();
     uint32_t streams = 0;
     w.u8(0);
@@ -1030,6 +1055,8 @@ void forget() {  // (locked)
     g.room_number = 0;
     g.wants = {};
     g.pads = 0;
+    g.rules_from = 0;
+    g.rules_known = false;
     g.giving = {};
     for (auto& l : g_local) l = -1;
 }
@@ -1078,6 +1105,12 @@ void host_room(const std::string& name, int players, Share share) {
 
 void set_share(Share share) {
     std::lock_guard lock{g.mutex};
+    if (g.host && playing() && own_games() && share != Share::Screen) {  // (the bounds, while playing)
+        g.share = share;
+        g_share.store(static_cast<int>(share));
+        g.tell = true;
+        return;
+    }
     if (!g.host || g.place != Place::Room) return;
     if (share == Share::Screen && std::any_of(g.people.begin() + kPeople, g.people.end(), [](const Person& p) { return p.here; })) return;
     g.share = share;
@@ -1278,6 +1311,7 @@ void session_begin() {
     for (Link& l : g.links) l.heard = Clock::now();
     g.place = Place::Playing;
     s.on = true;
+    g_share.store(static_cast<int>(s.share));
     g_session = std::move(s);
     if (g.share != Share::Screen) say(std::string("playing a game of one's own as PC ") + std::to_string(g.me + 1) + ", stay in: " + std::to_string(static_cast<int>(g.share)));
     else say(std::string("playing as player ") + std::to_string(g.me + 1) + (g.host ? ", the host" : "") + ", input " + std::to_string(g.delay) + " updates ahead");
@@ -1285,9 +1319,42 @@ void session_begin() {
 }
 
 bool in_session() { return g_session.on; }
-Share session_share() { return g_session.share; }
+Share session_share() { return static_cast<Share>(g_share.load()); }
 bool shared_game() { return g_session.on && g_session.share == Share::Screen; }
 bool own_games() { return g_session.on && g_session.share != Share::Screen; }
+
+Rules session_rules(const Rules& own) {
+    if (!g_session.on) return own;
+    std::lock_guard lock{g.mutex};
+    if (own_games()) {
+        if (g_session.host) g.rules = own, g.rules_known = true;
+        return g.rules_known ? g.rules : own;
+    }
+    if (g.host) {
+        if (!g.rules_known) g.rules = g.next_rules = own, g.rules_known = true;
+        if (g.step >= g.rules_from) {
+            g.rules = g.next_rules;
+            // (No input of that step has gone out yet; and everyone is past the last change.)
+            if (own != g.rules && (g.rules_from == 0 || g.step >= g.rules_from + 120)) g.next_rules = own, g.rules_from = static_cast<uint32_t>(std::max<size_t>(g.inputs[0].size(), g.step + g.delay)) + 2;
+        }
+        return g.rules;
+    }
+    if (!g.rules_known) return own;  // (the same: they came with the game)
+    if (g.step >= g.rules_from) g.rules = g.next_rules;
+    return g.rules;
+}
+bool host_rules(Rules& rules) {
+    std::lock_guard lock{g.mutex};
+    rules = g.rules;
+    return g.rules_known;
+}
+void take_rules(const Rules& rules, Share share) {  // (locked: from take, through visitors.cpp)
+    if (!own_games() || g_session.host || share == Share::Screen) return;
+    g_share.store(static_cast<int>(share));
+    g.share = share;
+    g.rules = rules;
+    g.rules_known = true;
+}
 
 void visit_send(const std::vector<uint8_t>& data) {
     std::lock_guard lock{g.mutex};

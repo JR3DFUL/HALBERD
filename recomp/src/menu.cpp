@@ -1107,6 +1107,7 @@ void mod_option_rows(const std::string& id, bool on) {
     namespace rm = recomp::mods;
     std::vector<rc::ConfigOption> options = rm::get_mod_config_schema(id).options;
     std::stable_sort(options.begin(), options.end(), [](const auto& a, const auto& b) { return name_before(a.name, b.name); });
+    const bool hosts = halberd::online::in_session() && halberd::online::session_me() != 0;  // (Co-Op's are the host's then)
     for (const rc::ConfigOption& o : options) {
         if (o.hidden) continue;
         const rc::ConfigValueVariant value = rm::get_mod_config_value(id, o.id);
@@ -1115,7 +1116,7 @@ void mod_option_rows(const std::string& id, bool on) {
         const bool* ticked = std::get_if<bool>(&value);
         sub_row(o.name.c_str(), on && (ticked == nullptr || *ticked));
         // (infinite flight: no exhaustion at all)
-        ImGui::BeginDisabled(!on || (id == "halberd_co_op" && o.id == "flight_exhaustion" && halberd::infinite_flight_now()));
+        ImGui::BeginDisabled(!on || (id == "halberd_co_op" && hosts) || (id == "halberd_co_op" && o.id == "flight_exhaustion" && halberd::infinite_flight_now()));
         if (const auto* n = std::get_if<rc::ConfigOptionNumber>(&o.variant)) {
             const double* now = std::get_if<double>(&value);
             float v = static_cast<float>(now != nullptr ? *now : n->default_value);
@@ -2227,14 +2228,15 @@ void page_online(halberd::Settings& s) {
         }
     }
     people_rows(v);
-    if (v.host && v.place == Place::Room) {
+    const bool playing = v.place == Place::Playing;
+    if (v.host && (v.place == Place::Room || playing)) {  // (while playing they change for everyone at once)
         section("Settings");
         if (Rows rows{"##onlinesettings"}) {
             row("HUD");
-            ImGui::BeginDisabled(!online::may_share(online::Share::Screen));  // (more are in than it has places)
+            ImGui::BeginDisabled(playing || !online::may_share(online::Share::Screen));  // (more are in than it has places)
             if (enum_combo("##hud", s.online_hud, kHud, 2)) online::set_share(share_of(s));
             ImGui::EndDisabled();
-            const bool own = s.online_hud == halberd::Settings::Hud::Own;
+            const bool own = playing ? v.share != online::Share::Screen : s.online_hud == halberd::Settings::Hud::Own;
             sub_row("Player Bounds", own);
             ImGui::BeginDisabled(!own);
             if (int camera = 0; !own) enum_combo("##camera", camera, &kCamera, 1);
@@ -2262,7 +2264,7 @@ void page_online(halberd::Settings& s) {
         }
     }
     const bool one_game = v.share == online::Share::Screen;
-    if (v.place == Place::Room && !v.host) {
+    if ((v.place == Place::Room || playing) && !v.host) {
         section("Settings");  // (the host's)
         if (Rows rows{"##hostsettings"}) {
             row("HUD");
@@ -2817,11 +2819,15 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         // L / R switch pages: the shoulder buttons, or the A / S keys (the
         // game's L / R). Page Up / Down stay ImGui's own scrolling keys.
         const bool typing = io.WantTextInput;
+        // (In another's online game the Add-Ons are the host's.)
+        const auto tab_off = [](int tab) { return tab == 1 && halberd::online::in_session() && halberd::online::session_me() != 0; };
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1) || (!typing && ImGui::IsKeyPressed(ImGuiKey_A))) {
             g_frame.requested_tab = (g_frame.tab + kTabCount - 1) % kTabCount;
+            if (tab_off(g_frame.requested_tab)) g_frame.requested_tab--;
         }
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1) || (!typing && ImGui::IsKeyPressed(ImGuiKey_S))) {
             g_frame.requested_tab = (g_frame.tab + 1) % kTabCount;
+            if (tab_off(g_frame.requested_tab)) g_frame.requested_tab++;
         }
         static const char* const kTabs[kTabCount] = {"Display", "Add-Ons", "Controls", "Online", "General"};
         halberd::Settings& s = settings_for_menu();
@@ -2834,7 +2840,12 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_FittingPolicyShrink)) {
             for (int i = 0; i < kTabCount; i++) {
                 ImGuiTabItemFlags tf = g_frame.requested_tab == i ? ImGuiTabItemFlags_SetSelected : 0;
-                if (ImGui::BeginTabItem(kTabs[i], nullptr, tf)) {
+                const bool off = tab_off(i);
+                ImGui::BeginDisabled(off);
+                const bool open = ImGui::BeginTabItem(kTabs[i], nullptr, tf);
+                ImGui::EndDisabled();
+                if (open) {
+                    ImGui::BeginDisabled(off);
                     if (g_frame.tab != i) {
                         g_focus_first = true;
                         stop_rebinding();
@@ -2857,6 +2868,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
                         default: page_general(s); break;
                     }
                     ImGui::EndChild();
+                    ImGui::EndDisabled();
                     ImGui::EndTabItem();
                 }
             }

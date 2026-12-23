@@ -243,22 +243,44 @@ constexpr const char* kId = "halberd_co_op";
 
 void read_options(uint8_t*) {
     static uint32_t seen = ~0u;
+    static halberd::online::Rules own{}, used{};
     const uint32_t now = halberd::mods_changes();
-    if (now == seen) return;
-    seen = now;
-    const Options d;
-    auto percent = [](const char* option, int otherwise) {
-        return static_cast<int>(std::clamp(std::lround(halberd::mod_number(kId, option, otherwise)), 0l, 400l));
-    };
-    g_options.on = halberd::included_mod_on(kId);
-    g_options.deaths_use_lives = halberd::mod_flag(kId, "deaths_use_lives", d.deaths_use_lives);
-    g_options.boss_battles = halberd::mod_choice(kId, "boss_battles", d.boss_battles);
-    g_options.leave_on_unplug = halberd::mod_flag(kId, "leave_on_unplug", d.leave_on_unplug);
-    g_options.friendly_fire = halberd::mod_flag(kId, "friendly_fire", d.friendly_fire);
-    g_options.swallow_damage = halberd::mod_choice(kId, "swallow_damage", d.swallow_damage);
-    g_options.swallow_steals = halberd::mod_choice(kId, "swallow_steals", d.swallow_steals);
-    g_options.boss_health = percent("boss_health", d.boss_health);
-    g_options.flight_exhaustion = percent("flight_exhaustion", d.flight_exhaustion);
+    const bool changed = now != seen;
+    if (changed) {
+        seen = now;
+        const Options d;
+        auto percent = [](const char* option, int otherwise) {
+            return static_cast<uint16_t>(std::clamp(std::lround(halberd::mod_number(kId, option, otherwise)), 0l, 400l));
+        };
+        auto flag = [](const char* option, bool otherwise) { return static_cast<uint16_t>(halberd::mod_flag(kId, option, otherwise) ? 1 : 0); };
+        auto choice = [](const char* option, uint32_t otherwise) { return static_cast<uint16_t>(halberd::mod_choice(kId, option, otherwise)); };
+        g_options.on = halberd::included_mod_on(kId);
+        own = {flag("deaths_use_lives", d.deaths_use_lives), choice("boss_battles", d.boss_battles), flag("leave_on_unplug", d.leave_on_unplug),
+               flag("friendly_fire", d.friendly_fire),       choice("swallow_damage", d.swallow_damage), choice("swallow_steals", d.swallow_steals),
+               percent("boss_health", d.boss_health),        percent("flight_exhaustion", d.flight_exhaustion)};
+    }
+    // Test aid: HALBERD_COOP_TEST_RULES=<updates>: Friendly Fire turned over that often here.
+    static const int often = std::getenv("HALBERD_COOP_TEST_RULES") != nullptr ? std::atoi(std::getenv("HALBERD_COOP_TEST_RULES")) : 0;
+    if (static int n = 0; often > 0 && ++n % often == 0) own[3] ^= 1;
+    // (Online the host's are everyone's, from the same update on.)
+    const halberd::online::Rules rules = halberd::online::session_rules(own);
+    static uint32_t updates = 0;
+    updates++;
+    if (!changed && rules == used) return;
+    used = rules;
+    g_options.deaths_use_lives = rules[0] != 0;
+    g_options.boss_battles = std::min<uint32_t>(rules[1], Options::kRevive);
+    g_options.leave_on_unplug = rules[2] != 0;
+    g_options.friendly_fire = rules[3] != 0;
+    g_options.swallow_damage = std::min<uint32_t>(rules[4], Options::kAllHealth);
+    g_options.swallow_steals = rules[5] & (Options::kStealHealth | Options::kStealPower);
+    g_options.boss_health = std::min<int>(rules[6], 400);
+    g_options.flight_exhaustion = std::min<int>(rules[7], 400);
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: options at update %u: friendly fire %d, swallow %u/%u, boss health %d\n", updates, g_options.friendly_fire, g_options.swallow_damage,
+                g_options.swallow_steals, g_options.boss_health);
+        fflush(stdout);
+    }
 }
 
 void bind(const std::function<recomp_func_t*(uint32_t vram)>& game_function) {
@@ -303,6 +325,9 @@ void bind(const std::function<recomp_func_t*(uint32_t vram)>& game_function) {
         {g_seqp_priority, 0x800232B0},
         {g_voice_vol, 0x8002D250},
         {g_spawn_thing, 0x800FC9C0},
+        {g_add_stars, 0x800BC240},
+        {g_save_shard, 0x800B9CB4},
+        {g_has_shard, 0x800B9DF8},
     };
     for (const auto& [f, vram] : functions) f = game_function(vram);
     halberd::visitors::set_info(other_info, others_stacked);
@@ -384,7 +409,7 @@ const halberd::AddNativeMod g_mod{{
         {"alCSPSetVol", around_seq_volume},
         {"curObjSleepForever", around_sleep_forever},
         {"func_800B1E08", around_hold_process},  // an object's process held or let go (by its slot)
-        {"func_80110150", around_contact},  // an object's checks against the players' hit lists (enemies, power stars)
+        {"func_80110150", around_touch},  // an object's checks against the players' hit lists (enemies, power stars)
         {"func_80110B00", around_contact},
         {"func_80110FD4", around_contact},
         {"func_800AFBB4", around_show},  // an object shown or hidden (never the gulp's stand-in star)

@@ -508,6 +508,10 @@ void frame(uint8_t* rdram, recomp_context* ctx) {
             if (g_pcs[pc].next != 0) o.u8(static_cast<uint32_t>(pc)), o.u32(g_pcs[pc].next);
         }
         lock.unlock();
+        if (online::Rules rules; online::session_me() == 0) {  // (the host's word: its bounds and Co-Op's options)
+            o.u8(online::host_rules(rules) ? static_cast<uint32_t>(online::session_share()) : 0xFFu);
+            for (const uint16_t v : rules) o.u16(v);
+        }
         online::visit_send(o.data);
     }
     send_told(own, updates);
@@ -710,6 +714,12 @@ void take(int pc, const uint8_t* data, size_t size) {
         for (uint32_t n = in.u8(); n > 0 && in.ok; n--) {
             const uint32_t whose = in.u8(), next = in.u32();
             if (static_cast<int>(whose) == online::session_me()) got = next;
+        }
+        if (pc == 0 && online::session_me() != 0) {
+            const uint32_t share = in.u8();
+            online::Rules rules;
+            for (uint16_t& v : rules) v = static_cast<uint16_t>(in.u16());
+            if (in.ok && share < static_cast<uint32_t>(online::kShares)) online::take_rules(rules, static_cast<online::Share>(share));
         }
         if (!in.ok) return;
         other.got = std::max(other.got, got);

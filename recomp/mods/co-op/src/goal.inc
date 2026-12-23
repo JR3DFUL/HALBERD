@@ -622,6 +622,11 @@ void around_contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original
     contact(rdram, ctx, original);
     if (static_cast<uint32_t>(ctx->r2) != 0) thing_was_hit(rdram, out, hp);
 }
+void around_touch(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    g_touching = true;
+    around_contact(rdram, ctx, original);
+    g_touching = false;
+}
 void contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (!g_view.on) {
         if (!star_hit_test(rdram, ctx, original)) original(rdram, ctx);  // ("power stars")
