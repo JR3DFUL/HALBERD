@@ -106,11 +106,13 @@ struct Pc {
     uint32_t got = 0;   // it has this PC's up to there
     uint32_t where = 0; // the number of its last kWhere
     uint32_t run = 0, run_before = 0;  // which start of its HALBERD
+    uint32_t luck = 0;                 // battle_luck of its run of Boss Battles
     std::vector<uint8_t> progress;  // what its save has (share_progress)
 };
 std::mutex g_mutex;
 std::array<Pc, kPcs> g_pcs;
 Place g_own;
+uint32_t g_luck = 0;  // of this PC's run of Boss Battles
 bool g_there = false;  // this PC's Kirbys are in a level
 std::atomic<bool> g_here{false};
 // The room all have to be in. The host says which: where the first of those in it
@@ -529,7 +531,7 @@ void say_where(const Place& own) {
     std::unique_lock lock(g_mutex);
     const Place t = g_target;
     const bool on = g_target_on && online::session_me() == 0;
-    o.u32(g_run), o.u32(g_told_number), o.u32(++number);
+    o.u32(g_run), o.u32(g_told_number), o.u32(++number), o.u32(g_luck);
     o.u8(own.entrance), o.u8((g_said_door ? 1 : 0) | (g_said_goal ? 2 : 0));
     o.u8(g_finish.number), o.u8(g_finish.result), o.u8(g_finish.world), o.u8(g_finish.level);
     o.u8(on ? 1 : 0), o.u8(t.world), o.u8(t.level), o.u16(t.room), o.u8(t.entrance);
@@ -930,7 +932,7 @@ void take(int pc, const uint8_t* data, size_t size) {
     std::lock_guard lock(g_mutex);
     Pc& other = g_pcs[pc];
     if (kind == kWhere) {
-        const uint32_t run = in.u32(), told = in.u32(), where = in.u32();
+        const uint32_t run = in.u32(), told = in.u32(), where = in.u32(), luck = in.u32();
         if (!in.ok) return;
         if (run != other.run) {  // new here (or its HALBERD was started again): what was told before is not for this one
             if (other.run != 0 && run == other.run_before) return;  // (an old one, late)
@@ -964,6 +966,7 @@ void take(int pc, const uint8_t* data, size_t size) {
         }
         if (!in.ok) return;
         other.where = where;
+        other.luck = luck;
         other.got = std::max(other.got, got);
         if (pc == 0) g_target = t, g_target_on = on;
         other.door = (how & 1) != 0;
@@ -1069,6 +1072,19 @@ void gone(int pc) {
     if (pc < 0 || pc >= kPcs) return;
     std::lock_guard lock(g_mutex);
     g_pcs[pc] = {};
+}
+
+uint32_t battle_luck() {
+    static uint32_t runs = 0;
+    std::lock_guard lock(g_mutex);
+    runs++;
+    for (int pc = 0; pc < kPcs; pc++) {
+        const Pc& p = g_pcs[pc];
+        if (pc != online::session_me() && p.luck != 0 && p.place.state == kBattles && since(p.heard) < 3.0) return g_luck = p.luck;
+    }
+    uint32_t h = (online::session_seed() ^ runs * 0x9E3779B1u) * 0x85EBCA6Bu;
+    h ^= h >> 15;
+    return g_luck = h | 1u;
 }
 
 std::string where(int pc) {

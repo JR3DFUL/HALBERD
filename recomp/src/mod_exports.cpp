@@ -14,7 +14,9 @@
 #include "librecomp/overlays.hpp"
 
 #include "halberd.hpp"
+#include "online.hpp"
 #include "online_sync.hpp"
+#include "visitors.hpp"
 
 namespace {
 
@@ -34,7 +36,9 @@ void picture_width(uint8_t*, recomp_context* ctx) {
 
 void random_number(uint8_t*, recomp_context* ctx) {
     static std::mt19937 any{std::random_device{}()};
-    ctx->r2 = static_cast<gpr>(static_cast<int32_t>(halberd::online::in_step() ? halberd::online::step_chance() : any()));
+    ctx->r2 = static_cast<gpr>(static_cast<int32_t>(halberd::online::in_step()     ? halberd::online::step_chance()
+                                                      : halberd::online::own_games() ? halberd::visitors::battle_luck()
+                                                                                     : any()));
 }
 
 void set_full_health(uint8_t*, recomp_context* ctx) {

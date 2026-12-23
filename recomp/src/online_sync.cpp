@@ -44,6 +44,7 @@ struct Test {
     uint32_t seed = 0;
     FILE* out = nullptr;
     bool plays = false;  // (HALBERD_SYNC_REAL=1: only recorded, the players play)
+    bool pauses = false;  // HALBERD_SYNC_PAUSES: START too
     int joins = 0;  // HALBERD_SYNC_JOIN=<which of this PC's players>:<step>:<step they leave at>
     uint32_t from = 0, to = 0;
     bool there(int local, uint32_t step) const { return joins != local || (step >= from && step < to); }
@@ -55,6 +56,7 @@ Test& test() {
         if (const char* e = std::getenv("HALBERD_SYNC_TEST"); e != nullptr && std::sscanf(e, "%d:%u:%511s", &t.players, &t.seed, file) == 3) {
             t.out = std::fopen(file, "wb");
             t.plays = std::getenv("HALBERD_SYNC_REAL") == nullptr;
+            t.pauses = std::getenv("HALBERD_SYNC_PAUSES") != nullptr;
             if (const char* j = std::getenv("HALBERD_SYNC_JOIN"); j != nullptr) std::sscanf(j, "%d:%u:%u", &t.joins, &t.from, &t.to);
         }
         return t;
@@ -121,6 +123,9 @@ StepInputs made_up(const Test& t, uint32_t step, uint32_t state) {
         if ((r >> 8) % 100 < 6) b |= 0x0400;
         if ((r >> 12) % 100 < 35 && step % 20 < 12) b |= 0x8000;
         if ((r >> 18) % 100 < 30 && step % 20 >= 4) b |= 0x4000;
+        // Pauses the game now and then, and goes on (or takes what its menu has).
+        const auto pauses = [&](uint32_t block) { return mix(mix(t.seed * 57 + p) + block) % 100 < 2; };
+        if (t.pauses && step % 20 < 3 && (pauses(step / 20) || pauses(step / 20 - 2))) b |= 0x1000;
         in[p].buttons = b;
         in[p].x = (b & 0x0100) != 0 ? 80 : (b & 0x0200) != 0 ? -80 : 0;
         in[p].here = true;
