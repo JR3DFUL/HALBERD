@@ -15,6 +15,10 @@ namespace halberd::online {
 
 constexpr int kPeople = 4;
 
+// How much everyone shares: one game with one picture (Screen), or a game each
+// (visitors.cpp), all in the host's level or world, or anywhere.
+enum class Share { Screen, Level, World, Nothing };
+
 // ---- for the menu
 
 enum class Place {
@@ -39,6 +43,7 @@ struct View {
     Place place = Place::None;
     bool host = false;
     int me = 0;
+    Share share = Share::Screen;
     std::string code;     // the room's, the host has it
     std::string problem;  // why there is no room, or not any more
     std::string note;     // about the one there is
@@ -47,8 +52,9 @@ struct View {
     std::string waiting_for;  // the game waits for them (a name)
 };
 View view();
-void host_room(const std::string& name, int players);  // (players: on this PC)
+void host_room(const std::string& name, int players, Share share);  // (players: on this PC)
 void join_room(const std::string& code, const std::string& name, int players);
+void set_share(Share share);  // the host's, in the room
 void set_colors();  // this PC's players' Kirby Colors, as they are now
 void start();  // the host's, for everyone: HALBERD starts again, in the same game
 void leave();
@@ -60,6 +66,10 @@ void shut_down();  // HALBERD ends
 // that start() started?
 void session_begin();
 bool in_session();
+Share session_share();
+bool shared_game();  // in one, and it is everyone's (online_sync.cpp)
+bool own_games();    // in one, each PC with its own
+void visit_send(const std::vector<uint8_t>& data);  // to the others (visitors.cpp)
 // What the game reads and writes (save, mods, their options, cheats): the
 // player's own, or while a guest what the host sent.
 std::filesystem::path state_dir();

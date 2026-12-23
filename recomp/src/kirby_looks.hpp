@@ -11,6 +11,7 @@
 namespace halberd {
 
 constexpr int kKirbyPlayers = 4;
+constexpr int kKirbyVisitors = 12;  // other PCs' (visitors.cpp), after the players
 
 struct KirbyLook {
     std::array<uint16_t, 16> body{};    // the body's palette, RGBA5551
@@ -21,7 +22,8 @@ struct KirbyLook {
 
 // 0 until the game's own colours are read; changes when a player's do.
 uint32_t kirby_looks_generation();
-const KirbyLook& kirby_look(int player);  // 0-3
+const KirbyLook& kirby_look(int player);  // 0-3, and the visitors
+void kirby_visitor_look(int visitor, const KirbyLook& look);
 const KirbyLook& kirby_own_look();        // pink
 
 } // namespace halberd

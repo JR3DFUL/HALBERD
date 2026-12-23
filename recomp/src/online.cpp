@@ -43,6 +43,7 @@
 #include "halberd.hpp"
 #include "online_net.hpp"
 #include "settings.hpp"
+#include "visitors.hpp"
 
 namespace fs = std::filesystem;
 
@@ -64,7 +65,7 @@ uint32_t now_ms() { return static_cast<uint32_t>(std::chrono::duration_cast<std:
 
 // ---------------------------------------------------------------- packets
 
-enum class Type : uint8_t { Join = 1, Welcome, Refuse, Room, Ping, Pong, Part, Need, Go, Input, Bye, Colors, Want, Give };
+enum class Type : uint8_t { Join = 1, Welcome, Refuse, Room, Ping, Pong, Part, Need, Go, Input, Bye, Colors, Want, Give, Visit };
 
 struct Writer {
     Bytes data;
@@ -262,6 +263,7 @@ struct State {
     uint64_t token = 0;
     uint32_t nonce = 0;
     int count = 1;  // players on this PC
+    Share share = Share::Screen;
     std::array<Person, kPeople> people;
     std::array<Person, kPeople> colors;  // this PC's players', only that of them
     std::array<Link, kPeople> links;  // the host's by player; a guest's is [0]
@@ -303,6 +305,7 @@ std::atomic<bool> g_stop{false};
 struct Session {
     bool on = false, host = false;
     int me = 0;
+    Share share = Share::Screen;
     uint32_t players = 0;
     float wide = 1.0f;
     uint32_t seed = 0;
@@ -349,6 +352,7 @@ void add_people(int first, int count, const std::string& name, const std::vector
 
 void fill_people(Writer& w) {
     w.u32(++g.room_number);
+    w.u8(static_cast<uint32_t>(g.share));
     for (const Person& p : g.people) {
         w.u8(p.here ? 1 : 0);
         w.text(p.name);
@@ -393,6 +397,7 @@ bool give_place(int pc, int pad, const Person& look) {  // (locked)
 void drop(int p, const char* why) {  // (locked) the host: someone is gone
     if (!g.people[p].here) return;
     say(g.people[p].name + " " + why);
+    visitors::gone(p);
     if (playing()) g.note = g.people[p].name + " left.";
     else g.links[p] = {};
     for (int q = 0; q < kPeople; q++) {
@@ -408,6 +413,7 @@ void lost_host(const char* why) {  // (locked) a guest
     if (playing()) {
         g.alone = true;
         for (int p = 0; p < kPeople; p++) g.people[p].here = g.people[p].pc == g.me;
+        visitors::gone(0);
         g.note = "The host left. This game is not saved.";
     } else {
         g.place = Place::None;
@@ -461,7 +467,8 @@ void take_join(Reader& r, const Address& from) {  // (locked) the host
     const uint32_t key = r.u16(), nonce = r.u32();
     const std::string version = r.text(), name = clean(r.text());
     const float wide = static_cast<float>(r.u16()) / 1000.0f;
-    const int count = std::clamp(static_cast<int>(r.u8()), 1, kPeople - 1);
+    // (With a game each, a PC's players are its own affair.)
+    const int count = g.share != Share::Screen ? 1 : std::clamp(static_cast<int>(r.u8()), 1, kPeople - 1);
     if (!r.ok || key != g.key || (g.place != Place::Room && g.place != Place::Starting && g.place != Place::Playing)) return;
     int at = -1;
     for (int p = 1; p < kPeople; p++) {
@@ -497,6 +504,7 @@ void take_join(Reader& r, const Address& from) {  // (locked) the host
 void take_people(Reader& r) {
     std::array<Person, kPeople> people;
     const uint32_t number = r.u32();
+    const Share share = static_cast<Share>(std::min(r.u8(), 3u));
     for (Person& p : people) {
         p.here = r.u8() != 0;
         const std::string name = r.text();
@@ -512,6 +520,7 @@ void take_people(Reader& r) {
     }
     if (!r.ok || number <= g.room_number) return;  // (an older one, late)
     g.room_number = number;
+    if (!playing()) g.share = share;
     if (playing()) {
         for (int p = 0; p < kPeople; p++) {
             const bool own = people[p].here && people[p].pc == g.me;
@@ -631,7 +640,7 @@ void take(const Address& from, const Bytes& data) {
             }
             break;
         case Type::Want: {
-            if (!g.host || !playing()) break;
+            if (!g.host || !shared_game()) break;
             const int pad = static_cast<int>(r.u8());
             Person look;
             look.color = std::min(static_cast<int>(r.u8()), 5);
@@ -647,6 +656,21 @@ void take(const Address& from, const Bytes& data) {
             g.people[p].here = false;
             g.tell = true;
             say(g.people[p].name + " left");
+            break;
+        }
+        case Type::Visit: {
+            const int pc = static_cast<int>(r.u8());
+            if (!own_games() || !playing() || !r.ok || pc >= kPeople || pc == g.me || (g.host && pc != who)) break;
+            const uint8_t* body = data.data() + r.at;
+            const size_t size = data.size() - r.at;
+            visitors::take(pc, body, size);
+            for_links([&](int p, Link& other) {
+                if (!g.host || p == who || !other.known || !visitors::wanted(p, body, size)) return;
+                Writer w(Type::Visit, g.token, g.me);
+                w.u8(static_cast<uint32_t>(pc));
+                w.data.insert(w.data.end(), body, body + size);
+                g_socket->send(other.address, w.data);
+            });
             break;
         }
         case Type::Bye:
@@ -813,7 +837,7 @@ void turn() {  // (locked) every few milliseconds
     if (g.place == Place::Joining) return join_again();
     if (g.place != Place::Room && g.place != Place::Starting && !playing()) return;
     // Silence: long at first, while the others' HALBERDs start.
-    const double silence = playing() ? (g.step < 60 ? 90000.0 : 10000.0) : 10000.0;
+    const double silence = playing() ? (g.step < 60 ? 90000.0 : 10000.0) : 10000.0;  // (visit_send counts them with a game each)
     if (g.host) {
         for (int p = 1; p < kPeople; p++) {
             if (g.people[p].here && g.people[p].pc == p && ms_since(g.links[p].heard) > silence) drop(p, "is gone");
@@ -850,7 +874,7 @@ void turn() {  // (locked) every few milliseconds
         g_socket->send(l.address, w.data);
     });
     if (g.place == Place::Starting) return starting();
-    if (!playing()) return;
+    if (!playing() || own_games()) return;
     if (static Clock::time_point last{}; ms_since(last) > 100) {
         last = Clock::now();
         for (int i = 1; i < kPeople; i++) {
@@ -945,6 +969,7 @@ void stop(bool say_bye) {
 void forget() {  // (locked)
     g.place = Place::None;
     g.host = false;
+    g.share = Share::Screen;
     g.me = 0;
     g.code.clear(), g.note.clear(), g.problem.clear();
     g.people = {};
@@ -971,6 +996,7 @@ View view() {
     v.place = g.place;
     v.host = g.host;
     v.me = g.me;
+    v.share = g.share;
     v.code = g.code;
     v.problem = g.problem;
     v.note = g.note;
@@ -980,7 +1006,7 @@ View view() {
     return v;
 }
 
-void host_room(const std::string& name, int players) {
+void host_room(const std::string& name, int players, Share share) {
     stop(true);
     std::unique_lock lock{g.mutex};
     forget();
@@ -990,8 +1016,9 @@ void host_room(const std::string& name, int players) {
         return;
     }
     g.host = true;
+    g.share = share;
     g.name = clean(name);
-    g.count = std::clamp(players, 1, kPeople - 1);
+    g.count = share != Share::Screen ? 1 : std::clamp(players, 1, kPeople - 1);
     add_people(0, g.count, g.name, {0, 1, 2});
     g.key = static_cast<uint16_t>(chance()() & 0xFFF);
     g.token = chance()() | 1;
@@ -999,6 +1026,11 @@ void host_room(const std::string& name, int players) {
     lock.unlock();
     set_colors();
     start_thread(true);
+}
+
+void set_share(Share share) {
+    std::lock_guard lock{g.mutex};
+    if (g.host && g.place == Place::Room) g.share = share, g.tell = true;
 }
 
 void set_colors() {
@@ -1082,6 +1114,7 @@ void start() {
     const double way = (slowest + second) / 2.0;
     p.set("delay", std::to_string(std::clamp(static_cast<int>(way / (1000.0 / 60.0)) + 2, 2, 15)));
     p.set("wide", std::to_string(wide));
+    p.set("share", std::to_string(static_cast<int>(g.share)));
     p.set("seed", std::to_string(static_cast<uint32_t>(chance()())));
     g.pack = to_bytes(p);
     if (g.pack.size() > kPartSize * kMostParts) {
@@ -1134,6 +1167,7 @@ void session_begin() {
     s.me = static_cast<int>(number("me"));
     s.seed = static_cast<uint32_t>(number("seed"));
     s.wide = std::clamp(static_cast<float>(std::atof(s.pack.get("wide").c_str())), 1.0f, 4.0f);
+    s.share = static_cast<Share>(std::min<uint64_t>(number("share"), 3));
     if (s.me != player) return;
     std::lock_guard lock{g.mutex};
     forget();
@@ -1141,6 +1175,7 @@ void session_begin() {
     g.me = s.me;
     g.token = number("token");
     g.code = s.pack.get("code");
+    g.share = s.share;
     g.delay = std::clamp<uint32_t>(static_cast<uint32_t>(number("delay")), 2, 15);
     for (int p = 0; p < kPeople; p++) {
         const std::string name = s.pack.get("name" + std::to_string(p));
@@ -1187,16 +1222,34 @@ void session_begin() {
     g.place = Place::Playing;
     s.on = true;
     g_session = std::move(s);
-    say(std::string("playing as player ") + std::to_string(g.me + 1) + (g.host ? ", the host" : "") + ", input " + std::to_string(g.delay) + " updates ahead");
+    if (g.share != Share::Screen) say(std::string("playing a game of one's own as PC ") + std::to_string(g.me + 1) + ", stay in: " + std::to_string(static_cast<int>(g.share)));
+    else say(std::string("playing as player ") + std::to_string(g.me + 1) + (g.host ? ", the host" : "") + ", input " + std::to_string(g.delay) + " updates ahead");
     start_thread(false);
 }
 
 bool in_session() { return g_session.on; }
+Share session_share() { return g_session.share; }
+bool shared_game() { return g_session.on && g_session.share == Share::Screen; }
+bool own_games() { return g_session.on && g_session.share != Share::Screen; }
+
+void visit_send(const std::vector<uint8_t>& data) {
+    std::lock_guard lock{g.mutex};
+    if (!playing() || g.alone || g_socket == nullptr) return;
+    g.step++;
+    for_links([&](int p, Link& l) {
+        if (!l.known || !visitors::wanted(p, data.data(), data.size())) return;
+        Writer w(Type::Visit, g.token, g.me);
+        w.u8(static_cast<uint32_t>(g.me));
+        w.data.insert(w.data.end(), data.begin(), data.end());
+        g_socket->send(l.address, w.data);
+    });
+}
 int session_me() { return g_session.me; }
 int session_local(int player) { return player >= 0 && player < kPeople ? g_local[player].load() : -1; }
 Person session_color(int player) {
     std::lock_guard lock{g.mutex};
-    return player >= 0 && player < kPeople ? g.people[player] : Person{};
+    if (player < 0 || player >= kPeople) return {};
+    return own_games() ? g.colors[player] : g.people[player];
 }
 void want_player(int local) {
     std::lock_guard lock{g.mutex};
@@ -1223,7 +1276,7 @@ void player_gone(int local) {
 }
 uint32_t session_players() { return g_session.players; }
 uint32_t session_seed() { return g_session.seed; }
-float session_wide(float own) { return g_session.on ? g_session.wide : own; }
+float session_wide(float own) { return shared_game() ? g_session.wide : own; }
 fs::path state_dir() { return g_session.on && !g_session.host ? online_dir(g_session.me) : options().data_dir; }
 bool session_mod_allowed(const std::string& id) { return !g_session.on || g_session.pack.get("mod:" + id) == "1"; }
 

@@ -300,7 +300,14 @@ void bind(const std::function<recomp_func_t*(uint32_t vram)>& game_function) {
         {g_voice_vol, 0x8002D250},
     };
     for (const auto& [f, vram] : functions) f = game_function(vram);
-    set_party({[] { return g_options.on; }, any_active});
+    set_party({[] { return g_options.on; }, any_active, [](uint8_t* rdram, uint32_t* slots, int* players) {
+                   int n = 0;
+                   slots[n] = 0, players[n++] = lead_person();
+                   for (int i = 1; i < kPlayers; i++) {
+                       if (playing(rdram, i)) slots[n] = kSlotOf[i], players[n++] = std::max(0, g.k[i].person);
+                   }
+                   return n;
+               }});
 }
 
 const halberd::AddNativeMod g_mod{{

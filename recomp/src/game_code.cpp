@@ -82,6 +82,7 @@
 
 #include "halberd.hpp"
 #include "kirby_draw.hpp"
+#include "visitors.hpp"
 #include "menu.hpp"
 #include "model_packs.hpp"
 #include "native_mods.hpp"
@@ -233,6 +234,7 @@ void hook_update(uint8_t* rdram, recomp_context* ctx) {
     for (const halberd::NativeMod& m : halberd::native_mods()) {
         if (m.update != nullptr) m.update(rdram);
     }
+    halberd::visitors::frame(rdram, ctx);
     halberd::kirby_draw_frame(rdram);
     halberd::menu_hold_game();
 }
@@ -293,8 +295,8 @@ constexpr Wrap kWraps[] = {
     {"alCSPPlay", nullptr, halberd::sound_packs::around_play},  // a song starts, its volume, and its end (sound_packs.cpp)
     {"alCSPSetVol", nullptr, halberd::sound_packs::around_volume},
     {"func_8002D180", nullptr, halberd::sound_packs::around_stop},
-    {"func_80159A54_ovl4", halberd_test_warp_world, nullptr},  // HALBERD_WARP
-    {"func_8015531C_ovl4", halberd_test_warp_level, nullptr},
+    {"func_80159A54_ovl4", halberd::visitors::pick_world, nullptr},  // HALBERD_WARP
+    {"func_8015531C_ovl4", halberd::visitors::pick_level, nullptr},
     {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
     {"func_8009E8F4", nullptr, around_particles},   // the 2D effects (widescreen)
     {"func_800BB98C", nullptr, around_wipe},        // the star wipe (widescreen)
@@ -1854,6 +1856,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
     halberd::sound_packs::bind(only_func_at(0x8002CF00));  // alCSPSetVol
     halberd::japanese_bind(only_func_at(0x800BD208));
+    halberd::visitors::bind(only_func_at(0x800A5744), only_func_at(0x800A5A14));
     for (const halberd::NativeMod& m : halberd::native_mods()) {
         if (m.bind != nullptr) m.bind(only_func_at);
     }

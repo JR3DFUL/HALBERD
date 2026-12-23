@@ -16,6 +16,7 @@
 #include "plume_vulkan.h"
 
 #include "imgui/imgui.h"
+#include "imgui/imgui_internal.h"  // ConfigNavWindowing*
 #include "imgui/backends/imgui_impl_vulkan.h"
 
 #if defined(_WIN32)
@@ -90,6 +91,9 @@ bool init_backend() {
     io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    // (No switching of ImGui's windows, Ctrl+Tab or a held X: the menu is one.)
+    g_r.context->ConfigNavWindowingWithGamepad = false;
+    g_r.context->ConfigNavWindowingKeyNext = g_r.context->ConfigNavWindowingKeyPrev = 0;
     // Mostly driven by keyboard or controller: always show where the focus is.
     io.ConfigNavCursorVisibleAlways = true;
     io.Fonts->AddFontDefaultVector();

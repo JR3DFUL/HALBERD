@@ -26,6 +26,7 @@
 namespace {
 
 using halberd::kKirbyPlayers;
+using halberd::kKirbyVisitors;
 using halberd::KirbyLook;
 
 constexpr uint32_t kBanks = 0x800D0184;  // D_800D0184: struct BankHeader* by bank
@@ -85,7 +86,7 @@ struct State {
     bool read = false;
     int tries = 0;
     std::array<KirbyLook, kKirbyPlayers> own{};  // the game's four
-    std::array<KirbyLook, kKirbyPlayers> now{};  // the players'
+    std::array<KirbyLook, kKirbyPlayers + kKirbyVisitors> now{};  // the players', the visitors'
     uint32_t generation = 0;
 } g;
 
@@ -112,7 +113,7 @@ void read_own(uint8_t* rdram) {
         const bool arms = ((prims[0] >> 16) & 0xFF) >= 0x60;
         for (size_t p = 0; p < kKirbyPlayers; p++) (arms ? g.own[p].arms : g.own[p].feet) = prims[p] & 0xFFFFFF00;
     }
-    g.now = g.own;
+    for (size_t p = 0; p < g.now.size(); p++) g.now[p] = g.own[p < g.own.size() ? p : 0];
     g.read = true;
     g.generation = 1;
 }
@@ -161,6 +162,11 @@ uint32_t halberd::kirby_looks_generation() {
 }
 const KirbyLook& halberd::kirby_look(int player) {
     return g.now[player];
+}
+void halberd::kirby_visitor_look(int visitor, const KirbyLook& look) {
+    if (!g.read || visitor < 0 || visitor >= kKirbyVisitors || look == g.now[kKirbyPlayers + visitor]) return;
+    g.now[kKirbyPlayers + visitor] = look;
+    g.generation++;
 }
 const KirbyLook& halberd::kirby_own_look() {
     return g.own[0];

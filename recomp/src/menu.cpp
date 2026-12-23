@@ -33,6 +33,7 @@
 #include "asset_dump.hpp"
 #include "asset_packs.hpp"
 #include "model_packs.hpp"
+#include "visitors.hpp"
 #include "button_icons.hpp"
 #include "halberd.hpp"
 #include "native_mods.hpp"
@@ -139,7 +140,6 @@ ImGuiKey pad_key_for(Uint8 button) {
     switch (button) {
         case SDL_CONTROLLER_BUTTON_A: return ImGuiKey_GamepadFaceDown;
         case SDL_CONTROLLER_BUTTON_B: return ImGuiKey_GamepadFaceRight;
-        case SDL_CONTROLLER_BUTTON_X: return ImGuiKey_GamepadFaceLeft;
         case SDL_CONTROLLER_BUTTON_Y: return ImGuiKey_GamepadFaceUp;
         case SDL_CONTROLLER_BUTTON_DPAD_UP: return ImGuiKey_GamepadDpadUp;
         case SDL_CONTROLLER_BUTTON_DPAD_DOWN: return ImGuiKey_GamepadDpadDown;
@@ -148,7 +148,6 @@ ImGuiKey pad_key_for(Uint8 button) {
         case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return ImGuiKey_GamepadL1;
         case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return ImGuiKey_GamepadR1;
         case SDL_CONTROLLER_BUTTON_START: return ImGuiKey_GamepadStart;
-        case SDL_CONTROLLER_BUTTON_BACK: return ImGuiKey_GamepadFaceRight;  // as above
         default: return ImGuiKey_None;
     }
 }
@@ -167,16 +166,43 @@ bool hotkey_matches(const std::vector<halberd::Hotkey>& list, int scancode, Uint
     return false;
 }
 
+// The menu's own key and controller button (Settings::hotkey_menu, menu_pad).
+bool is_menu_key(int scancode, Uint16 sdl_mods) {
+    std::lock_guard lock{halberd::bindings_mutex()};
+    return hotkey_matches(halberd::settings().hotkey_menu, scancode, sdl_mods);
+}
+bool is_menu_pad(const halberd::PadInput& in) {
+    std::lock_guard lock{halberd::bindings_mutex()};
+    const auto& list = halberd::settings().menu_pad;
+    return std::find(list.begin(), list.end(), in) != list.end();
+}
+halberd::PadInput pad_button(Uint8 button) {
+    halberd::PadInput in;
+    in.kind = halberd::PadInput::Kind::Button;
+    in.index = button;
+    return in;
+}
+// A trigger or stick pushed past where it counts, just now.
+bool pushed(const SDL_Event& event, float before, float now, halberd::PadInput& in) {
+    const float t = std::max(0.5f, static_cast<float>(halberd::settings().axis_threshold));
+    if (event.type != SDL_CONTROLLERAXISMOTION || std::fabs(now) < t || std::fabs(before) >= t) return false;
+    in.kind = now > 0.0f ? halberd::PadInput::Kind::AxisPositive : halberd::PadInput::Kind::AxisNegative;
+    in.index = event.caxis.axis;
+    return true;
+}
+
 // ------------------------------------------------------------ rebinding
 //
 // Choosing a cell of the Controls page's Buttons table waits for the next
 // key (a keyboard player's) or controller button, trigger or stick push. The main thread takes that press in
 // menu_handle_event, before the menu, the hotkeys or the game see it; the
-// menu binds it on its next frame. Escape (the menu's own key) or the
-// controller's Back (or B, waiting for a key) cancels; Backspace clears.
+// menu binds it on its next frame. The menu's own key or button (or B,
+// waiting for a key) cancels; Backspace clears. For the menu's own row any
+// key or button counts.
 
 constexpr int kWaitKey = 1;
 constexpr int kWaitPad = 2;
+std::atomic<bool> g_wait_menu{false};  // it is the menu's own row
 // 0, or a wait's serial * 4 + kWaitKey / kWaitPad: set by the menu, ended
 // by the main thread once it has an answer.
 std::atomic<int> g_wait{0};
@@ -196,13 +222,15 @@ std::map<std::pair<SDL_JoystickID, int>, float> g_axis_last;
 
 // A key can be bound if the file can name it and it is no hotkey of its
 // own (the menu's Escape among them).
-bool key_bindable(SDL_Scancode sc) {
+bool key_bindable(SDL_Scancode sc, bool for_menu) {
     const char* name = SDL_GetScancodeName(sc);
     if (name == nullptr || name[0] == '\0' || SDL_GetScancodeFromName(name) != sc) {
         return false;
     }
     const halberd::Settings& s = halberd::settings();
+    std::lock_guard lock{halberd::bindings_mutex()};
     for (const auto* list : {&s.hotkey_menu, &s.hotkey_fullscreen, &s.hotkey_quit}) {
+        if (for_menu && list == &s.hotkey_menu) continue;
         for (const halberd::Hotkey& hk : *list) {
             if (hk.mods == 0 && hk.scancode == sc) {
                 return false;
@@ -227,7 +255,7 @@ bool catch_for_binding(const SDL_Event& event, float axis_before, float axis_now
     if (wait == 0) {
         return false;
     }
-    const bool want_pad = (wait & 3) == kWaitPad;
+    const bool want_pad = (wait & 3) == kWaitPad, for_menu = g_wait_menu.load();
     Caught c;
     c.wait = wait;
     switch (event.type) {
@@ -236,35 +264,28 @@ bool catch_for_binding(const SDL_Event& event, float axis_before, float axis_now
             if (event.key.repeat) {
                 return true;
             }
-            const bool menu_key = hotkey_matches(halberd::settings().hotkey_menu, sc, event.key.keysym.mod);
-            if (sc == SDL_SCANCODE_ESCAPE || menu_key) {
+            if ((sc == SDL_SCANCODE_ESCAPE || is_menu_key(sc, event.key.keysym.mod)) && (want_pad || !for_menu)) {
                 c.what = Caught::What::Cancel;
             } else if (sc == SDL_SCANCODE_BACKSPACE) {
                 c.what = Caught::What::Clear;
             } else if (!want_pad) {
-                c.what = key_bindable(sc) ? Caught::What::Key : Caught::What::Refused;
+                c.what = key_bindable(sc, for_menu) ? Caught::What::Key : Caught::What::Refused;
                 c.scancode = sc;
             }
             break;
         }
         case SDL_CONTROLLERBUTTONDOWN:
-            if (event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK ||
-                (!want_pad && event.cbutton.button == SDL_CONTROLLER_BUTTON_B)) {
+            c.pad = pad_button(event.cbutton.button);
+            if (want_pad ? !for_menu && is_menu_pad(c.pad) : event.cbutton.button == SDL_CONTROLLER_BUTTON_B || is_menu_pad(c.pad)) {
                 c.what = Caught::What::Cancel;
             } else if (want_pad) {
                 c.what = Caught::What::Pad;
-                c.pad.kind = halberd::PadInput::Kind::Button;
-                c.pad.index = event.cbutton.button;
             }
             break;
         case SDL_CONTROLLERAXISMOTION: {
             queue_stick_rest();
-            const float t = std::max(0.5f, static_cast<float>(halberd::settings().axis_threshold));
-            if (want_pad && std::fabs(axis_now) >= t && std::fabs(axis_before) < t) {
-                c.what = Caught::What::Pad;
-                c.pad.kind = axis_now > 0.0f ? halberd::PadInput::Kind::AxisPositive
-                                             : halberd::PadInput::Kind::AxisNegative;
-                c.pad.index = event.caxis.axis;
+            if (want_pad && pushed(event, axis_before, axis_now, c.pad)) {
+                c.what = !for_menu && is_menu_pad(c.pad) ? Caught::What::Cancel : Caught::What::Pad;
             }
             break;
         }
@@ -1555,11 +1576,14 @@ struct Rebind {
     int player = 0;     // the tab shown
     int control = -1;   // the cell waiting: its control
     bool pad = false;   // and whether it is a controller's
+    bool more = false;  // one more, beside what is there
     int wait = 0;       // its g_wait
     int serial = 0;
     std::string note;   // the footer's line after a binding moved or a key was refused
 };
 Rebind g_rebind;
+constexpr int kMenuControl = halberd::kControlCount;  // the menu's own row, after the game's
+constexpr size_t kMostBound = 4;                      // to one button
 
 void stop_waiting() {
     g_rebind.control = -1;
@@ -1572,13 +1596,15 @@ void stop_rebinding() {
     g_rebind.note.clear();
 }
 
-void start_waiting(int control, bool pad) {
+void start_waiting(int control, bool pad, bool more) {
     {
         std::lock_guard lock{g_caught_mutex};
         g_caught = Caught{};
     }
     g_rebind.control = control;
     g_rebind.pad = pad;
+    g_rebind.more = more;
+    g_wait_menu.store(control == kMenuControl);
     g_rebind.serial = (g_rebind.serial + 1) & 0xFFFFF;
     g_rebind.wait = g_rebind.serial * 4 + (pad ? kWaitPad : kWaitKey);
     g_rebind.note.clear();
@@ -1601,11 +1627,17 @@ void log_binding(const halberd::PlayerInput& player, int control, bool pad) {
 }
 
 // Binds `input` alone to `control`, taking it off the player's other
-// controls; returns their names.
+// controls; returns their names. `more`: beside what is there, and it stays
+// where else it is (one key can press several buttons).
 template <typename T>
-std::string bind_alone(std::array<std::vector<T>, halberd::kControlCount>& column, int control, const T& input) {
+std::string bind_input(std::array<std::vector<T>, halberd::kControlCount>& column, int control, const T& input, bool more) {
     std::string moved;
     std::lock_guard lock{halberd::bindings_mutex()};
+    if (more) {
+        std::vector<T>& list = column[control];
+        if (std::find(list.begin(), list.end(), input) == list.end() && list.size() < kMostBound) list.push_back(input);
+        return moved;
+    }
     for (int c = 0; c < halberd::kControlCount; c++) {
         std::vector<T>& list = column[c];
         if (c != control && std::find(list.begin(), list.end(), input) != list.end()) {
@@ -1629,6 +1661,42 @@ void clear_binding(halberd::PlayerInput& player, int control, bool pad) {
     log_binding(player, control, pad);
 }
 
+// The menu's own key or controller button: taken from every player's
+// controls, as the game never sees it. Never none: cleared, it is the default.
+template <typename T>
+std::string free_for_menu(halberd::Settings& s, std::array<std::vector<T>, halberd::kControlCount> halberd::PlayerInput::*column, const T& input) {
+    std::string from;
+    for (int p = 0; p < halberd::kPlayerCount; p++) {
+        for (int c = 0; c < halberd::kControlCount; c++) {
+            std::vector<T>& list = (s.players[p].*column)[c];
+            if (std::erase(list, input) != 0) from += (from.empty() ? "" : ", ") + std::string(kControlLabels[c]) + " (Player " + std::to_string(p + 1) + ")";
+        }
+    }
+    return from;
+}
+template <typename T>
+void put_for_menu(std::vector<T>& list, const T& input, bool more) {
+    if (!more) list.clear();
+    if (std::find(list.begin(), list.end(), input) == list.end() && list.size() < kMostBound) list.push_back(input);
+}
+void menu_binding(halberd::Settings& s, const Caught& c) {
+    std::string from;
+    {
+        std::lock_guard lock{halberd::bindings_mutex()};
+        if (c.what == Caught::What::Clear) {
+            if (g_rebind.pad) s.menu_pad = halberd::default_settings().menu_pad;
+            else s.hotkey_menu = halberd::default_settings().hotkey_menu;
+        } else if (c.what == Caught::What::Key) {
+            from = free_for_menu(s, &halberd::PlayerInput::keys, c.scancode);
+            put_for_menu(s.hotkey_menu, halberd::Hotkey{0, c.scancode, SDL_GetScancodeName(static_cast<SDL_Scancode>(c.scancode))}, g_rebind.more);
+        } else if (c.what == Caught::What::Pad) {
+            from = free_for_menu(s, &halberd::PlayerInput::pad, c.pad);
+            put_for_menu(s.menu_pad, c.pad, g_rebind.more);
+        }
+    }
+    g_rebind.note = from.empty() ? "" : "Moved from " + from;
+}
+
 // Each frame: the main thread's answer to the waiting cell.
 void take_caught(halberd::Settings& s) {
     Caught c;
@@ -1641,6 +1709,11 @@ void take_caught(halberd::Settings& s) {
     if (c.what == Caught::What::Nothing || control < 0 || c.wait != g_rebind.wait) {
         return;
     }
+    if (control == kMenuControl && c.what != Caught::What::Refused) {
+        menu_binding(s, c);
+        stop_waiting();
+        return;
+    }
     halberd::PlayerInput& player = s.players[g_rebind.player];
     std::string moved;
     switch (c.what) {
@@ -1651,11 +1724,11 @@ void take_caught(halberd::Settings& s) {
         }
         case Caught::What::Clear: clear_binding(player, control, g_rebind.pad); break;
         case Caught::What::Key:
-            moved = bind_alone(player.keys, control, c.scancode);
+            moved = bind_input(player.keys, control, c.scancode, g_rebind.more);
             log_binding(player, control, false);
             break;
         case Caught::What::Pad:
-            moved = bind_alone(player.pad, control, c.pad);
+            moved = bind_input(player.pad, control, c.pad, g_rebind.more);
             log_binding(player, control, true);
             break;
         default: break;
@@ -1665,11 +1738,11 @@ void take_caught(halberd::Settings& s) {
 }
 
 // A cell: framed like the drop-down lists, with what is bound.
-bool binding_cell(const char* id, const std::vector<Shown>& what, float height, bool waiting) {
+bool binding_cell(const char* id, const std::vector<Shown>& what, float width, float height, bool waiting) {
     ImGui::PushStyleColor(ImGuiCol_Button, waiting ? alpha(kPinkDeep, 0.75f) : kPlumMid);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, waiting ? alpha(kPinkDeep, 0.9f) : kPlumHigh);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, alpha(kPinkDeep, 0.75f));
-    const bool pressed = ImGui::Button(id, ImVec2(-FLT_MIN, height));
+    const bool pressed = ImGui::Button(id, ImVec2(width, height));
     ImGui::PopStyleColor(3);
     const ImVec2 a = ImGui::GetItemRectMin();
     const ImVec2 b = ImGui::GetItemRectMax();
@@ -1700,12 +1773,23 @@ void control_label(int control, float height) {
         const char* icon;
         const char* text;
     };
+    static constexpr const char* kTakeOut = "Take Out Ability";  // (to throw it, or a mouthful)
     static constexpr Label kLabels[halberd::kControlCount] = {
-        {"n64_a", "Jump"}, {"n64_b", "Inhale"}, {"n64_z", ""}, {"n64_start", "Start"}, {"n64_l", ""}, {"n64_r", ""},
-        {"n64_dup", ""}, {"n64_ddown", ""}, {"n64_dleft", ""}, {"n64_dright", ""},
-        {"n64_cup", ""}, {"n64_cdown", ""}, {"n64_cleft", ""}, {"n64_cright", ""},
-        {"n64_stick", "\x01"}, {"n64_stick", "\x02"}, {"n64_stick", "\x03"}, {"n64_stick", "\x04"},
+        {"n64_a", "Jump, Fly"}, {"n64_b", "Inhale, Attack"}, {"n64_z", "Not Used"}, {"n64_start", "Start, Pause"},
+        {"n64_l", kTakeOut}, {"n64_r", kTakeOut},
+        {"n64_dup", "Door, Climb"}, {"n64_ddown", "Duck, Swallow"}, {"n64_dleft", "Walk Left"}, {"n64_dright", "Walk Right"},
+        {"n64_cup", kTakeOut}, {"n64_cdown", kTakeOut}, {"n64_cleft", kTakeOut}, {"n64_cright", kTakeOut},
+        {"n64_stick", "Stick \x01"}, {"n64_stick", "Stick \x02"}, {"n64_stick", "Stick \x03"}, {"n64_stick", "Stick \x04"},
     };
+    if (control == kMenuControl) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float size = height * 1.08f, half = height * 0.5f;
+        ImGui::Dummy(ImVec2(size, height));
+        draw_star(ImGui::GetWindowDrawList(), ImVec2(at.x + size * 0.5f, at.y + half), height * 0.3f, ImGui::GetColorU32(kStar));
+        rich_text(ImGui::GetWindowDrawList(), ImVec2(at.x + size + ImGui::GetStyle().FramePadding.x * 0.7f, at.y + half - ImGui::GetFontSize() * 0.5f), "HALBERD Menu",
+                  ImGui::GetColorU32(kCream));
+        return;
+    }
     const Label& l = kLabels[control];
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const float middle = p.y + height * 0.5f, size = height * 1.08f;
@@ -1716,21 +1800,21 @@ void control_label(int control, float height) {
 }
 
 // The player's keys or controller buttons, in two columns.
-void buttons_table(halberd::PlayerInput& player, bool pad) {
+void buttons_table(halberd::Settings& s, halberd::PlayerInput& player, bool pad) {
     bool cell_hovered = false;
     const float height = std::round(ImGui::GetFontSize() * 2.0f);
     const halberd::PadStyle style = halberd::input_pad_style(g_rebind.player);
     if (ImGui::BeginTable("##buttons", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX)) {
         for (const char* side : {"left", "right"}) {
             ImGui::PushID(side);
-            ImGui::TableSetupColumn("n64", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 6.3f);
+            ImGui::TableSetupColumn("n64", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 12.4f);
             ImGui::TableSetupColumn("bound", ImGuiTableColumnFlags_WidthStretch);
             ImGui::PopID();
         }
         constexpr int kHalf = (halberd::kControlCount + 1) / 2;
-        for (int i = 0; i < 2 * kHalf; i++) {
-            const int c = i / 2 + (i & 1) * kHalf;
-            if (c >= halberd::kControlCount) break;
+        for (int i = 0; i <= 2 * kHalf; i++) {
+            const int c = i == 2 * kHalf ? kMenuControl : i / 2 + (i & 1) * kHalf;
+            if (c > kMenuControl) break;
             if ((i & 1) == 0) ImGui::TableNextRow();
             ImGui::PushID(c);
             ImGui::TableSetColumnIndex((i & 1) * 2);
@@ -1739,10 +1823,14 @@ void buttons_table(halberd::PlayerInput& player, bool pad) {
             const bool waiting = g_rebind.control == c && g_rebind.pad == pad;
             std::vector<Shown> what;
             if (waiting) what.push_back({-1, pad ? "Press a button..." : "Press a key..."});
+            else if (c == kMenuControl && pad) for (const halberd::PadInput& in : s.menu_pad) what.push_back(shown_pad(in, style));
+            else if (c == kMenuControl) for (const halberd::Hotkey& hk : s.hotkey_menu) what.push_back(hk.mods == 0 ? shown_key(hk.scancode) : Shown{-1, hk.text});
             else if (pad) for (const halberd::PadInput& in : player.pad[c]) what.push_back(shown_pad(in, style));
             else for (const int key : player.keys[c]) what.push_back(shown_key(key));
-            if (binding_cell("##bound", what, height, waiting)) {
-                start_waiting(c, pad);
+            const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+            const bool more = !waiting && !what.empty() && what.size() < kMostBound;
+            if (binding_cell("##bound", what, ImGui::GetContentRegionAvail().x - (more ? height + gap : 0.0f), height, waiting)) {
+                start_waiting(c, pad, false);
             }
             cell_hovered |= ImGui::IsItemHovered();
             const bool clear = ImGui::IsItemClicked(ImGuiMouseButton_Right) ||
@@ -1751,8 +1839,22 @@ void buttons_table(halberd::PlayerInput& player, bool pad) {
                                  ImGui::IsKeyPressed(ImGuiKey_GamepadFaceUp, false)));
             if (clear) {
                 stop_waiting();
-                clear_binding(player, c, pad);
                 g_rebind.note.clear();
+                if (c == kMenuControl) {
+                    g_rebind.pad = pad;
+                    Caught none;
+                    none.what = Caught::What::Clear;
+                    menu_binding(s, none);
+                } else {
+                    clear_binding(player, c, pad);
+                }
+            }
+            if (more) {
+                ImGui::SameLine(0.0f, gap);
+                ImGui::PushStyleColor(ImGuiCol_Button, kPlumMid);
+                if (ImGui::Button("+", ImVec2(height, height))) start_waiting(c, pad, true);
+                ImGui::PopStyleColor();
+                cell_hovered |= ImGui::IsItemHovered();
             }
             ImGui::PopID();
         }
@@ -1763,13 +1865,14 @@ void buttons_table(halberd::PlayerInput& player, bool pad) {
         stop_waiting();
     }
 
+    hint("+ adds one more to a button. Right-click or Backspace empties it.");
     if (ImGui::Button("Reset to Defaults")) {
         stop_waiting();
         const halberd::PlayerInput& d = halberd::default_settings().players[g_rebind.player];
         {
             std::lock_guard lock{halberd::bindings_mutex()};
-            if (pad) player.pad = d.pad;
-            else player.keys = d.keys;
+            if (pad) player.pad = d.pad, s.menu_pad = halberd::default_settings().menu_pad;
+            else player.keys = d.keys, s.hotkey_menu = halberd::default_settings().hotkey_menu;
         }
         g_rebind.note.clear();
         fprintf(stdout, "[halberd] menu: player %d's %s bindings reset to the defaults\n", g_rebind.player + 1, pad ? "controller" : "keyboard");
@@ -1785,7 +1888,9 @@ std::string rebind_hint() {
     if (g_rebind.control < 0) {
         return "";
     }
-    const std::string back = pad_label({halberd::PadInput::Kind::Button, SDL_CONTROLLER_BUTTON_BACK}, halberd::input_pad_style(g_rebind.player));
+    if (g_rebind.control == kMenuControl) return "Click anywhere else to cancel";
+    const auto& list = halberd::settings().menu_pad;
+    const std::string back = list.empty() ? "Esc" : pad_label(list[0], halberd::input_pad_style(g_rebind.player));
     return g_rebind.pad ? back + " cancels \xc2\xb7 Backspace clears" : "Esc cancels \xc2\xb7 Backspace clears";
 }
 
@@ -1914,7 +2019,7 @@ void page_controls(halberd::Settings& s) {
         ImGui::PushID("keyboard");
         section(both ? "Keyboard" : "Buttons");
         if (const std::string who = same_keys(s, g_rebind.player); !who.empty()) hint(("Shares keys with " + who + ".").c_str());
-        buttons_table(player, false);
+        buttons_table(s, player, false);
         ImGui::PopID();
     }
     if (both) section("Controller");
@@ -1935,13 +2040,11 @@ void page_controls(halberd::Settings& s) {
         if (ImGui::SliderFloat("##deadzone", &dz, 0.0f, 0.5f, "%.2f")) {
             player.deadzone = std::round(dz * 100.0f) / 100.0f;
         }
-        row("Stick Works the D-Pad");
-        ImGui::Checkbox("##stickdpad", &player.stick_as_dpad);
     }
     if (player.controller()) {
         ImGui::PushID("controller");
         if (!both) section("Buttons");
-        buttons_table(player, true);
+        buttons_table(s, player, true);
         ImGui::PopID();
     }
     ImGui::PopID();
@@ -1984,6 +2087,9 @@ void people_rows(const halberd::online::View& v) {
                 continue;
             }
             std::string text = who.name;
+            if (v.place == halberd::online::Place::Playing && v.share != halberd::online::Share::Screen) {
+                if (const std::string where = halberd::visitors::where(p); !where.empty()) text += "   " + where;
+            }
             if (who.pc == v.me) text += " (You)";
             else if (p == 0) text += " (Host)";
             if (who.pc != 0) text += "   " + std::to_string(who.ping) + " ms";
@@ -1995,6 +2101,8 @@ void people_rows(const halberd::online::View& v) {
         }
     }
 }
+
+constexpr const char* kTogether[] = {"One Screen", "One Level", "One World", "Free Roam"};
 
 void page_online(halberd::Settings& s) {
     namespace online = halberd::online;
@@ -2026,7 +2134,7 @@ void page_online(halberd::Settings& s) {
             problem_line(v.problem);
         }
         ImGui::Spacing();
-        if (ImGui::Button("Host a Room")) online::host_room(s.online_name, s.online_players);
+        if (ImGui::Button("Host a Room")) online::host_room(s.online_name, s.online_players, static_cast<online::Share>(s.online_together));
         ImGui::SameLine();
         ImGui::BeginDisabled(code[0] == '\0');
         if (ImGui::Button("Join")) online::join_room(code, s.online_name, s.online_players);
@@ -2058,6 +2166,8 @@ void page_online(halberd::Settings& s) {
     if (v.host && v.place == Place::Room) {
         section("Settings");
         if (Rows rows{"##onlinesettings"}) {
+            row("Players Stay In");
+            if (enum_combo("##together", s.online_together, kTogether, 4)) online::set_share(static_cast<online::Share>(s.online_together));
             row("Friendly Fire");  // (Co-Op's own option)
             bool fire = halberd::mod_flag("halberd_co_op", "friendly_fire", false);
             if (ImGui::Checkbox("##friendlyfire", &fire)) {
@@ -2078,7 +2188,10 @@ void page_online(halberd::Settings& s) {
             choice("Swallowing Kirby Steals", "swallow_steals", 3, kSteals, 4);
         }
     }
-    if (v.place == Place::Playing && std::any_of(v.people.begin(), v.people.end(), [](const auto& p) { return !p.here; })) {
+    const bool one_game = v.share == online::Share::Screen;
+    if (v.place == Place::Room && !v.host) hint((std::string("Players stay in: ") + kTogether[static_cast<int>(v.share)] + ".").c_str());
+    if (v.place == Place::Room && !one_game) hint("A game on each PC, with up to 4 players there. You see each other where you meet; enemies are your own.");
+    if (v.place == Place::Playing && one_game && std::any_of(v.people.begin(), v.people.end(), [](const auto& p) { return !p.here; })) {
         hint("START on one more controller joins.");
     }
     if (!v.note.empty()) hint(v.note.c_str());
@@ -2280,7 +2393,7 @@ bool halberd::menu_open() {
 // A changed setting is only seen in a new picture, so the game goes on for
 // kChangeUpdates after each change.
 void halberd::menu_hold_game() {
-    if (online::in_session()) return;  // (the others would wait too)
+    if (online::shared_game()) return;  // (the others would wait too)
     constexpr int kChangeUpdates = 4;
     static int go_on = 0;
     static uint32_t seen = 0;
@@ -2334,13 +2447,19 @@ bool halberd::menu_handle_event(const SDL_Event& event) {
         // (ImGui gets the key below).
         case SDL_KEYDOWN:
             if (!event.key.repeat && !(open && g_popup_open.load()) &&
-                hotkey_matches(settings().hotkey_menu, event.key.keysym.scancode, event.key.keysym.mod)) {
+                is_menu_key(event.key.keysym.scancode, event.key.keysym.mod)) {
                 menu_set_open(!open);
                 return true;
             }
             break;
         case SDL_CONTROLLERBUTTONDOWN:
-            if (event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK && !(open && g_popup_open.load())) {
+            if (is_menu_pad(pad_button(event.cbutton.button)) && !(open && g_popup_open.load())) {
+                menu_set_open(!open);
+                return true;
+            }
+            break;
+        case SDL_CONTROLLERAXISMOTION:
+            if (PadInput in; pushed(event, axis_before, axis_now, in) && is_menu_pad(in) && !(open && g_popup_open.load())) {
                 menu_set_open(!open);
                 return true;
             }
@@ -2406,7 +2525,8 @@ bool halberd::menu_handle_event(const SDL_Event& event) {
         }
         case SDL_CONTROLLERBUTTONDOWN:
         case SDL_CONTROLLERBUTTONUP: {
-            ImGuiKey k = pad_key_for(event.cbutton.button);
+            // (The menu's own gets here with a list open: closes that.)
+            const ImGuiKey k = is_menu_pad(pad_button(event.cbutton.button)) ? ImGuiKey_GamepadFaceRight : pad_key_for(event.cbutton.button);
             if (k != ImGuiKey_None) {
                 queue_input({InputEvent::Kind::Key, k, event.type == SDL_CONTROLLERBUTTONDOWN});
             }

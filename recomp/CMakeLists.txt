@@ -278,6 +278,7 @@ add_executable(halberd-recomp
     src/online.cpp
     src/online_net.cpp
     src/online_sync.cpp
+    src/visitors.cpp
     src/input_script.cpp
     src/test_aids.cpp
     src/rom_picker.cpp

@@ -128,7 +128,7 @@ only partly tested.
 
 ## Online (experimental)
 
-Up to four players, on one shared screen and camera as in co-op. Several can play on one PC, for
+By default up to four players, on one shared screen and camera as in co-op. Several can play on one PC, for
 example two here and two there. Everyone needs the same version of HALBERD and their own ROM.
 
 1. The host opens Esc > Online, picks **Host a Room** and sends the room code to friends. The code
@@ -143,6 +143,10 @@ example two here and two there. Everyone needs the same version of HALBERD and t
 - While playing, **START** on one more controller joins if there is a free place. Unplugging it
   leaves, and the place is free again after half a minute.
 - No other PC can join after the start. The host's **Start Again** brings everyone back into one game.
+- **Players Stay In** (the host's, in the room): *One Screen* is the shared game above. With *One Level*,
+  *One World* or *Free Roam* each PC runs its own game, with up to four players on each (16 in all). You
+  see each other's Kirbys where you meet; enemies and bosses are each PC's own, and nobody can touch
+  another PC's Kirbys. With the first two, everyone is taken to the host's level or world.
 - HALBERD connects straight to the host's PC. If the router does not let others in by itself, forward
   UDP port 26464 to that PC, and allow HALBERD in the firewall.
 

@@ -150,9 +150,9 @@ void record(uint8_t* rdram, const Test& t) {
 
 } // namespace
 
-bool in_step() { return in_session() || test().out != nullptr; }
+bool in_step() { return shared_game() || !in_session() && test().out != nullptr; }
 StepInput step_input(int player) { return player >= 0 && player < 4 ? g_now[player] : StepInput{}; }
-uint32_t step_players() { return in_session() ? session_players() | g_seen : (1u << test().players) - 1u; }
+uint32_t step_players() { return shared_game() ? session_players() | g_seen : (1u << test().players) - 1u; }
 uint32_t step_chance() {
     static uint32_t n = 0;
     return mix(session_seed() + g_step * 64 + n++);
@@ -164,7 +164,7 @@ void around_pads(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const Test& t = test();
     const uint32_t state = word(rdram, kGameState);
     if (t.out != nullptr) record(rdram, t);
-    if (in_session()) {
+    if (shared_game()) {
         if (g_step % 32 == 0) checked(g_step, sum_of(rdram));
         // (HALBERD_SYNC_TEST too: each PC plays its own player's.)
         StepInputs own;

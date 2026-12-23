@@ -514,9 +514,9 @@ void halberd::input_poll() {
         p.x = std::clamp(p.x, -1.0f, 1.0f);
         p.y = std::clamp(p.y, -1.0f, 1.0f);
         // Kirby 64's player code walks, climbs and crouches on the D-pad
-        // bits; it never reads the stick axes in a level. Past half way the
-        // stick presses them too.
-        if (s.players[port].stick_as_dpad) {
+        // bits; it never reads the stick axes in a level. (A stick is bound to
+        // those as well; a script's is pressed here.)
+        if (port == 0 && script_enabled()) {
             if (p.x >= 0.5f) p.buttons |= 0x0100;   // CONT_RIGHT
             if (p.x <= -0.5f) p.buttons |= 0x0200;  // CONT_LEFT
             if (p.y >= 0.5f) p.buttons |= 0x0800;   // CONT_UP
@@ -693,7 +693,7 @@ bool halberd::input_get(int controller_num, uint16_t* buttons, float* x, float* 
 
 void halberd::input_set_rumble(int controller_num, bool on) {
     controller_num = player_port(controller_num);
-    if (online::in_session()) controller_num = online::session_local(controller_num);
+    if (online::shared_game()) controller_num = online::session_local(controller_num);
     if (controller_num < 0 || controller_num >= kPorts) return;
     const double strength = settings().players[controller_num].rumble / 100.0;
     std::lock_guard lock{g_pads_mutex};

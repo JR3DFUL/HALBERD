@@ -215,6 +215,7 @@ Each file in `src/` starts with a comment that explains how it works.
 | `rt64_context.cpp` | Drawing, through RT64 |
 | `mods.cpp`, `cheats.cpp` | Mods, ROM hacks and cheats |
 | `online.cpp`, `online_net.cpp`, `online_sync.cpp` | Online: the room, the connection, the game in step |
+| `visitors.cpp` | Online with a game on each PC: the others' Kirbys, going along with the host |
 | `mod_exports.cpp`, `native_mods.cpp` | What mods can use of HALBERD |
 | `kirby_looks.cpp`, `kirby_draw.cpp` | Kirby in other colors |
 | `menu.cpp`, `settings.cpp` | The menu and `settings.toml` |

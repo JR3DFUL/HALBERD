@@ -1495,6 +1495,7 @@ constexpr float kPoseSide[kPlayers] = {0.0f, -1.0f, 1.0f, -2.0f};
 // func_80123354(GObj*): Kirby's draw. A partner is drawn in its own light
 // (its own hurt blink), which its update wrote into its copy.
 void around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (halberd::kirby_draw::drawing_visitor()) return original(rdram, ctx);  // (none of these)
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     const int i = partner_of_gobj(gobj);
     if (scene_hides(rdram, i)) return;
