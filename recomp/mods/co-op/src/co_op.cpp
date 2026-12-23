@@ -251,6 +251,8 @@ void read_options(uint8_t*) {
     g_options.boss_battles = halberd::mod_choice(kId, "boss_battles", d.boss_battles);
     g_options.leave_on_unplug = halberd::mod_flag(kId, "leave_on_unplug", d.leave_on_unplug);
     g_options.friendly_fire = halberd::mod_flag(kId, "friendly_fire", d.friendly_fire);
+    g_options.swallow_damage = halberd::mod_choice(kId, "swallow_damage", d.swallow_damage);
+    g_options.swallow_steals = halberd::mod_choice(kId, "swallow_steals", d.swallow_steals);
     g_options.boss_health = percent("boss_health", d.boss_health);
     g_options.flight_exhaustion = percent("flight_exhaustion", d.flight_exhaustion);
 }

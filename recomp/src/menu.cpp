@@ -2064,6 +2064,18 @@ void page_online(halberd::Settings& s) {
                 recomp::mods::set_mod_config_value("halberd_co_op", "friendly_fire", fire);
                 halberd::mod_options_changed();
             }
+            const auto choice = [](const char* name, const char* id, uint32_t otherwise, const char* const* items, int count) {
+                row(name);
+                int pick = static_cast<int>(halberd::mod_choice("halberd_co_op", id, otherwise));
+                if (enum_combo((std::string("##") + id).c_str(), pick, items, count)) {
+                    recomp::mods::set_mod_config_value("halberd_co_op", id, static_cast<uint32_t>(pick));
+                    halberd::mod_options_changed();
+                }
+            };
+            static const char* const kDamage[] = {"Nothing", "1 Health", "Instakill"};
+            static const char* const kSteals[] = {"Nothing", "Health", "Ability", "Health + Ability"};
+            choice("Swallowing Kirby Damage", "swallow_damage", 1, kDamage, 3);
+            choice("Swallowing Kirby Steals", "swallow_steals", 3, kSteals, 4);
         }
     }
     if (v.place == Place::Playing && std::any_of(v.people.begin(), v.people.end(), [](const auto& p) { return !p.here; })) {

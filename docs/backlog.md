@@ -4,8 +4,8 @@ To test by playing (fixed, checked in scripted runs only)
 - 5-5's boss: spitting a player off either side of the arena (a reported freeze, never
   seen in a test; the player used to land where there is no floor).
 - Zero-Two: joining during the fight, and winning it with three or four players.
-- Boss Battles with two to four players, all the way through, also with Boss Battles Extended.
-- Boss Battles Extended's room guarders: beating each of the fifteen (only Big N-Z was beaten in a
+- Boss Battles with two to four players, all the way through, also with Boss Battles Mode Extended.
+- Boss Battles Mode Extended's room guarders: beating each of the fifteen (only Big N-Z was beaten in a
   test; the others' rooms were run through and ended by hand).
 - Path tracing's steadier light, on a real graphics card.
 - Kirby Colors: all three minigames with friends, abilities and Dedede's ride with player 1 in another color.

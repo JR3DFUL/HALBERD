@@ -21,7 +21,7 @@
             },
             {
                 "id": "boss_battles",
-                "name": "Boss Battles",
+                "name": "Boss Battles Mode",
                 "description": "What becomes of a Kirby that goes down in the Boss Battles.",
                 "type": "Enum",
                 "options": [
@@ -56,6 +56,31 @@
                 "description": "A Kirby's ability attacks and air puffs hurt the other Kirbys.",
                 "type": "Bool",
                 "default": false
+            },
+            {
+                "id": "swallow_damage",
+                "name": "Swallowing Kirby Damage",
+                "description": "What being swallowed by another Kirby costs.",
+                "type": "Enum",
+                "options": [
+                    "Nothing",
+                    "1 Health",
+                    "Instakill"
+                ],
+                "default": "1 Health"
+            },
+            {
+                "id": "swallow_steals",
+                "name": "Swallowing Kirby Steals",
+                "description": "What the Kirby that swallows another gets from it. Health: as much as the other loses.",
+                "type": "Enum",
+                "options": [
+                    "Nothing",
+                    "Health",
+                    "Ability",
+                    "Health + Ability"
+                ],
+                "default": "Health + Ability"
             },
             {
                 "id": "flight_exhaustion",

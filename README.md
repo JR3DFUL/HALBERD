@@ -79,7 +79,7 @@ Esc > Controls has a page for each of the four players: keyboard or controller, 
   lamps, and reflections on water, ice and crystals, on any GPU.
 - **Japanese version:** its title, text, HUD and rice ball in the USA game, from your own
   Japanese ROM (Esc > Add-Ons > Asset Packs).
-- **Mods:** Back to Main Menu, Boss Battles Extended, Co-Op, Crystal Tracker, Kirby Colors and
+- **Mods:** Back to Main Menu, Boss Battles Mode Extended, Co-Op, Crystal Tracker, Kirby Colors and
   Kirby Tweaks are included; add others to the `mods` folder ([making one](docs/mod-template)).
 - **ROM hacks:** put a `.bps` patch for the USA version in the `romhacks` folder. Each has its own save.
 - **Asset packs:** textures, pictures, models, music, sounds, and lighting for path tracing; switch
@@ -120,7 +120,8 @@ Enable it in Esc > Add-Ons > Mods.
 - Everyone can ride King Dedede and Waddle Dee's vehicles.
 - Boss Battles works in co-op. A player who goes down is out for the rest of the run, comes back at the
   next boss, or takes the others along (an option).
-- Settings: Boss Battles, Boss Health, Deaths Use Lives, Friendly Fire, Leave When Unplugged and Piggyback Flight Exhaustion.
+- Settings: Boss Battles Mode, Boss Health, Deaths Use Lives, Friendly Fire, Leave When Unplugged, Piggyback
+  Flight Exhaustion, and what swallowing another Kirby costs it and gives you (health, ability, both or nothing).
 
 Known issues: little testing with more than two controllers, and some boss and helper scenes were
 only partly tested.
@@ -137,7 +138,7 @@ example two here and two there. Everyone needs the same version of HALBERD and t
 
 - The host's save, mods, options and cheats are used, and progress is saved on the host's PC only. Your
   own save stays as it is. Everyone brings their own Kirby color (Kirby Colors).
-- The host can switch Friendly Fire in the room; it is the same option as Co-Op's.
+- The host can set Friendly Fire and what swallowing another Kirby does in the room; they are Co-Op's options.
 - Only the mods that come with HALBERD work online, and no ROM hacks.
 - While playing, **START** on one more controller joins if there is a free place. Unplugging it
   leaves, and the place is free again after half a minute.

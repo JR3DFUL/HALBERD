@@ -86,7 +86,8 @@ struct Gulp {
     int frames = 0;
     float from[3] = {};
     float scale[3] = {1.0f, 1.0f, 1.0f};  // its model's, before
-    float hp = 0.0f;           // the health the gulp gives (gulp_begin)
+    float damage = 0.0f;       // what a swallow costs it (gulp_begin)
+    float hp = 0.0f;           // the health the gulp gives
     uint32_t power = 0;        // its power, which the star carries (the gulp gives it)
     bool swallowing = false;   // the holder swallowing it (the gulp, or its star told to go)
     bool hit = false;          // the star hit an enemy
@@ -239,6 +240,10 @@ struct Options {
     uint32_t boss_battles = kPermadeath;  // one who goes down there: out until the run ends, takes the others along, or is back at the next boss
     bool leave_on_unplug = false;   // a player whose controller is unplugged leaves
     bool friendly_fire = false;     // a Kirby's ability attacks hurt the other Kirbys
+    enum Damage : uint32_t { kNoDamage, kOneHealth, kAllHealth };
+    uint32_t swallow_damage = kOneHealth;  // what a swallowed Kirby loses
+    enum Steals : uint32_t { kStealHealth = 1, kStealPower = 2 };
+    uint32_t swallow_steals = kStealHealth | kStealPower;  // what of it the other one gets
     int boss_health = 100;          // % of a boss's own health added per extra player
     int flight_exhaustion = 100;    // % of a floating Kirby's tiring added per Kirby on its head ("ride")
 } g_options;

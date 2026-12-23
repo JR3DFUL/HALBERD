@@ -1,7 +1,7 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Boss Battles Extended, a mod HALBERD comes with.
+// Boss Battles Mode Extended, a mod HALBERD comes with.
 //
 // Boss Battles (func_800A34C8, game state 33) runs the rooms in a list, one
 // after another: world, stage and area each, then -1 (D_800BE438). The options

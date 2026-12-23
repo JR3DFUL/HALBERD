@@ -171,15 +171,15 @@ void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
 //     wall sets 1).
 //   - Down swallows it (func_80170794_ovl3): the gulp adds gKirbyState.unk84
 //     to the holder's health (func_801708A0_ovl3), which holds the health
-//     the gulp gives, and unkD 7 ends the star. The other loses one health
-//     and comes back out hurt; at its last health, or with friendly fire
-//     on, the gulp gives all its health and it goes down (START brings it
-//     back).
+//     the gulp gives, and unkD 7 ends the star. What the other loses
+//     (Options::swallow_damage) is what the gulp gives, if health is stolen
+//     (swallow_steals). It comes back out, hurt; with none left it goes down
+//     (START brings it back).
 //   - Its power goes with it into a swallow: it is recorded as an inhaled
 //     enemy's (firstInhale, func_801A9268_ovl7), so the inhale's end makes
 //     it the mouthful's (currentInhale, func_8011E1E8) and the swallow gives
 //     it (func_8011E190: the ability, its sound and the HUD's); the one
-//     swallowed loses it. The star stays the one for no power, so a spit is
+//     swallowed loses it (if abilities are stolen). The star stays the one for no power, so a spit is
 //     as before and the one spat keeps its power (the record is taken back,
 //     with the health).
 //   - Anything else that ends the star lets the other out by the holder.
@@ -571,11 +571,10 @@ void gulp_begin(uint8_t* rdram, int h, int v) {
     u.phase = Gulp::kPull;
     u.holder = h;
     u.victim_gobj = g.k[v].gobj;
-    // A swallow takes one health and the Kirby comes back out, hurt; with
-    // friendly fire, or at its last health, it takes all and the Kirby goes
-    // down (the swallow branch of update_held).
+    // What a swallow costs it (the swallow branch of update_held).
     const float hp = health(rdram, v);
-    u.hp = g_options.friendly_fire || !(hp > 1.0f) ? hp : 1.0f;
+    u.damage = g_options.swallow_damage == Options::kNoDamage ? 0.0f : g_options.swallow_damage == Options::kAllHealth ? hp : std::min(hp, 1.0f);
+    u.hp = (g_options.swallow_steals & Options::kStealHealth) != 0 ? u.damage : 0.0f;
     for (int k = 0; k < 3; k++) u.from[k] = word_float(rdram, kPosOf[k] + 4 * slot);
     const uint32_t d = victim_dobj(rdram, v);
     for (int k = 0; d != 0 && k < 3; k++) u.scale[k] = word_float(rdram, d + kDObjScale + 4 * k);
@@ -779,7 +778,7 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                                   ks_get(rdram, h, kKsMouth, 1) == 0 && !going_down(h);
             int32_t star = -1;
             if (inhaling && ++u.frames >= kPullFrames) {
-                u.power = gulp_power(rdram, h, v);
+                u.power = (g_options.swallow_steals & Options::kStealPower) != 0 ? gulp_power(rdram, h, v) : 0;
                 star = gulp_mouth_star(rdram, ctx, h);
             }
             if (!inhaling || (u.frames >= kPullFrames && star <= 0)) {
@@ -835,12 +834,12 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                     gulp_let_out(rdram, ctx, v, Out::kByHolder, false);
                     return;
                 }
-                // Swallowed: the holder has its health (all of it, or one)
-                // and power (the gulp); the partner loses its power and goes
-                // down, or comes back out by the holder hurt (one health, the
+                // Swallowed: the holder has the health and power it steals (the
+                // gulp); the partner loses that power and goes down, or comes
+                // back out by the holder, hurt if it costs health (one, the
                 // game's own hurt and knockback, as from a spit into an enemy).
                 if (u.power != 0) gulp_take_power(rdram, v);
-                const bool down = g_options.friendly_fire || !(health(rdram, v) > 1.0f);
+                const bool hurt = u.damage > 0.0f, down = hurt && !(health(rdram, v) > u.damage);
                 // The health gained from a swallow isn't shared: without this the
                 // share code would hand it back to the swallowed player.
                 g.k[h].hp_seen = can_share(rdram, h) ? health(rdram, h) : -1.0f;
@@ -859,10 +858,10 @@ void update_held(uint8_t* rdram, recomp_context* ctx, int v) {
                 }
                 fflush(stdout);
                 if (!down) {
-                    fprintf(stdout, "[halberd] co-op: player %c comes back out, hurt\n", person_letter(v));
+                    fprintf(stdout, "[halberd] co-op: player %c comes back out%s\n", person_letter(v), hurt ? ", hurt" : "");
                     fflush(stdout);
                     u.facing = word_float(rdram, kFacing + 4 * kSlotOf[h]) < 0.0f ? 1.0f : -1.0f;  // (knocked out ahead of the holder)
-                    gulp_let_out(rdram, ctx, v, Out::kByHolder, true);
+                    gulp_let_out(rdram, ctx, v, Out::kByHolder, hurt);
                     return;
                 }
                 const uint32_t gobj = u.victim_gobj;
