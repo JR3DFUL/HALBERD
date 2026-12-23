@@ -23,8 +23,8 @@ How to play
    F11 or Alt+Enter = fullscreen, Ctrl+Q = quit. Controllers (Xbox,
    PlayStation, Switch Pro, ...) work too, up to four players.
 4. Escape (or a controller's Back button) opens the settings menu:
-   display, mods (co-op is one), cheats and controls, changed while you
-   play and saved for next time.
+   display, add-ons (mods, co-op is one; cheats; asset packs; ROM hacks),
+   controls and online play, changed while you play and saved for next time.
 
 Your files
 ----------

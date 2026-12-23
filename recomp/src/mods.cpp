@@ -27,13 +27,15 @@
 // start. A mod that fails to load is switched off, its reason kept for the
 // menu, and the game is started again without it.
 //
-// A mod can also be a ROM patch (patch.bps in its folder, the name
+// ROM hacks have a folder of their own (romhacks), a page of their own in the
+// menu, and are not librecomp's: a manifest, and patch.bps (the name
 // N64ModernRuntime knows). The image the game code is made from is patched
 // (mods_patch_rom), and librecomp's copy of the ROM in memory just before mods
 // load (mods_patch_loaded_rom): librecomp would patch it as they load, but it
 // reads the one it freed then for a mod with code. One at a time,
-// with a save of its own (saves/<id>/). A .bps file put in the mods folder,
-// or a folder with one and no mod.json, gets both.
+// with a save of its own (saves/<id>/). A .bps file put in the ROM hacks'
+// folder (or in the mods folder, where they were before), or a folder with one
+// and no mod.json, gets both. A mod with code may have a patch.bps too.
 
 #include <algorithm>
 #include <array>
@@ -46,6 +48,7 @@
 #include <fstream>
 #include <list>
 #include <map>
+#include <optional>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -107,6 +110,11 @@ Included* included(const std::string& id) {
 
 fs::path mods_dir() {
     return halberd::online::state_dir() / "mods";
+}
+
+// The ROM hacks': each in a folder of its own, with a mod's manifest.
+fs::path hacks_dir() {
+    return halberd::options().data_dir / "romhacks";
 }
 
 bool* setting(const std::string& id) {
@@ -232,18 +240,57 @@ std::string patch_folder(const std::string& file) {
 }
 
 // Whether the ROM hack at `from` (a .bps, or a mod's folder with one) is in
-// the mods folder already, under any name.
+// the ROM hacks' folder already, under any name.
 bool has_patch(const fs::path& from) {
     std::error_code ec;
     const fs::path file = fs::is_directory(from, ec) ? from / kPatchFile : from;
     if (!ends_in_bps(file.filename().string()) || !fs::exists(file, ec)) return false;
     const auto size = fs::file_size(file, ec);
-    for (const auto& entry : fs::directory_iterator(mods_dir(), ec)) {
+    for (const auto& entry : fs::directory_iterator(hacks_dir(), ec)) {
         const fs::path other = entry.path() / kPatchFile;
         std::error_code none;
         if (fs::exists(other, none) && fs::file_size(other, none) == size && file_text(other) == file_text(file)) return true;
     }
     return false;
+}
+
+bool is_bps(const fs::path& path) {
+    std::error_code ec;
+    return ends_in_bps(path.filename().string()) && fs::is_regular_file(path, ec);
+}
+
+// The .bps files in a folder.
+std::vector<fs::path> patches_in(const fs::path& folder) {
+    std::error_code ec;
+    std::vector<fs::path> patches;
+    for (const auto& entry : fs::directory_iterator(folder, ec)) {
+        if (is_bps(entry.path())) patches.push_back(entry.path());
+    }
+    return patches;
+}
+
+// A ROM hack and nothing else: a .bps, or a folder with one and no mod's code.
+bool is_hack(const fs::path& path) {
+    std::error_code ec;
+    if (!fs::is_directory(path, ec)) return is_bps(path);
+    return !fs::exists(path / "mod_binary.bin", ec) && (fs::exists(path / kPatchFile, ec) || patches_in(path).size() == 1);
+}
+
+// Those in the mods folder (where they were before they had their own).
+void move_hacks() {
+    std::error_code ec;
+    fs::create_directories(hacks_dir(), ec);
+    std::vector<fs::path> hacks;
+    for (const auto& entry : fs::directory_iterator(halberd::options().data_dir / "mods", ec)) {
+        if (is_hack(entry.path())) hacks.push_back(entry.path());
+    }
+    for (const fs::path& hack : hacks) {
+        const fs::path to = hacks_dir() / hack.filename();
+        if (fs::exists(to, ec)) continue;
+        std::error_code moved;
+        fs::rename(hack, to, moved);
+        fprintf(moved ? stderr : stdout, "[halberd] ROM hacks: %s %s\n", moved ? "could not move" : "moved to its folder:", hack.filename().string().c_str());
+    }
 }
 
 // An included mod's folder: its files as this program has them; a text file
@@ -301,7 +348,7 @@ void place_included() {
     }
     // A mod the player put beside the program's own: into the mods folder.
     for (const auto& entry : fs::directory_iterator(from, ec)) {
-        const fs::path to = mods_dir() / entry.path().filename();
+        const fs::path to = (is_hack(entry.path()) ? hacks_dir() : mods_dir()) / entry.path().filename();
         std::error_code copy_ec;
         if (entry.path().filename() == kRenamedFolder) continue;  // (left there by an older HALBERD)
         if (has_patch(entry.path())) continue;
@@ -334,12 +381,7 @@ void adopt_patch(const fs::path& bps, const fs::path& folder, const std::string&
         {"enabled_by_default", false},
     };
     std::ofstream(folder / "mod.json", std::ios::binary) << j.dump(4) << "\n";
-    fprintf(stdout, "[halberd] mods: %s is a mod now: %s\n", bps.filename().string().c_str(), folder.string().c_str());
-}
-
-bool is_bps(const fs::path& path) {
-    std::error_code ec;
-    return ends_in_bps(path.filename().string()) && fs::is_regular_file(path, ec);
+    fprintf(stdout, "[halberd] mods: %s is in the menu now: %s\n", bps.filename().string().c_str(), folder.string().c_str());
 }
 
 // A patch adopt_patch made a mod of: its folder and its name in the menu as
@@ -354,7 +396,7 @@ void tidy_patch(const fs::path& folder) {
         j["display_name"] = patch_name(name);
         std::ofstream(folder / "mod.json", std::ios::binary) << j.dump(4) << "\n";
     }
-    const fs::path to = mods_dir() / patch_folder(folder.filename().string());
+    const fs::path to = hacks_dir() / patch_folder(folder.filename().string());
     if (to != folder && (!fs::exists(to, ec) || fs::equivalent(to, folder, ec))) fs::rename(folder, to, ec);
 }
 
@@ -368,7 +410,7 @@ void drop_twice() {
     };
     std::vector<Hack> hacks;
     std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(mods_dir(), ec)) {
+    for (const auto& entry : fs::directory_iterator(hacks_dir(), ec)) {
         const nlohmann::json j = nlohmann::json::parse(manifest(entry.path()), nullptr, false);
         if (!j.is_object() || j.value("description", "") != kPatchSays || !fs::exists(entry.path() / kPatchFile, ec)) continue;
         const std::string id = j.value("id", "");
@@ -393,18 +435,15 @@ void drop_twice() {
 void adopt_patches() {
     std::error_code ec;
     std::vector<fs::path> found;
-    for (const auto& entry : fs::directory_iterator(mods_dir(), ec)) found.push_back(entry.path());
+    for (const auto& entry : fs::directory_iterator(hacks_dir(), ec)) found.push_back(entry.path());
     for (const fs::path& path : found) {
         if (is_bps(path)) {
-            const fs::path folder = mods_dir() / patch_folder(path.filename().string());
+            const fs::path folder = hacks_dir() / patch_folder(path.filename().string());
             if (!fs::exists(folder, ec)) adopt_patch(path, folder, path.stem().string());
         } else if (fs::is_directory(path, ec) && fs::exists(path / "mod.json", ec)) {
             tidy_patch(path);
         } else if (fs::is_directory(path, ec)) {
-            std::vector<fs::path> patches;
-            for (const auto& entry : fs::directory_iterator(path, ec)) {
-                if (is_bps(entry.path())) patches.push_back(entry.path());
-            }
+            const std::vector<fs::path> patches = patches_in(path);
             if (patches.size() != 1) continue;
             const std::string name = path.filename().string();
             adopt_patch(patches[0], path, ends_in_bps(name) ? path.stem().string() : name);
@@ -498,6 +537,38 @@ bool has_file(const fs::path& path, const char* name) {
     return bytes.str().find(name) != std::string::npos;
 }
 
+// The ROM hacks' folder.
+void list_hacks(std::vector<halberd::ModInfo>& list) {
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(hacks_dir(), ec)) {
+        if (!fs::is_directory(entry.path(), ec)) continue;
+        halberd::ModInfo m;
+        m.hack_folder = entry.path();
+        m.patch = m.only_patch = true;
+        const nlohmann::json j = nlohmann::json::parse(manifest(entry.path()), nullptr, false, true);
+        if (!j.is_object() || !j.contains("id") || !j["id"].is_string() || !fs::exists(entry.path() / kPatchFile, ec)) {
+            m.name = entry.path().filename().string();
+            m.usable = false;
+            m.problem = "Its folder needs one .bps file.";
+            list.push_back(std::move(m));
+            continue;
+        }
+        const auto text = [&](const char* key) { return j.contains(key) && j[key].is_string() ? j[key].get<std::string>() : std::string{}; };
+        m.id = text("id");
+        m.name = text("display_name").empty() ? m.id : text("display_name");
+        m.version = text("version");
+        if (j.contains("authors") && j["authors"].is_array()) {
+            for (const auto& a : j["authors"]) {
+                if (a.is_string()) m.authors += (m.authors.empty() ? "" : ", ") + a.get<std::string>();
+            }
+        }
+        for (const auto& [id, why] : g_patch_problems) {
+            if (id == m.id) m.problem = why;
+        }
+        list.push_back(std::move(m));
+    }
+}
+
 void list_mods() {
     std::vector<halberd::ModInfo> list;
     for (const rm::ModDetails& d : rm::get_all_mod_details(kModGame)) {
@@ -519,6 +590,7 @@ void list_mods() {
         if (auto it = g_option_lists.find(m.id); it != g_option_lists.end()) m.note = it->second.problem;
         list.push_back(std::move(m));
     }
+    list_hacks(list);
     std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.name < b.name; });
     find_unopened(list);
     std::lock_guard lock{g_mutex};
@@ -529,6 +601,7 @@ void list_mods() {
 
 // Main thread, before the runtime starts (it opens the mods folder then).
 void halberd::mods_prepare() {
+    move_hacks();
     place_included();
     adopt_patches();
     drop_twice();
@@ -539,7 +612,10 @@ void halberd::mods_prepare() {
 void halberd::mods_patch_rom(std::vector<uint8_t>& image) {
     std::error_code ec;
     std::vector<fs::path> paths;
-    for (const auto& entry : fs::directory_iterator(mods_dir(), ec)) paths.push_back(entry.path());
+    if (online::in_session()) return;  // (only what comes with HALBERD)
+    for (const fs::path& folder : {hacks_dir(), mods_dir()}) {
+        for (const auto& entry : fs::directory_iterator(folder, ec)) paths.push_back(entry.path());
+    }
     std::sort(paths.begin(), paths.end());
     for (const fs::path& path : paths) {
         std::unique_ptr<rm::ModFileHandle> files;
@@ -556,7 +632,7 @@ void halberd::mods_patch_rom(std::vector<uint8_t>& image) {
         if (!j.is_object() || !j.contains("id") || !j["id"].is_string()) continue;
         const std::string id = j["id"].get<std::string>();
         if (!mod_enabled(id)) continue;
-        std::string why = "Only one ROM patch can be on.";
+        std::string why = "Only one ROM hack can be on.";
         if (g_patch.empty()) {
             std::vector<uint8_t> patched;
             g_patch_bytes = files->read_file(kPatchFile, exists);
@@ -591,7 +667,7 @@ void halberd::mods_before_game() {
             if (m.included) {
                 take_old_settings(m.id);
             } else {
-                set_setting(m.id, m.usable && rm::is_mod_enabled(m.id));  // (as its manifest says)
+                set_setting(m.id, m.usable && m.hack_folder.empty() && rm::is_mod_enabled(m.id));  // (as its manifest says)
             }
         }
         if (!m.usable || (m.patch && m.id != g_patch)) set_setting(m.id, false);  // (the game code is without that patch)
@@ -610,7 +686,7 @@ void halberd::mods_before_game() {
         for (ModInfo& m : g_mods) {
             if (m.id.empty()) continue;
             const bool wanted = *setting(m.id);
-            rm::enable_mod(m.id, (wanted && !m.only_patch) || m.loaded);  // (a patch is not librecomp's: mods_patch_loaded_rom)
+            if (m.hack_folder.empty()) rm::enable_mod(m.id, (wanted && !m.only_patch) || m.loaded);  // (a patch is not librecomp's: mods_patch_loaded_rom)
             m.on_at_start = wanted;
             if (wanted) {
                 count++;
@@ -704,6 +780,8 @@ void halberd::mods_game_starts() {
     }
 }
 
+fs::path halberd::rom_hacks_folder() { return hacks_dir(); }
+
 std::vector<halberd::ModInfo> halberd::mods_list() {
     std::lock_guard lock{g_mutex};
     return g_mods;
@@ -716,7 +794,8 @@ bool halberd::mods_rom_patched() {
 std::vector<std::pair<std::string, fs::path>> halberd::mods_on() {
     std::vector<std::string> ids;
     const std::vector<std::string> ordered = mods_load_order();
-    for (const ModInfo& m : mods_list()) {
+    const std::vector<ModInfo> all = mods_list();
+    for (const ModInfo& m : all) {
         if (m.id.empty() || !mod_enabled(m.id) || std::find(ordered.begin(), ordered.end(), m.id) != ordered.end()) continue;
         if (m.patch && m.id != g_patch) continue;
         ids.insert(m.id == g_patch ? ids.begin() : ids.end(), m.id);
@@ -724,7 +803,8 @@ std::vector<std::pair<std::string, fs::path>> halberd::mods_on() {
     ids.insert(ids.end(), ordered.rbegin(), ordered.rend());
     std::vector<std::pair<std::string, fs::path>> on;
     for (std::string& id : ids) {
-        const fs::path path = rm::get_mod_filename(id);
+        const auto hack = std::find_if(all.begin(), all.end(), [&](const ModInfo& m) { return m.id == id && !m.hack_folder.empty(); });
+        const fs::path path = hack != all.end() ? hack->hack_folder : rm::get_mod_filename(id);
         on.emplace_back(std::move(id), path);
     }
     return on;
@@ -785,7 +865,31 @@ const std::pair<std::string, std::string>* picked_line(const std::string& id, co
 }
 } // namespace
 
+// (Online each player's Kirby color is their own PC's.)
+static std::optional<halberd::online::Person> session_pick(const std::string& id, const std::string& option) {
+    if (!halberd::online::in_session() || id != "halberd_kirby_colors" || option.size() != 2 || option[0] != 'p') return std::nullopt;
+    return halberd::online::session_color(option[1] - '1');
+}
+
+uint32_t halberd::mod_option_pick(const std::string& id, const std::string& option, std::string* name) {
+    if (const auto p = session_pick(id, option)) {
+        if (name != nullptr) *name = p->color_name;
+        return static_cast<uint32_t>(p->color);
+    }
+    const auto v = rm::get_mod_config_value(id, option);
+    const uint32_t* n = std::get_if<uint32_t>(&v);
+    if (n == nullptr) return 0;
+    if (name == nullptr) return *n;
+    for (const auto& o : rm::get_mod_config_schema(id).options) {
+        const auto* e = o.id == option ? std::get_if<recomp::config::ConfigOptionEnum>(&o.variant) : nullptr;
+        if (e == nullptr) continue;
+        if (const auto at = e->find_option_from_value(*n); at != e->options.end()) *name = at->name;
+    }
+    return *n;
+}
+
 std::string halberd::mod_option_line(const std::string& id, const std::string& option) {
+    if (const auto p = session_pick(id, option)) return p->color_line;
     const auto* line = picked_line(id, option);
     return line != nullptr ? line->second : "";
 }
@@ -821,9 +925,17 @@ void halberd::mod_set_enabled(const std::string& id, bool on) {
     apply_included();
 }
 
+namespace {
+std::atomic<int64_t> g_options_changed{-1000000};
+int64_t now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+} // namespace
+
 void halberd::mod_options_changed() {
+    g_options_changed.store(now_ms());
     apply_included();
 }
+
+double halberd::mod_options_changed_ago() { return static_cast<double>(now_ms() - g_options_changed.load()) / 1000.0; }
 
 // Before or after the next such mod in the load order.
 void halberd::mod_move(const std::string& id, int by) {

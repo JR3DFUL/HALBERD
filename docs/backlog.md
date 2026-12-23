@@ -33,9 +33,8 @@ Next, in this order
 5. Done: asset packs (Esc > Assets) with textures, whole pictures, models, music, sounds and lighting,
    and Dump Assets, which saves them all from the ROM. Models are the game's own format only.
 
-6. Online: Co-Op with others over the internet, in a tab of its own. Done: the game can run in step
-   with others' (`online_sync.cpp`). To do: rooms and connecting, one set of options, mods and save for
-   everyone in the room, and Co-Op's own sums the same on every system.
+6. Online: done, to test over the real internet, through routers, and between Windows, Linux and macOS.
+   Later: joining after the start, ROM hacks and players' own mods.
 
 Later
 - Custom levels, mod option pages for more types.

@@ -51,6 +51,10 @@ void option_line(uint8_t* rdram, recomp_context* ctx, size_t mod_index) {
     ctx->r2 = ok ? 1 : 0;
 }
 
+void option_pick(uint8_t* rdram, recomp_context* ctx, size_t mod_index) {
+    ctx->r2 = static_cast<gpr>(static_cast<int32_t>(halberd::mod_option_pick(id_of(mod_index), _arg_string<0>(rdram, ctx))));
+}
+
 void option_unread(uint8_t* rdram, recomp_context* ctx, size_t mod_index) {
     halberd::mod_option_unread(id_of(mod_index), _arg_string<0>(rdram, ctx));
 }
@@ -65,6 +69,7 @@ void halberd::register_mod_exports() {
     using namespace recomp::overlays;
     register_ext_base_export("halberd_mod_on", mod_on);
     register_ext_base_export("halberd_option_line", option_line);
+    register_ext_base_export("halberd_option_pick", option_pick);
     register_ext_base_export("halberd_option_unread", option_unread);
     register_base_export("halberd_random", random_number);
     register_base_export("halberd_widescreen_factor", picture_width);

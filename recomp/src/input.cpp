@@ -70,7 +70,7 @@ struct Snapshot {
 };
 std::mutex g_snapshot_mutex;
 std::array<Snapshot, kPorts> g_snapshot;
-uint16_t g_pressed_since = 0;  // on port 1 (input_own)
+std::array<uint16_t, kPorts> g_pressed_since{};  // (input_own)
 
 std::atomic<uint64_t> g_game_frames{0};
 
@@ -539,17 +539,17 @@ void halberd::input_poll() {
 
     std::lock_guard lock{g_snapshot_mutex};
     g_snapshot = snap;
-    g_pressed_since |= snap[0].buttons;
+    for (int p = 0; p < kPorts; p++) g_pressed_since[p] |= snap[p].buttons;
 }
 
-// Online: this PC's player is the one of port 1 here, whoever they are in the
-// game. What was pressed since the last time counts, however short.
-halberd::online::StepInput halberd::input_own() {
+// Online: this PC's players are those of its first ports, whoever they are in
+// the game. What was pressed since the last time counts, however short.
+halberd::online::StepInput halberd::input_own(int local) {
     std::lock_guard lock{g_snapshot_mutex};
     online::StepInput in;
-    in.buttons = g_snapshot[0].buttons | std::exchange(g_pressed_since, uint16_t{0});
-    in.x = static_cast<int8_t>(std::lround(g_snapshot[0].x * 80.0f));
-    in.y = static_cast<int8_t>(std::lround(g_snapshot[0].y * 80.0f));
+    in.buttons = g_snapshot[local].buttons | std::exchange(g_pressed_since[local], uint16_t{0});
+    in.x = static_cast<int8_t>(std::lround(g_snapshot[local].x * 80.0f));
+    in.y = static_cast<int8_t>(std::lround(g_snapshot[local].y * 80.0f));
     return in;
 }
 
@@ -689,7 +689,7 @@ bool halberd::input_get(int controller_num, uint16_t* buttons, float* x, float* 
 
 void halberd::input_set_rumble(int controller_num, bool on) {
     controller_num = player_port(controller_num);
-    if (online::in_session()) controller_num = controller_num == online::session_me() ? 0 : -1;
+    if (online::in_session()) controller_num = online::session_local(controller_num);
     if (controller_num < 0 || controller_num >= kPorts) return;
     const double strength = settings().players[controller_num].rumble / 100.0;
     std::lock_guard lock{g_pads_mutex};

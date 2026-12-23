@@ -328,7 +328,7 @@ namespace halberd {
     uint16_t input_port_buttons(int port);
     // Online: this PC's player as of now, and what a controller of the game's
     // has in the step it is in (online_sync.cpp).
-    online::StepInput input_own();
+    online::StepInput input_own(int local);
     online::StepInput input_of_step(int controller_num);
     // VIs counted by input_on_vi (the clock of the scripted inputs).
     uint64_t input_game_frames();
@@ -405,6 +405,7 @@ namespace halberd {
         bool on_at_start = false;
         bool patch = false;       // a ROM patch (patch.bps)
         bool only_patch = false;  // and nothing else
+        std::filesystem::path hack_folder;  // one in the ROM hacks' folder (librecomp does not have it)
     };
     void mods_prepare();       // before the runtime starts
     void mods_patch_rom(std::vector<uint8_t>& image);  // before the game code is made
@@ -416,10 +417,13 @@ namespace halberd {
     void mods_game_starts();   // game thread, the game's entry point
     // The menu's: a mod's options are librecomp's (get_mod_config).
     std::vector<ModInfo> mods_list();
+    std::filesystem::path rom_hacks_folder();
+    double mod_options_changed_ago();  // seconds (librecomp writes them one after the last change)
     // The mods that are on and where they are: a ROM hack first, then from the bottom of the menu's order to the top.
     std::vector<std::pair<std::string, std::filesystem::path>> mods_on();
     bool mods_rom_patched();   // a ROM hack is on
     bool mod_enabled(const std::string& id);
+    uint32_t mod_option_pick(const std::string& id, const std::string& option, std::string* name = nullptr);  // an Enum option's, and its name
     std::string mod_option_line(const std::string& id, const std::string& option);  // (mods.cpp, "options_from")
     void mod_option_unread(const std::string& id, const std::string& option);
     bool included_mod_on(const std::string& id);  // for the game's thread

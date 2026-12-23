@@ -29,6 +29,9 @@ struct Person {
     std::string name;  // "" nobody
     int ping = 0;      // ms to the host and back
     bool here = false;
+    int pc = 0;        // the first player on their PC
+    int color = 0;     // Kirby Colors' pick: 0 Default, 1-4 the game's own, 5 a line of colors.txt
+    std::string color_name, color_line;
 };
 struct View {
     Place place = Place::None;
@@ -38,12 +41,13 @@ struct View {
     std::string problem;  // why there is no room, or not any more
     std::string note;     // about the one there is
     std::array<Person, kPeople> people;
-    int people_here = 0;
+    int pcs = 0;          // how many are in
     std::string waiting_for;  // the game waits for them (a name)
 };
 View view();
-void host_room(const std::string& name);
-void join_room(const std::string& code, const std::string& name);
+void host_room(const std::string& name, int players);  // (players: on this PC)
+void join_room(const std::string& code, const std::string& name, int players);
+void set_colors();  // this PC's players' Kirby Colors, as they are now
 void start();  // the host's, for everyone: HALBERD starts again, in the same game
 void leave();
 void shut_down();  // HALBERD ends
@@ -59,6 +63,7 @@ bool in_session();
 std::filesystem::path state_dir();
 void session_settings();  // after the settings are read: the host's mods and cheats
 bool session_mod_allowed(const std::string& id);
+Person session_color(int player);  // (color and color_line)
 float session_wide(float own);  // how wide the game thinks the picture is: the widest one's
 
 // ---- the steps (online_sync.cpp), on the game's threads
@@ -70,12 +75,13 @@ struct StepInput {
 };
 using StepInputs = std::array<StepInput, kPeople>;
 
-// Puts in this PC's input as of now, and waits (calling `yield`) until
+// Puts in this PC's input as of now (its players from 0), and waits (calling `yield`) until
 // everyone's for `step` is there.
-StepInputs take_step(uint32_t step, const StepInput& own, void (*yield)(uint8_t*), uint8_t* rdram);
+StepInputs take_step(uint32_t step, const StepInputs& own, void (*yield)(uint8_t*), uint8_t* rdram);
 void checked(uint32_t step, uint32_t sum);  // what the game holds at this step, to compare
 uint32_t session_players();                 // a bit each, as the game started
 int session_me();
+int session_local(int player);  // which of this PC's players, -1 another PC's
 uint32_t session_seed();
 
 } // namespace halberd::online

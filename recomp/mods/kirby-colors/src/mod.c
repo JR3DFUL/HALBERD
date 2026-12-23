@@ -158,7 +158,7 @@ HOOK("func_80000510") void on_update(void) {
     const s32 on = halberd_mod_on();
     s32 p;
     for (p = 0; p < PLAYERS; p++) {
-        const u32 c = on ? recomp_get_config_u32(options[p]) : 0;
+        const u32 c = on ? halberd_option_pick(options[p]) : 0;
         if (c == chosen[p]) continue;
         if (c != 0) {
             const s32 game = c <= PLAYERS ? (s32)c - 1 : 0;

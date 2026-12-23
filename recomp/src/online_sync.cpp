@@ -141,7 +141,11 @@ void around_pads(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (in_session()) {
         if (g_step % 32 == 0) checked(g_step, sum_of(rdram));
         // (HALBERD_SYNC_TEST too: each PC plays its own player's.)
-        const StepInput own = t.out != nullptr ? made_up(t, g_step, state)[session_me()] : input_own();
+        StepInputs own;
+        const StepInputs made = t.out != nullptr ? made_up(t, g_step, state) : StepInputs{};
+        for (int p = 0; p < 4; p++) {
+            if (const int local = session_local(p); local >= 0) own[local] = t.out != nullptr ? made[p] : input_own(local);
+        }
         g_now = take_step(g_step, own, yield_self_1ms, rdram);
     } else {
         g_now = made_up(t, g_step, state);

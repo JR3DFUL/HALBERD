@@ -11,7 +11,7 @@ which models glow, and how a level should look. HALBERD's own is
 | --- | --- |
 | Lighting only, or lighting and textures | An asset pack: `asset_packs/<your pack>/lighting.toml` |
 | A mod with new levels, enemies or textures | In the mod: `mods/<your mod>/lighting.toml`, next to its `mod.json` |
-| A ROM hack (`.bps`) | In its folder in `mods`, next to `patch.bps` |
+| A ROM hack (`.bps`) | In its folder in `romhacks`, next to `patch.bps` |
 
 The file is the same in all of them. An asset pack or mod can also be a `.zip` or `.nrm` with the file in it.
 HALBERD reads a file in a folder again when you save it, so you can see changes while you play.

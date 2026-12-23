@@ -51,6 +51,9 @@ IMPORT(f32, halberd_widescreen_factor, (void))
 // The most health a Kirby has, for co-op's revivals and sharing (6).
 IMPORT(void, halberd_set_full_health, (s32 health))
 
+// An Enum option's pick, by its place in the list (online each player's Kirby
+// color is their own).
+IMPORT(u32, halberd_option_pick, (const char* option))
 // The options of an option with options_from (a text file in the mod's
 // folder, "Name = ..." a line): what the picked one's line has after the
 // name; 0 if it is one of the option's own.

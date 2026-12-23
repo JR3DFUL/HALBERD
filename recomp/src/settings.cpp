@@ -155,8 +155,10 @@ motion_blur = 10
 volume = 100
 
 [online]
-# Your name, as others in a room see it.
+# Your name, as others in a room see it, and how many players join on this PC
+# (1 to 3).
 name = ""
+players = 1
 
 [enhancements]
 # Zoom the picture slightly so the game's black frame is out of view.
@@ -164,7 +166,7 @@ remove_black_border = false
 
 [japanese]
 # Pictures of the Japanese game in place of the USA game's, from your own ROM
-# of it (chosen in the menu, General page): its HUD (Display 4), the
+# of it (chosen in the menu, Add-Ons, Asset Packs): its HUD (Display 4), the
 # rice ball, its text, its title.
 hud = false
 items = false
@@ -174,19 +176,19 @@ title = false
 [assets]
 # Texture packs that are on, by the name of their folder or file in
 # "asset_packs" next to this file: the first wins over the others. The
-# menu's Assets page (Esc) lists them.
+# menu's Add-Ons page (Esc) lists them.
 packs = []
 
 [mods]
 # Mods from the "mods" folder next to this file, by id: on (true) or off
-# (false). The menu's Mods page (Esc) lists them; their options are in
+# (false). The menu's Add-Ons page (Esc) lists them; their options are in
 # mod_config. HALBERD's own (co-op, Kirby tweaks, crystal tracker) are
 # mods too.
 
 [cheats]
 # Cheats from the "cheats" folder next to this file: one .toml file per
 # cheat, listed here by file name: on (true) or off (false). The format is
-# in README.md, "Cheats"; the menu's Cheats page adds them.
+# in README.md, "Cheats"; the menu's Add-Ons page adds them.
 
 [cheat_values]
 # The value picked for a cheat that has one to pick.
@@ -798,6 +800,7 @@ private:
     void audio() {
         get_double("audio", "volume", s_.volume, 0.0, 100.0);
         get_string("online", "name", s_.online_name);
+        get_int("online", "players", s_.online_players, 1, 3);
     }
 
     void enhancements() {
@@ -1269,6 +1272,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.motion_blur.amount != b.motion_blur.amount, "graphics", "motion_blur", std::to_string(b.motion_blur.amount));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
     add(a.online_name != b.online_name, "online", "name", toml_string(b.online_name));
+    add(a.online_players != b.online_players, "online", "players", std::to_string(b.online_players));
     add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
         boolean(b.remove_black_border));
     add(a.japanese_hud != b.japanese_hud, "japanese", "hud", boolean(b.japanese_hud));

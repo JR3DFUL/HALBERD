@@ -137,6 +137,7 @@ struct Settings {
 
     // [online]
     std::string online_name;  // what others see
+    int online_players = 1;   // on this PC
 
     // An older file's [enhancements], before they were mods: a mod's switch
     // ("" for the option) or option (mods.cpp, take_old_settings).

@@ -34,6 +34,7 @@
 #include "asset_packs.hpp"
 #include "button_icons.hpp"
 #include "halberd.hpp"
+#include "native_mods.hpp"
 #include "online.hpp"
 #include "settings.hpp"
 #include "shader_filters.hpp"
@@ -1139,8 +1140,11 @@ void mod_option_rows(const std::string& id, bool on) {
     }
 }
 
-void page_mods() {
+// Mods, or the ROM hacks (`hacks`).
+void page_mods(bool hacks) {
     std::vector<halberd::ModInfo> mods = halberd::mods_list();
+    std::erase_if(mods, [&](const auto& m) { return m.patch != hacks; });
+    if (hacks && mods.empty()) hint("No ROM hacks yet: put a .bps file in the folder and restart.");
     std::stable_sort(mods.begin(), mods.end(), [](const auto& a, const auto& b) { return name_before(a.name, b.name); });
     const std::vector<std::string> order = halberd::mods_load_order();
     if (Rows rows{"##mods", 18.5f}) {  // (the longest name of an option, indented)
@@ -1148,10 +1152,10 @@ void page_mods() {
             const halberd::ModInfo& m = mods[i];
             ImGui::PushID(static_cast<int>(i));
             bool on = halberd::mod_enabled(m.id);
-            std::string tag = m.patch ? "ROM hack, one at a time" : m.version.empty() ? "" : "Version " + m.version;
+            std::string tag = hacks ? "" : m.version.empty() ? "" : "Version " + m.version;
             if (!m.authors.empty()) tag += (tag.empty() ? "By " : ", by ") + m.authors;
             const bool ordered = on && !m.live && !m.patch && order.size() > 1;
-            const bool folds = m.usable && (ordered || has_options(m.id));
+            const bool folds = m.usable && (ordered || (m.hack_folder.empty() && has_options(m.id)));
             if (entry(m.name.c_str(), on, tag.empty() ? " " : tag.c_str(), m.usable, !m.live && !m.id.empty(), folds)) {
                 halberd::mod_set_enabled(m.id, on);
             }
@@ -1179,7 +1183,12 @@ void page_mods() {
         }
     }
     ImGui::Spacing();
-    if (ImGui::Button("Mods Folder")) open_folder(halberd::options().data_dir / "mods");
+    if (hacks) {
+        if (mods.size() > 1) hint("One at a time.");
+        if (ImGui::Button("ROM Hacks Folder")) open_folder(halberd::rom_hacks_folder());
+    } else if (ImGui::Button("Mods Folder")) {
+        open_folder(halberd::options().data_dir / "mods");
+    }
 }
 
 // "Add a Code": a name and the codes, typed or pasted.
@@ -1299,12 +1308,47 @@ void page_cheats() {
 }
 
 // Texture packs (asset_packs.cpp), the one that wins over the others first.
+// The Japanese game's pictures, from the player's own ROM of it: a pack that
+// comes with HALBERD.
+void japanese_entry() {
+    halberd::Settings& s = halberd::settings_for_menu();
+    const std::pair<const char*, bool*> parts[] = {
+        {"HUD", &s.japanese_hud}, {"Items", &s.japanese_items}, {"Text", &s.japanese_text}, {"Title", &s.japanese_title}};
+    const bool ready = halberd::japanese_ready();
+    bool on = ready && std::any_of(std::begin(parts), std::end(parts), [](const auto& p) { return *p.second; });
+    if (entry("Japanese Version", on, ready ? " " : "Needs its ROM", ready, false, true)) {
+        for (const auto& [name, part] : parts) *part = on;
+    }
+    const bool shown = fold("japanese");
+    problem_line(halberd::japanese_problem());
+    if (!shown) return;
+    for (const auto& [name, part] : parts) {
+        sub_row(name, on);
+        ImGui::PushID(name);
+        ImGui::BeginDisabled(!ready);
+        ImGui::Checkbox("##on", part);
+        ImGui::EndDisabled();
+        ImGui::PopID();
+    }
+    sub_row("Japanese ROM", true);
+    if (ready) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Found");
+    } else {
+        ImGui::BeginDisabled(!halberd::japanese_can_choose());
+        if (ImGui::Button("Choose...")) halberd::japanese_choose();
+        ImGui::EndDisabled();
+    }
+}
+
 void page_assets() {
     namespace ha = halberd::assets;
     const std::vector<ha::Pack> packs = ha::list();
     const auto on_count = static_cast<size_t>(std::count_if(packs.begin(), packs.end(), [](const auto& p) { return p.on; }));
-    if (packs.empty()) hint("No asset packs in the folder.");
     if (Rows rows{"##assets", 18.5f}) {
+        ImGui::PushID("##japanese");
+        japanese_entry();
+        ImGui::PopID();
         for (size_t i = 0; i < packs.size(); i++) {
             const ha::Pack& p = packs[i];
             ImGui::PushID(p.name.c_str());
@@ -1815,25 +1859,49 @@ void gamepad_combo(halberd::Settings& s, halberd::PlayerInput& player) {
     ImGui::EndCombo();
 }
 
+// Tabs within a page, of one width: which is open (-1: none in this frame).
+int sub_tabs(const char* id, const char* const* names, int count) {
+    int open = -1;
+    if (!ImGui::BeginTabBar(id, ImGuiTabBarFlags_FittingPolicyShrink)) return open;
+    const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+    const float width = std::floor((ImGui::GetContentRegionAvail().x - gap * static_cast<float>(count - 1)) / static_cast<float>(count));
+    for (int i = 0; i < count; i++) {
+        ImGui::SetNextItemWidth(width);
+        // (The text of a tab starts at its left: spaces bring it to the middle.)
+        std::string name = names[i];
+        const float over = (width - ImGui::CalcTextSize(name.c_str()).x) * 0.5f - ImGui::GetStyle().FramePadding.x;
+        name.insert(0, static_cast<size_t>(std::max(0.0f, over / ImGui::CalcTextSize(" ").x)), ' ');
+        name += "###" + std::to_string(i);
+        if (!ImGui::BeginTabItem(name.c_str())) continue;
+        open = i;
+        ImGui::EndTabItem();
+    }
+    ImGui::EndTabBar();
+    return open;
+}
+
+void page_add_ons() {
+    static const char* const kNames[] = {"Asset Packs", "Cheats", "Mods", "ROM Hacks"};
+    static int shown = 0;
+    if (const int open = sub_tabs("##addons", kNames, 4); open >= 0) shown = open;
+    ImGui::PushID(shown);
+    const bool online = shown != 0 && halberd::online::in_session();
+    if (online) hint("They stay as they are while you play online.");
+    ImGui::BeginDisabled(online);
+    switch (shown) {
+        case 0: page_assets(); break;
+        case 1: page_cheats(); break;
+        default: page_mods(shown == 3); break;
+    }
+    ImGui::EndDisabled();
+    ImGui::PopID();
+}
+
 void page_controls(halberd::Settings& s) {
-    if (ImGui::BeginTabBar("##players", ImGuiTabBarFlags_FittingPolicyShrink)) {
-        const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
-        const float width = std::floor((ImGui::GetContentRegionAvail().x - gap * (halberd::kPlayerCount - 1)) / halberd::kPlayerCount);
-        for (int p = 0; p < halberd::kPlayerCount; p++) {
-            ImGui::SetNextItemWidth(width);
-            // (The text of a tab starts at its left: spaces bring it to the middle.)
-            std::string name = "Player " + std::to_string(p + 1);
-            const float over = (width - ImGui::CalcTextSize(name.c_str()).x) * 0.5f - ImGui::GetStyle().FramePadding.x;
-            name.insert(0, static_cast<size_t>(std::max(0.0f, over / ImGui::CalcTextSize(" ").x)), ' ');
-            name += "###player" + std::to_string(p);
-            if (!ImGui::BeginTabItem(name.c_str())) continue;
-            if (g_rebind.player != p) {
-                stop_rebinding();
-                g_rebind.player = p;
-            }
-            ImGui::EndTabItem();
-        }
-        ImGui::EndTabBar();
+    static const char* const kPlayers[halberd::kPlayerCount] = {"Player 1", "Player 2", "Player 3", "Player 4"};
+    if (const int p = sub_tabs("##players", kPlayers, halberd::kPlayerCount); p >= 0 && g_rebind.player != p) {
+        stop_rebinding();
+        g_rebind.player = p;
     }
     halberd::PlayerInput& player = s.players[g_rebind.player];
     ImGui::PushID(g_rebind.player);
@@ -1913,10 +1981,14 @@ void people_rows(const halberd::online::View& v) {
                 continue;
             }
             std::string text = who.name;
-            if (p == v.me) text += " (You)";
+            if (who.pc == v.me) text += " (You)";
             else if (p == 0) text += " (Host)";
-            if (p != 0) text += "   " + std::to_string(who.ping) + " ms";
+            if (who.pc != 0) text += "   " + std::to_string(who.ping) + " ms";
             ImGui::TextUnformatted(text.c_str());
+            if (!who.color_name.empty()) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("  %s", who.color_name.c_str());
+            }
         }
     }
 }
@@ -1925,6 +1997,7 @@ void page_online(halberd::Settings& s) {
     namespace online = halberd::online;
     using online::Place;
     const online::View v = online::view();
+    if (static uint32_t seen = 0; v.place == Place::Room && std::exchange(seen, halberd::mods_changes()) != halberd::mods_changes()) online::set_colors();
     static char code[24] = "";
     if (v.place == Place::None || v.place == Place::Joining || v.place == Place::Opening) {
         const bool busy = v.place != Place::None;
@@ -1939,6 +2012,8 @@ void page_online(halberd::Settings& s) {
             char name[17];
             snprintf(name, sizeof(name), "%s", s.online_name.c_str());
             if (ImGui::InputTextWithHint("##name", "Kirby", name, sizeof(name))) s.online_name = name;
+            row("Players on This PC");
+            ImGui::SliderInt("##players", &s.online_players, 1, 3, "%d", ImGuiSliderFlags_AlwaysClamp);
             row("Room Code");
             const float paste = ImGui::CalcTextSize("Paste").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x;
             ImGui::SetNextItemWidth(-paste);
@@ -1948,10 +2023,10 @@ void page_online(halberd::Settings& s) {
             problem_line(v.problem);
         }
         ImGui::Spacing();
-        if (ImGui::Button("Host a Room")) online::host_room(s.online_name);
+        if (ImGui::Button("Host a Room")) online::host_room(s.online_name, s.online_players);
         ImGui::SameLine();
         ImGui::BeginDisabled(code[0] == '\0');
-        if (ImGui::Button("Join")) online::join_room(code, s.online_name);
+        if (ImGui::Button("Join")) online::join_room(code, s.online_name, s.online_players);
         ImGui::EndDisabled();
         ImGui::EndDisabled();
         if (busy) {
@@ -1979,12 +2054,12 @@ void page_online(halberd::Settings& s) {
     people_rows(v);
     if (!v.note.empty()) hint(v.note.c_str());
     if (v.place == Place::Room) {
-        hint(v.host ? "HALBERD starts again for everyone, with your save, mods and cheats." : "The game starts when the host starts it. Your own save stays as it is.");
+        hint(v.host ? "HALBERD starts again for everyone, with your save, mods and cheats. Everyone brings their own Kirby color." : "The game starts when the host starts it. Your own save stays as it is.");
     }
     ImGui::Spacing();
     ImGui::BeginDisabled(v.place == Place::Starting);
     if (v.host) {
-        ImGui::BeginDisabled(v.people_here < 2);
+        ImGui::BeginDisabled(v.pcs < 2);
         if (ImGui::Button(v.place == Place::Playing ? "Start Again" : "Start")) online::start();
         ImGui::EndDisabled();
         ImGui::SameLine();
@@ -2000,30 +2075,6 @@ void page_online(halberd::Settings& s) {
 
 void page_general(halberd::Settings& s) {
     page_audio(s);
-    section("Japanese Version");
-    if (Rows rows{"##japanese"}) {
-        const bool ready = halberd::japanese_ready();
-        row("Japanese ROM");
-        if (ready) {
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Found");
-        } else {
-            ImGui::BeginDisabled(!halberd::japanese_can_choose());
-            if (ImGui::Button("Choose...")) halberd::japanese_choose();
-            ImGui::EndDisabled();
-        }
-        problem_line(halberd::japanese_problem());
-        const std::pair<const char*, bool*> parts[] = {
-            {"HUD", &s.japanese_hud}, {"Items", &s.japanese_items}, {"Text", &s.japanese_text}, {"Title", &s.japanese_title}};
-        for (const auto& [name, on] : parts) {
-            sub_row(name, ready);
-            ImGui::PushID(name);
-            ImGui::BeginDisabled(!ready);
-            ImGui::Checkbox("##on", on);
-            ImGui::EndDisabled();
-            ImGui::PopID();
-        }
-    }
     section("Menu");
     if (Rows rows{"##menu"}) {
         row("Menu Opacity");
@@ -2162,7 +2213,7 @@ struct FrameState {
 };
 FrameState g_frame;
 
-constexpr int kTabCount = 7;
+constexpr int kTabCount = 5;
 
 void save_if_changed() {
     std::string why;
@@ -2545,7 +2596,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1) || (!typing && ImGui::IsKeyPressed(ImGuiKey_S))) {
             g_frame.requested_tab = (g_frame.tab + 1) % kTabCount;
         }
-        static const char* const kTabs[kTabCount] = {"Display", "Mods", "Cheats", "Assets", "Controls", "Online", "General"};
+        static const char* const kTabs[kTabCount] = {"Display", "Add-Ons", "Controls", "Online", "General"};
         halberd::Settings& s = settings_for_menu();
         take_caught(s);
         if (static halberd::Settings shown = s; !(shown == s)) {
@@ -2566,16 +2617,9 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
                     keep_place();
                     switch (i) {
                         case 0: page_display(s); break;
-                        case 1:
-                        case 2:
-                            if (halberd::online::in_session()) hint("They stay as they are while you play online.");
-                            ImGui::BeginDisabled(halberd::online::in_session());
-                            i == 1 ? page_mods() : page_cheats();
-                            ImGui::EndDisabled();
-                            break;
-                        case 3: page_assets(); break;
-                        case 4: page_controls(s); break;
-                        case 5: page_online(s); break;
+                        case 1: page_add_ons(); break;
+                        case 2: page_controls(s); break;
+                        case 3: page_online(s); break;
                         default: page_general(s); break;
                     }
                     ImGui::EndChild();
