@@ -137,6 +137,7 @@ example two here and two there. Everyone needs the same version of HALBERD and t
 
 - The host's save, mods, options and cheats are used, and progress is saved on the host's PC only. Your
   own save stays as it is. Everyone brings their own Kirby color (Kirby Colors).
+- The host can switch Friendly Fire in the room; it is the same option as Co-Op's.
 - Only the mods that come with HALBERD work online, and no ROM hacks.
 - Nobody can join after the start. The host's **Start Again** brings everyone back into one game.
 - HALBERD connects straight to the host's PC. If the router does not let others in by itself, forward

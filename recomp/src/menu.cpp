@@ -2052,6 +2052,17 @@ void page_online(halberd::Settings& s) {
         hint("It holds your address on the internet: give it to friends only.");
     }
     people_rows(v);
+    if (v.host && v.place == Place::Room) {
+        section("Settings");
+        if (Rows rows{"##onlinesettings"}) {
+            row("Friendly Fire");  // (Co-Op's own option)
+            bool fire = halberd::mod_flag("halberd_co_op", "friendly_fire", false);
+            if (ImGui::Checkbox("##friendlyfire", &fire)) {
+                recomp::mods::set_mod_config_value("halberd_co_op", "friendly_fire", fire);
+                halberd::mod_options_changed();
+            }
+        }
+    }
     if (!v.note.empty()) hint(v.note.c_str());
     if (v.place == Place::Room) {
         hint(v.host ? "HALBERD starts again for everyone, with your save, mods and cheats. Everyone brings their own Kirby color." : "The game starts when the host starts it. Your own save stays as it is.");

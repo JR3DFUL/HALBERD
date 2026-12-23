@@ -27,7 +27,11 @@
 #include "plume_metal.h"
 #endif
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
+#include <tuple>
+#include <utility>
 
 #include "hle/rt64_application.h"
 #include "rt64_render_hooks.h"
@@ -53,7 +57,10 @@ struct Renderer {
     bool ready = false;
     bool failed = false;
     VkRenderPass vk_render_pass = VK_NULL_HANDLE;
+    // Direct3D 12: a place in the heap for each of ImGui's pictures (the font,
+    // which grows into a new one, and the buttons').
     std::unique_ptr<plume::RenderDescriptorSet> d3d_descriptor_set;
+    std::array<bool, 16> d3d_used{};
 };
 Renderer g_r;
 
@@ -62,6 +69,14 @@ void check_vulkan_result(VkResult res) {
         fprintf(stderr, "[halberd] menu: ImGui Vulkan backend error 0x%X\n", static_cast<unsigned>(res));
     }
 }
+
+#if defined(_WIN32)
+std::pair<D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE> d3d_place(size_t i) {
+    auto* heap = static_cast<plume::D3D12Device*>(g_r.device)->viewHeapAllocator.get();
+    const uint32_t at = static_cast<plume::D3D12DescriptorSet*>(g_r.d3d_descriptor_set.get())->viewAllocation.offset + static_cast<uint32_t>(i);
+    return {heap->getCPUHandleAt(at), heap->getGPUHandleAt(at)};
+}
+#endif
 
 ImFont* g_title_font = nullptr;
 
@@ -111,17 +126,30 @@ bool init_backend() {
         case GraphicsAPI::D3D12: {
             auto* device = static_cast<plume::D3D12Device*>(g_r.device);
             auto* swap_chain = static_cast<const plume::D3D12SwapChain*>(g_r.swap_chain);
-            plume::RenderDescriptorRange range(plume::RenderDescriptorRangeType::TEXTURE, 0, 1);
+            plume::RenderDescriptorRange range(plume::RenderDescriptorRangeType::TEXTURE, 0, static_cast<uint32_t>(g_r.d3d_used.size()));
             g_r.d3d_descriptor_set = device->createDescriptorSet(plume::RenderDescriptorSetDesc(&range, 1));
-            auto* set = static_cast<plume::D3D12DescriptorSet*>(g_r.d3d_descriptor_set.get());
+            g_r.d3d_used.fill(false);
             ImGui_ImplDX12_InitInfo info;
             info.Device = device->d3d;
             info.CommandQueue = swap_chain->commandQueue->d3d;
             info.NumFramesInFlight = 2;
             info.RTVFormat = swap_chain->nativeFormat;
             info.SrvDescriptorHeap = device->viewHeapAllocator->heap;
-            info.LegacySingleSrvCpuDescriptor = device->viewHeapAllocator->getCPUHandleAt(set->viewAllocation.offset);
-            info.LegacySingleSrvGpuDescriptor = device->viewHeapAllocator->getGPUHandleAt(set->viewAllocation.offset);
+            info.SrvDescriptorAllocFn = [](ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu) {
+                const auto place = std::find(g_r.d3d_used.begin(), g_r.d3d_used.end(), false);
+                if (place == g_r.d3d_used.end()) {
+                    fprintf(stderr, "[halberd] menu: no room for another picture\n");
+                    *cpu = {}, *gpu = {};
+                    return;
+                }
+                *place = true;
+                std::tie(*cpu, *gpu) = d3d_place(static_cast<size_t>(place - g_r.d3d_used.begin()));
+            };
+            info.SrvDescriptorFreeFn = [](ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE) {
+                for (size_t i = 0; i < g_r.d3d_used.size(); i++) {
+                    if (d3d_place(i).first.ptr == cpu.ptr) g_r.d3d_used[i] = false;
+                }
+            };
             return ImGui_ImplDX12_Init(&info);
         }
 #endif
