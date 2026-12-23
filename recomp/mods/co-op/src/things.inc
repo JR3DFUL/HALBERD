@@ -50,6 +50,7 @@ struct Thing {
     int going = 0;                // it has to go: frames until it does (it may yet go by itself)
     bool owed = false;            // gone on another PC, whose word on how (a star taken?) is on its way
     std::deque<ThingHit> hits;
+    bool beaten = false;          // the hit that beats it was given to it
     // another PC's, as it said last
     int leader = -1;
     float pos[3] = {}, along = 0.0f, facing = 0.0f, angle = 0.0f;
@@ -214,6 +215,10 @@ void around_things_come(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
 
 // ---- hits
 
+// A boss whose bar the PCs share ("one boss for the PCs in its room") may be
+// in the room's list as well (Whispy Woods, Magman): his hits go with the bar.
+bool bar_has(uint32_t slot) { return g_boss_shared.gobj != 0 && g_boss_join.gobj == g_boss_shared.gobj && slot == g_boss_join.slot; }
+
 // A hit's outcome as the game's checks give it (UnkStruct80110438_C): what came
 // of it, its kind, by player 1's slot.
 void hit_outcome(uint8_t* rdram, recomp_context* ctx, uint32_t slot, const ThingHit& h) {
@@ -261,12 +266,15 @@ bool thing_hit(uint8_t* rdram, recomp_context* ctx) {
     if (!things_on(rdram)) return false;
     const uint32_t slot = current_slot(rdram);
     if (std::exchange(g_zero_body, false)) return false;
+    const bool boss = slot > 0 && slot < kSlots && g_boss_join.gobj != 0 && slot == g_boss_join.slot;
+    if (boss && !boss_check_now(slot)) return false;
     if (slot > 0 && slot < kSlots && !g_piece_hits[slot].empty()) {
         ThingHit h = g_piece_hits[slot].front();
         g_piece_hits[slot].pop_front();
-        const float hp = std::max(0.0f, word_float(rdram, kHpOfSlot + 4 * slot) - h.damage);
+        const float before = word_float(rdram, kHpOfSlot + 4 * slot), hp = std::max(0.0f, before - h.damage);
         if (!(hp > 0.0f) || h.result == 1) h.result = 1;
         word(rdram, kHpOfSlot + 4 * slot) = float_bits(h.result == 1 ? 0.0f : hp);
+        if (boss) boss_check_given(rdram, before, h.result == 1 ? 0.0f : hp);
         hit_outcome(rdram, ctx, slot, h);
         return true;
     }
@@ -280,6 +288,7 @@ bool thing_hit(uint8_t* rdram, recomp_context* ctx) {
     const bool item = word(rdram, kJobKind + 4 * slot) == kItemJob;
     if (!item) word(rdram, kHpOfSlot + 4 * slot) = float_bits(hp);
     hit_outcome(rdram, ctx, slot, h);
+    if (h.result == 1) t.beaten = true;
     if (h.result == 1 && !t.dead) {  // (its last health went here)
         t.dead = true;
         halberd::visitors::tell(Bytes{}.u8(kSayHit).u8(i).u8(t.life).u8(1).u8(h.kind).real(0.0f).data);
@@ -306,6 +315,7 @@ void thing_was_hit(uint8_t* rdram, uint32_t out, float hp_before) {
     const float damage = std::max(0.0f, hp_before - word_float(rdram, kHpOfSlot + 4 * slot));
     if (result == 2 && !(damage > 0.0f)) return;
     if (result == 1) t.dead = true;
+    if (bar_has(slot)) return;
     halberd::visitors::tell(Bytes{}.u8(kSayHit).u8(i).u8(t.life).u8(result).u8(kind).real(damage).data);
     things_say(result == 1 ? "goes" : "hit", i);
 }
@@ -335,6 +345,7 @@ void things_hear(uint8_t* rdram, const recomp_context* ctx, uint8_t what, Reads&
         if (!in.ok || i >= kThings || (h.result != 1 && h.result != 2) || h.damage < 0.0f) return;
         Thing& t = g_things[i];
         const bool here = t.slot != 0;
+        if (here && bar_has(t.slot)) return;
         if (static_cast<int8_t>(life - t.life) < 0 || (life == t.life && t.dead && !((t.going > 0 || t.owed) && h.result == 1))) return;
         t.life = life;
         t.owed = false;
@@ -501,7 +512,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
                 things_say("is no more", i, t.pulled ? ", taken in" : "");
             }
             t.slot = t.gobj = 0;
-            t.off = t.pulled = false;
+            t.off = t.pulled = t.beaten = false;
             t.going = t.asked = 0;
             t.hits.clear();
         }
@@ -512,7 +523,17 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
         if (t.fresh > 0) t.fresh--;
         else t.leader = -1, t.leader_pulls = false;
         if (t.slot != 0 && t.going > 0) {
-            if (t.going > 1) {
+            if (t.going > 1 && boss_room(rdram) && word(rdram, kJobKind + 4 * t.slot) != kItemJob) {
+                // (A boss's helper or part, such as Pix's crystals: the boss may
+                // still need it. It is beaten by a hit, and goes as he wants.)
+                if (--t.going > 1) continue;
+                t.going = 0;
+                if (!t.beaten && t.hits.empty() && !bar_has(t.slot)) {
+                    ThingHit h;
+                    h.result = 1;
+                    t.hits.push_back(h);
+                }
+            } else if (t.going > 1) {
                 if (--t.going == 1 && !t.hits.empty()) t.hits.clear(), thing_counts(rdram, ctx, i);  // (it asked for no hits: out of the picture)
             } else if (++t.asked > 60 && g_despawn != nullptr) {  // (it never asked: around_off_screen)
                 things_say("put away", i);

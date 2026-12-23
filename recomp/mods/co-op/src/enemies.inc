@@ -812,6 +812,23 @@ void fight_begins() {
 }
 constexpr uint32_t kHudBossPips = 0x800D6E94;  // what the bar shows, of 30
 void piece_hit(uint32_t slot, uint8_t result, float damage);  // ("things")
+
+// A boss may ask for hits several times in an update and make nothing of what
+// comes at some of them (his body while only his weak spot counts). A hit of
+// another PC that took health off him but nothing off his bar goes back, and to
+// his next question.
+struct BossCheck {
+    uint32_t update = 0, asked_at = 0;  // now; when he asked last
+    int asked = 0, at = 0;              // his questions this update; the one hits are given to
+    int waited = 0;                     // updates without that many
+    int judge = 0;                      // updates until the one given is looked at
+    float bar = 0.0f, from = 0.0f, to = 0.0f;
+    int behind = 0;                     // updates his bar has shown more than he has
+    bool his = false;                   // the bar is D_800E7B20 of his slot
+};
+BossCheck g_boss_check;
+bool boss_check_now(uint32_t slot);  // (thing_hit: whether this question gets it)
+void boss_check_given(uint8_t* rdram, float from, float to);
 size_t pieces_waiting(uint32_t slot);
 
 constexpr uint32_t kRoomJob = 0x21;  // the object of a room with guarders
@@ -897,7 +914,8 @@ void boss_loses(uint8_t* rdram, float by) {
         const float now = std::max(0.0f, f - by);
         // As his own hits do it, so he takes it as one: most bosses are asked
         // by the game's hit check (D_800E83E0: 2 hurt, 1 beaten).
-        const bool magman = word(rdram, 0x800BE500) == 3 && word(rdram, 0x800BE504) == 4;
+        // (Magman's first half: his arms' go off him through D_800EC660, func_801DB460_ovl14. The second is hit himself.)
+        const bool magman = word(rdram, 0x800DF150 + 4 * b.slot) == 0x801DB460 && word(rdram, 0x800BE500) == 3 && word(rdram, 0x800BE504) == 4;
         if (g_trace) {
             fprintf(stdout, "[halberd] co-op trace: boss hit on other PCs: %.1f -> %.1f\n", f, now);
             fflush(stdout);
@@ -1004,7 +1022,55 @@ float boss_own(uint8_t* rdram, bool& down) {
     return g_boss_shared.own;
 }
 
+bool boss_check_now(uint32_t slot) {
+    BossCheck& c = g_boss_check;
+    if (g_boss_join.gobj == 0 || slot != g_boss_join.slot) return true;
+    c.asked = c.asked_at == c.update ? c.asked + 1 : 0;
+    c.asked_at = c.update;
+    return c.judge == 0 && c.asked == c.at;
+}
+void boss_check_given(uint8_t* rdram, float from, float to) {
+    BossCheck& c = g_boss_check;
+    c.bar = word_float(rdram, kBossHp), c.from = from, c.to = to;
+    c.judge = 3, c.waited = 0;
+}
+void update_boss_check(uint8_t* rdram) {
+    constexpr uint32_t kBlinkOf = 0x800E7CE0;
+    BossCheck& c = g_boss_check;
+    c.update++;
+    const uint32_t slot = g_boss_join.slot, hp_at = kHpArray + 4 * slot;
+    if (g_boss_join.gobj == 0 || slot >= kSlots) return;
+    const float shown = word_float(rdram, kBossHp), hp = word_float(rdram, hp_at);
+    if (c.judge > 0) {
+        if (shown < c.bar - 0.01f) {
+            c.judge = 0;
+        } else if (--c.judge == 0 && hp == c.to) {
+            word(rdram, hp_at) = float_bits(c.from);
+            word(rdram, kBlinkOf + 4 * slot) = 0;
+            piece_hit(slot, c.to > 0.0f ? 2 : 1, c.from - c.to);
+            c.at = (c.at + 1) % 12;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: boss: %.0f that did nothing goes to his question %d\n", c.from - c.to, c.at);
+                fflush(stdout);
+            }
+        }
+        return;
+    }
+    if (pieces_waiting(slot) != 0) {  // (fewer questions than that, for long)
+        if (++c.waited > 20 && c.asked_at + 2 >= c.update && c.asked < c.at) c.at = c.waited = 0;
+        return;
+    }
+    c.waited = 0;
+    // (His bar did not go along with a hit of here.)
+    c.behind = c.his && hp > 0.0f && hp < shown - 0.5f ? c.behind + 1 : 0;
+    if (c.behind < 30) return;
+    c.behind = 0;
+    word(rdram, kBossHp) = float_bits(hp);
+    if (word_float(rdram, kBossHpMost) > 0.0f) word(rdram, kHudBossPips) = static_cast<uint32_t>(std::clamp(hp / word_float(rdram, kBossHpMost) * 30.0f, 1.0f, 30.0f));
+}
+
 void update_boss_shared(uint8_t* rdram) {
+    update_boss_check(rdram);
     if (g_boss_join.gobj != 0 && halberd::online::own_games()) guarder_bar(rdram);
     BossShared& s = g_boss_shared;
     const float most = word_float(rdram, kBossHpMost), hp = word_float(rdram, kBossHp);
@@ -1021,6 +1087,12 @@ void update_boss_shared(uint8_t* rdram) {
         const bool grew = s.gobj == g_boss_join.gobj && s.bars == g_boss_bars;
         s.bars = g_boss_bars;
         s.gobj = g_boss_join.gobj, s.most = most, s.last = hp;
+        if (!grew) {
+            const uint32_t update = g_boss_check.update;
+            g_boss_check = {};
+            g_boss_check.update = update;
+            g_boss_check.his = !whispy(rdram) && std::fabs(word_float(rdram, kHpArray + 4 * g_boss_join.slot) - hp) < 0.5f;
+        }
         if (!grew) s.own = s.coming = s.owed = 0.0f, s.down_for = 0, g_boss_applied = g_boss_theirs = {}, g_boss_down = {}, fight_begins();  // (what they did to the one before is not of this one)
     }
     if (hp < s.last) {
