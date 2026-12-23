@@ -79,7 +79,7 @@ size_t pieces_waiting(uint32_t slot) { return slot < kSlots ? g_piece_hits[slot]
 uint32_t g_things_room = ~0u;
 int g_things_wait = 0;  // a room others are in: nothing comes until they said what is there
 
-enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut, kSayKiss, kSayShow };
+enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut, kSayKiss, kSayPower, kSayTakeStar, kSayShow };
 
 struct Bytes {  // a message
     std::vector<uint8_t> data;

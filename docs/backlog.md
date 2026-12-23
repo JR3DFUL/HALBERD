@@ -37,7 +37,7 @@ Next, in this order
    Later: ROM hacks and players' own mods.
    HUD: Own (a game on each PC, up to 16 players) has enemies, items, bosses, hits, inhaling,
    piggyback, powers and forms across PCs. Still missing there: particles (fire, ice breath) of
-   other PCs' Kirbys, combining stars, sharing the candy's invincibility. Bosses do the same on every PC as
+   other PCs' Kirbys, combining a thrown star with one another PC's Kirby holds up, sharing the candy's invincibility. Bosses do the same on every PC as
    long as they are hit at the same moment. To test: spitting and food across PCs.
 
 Later

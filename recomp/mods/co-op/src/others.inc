@@ -20,7 +20,7 @@ constexpr float kFarMiddle = 14.0f, kFarReach = 16.0f;
 // What a Kirby's PC says of it (Info): these, and in the first word whom it
 // rides on (its PC and player there, 0xFF nobody); its piece of the path, how
 // far along, the top of its head above its feet, the way it goes.
-enum InfoBits : uint32_t { kInfoCatch = 1, kInfoHurt = 2, kInfoStill = 4, kInfoCarries = 8, kInfoLeft = 16, kInfoHungry = 32, kInfoKisses = 64, kInfoBusy = 128 };
+enum InfoBits : uint32_t { kInfoCatch = 1, kInfoHurt = 2, kInfoStill = 4, kInfoCarries = 8, kInfoLeft = 16, kInfoHungry = 32, kInfoKisses = 64, kInfoBusy = 128, kInfoTakes = 1u << 24 };
 
 using halberd::visitors::Info;
 using halberd::visitors::Other;
@@ -53,6 +53,7 @@ bool gulp_free(uint8_t* rdram, int i);
 bool other_plays(uint8_t* rdram, int i) {
     return i == 0 ? word(rdram, kJobKind) == kKirbyJob && !going_down(0) && !g.k[0].ret.active : playing(rdram, i) && !g.k[i].ret.active;
 }
+bool takes_power(uint8_t* rdram, int i);  // ("power stars")
 uint32_t touch_info(uint8_t* rdram, uint32_t slot) {
     const int i = place_of_slot(slot);
     if (!other_plays(rdram, i) || held(i) || g.pose) return 0;
@@ -60,7 +61,7 @@ uint32_t touch_info(uint8_t* rdram, uint32_t slot) {
     const float hp = health(rdram, i);
     const int kisses = smooch_ready(rdram, i);
     return (gulp_free(rdram, i) && !holding(i) && gulp_catchable(rdram, i) ? kInfoCatch : 0u) | (guarded ? 0u : kInfoHurt) | (hp > 0.0f && hp < full_health() && can_share(rdram, i) ? kInfoHungry : 0u) |
-           (kisses > 0 ? kInfoKisses : 0u) | (kisses < 0 || ride_under(i) >= 0 ? kInfoBusy : 0u);
+           (takes_power(rdram, i) ? kInfoTakes : 0u) | (kisses > 0 ? kInfoKisses : 0u) | (kisses < 0 || ride_under(i) >= 0 ? kInfoBusy : 0u);
 }
 
 // ---- hurt
@@ -508,6 +509,10 @@ void far_catches(uint8_t* rdram, const std::vector<Other>& all) {
 
 // ---- what came
 
+// ---- powers ("shows")
+void power_here(uint8_t* rdram, const recomp_context* ctx, int i, Reads& in);
+void star_taken(uint8_t* rdram, int pc, int pad, int theirs, Reads& in);
+
 // ---- the health share ("share", "smooch")
 
 // Who ate here touches a Kirby of another PC who lacks health: each PC has its
@@ -567,6 +572,8 @@ void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, i
     const int theirs = in.u8();
     if (!in.ok || theirs >= kPlayers) return;
     if (what == kSayKiss) return kissed_here(rdram, ctx, i, in);
+    if (what == kSayPower) return power_here(rdram, ctx, i, in);
+    if (what == kSayTakeStar) return star_taken(rdram, pc, pad, theirs, in);
     if (what == kSayCatch) {  // answered either way
         const bool can = (touch_info(rdram, kSlotOf[i]) & kInfoCatch) != 0 && word(rdram, kLevelEndKindAt) == 1;
         if (can) far_catch(rdram, i, pc, theirs);
@@ -639,7 +646,7 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
         Reads in{m.data};
         const uint8_t what = static_cast<uint8_t>(in.u8());
         if (what == kSayThings || what == kSayHit) things_hear(rdram, ctx, what, in, m.from);
-        else if (what <= kSayKiss) others_hear(rdram, ctx, what, in, m.from);
+        else if (what <= kSayTakeStar) others_hear(rdram, ctx, what, in, m.from);
         else if (what == kSayShow) shows_hear(in, m.from);
     }
     g_others = halberd::visitors::others();

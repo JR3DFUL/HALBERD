@@ -377,6 +377,10 @@ void go_along(uint8_t* rdram, const recomp_context* ctx, const Place& own, bool 
     static int wait = 0;
     static int away = 0;
     if (wait > 0) wait--;
+    // On the way through a door, but the room does not go dark: it is made to.
+    static int stands = 0;
+    stands = own.state == kInLevel && word(rdram, kLevelResult) == 2 && word(rdram, kFade) == 0 ? stands + 1 : 0;
+    if (stands > 60) stands = 0, end_scene(rdram, ctx);
     if (own.state != g_select) g_select = 0;
     Place host;
     bool exact;

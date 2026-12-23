@@ -32,6 +32,7 @@ struct Shown {  // one told by another PC
     uint8_t from = 0;   // its slot there
     int pad = 0;
     bool itself = false;  // the Kirby himself, in another form
+    bool lies = false;    // a power star that can be inhaled
     MadeOf of;
     float pos[3] = {}, turn[3] = {}, size[3] = {};
 };
@@ -121,6 +122,36 @@ int shown_by(uint8_t* rdram, uint32_t slot) {
     return -1;
 }
 
+// ---- powers ("power stars")
+
+// A star thrown at a Kirby of another PC gives it its power, as one here would
+// (far_powers); and a Kirby here inhales one that lies about on another PC: it
+// asks for it (kSayTakeStar), and gets the power if the star is still there.
+void power_here(uint8_t* rdram, const recomp_context* ctx, int i, Reads& in) {
+    const uint32_t power = in.u8();
+    if (!in.ok || power == 0 || power > kLastPower || !other_plays(rdram, i) || !(health(rdram, i) > 0.0f) || ks_get(rdram, i, kKsMouth, 1) != 0) return;
+    const uint32_t own = ks_get(rdram, i, kAbility, 4);
+    uint32_t now = power, left = 0;
+    if (own != 0 && !trade(rdram, ctx, own, power, now, left)) return;
+    give_power(rdram, ctx, i, now, own != 0);
+    loose_star(rdram, ctx, kSlotOf[i], i, left);
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: others: player %d gets power %u from another PC (%u -> %u)\n", g.k[i].person + 1, power, own, now);
+        fflush(stdout);
+    }
+}
+bool star_lies(uint8_t* rdram, uint32_t slot) {
+    const uint32_t update = slot < kSlots ? word(rdram, kUpdateOf + 4 * slot) : 0;
+    return power_star(rdram, slot) && update != 0 && update != kHeldUpdate && update != kThrownUpdates[0] && update != kThrownUpdates[1] && word(rdram, kHitEvent + 4 * slot) == 0 &&
+           half(rdram, kItemId + 2 * slot) <= kLastPower;
+}
+void star_taken(uint8_t* rdram, int pc, int pad, int theirs, Reads& in) {
+    const uint32_t slot = in.u8();
+    if (!in.ok || !star_lies(rdram, slot)) return;
+    word(rdram, kHitEvent + 4 * slot) = kStarBursts;
+    halberd::visitors::tell(Bytes{}.u8(kSayPower).u8(pc).u8(theirs).u8(pad).u8(half(rdram, kItemId + 2 * slot)).data);
+}
+
 void say_shows(uint8_t* rdram) {
     static int quiet = 0;
     Bytes b;
@@ -133,7 +164,7 @@ void say_shows(uint8_t* rdram) {
         const uint32_t root = word(rdram, gobj + kGObjDObj);
         if (it == g_made_of.end() || it->second.draw == 0 || it->second.model != word(rdram, kModelSpecOf + 4 * slot) || root == 0 || !halberd::game_ram(root)) return;
         const MadeOf& m = it->second;
-        b.u8(slot).u8(static_cast<uint32_t>(pad) | (itself ? 8 : 0)).u8(m.made).u8(m.moved);
+        b.u8(slot).u8(static_cast<uint32_t>(pad) | (itself ? 8 : 0) | (star_lies(rdram, slot) ? 16 : 0)).u8(m.made).u8(m.moved);
         b.u8(m.model >> 16).u16(m.model).u16(m.draw).u8(m.link).u8(m.anim_count);
         for (uint32_t k = 0; k < m.anim_count; k++) b.u8(m.anims[k].first >> 16).u16(m.anims[k].first).u32(m.anims[k].second);
         for (const uint32_t a : {kDObjPosX, kDObjPosY, kDObjPosZ}) b.real(word_float(rdram, root + a));
@@ -177,7 +208,7 @@ void shows_hear(Reads& in, int pc) {
         Shown s;
         s.from = static_cast<uint8_t>(in.u8());
         const uint32_t how = in.u8();
-        s.pad = static_cast<int>(how & 3), s.itself = (how & 8) != 0;
+        s.pad = static_cast<int>(how & 3), s.itself = (how & 8) != 0, s.lies = (how & 16) != 0;
         s.of.made = static_cast<uint8_t>(in.u8()), s.of.moved = static_cast<uint8_t>(in.u8());
         const uint32_t bank = in.u8();
         s.of.model = bank << 16 | in.u16();
@@ -330,6 +361,43 @@ void show_stands(uint8_t* rdram, const recomp_context* ctx) {
     }
 }
 
+// Power stars between PCs ("others", powers).
+void far_powers(uint8_t* rdram) {
+    static std::array<uint32_t, kSlots> given{};  // by star: its GObj, once somebody got it
+    for (uint32_t star = 1; star < kSlots; star++) {
+        const uint32_t update = word(rdram, kUpdateOf + 4 * star), gobj = word(rdram, kGObjOf + 4 * star);
+        if (!power_star(rdram, star) || (update != kThrownUpdates[0] && update != kThrownUpdates[1])) {
+            given[star] = 0;
+            continue;
+        }
+        const uint32_t power = half(rdram, kItemId + 2 * star), thrower = word(rdram, kParentOf + 4 * star);
+        if (power > kLastPower || given[star] == gobj || !kirby_slot(thrower)) continue;
+        for (const Other& o : g_others) {
+            const float dx = word_float(rdram, kPosX + 4 * star) - o.pos[0], dy = word_float(rdram, kPosY + 4 * star) - o.pos[1], dz = word_float(rdram, kPosZ + 4 * star) - o.pos[2];
+            if ((o.info[0] & kInfoTakes) == 0 || !(dx * dx + dz * dz <= kReach * kReach && dy > -kReach && dy < 2.0f * kReach)) continue;
+            given[star] = gobj;
+            word(rdram, kHitEvent + 4 * star) = kStarBursts;
+            halberd::visitors::tell(Bytes{}.u8(kSayPower).u8(o.pc).u8(o.pad).u8(std::max(0, place_person(place_of_slot(thrower)))).u8(power).data);
+            break;
+        }
+    }
+    static int asked[kPlayers] = {};
+    for (int h = 0; h < kPlayers; h++) {
+        if (asked[h] > 0) asked[h]--;
+        if (asked[h] > 0 || !other_plays(rdram, h) || holding(h) || !gulp_inhaling(rdram, h) || ks_get(rdram, h, kAbility, 4) != 0) continue;
+        const uint32_t from = kSlotOf[h];
+        const float th = word_float(rdram, kHeading + 4 * from), fx = halberd::same::sin(th), fz = halberd::same::cos(th);
+        for (const Stand& st : g_stands) {
+            const float dx = st.at[0] - word_float(rdram, kPosX + 4 * from), dy = st.at[1] - word_float(rdram, kPosY + 4 * from), dz = st.at[2] - word_float(rdram, kPosZ + 4 * from);
+            const float along = dx * fx + dz * fz, side = std::fabs(dx * fz - dz * fx);
+            if (!st.is.lies || st.slot == 0 || !(along > -kGulpSide && along < kGulpReach && side < kGulpSide && dy > -kGulpBelow && dy < kGulpAbove)) continue;
+            asked[h] = 20;
+            halberd::visitors::tell(Bytes{}.u8(kSayTakeStar).u8(st.pc).u8(st.is.pad).u8(g.k[h].person).u8(st.is.from).data);
+            break;
+        }
+    }
+}
+
 // func_800A8358(size | pool): the game's own files come first. It would look for
 // room with no end: before that, every stand-in goes.
 void around_pool_take(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
@@ -361,5 +429,6 @@ void shows_frame(uint8_t* rdram, const recomp_context* ctx, bool on) {
         if (!on) return;
     }
     show_stands(rdram, ctx);
+    far_powers(rdram);
     if (++updates % 2 == 0 && !g_others.empty()) say_shows(rdram);
 }
