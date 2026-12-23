@@ -111,7 +111,7 @@ uint32_t mix(uint32_t v) {
 
 StepInputs made_up(const Test& t, uint32_t step, uint32_t state) {
     StepInputs in;
-    if (state != 14 && state != 15 && state != 33) {
+    if (state != 14 && state != 15 && state != 33 && !(state >= 27 && state <= 32)) {  // (levels, Boss Battles, the games for four)
         if (step % 40 < 4) in[0].buttons = state == 10 ? 0x1000 : 0x8000;
         return in;
     }

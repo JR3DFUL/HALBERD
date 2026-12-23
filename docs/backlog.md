@@ -35,11 +35,10 @@ Next, in this order
 
 6. Online: done, to test over the real internet, through routers, and between Windows, Linux and macOS.
    Later: ROM hacks and players' own mods.
-   HUD: Own (a game on each PC, up to 16 players) has enemies, items, most bosses' health, hits,
-   inhaling and piggyback across PCs. Still missing there: what enemies and bosses throw or call,
-   bosses' moves, Adeleine's and Miracle Matter's health, flames, shots and held stars of other
-   PCs' Kirbys, their forms' own models, the health-share kiss, combining stars, names over the
-   others. To test: the boss of 2-5, spitting and food across PCs.
+   HUD: Own (a game on each PC, up to 16 players) has enemies, items, bosses, hits, inhaling,
+   piggyback, powers and forms across PCs. Still missing there: particles (fire, ice breath) of
+   other PCs' Kirbys, the health-share kiss, combining stars. Bosses do the same on every PC as
+   long as they are hit at the same moment. To test: spitting and food across PCs.
 
 Later
 - Custom levels, mod option pages for more types.

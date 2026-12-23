@@ -794,15 +794,74 @@ struct BossShared {
     float coming = 0.0f;             // on its way through a hit (piece_hit), not this PC's
     int down_for = 0;
     uint8_t bars = 0;                // g_boss_bars then (the same boss may start another)
+    float owed = 0.0f;               // to come off yet: nothing there to hit (guarders_lose)
 };
 BossShared g_boss_shared;
 std::array<float, halberd::online::kSeats> g_boss_theirs{}, g_boss_applied{};  // by PC, as it says; as taken off here
 std::array<bool, halberd::online::kSeats> g_boss_down{};
 constexpr uint32_t kHudBossPips = 0x800D6E94;  // what the bar shows, of 30
 void piece_hit(uint32_t slot, uint8_t result, float damage);  // ("things")
+size_t pieces_waiting(uint32_t slot);
+
+constexpr uint32_t kRoomJob = 0x21;  // the object of a room with guarders
+// The large one, 0: none.
+uint32_t large_guarder(uint8_t* rdram) {
+    constexpr uint32_t kFirstKind = 0x4E, kLastKind = 0x5E, kKindOf = 0x800E77A0;  // (u16)
+    for (uint32_t i = 1; i < kSlots; i++) {
+        const uint32_t kind = half(rdram, kKindOf + 2 * i), job = word(rdram, kJobKind + 4 * i);
+        if (job >= 0x17 && job <= 0x19 && word(rdram, kGObjOf + 4 * i) != 0 && kind >= kFirstKind && kind <= kLastKind) return i;
+    }
+    return 0;
+}
+// Its bar goes with its health, also after a hit it took while it does not
+// look for one (Big Galbo, Big Chilly).
+void guarder_bar(uint8_t* rdram) {
+    if (word(rdram, kJobKind + 4 * g_boss_join.slot) != kRoomJob) return;
+    const uint32_t i = large_guarder(rdram);
+    const float hp = i != 0 ? word_float(rdram, kHpArray + 4 * i) : 0.0f, most = word_float(rdram, kBossHpMost);
+    static int behind = 0;
+    behind = i != 0 && most > 0.0f && hp >= 0.0f && hp < word_float(rdram, kBossHp) - 0.5f ? behind + 1 : 0;
+    if (behind < 4) return;
+    behind = 0;
+    word(rdram, kBossHp) = float_bits(hp);
+    word(rdram, kHudBossPips) = hp > 0.0f ? static_cast<uint32_t>(std::clamp(hp / most * 30.0f, 1.0f, 30.0f)) : 0;
+}
+
+// A room's guarders (ovl18: the bar is their room's own object's): one large
+// enemy that has the health, or a number of small ones the bar counts.
+bool guarders_lose(uint8_t* rdram, float by) {
+    constexpr uint32_t kLanes = 0x8022BC94, kSlotsOf = 0x8022BCD8, kLivesOf = 0x8022BCF8, kCounted = 0x8022BD18, kLifeOf = 0x800E7650;  // u8[8][4], u8 by slot
+    BossShared& s = g_boss_shared;
+    if (word(rdram, kJobKind + 4 * g_boss_join.slot) != kRoomJob) return false;
+    if (const uint32_t i = large_guarder(rdram); i != 0) {
+        const float hp = word_float(rdram, kHpArray + 4 * i);
+        if (!(hp > 0.0f) || pieces_waiting(i) != 0) return s.owed += hp > 0.0f ? by : 0.0f, true;
+        const float off = std::min(hp, by);
+        s.coming += off;
+        piece_hit(i, hp - off > 0.0f ? 2 : 1, off);
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: guarder hit on other PCs: %.1f -> %.1f\n", hp, hp - off);
+            fflush(stdout);
+        }
+        return true;
+    }
+    static std::array<int, kSlots> told{};  // (updates until one is hit again: it may be asked later)
+    for (int& t : told) t = std::max(0, t - 1);
+    for (uint32_t k = 0; k < 4 * std::min(word(rdram, kLanes), 8u) && by > 0.0f; k++) {
+        const uint32_t i = byte_at(rdram, kSlotsOf + k);
+        if (i == 0 || i >= kSlots || (byte_at(rdram, kCounted + k) & 0x80) == 0 || byte_at(rdram, kLifeOf + i) != byte_at(rdram, kLivesOf + k) || told[i] > 0) continue;
+        told[i] = 60;
+        s.coming += 1.0f;
+        piece_hit(i, 1, std::max(1.0f, word_float(rdram, kHpArray + 4 * i)));
+        by -= 1.0f;
+    }
+    s.owed += std::max(0.0f, by);
+    return true;
+}
 
 void boss_loses(uint8_t* rdram, float by) {
     BossJoin& b = g_boss_join;
+    if (guarders_lose(rdram, by)) return;
     constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
     if (b.trees) {  // (his small trees have it: one of them is hit)
         uint32_t trees[3];
@@ -848,24 +907,109 @@ void boss_loses(uint8_t* rdram, float by) {
     }
 }
 
+// Miracle Matter's seven elements each have hits of their own, his health is
+// what is left of them. One of the element he is in, landed on another PC, goes
+// through his own hit check, so that he takes it as one of here (around_element_
+// hit); of the others their hits only are fewer.
+struct ElementsShared {
+    uint32_t gobj = 0;
+    std::array<int, kElements> last{}, own{}, due{};
+    int down_for = 0;
+    bool beaten = false;  // on another PC
+};
+ElementsShared g_elements;
+std::array<std::array<int, kElements>, halberd::online::kSeats> g_elements_theirs{}, g_elements_applied{};
+constexpr uint32_t kElementNow = 0x800D709C, kElementsLeft = 0x800D70A4, kElementsList = 0x801F0140;  // D_800D7098's, D_801F0140_ovl16
+
+void elements_shared(uint8_t* rdram) {
+    ElementsShared& s = g_elements;
+    const uint32_t slot = g_boss_join.slot;
+    const auto hits = [&](uint32_t e) { return static_cast<int>(word(rdram, kElementHits + 4 * e)); };
+    if (s.gobj != g_boss_join.gobj) {
+        s = {};
+        s.gobj = g_boss_join.gobj;
+        g_elements_applied = {};
+        for (uint32_t e = 0; e < kElements; e++) s.last[e] = hits(e);
+    }
+    int gone = 0;
+    for (uint32_t e = 0; e < kElements; e++) {
+        if (hits(e) < s.last[e]) s.own[e] += s.last[e] - hits(e);
+        s.last[e] = hits(e);  // (more: another player)
+        for (size_t pc = 0; pc < g_elements_theirs.size(); pc++) {
+            s.due[e] += std::max(0, g_elements_theirs[pc][e] - g_elements_applied[pc][e]);
+            g_elements_applied[pc][e] = g_elements_theirs[pc][e];
+        }
+        if (hits(e) <= 0) s.due[e] = 0;
+        if (s.due[e] <= 0 || e == word(rdram, kElementNow)) continue;
+        const int n = std::min(s.due[e], hits(e));
+        s.due[e] = 0;
+        word(rdram, kElementHits + 4 * e) = static_cast<uint32_t>(s.last[e] -= n);
+        gone += n;
+        if (s.last[e] == 0 && word(rdram, kElementsLeft) > 1) word(rdram, kElementsLeft)--;
+    }
+    if (gone > 0) {
+        uint32_t j = 0;
+        for (uint32_t e = 0; e < kElements; e++) {
+            if (hits(e) > 0) word(rdram, kElementsList + 4 * j++) = e;
+        }
+        const float hp = std::max(1.0f, word_float(rdram, kHpArray + 4 * slot) - static_cast<float>(gone));
+        word(rdram, kHpArray + 4 * slot) = word(rdram, kBossHp) = float_bits(hp);
+        if (g.boss_gobj == s.gobj) g.boss_hp_bits = float_bits(hp);
+        if (word_float(rdram, kBossHpMost) > 0.0f) word(rdram, kHudBossPips) = static_cast<uint32_t>(std::clamp(hp / word_float(rdram, kBossHpMost) * 30.0f, 1.0f, 30.0f));
+    }
+    const bool down = std::any_of(g_boss_down.begin(), g_boss_down.end(), [](bool d) { return d; });
+    s.down_for = down && word_float(rdram, kBossHp) > 0.0f ? s.down_for + 1 : 0;
+    if (s.down_for > 30) s.beaten = true;
+}
+void around_element_hit(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    original(rdram, ctx);
+    ElementsShared& s = g_elements;
+    const uint32_t gobj = word(rdram, kOmCurrentObj), e = word(rdram, kElementNow);
+    if (gobj == 0 || s.gobj != gobj || e >= kElements || !halberd::online::own_games()) return;
+    const int32_t result = static_cast<int32_t>(ctx->r2);
+    if (result == 1 || result == 2 || static_cast<int32_t>(word(rdram, kElementHits + 4 * e)) <= 0) return;
+    // (Test aid, as in update_boss_shared: a hit of here.)
+    static const int often = std::getenv("HALBERD_COOP_TEST_BOSS_HIT") != nullptr ? std::atoi(std::getenv("HALBERD_COOP_TEST_BOSS_HIT")) : 0;
+    static int n = 0;
+    const bool test = often > 0 && ++n % often == 0;
+    if (!test && !s.beaten && s.due[e] <= 0) return;
+    if (!test && !s.beaten) s.due[e]--, s.last[e]--;
+    const uint32_t slot = word(rdram, gobj + kGObjObjId);
+    const float hp = s.beaten ? 0.0f : std::max(0.0f, word_float(rdram, kHpArray + 4 * slot) - 1.0f);
+    word(rdram, kHpArray + 4 * slot) = float_bits(hp);
+    constexpr uint32_t kResultOf = 0x800E83E0, kBlinkOf = 0x800E7CE0;
+    word(rdram, kResultOf + 4 * slot) = hp > 0.0f ? 2 : 1;
+    if (hp > 0.0f) word(rdram, kBlinkOf + 4 * slot) = 0x2D;
+    ctx->r2 = hp > 0.0f ? 2 : 1;
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: element %u hit %s: %.0f left\n", e, test ? "here" : "on other PCs", hp);
+        fflush(stdout);
+    }
+}
+
 float boss_own(uint8_t* rdram, bool& down) {
     down = g_boss_shared.gobj != 0 && word_float(rdram, kBossHpMost) > 0.0f && !(word_float(rdram, kBossHp) > 0.0f);
     return g_boss_shared.own;
 }
 
 void update_boss_shared(uint8_t* rdram) {
+    if (g_boss_join.gobj != 0 && halberd::online::own_games()) guarder_bar(rdram);
     BossShared& s = g_boss_shared;
     const float most = word_float(rdram, kBossHpMost), hp = word_float(rdram, kBossHp);
     if (!(most > 0.0f) || g_boss_join.gobj == 0 || g_boss_join.count || g_boss_join.elements) {
         s = {};
         g_boss_applied = {};
+        if (g_boss_join.elements && g_boss_join.gobj != 0 && most > 0.0f) {
+            s.gobj = g_boss_join.gobj;
+            elements_shared(rdram);
+        }
         return;
     }
     if (s.gobj != g_boss_join.gobj || s.bars != g_boss_bars || s.most != most) {  // (a new one, or it grew)
         const bool grew = s.gobj == g_boss_join.gobj && s.bars == g_boss_bars;
         s.bars = g_boss_bars;
         s.gobj = g_boss_join.gobj, s.most = most, s.last = hp;
-        if (!grew) s.own = s.coming = 0.0f, s.down_for = 0, g_boss_applied = {};
+        if (!grew) s.own = s.coming = s.owed = 0.0f, s.down_for = 0, g_boss_applied = {};
     }
     if (hp < s.last) {
         const float lost = s.last - hp, theirs = std::min(lost, s.coming);
@@ -896,6 +1040,7 @@ void update_boss_shared(uint8_t* rdram) {
     }
     s.down_for = down ? s.down_for + 1 : 0;
     if (s.down_for > 30) by = std::max(by, hp), s.down_for = 0;  // (theirs is beaten)
+    by = std::min(by + std::exchange(s.owed, 0.0f), hp);
     if (by > 0.0f) boss_loses(rdram, by);
 }
 

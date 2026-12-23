@@ -73,6 +73,7 @@ void piece_hit(uint32_t slot, uint8_t result, float damage) {
     g_piece_hits[slot].back().damage += damage;  // (both at once)
     if (result == 1) g_piece_hits[slot].back().result = 1;
 }
+size_t pieces_waiting(uint32_t slot) { return slot < kSlots ? g_piece_hits[slot].size() : 0; }
 uint32_t g_things_room = ~0u;
 int g_things_wait = 0;  // a room others are in: nothing comes until they said what is there
 
@@ -329,6 +330,11 @@ void things_hear(uint8_t* rdram, const recomp_context* ctx, uint8_t what, Reads&
     g_boss_theirs[pc] = ahead == 0 ? off : 0.0f;
     const bool was = std::exchange(g_boss_down[pc], ahead == 0 ? down : ahead > 0);
     if (g_trace && was != g_boss_down[pc]) fprintf(stdout, "[halberd] co-op trace: boss: PC %d says down %d, bars %d ahead of %u\n", pc + 1, down, ahead, g_boss_bars);
+    g_elements_theirs[pc] = {};
+    for (uint32_t e = 0, n = in.u8(); e < n; e++) {
+        const int hits = static_cast<int>(in.u8());
+        if (e < kElements && ahead == 0) g_elements_theirs[pc][e] = hits;
+    }
     const uint32_t seen_high = in.u32(), seen_low = in.u32();
     of.seen = uint64_t(seen_high) << 32 | seen_low;
     of.fresh = 40;
@@ -413,6 +419,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
         for (ThingsOf& o : g_things_of) o = {};
         for (auto& hits : g_piece_hits) hits.clear();
         g_boss_theirs = {}, g_boss_down = {};
+        g_elements = {}, g_elements_theirs = {}, g_elements_applied = {};
         bool others = false;
         for (int pc = 0; pc < halberd::online::kSeats && on; pc++) others = others || halberd::visitors::goes_there(pc);
         g_things_wait = others ? 60 : 0;
@@ -431,7 +438,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
     bool all = true, any = false;
     for (int pc = 0; pc < halberd::online::kSeats; pc++) {
         ThingsOf& o = g_things_of[pc];
-        if (!halberd::visitors::in_my_room(pc)) o = {}, g_boss_theirs[pc] = g_boss_applied[pc] = 0.0f, g_boss_down[pc] = false;
+        if (!halberd::visitors::in_my_room(pc)) o = {}, g_boss_theirs[pc] = g_boss_applied[pc] = 0.0f, g_boss_down[pc] = false, g_elements_theirs[pc] = g_elements_applied[pc] = {};
         else any = true, all = all && o.fresh > 0;
         if (o.fresh > 0) o.fresh--;
     }
@@ -524,7 +531,10 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     bool down = false;
     const float taken_off = boss_own(rdram, down);
-    b.u8(kSayThings).real(taken_off).u8(down ? 1 : 0).u8(g_boss_bars).u32(static_cast<uint32_t>(seen >> 32)).u32(static_cast<uint32_t>(seen)).u8(told);
+    b.u8(kSayThings).real(taken_off).u8(down ? 1 : 0).u8(g_boss_bars);
+    b.u8(g_elements.gobj != 0 ? kElements : 0);
+    for (uint32_t e = 0; e < kElements && g_elements.gobj != 0; e++) b.u8(std::min(g_elements.own[e], 255));
+    b.u32(static_cast<uint32_t>(seen >> 32)).u32(static_cast<uint32_t>(seen)).u8(told);
     for (uint32_t i = 0; i < n; i++) {
         const bool taken = (byte_at(rdram, kThingTaken + i) & 1) != 0;
         if (g_things[i].life != 0 || g_things[i].dead || taken) b.u8(i).u8(g_things[i].life).u8((g_things[i].dead ? 1 : 0) | (taken ? 2 : 0));

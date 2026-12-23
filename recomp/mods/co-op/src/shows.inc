@@ -63,7 +63,9 @@ void around_object_gone(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     g_made_of.erase(gobj != 0 ? gobj : word(rdram, kOmCurrentObj));
     for (Seed& s : g_seeds) {
-        if (s.gobj == (gobj != 0 ? gobj : word(rdram, kOmCurrentObj))) s = {};
+        if (s.gobj != (gobj != 0 ? gobj : word(rdram, kOmCurrentObj))) continue;
+        s = {};
+        g_piece_hits[&s - g_seeds.data()].clear();  // (not for what comes there next)
     }
     original(rdram, ctx);
 }

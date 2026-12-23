@@ -146,9 +146,11 @@ version of HALBERD and their own ROM.
   - *Stage*: everyone can roam the stage. Finishing it brings everyone.
   - *Planet*: everyone can roam to any stage on the planet the host is on.
   - *Free Roam*: everyone can go anywhere.
-- Players in the same room share its enemies, items and most bosses' health, and can hit, inhale and ride each other.
-  Not shared yet with *Own*: what enemies and bosses throw, how bosses move, and the health of
-  Adeleine and Miracle Matter. Flames, shots and held stars of players on other PCs are not shown.
+- Players in the same room share its enemies, items and bosses, and can hit, inhale and ride each other.
+  With *Own*, each PC moves bosses by itself: they do the same on every PC, but can be a moment apart. Fire,
+  ice breath and other particles of players on other PCs are not shown.
+- Boss Battles work with both. With *Own*, everyone starts them on their own PC and fights the same boss
+  together. The bonus games for four are for *Shared*.
 - The host can change Player Bounds, mods, their options and cheats while playing; they change for everyone.
   Those marked *Start Again* wait for that. For the others Esc > Add-Ons is off while playing.
 - Only the mods that come with HALBERD work online, and no ROM hacks.
