@@ -957,6 +957,11 @@ void halberd::kirby_draw::draw_visitor(uint8_t* rdram, recomp_context* ctx, reco
         return bank != 0 && game_ram(bank) ? word(rdram, bank + 4 * (id & 0xFFFF)) : 0u;
     };
     if (const uint32_t id = word(rdram, kModelIdOf); (id == kLevelKirby || id == kLevelKirbyToo) && src != 0 && game_ram(src) && loaded(id) == src) {
+        // (Everyone's parts are of the model noted here, also those of who is
+        // not to be seen now and is again while he has another form.)
+        if (g.visitor_id != id || g.visitor_src != src || g.visitor_room != room || g.visitor_gobj != gobj) {
+            for (uint32_t v = 0; v < uint32_t(halberd::kKirbyVisitors); v++) copy_tree(rdram, gobj, kVisitorTrees + kVisitorTreeBytes * v);
+        }
         g.visitor_id = id;
         g.visitor_src = src;
         g.visitor_room = room;
