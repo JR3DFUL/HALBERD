@@ -1157,13 +1157,12 @@ void smooch_anim(uint8_t* rdram, const recomp_context* ctx, int i, uint32_t anim
     if (i != 0) leave(rdram);
 }
 
-// Kirby i faces Kirby j, turned once as the game turns it (func_8011E548:
+// Kirby i faces what is at x, z, turned once as the game turns it (func_8011E548:
 // the other way along the path, its heading half a turn on).
-void smooch_face(uint8_t* rdram, int i, int j) {
-    const uint32_t a = kSlotOf[i], b = kSlotOf[j];
+void smooch_face(uint8_t* rdram, int i, float x, float z) {
+    const uint32_t a = kSlotOf[i];
     const float th = word_float(rdram, kHeading + 4 * a);
-    const float dx = word_float(rdram, kPosX + 4 * b) - word_float(rdram, kPosX + 4 * a);
-    const float dz = word_float(rdram, kPosZ + 4 * b) - word_float(rdram, kPosZ + 4 * a);
+    const float dx = x - word_float(rdram, kPosX + 4 * a), dz = z - word_float(rdram, kPosZ + 4 * a);
     if (!std::isfinite(th) || !(dx * halberd::same::sin(th) + dz * halberd::same::cos(th) < 0.0f)) return;
     float to = th + 3.1415927f;
     if (to >= 6.2831855f) to -= 6.2831855f;
@@ -1183,6 +1182,7 @@ void smooch_face(uint8_t* rdram, int i, int j) {
 void smooch_begin(uint8_t* rdram, const recomp_context* ctx, int giver, int taker, float gain, const float mid[3]) {
     Coop::Share& s = g.share;
     s.kiss_frame = 0;
+    s.kiss_far = false;
     s.kiss_gobj[0] = word(rdram, kGObjOf + 4 * kSlotOf[giver]);
     s.kiss_gobj[1] = word(rdram, kGObjOf + 4 * kSlotOf[taker]);
     s.kiss_gain = gain;
@@ -1195,8 +1195,7 @@ void smooch_begin(uint8_t* rdram, const recomp_context* ctx, int giver, int take
         s.kiss_held[i] = base == giver || base == taker ? gobj : 0;
         s.kiss_gets[i] = base == taker ? gobj : 0;
     }
-    smooch_face(rdram, giver, taker);
-    smooch_face(rdram, taker, giver);
+    for (const auto [i, j] : {std::pair{giver, taker}, std::pair{taker, giver}}) smooch_face(rdram, i, word_float(rdram, kPosX + 4 * kSlotOf[j]), word_float(rdram, kPosZ + 4 * kSlotOf[j]));
     for (int i : {giver, taker}) smooch_anim(rdram, ctx, i, kSmoochAnim, true);
     if (g_trace) {
         auto who = [](int i) { return (i == 0 ? lead_person() : g.k[i].person) + 1; };
@@ -1209,6 +1208,25 @@ void smooch_begin(uint8_t* rdram, const recomp_context* ctx, int giver, int take
         fprintf(stdout, "\n");
         fflush(stdout);
     }
+}
+
+// The same with a Kirby of another PC, who is at `from`: only Kirby i's part.
+// `gain`: what its stack gets, 0 if it gives.
+void smooch_begin_far(uint8_t* rdram, const recomp_context* ctx, int i, float gain, const float from[3]) {
+    Coop::Share& s = g.share;
+    s.kiss_frame = 0;
+    s.kiss_far = true;
+    s.kiss_gobj[0] = word(rdram, kGObjOf + 4 * kSlotOf[i]), s.kiss_gobj[1] = 0;
+    s.kiss_gain = gain;
+    s.kiss_candy = 0;
+    for (uint32_t k = 0; k < 3; k++) s.kiss_mid[k] = (word_float(rdram, kPosOf[k] + 4 * kSlotOf[i]) + from[k]) * 0.5f;
+    for (int t = 0; t < kPlayers; t++) {
+        const uint32_t gobj = (t == 0 || alive(rdram, t)) && stack_base(t) == i ? word(rdram, kGObjOf + 4 * kSlotOf[t]) : 0;
+        s.kiss_held[t] = gobj;
+        s.kiss_gets[t] = gain > 0.0f ? gobj : 0;
+    }
+    smooch_face(rdram, i, from[0], from[2]);
+    smooch_anim(rdram, ctx, i, kSmoochAnim, true);
 }
 
 // Back in the idle action (set_kirby_action_1(0, 1)), which sets its own
@@ -1236,14 +1254,15 @@ void smooch_cancel(uint8_t* rdram) {
 void update_smooch(uint8_t* rdram, recomp_context* ctx) {
     Coop::Share& s = g.share;
     if (s.kiss_frame < 0 || static_cast<int32_t>(word(rdram, kPauseObj)) > 0) return;
-    const int giver = place_of_gobj(rdram, s.kiss_gobj[0]), taker = place_of_gobj(rdram, s.kiss_gobj[1]);
+    const int giver = place_of_gobj(rdram, s.kiss_gobj[0]), taker = s.kiss_far ? giver : place_of_gobj(rdram, s.kiss_gobj[1]);
     if (giver < 0 || taker < 0 || going_down(giver) || going_down(taker)) {
         smooch_cancel(rdram);
         return;
     }
     if (++s.kiss_frame < kSmoochFrames) {
         if (s.kiss_frame < kSmoochRise) {  // (then its last pose stays)
-            for (int i : {giver, taker}) smooch_anim(rdram, ctx, i, kSmoochAnim, false);
+            smooch_anim(rdram, ctx, giver, kSmoochAnim, false);
+            if (taker != giver) smooch_anim(rdram, ctx, taker, kSmoochAnim, false);
         }
         if (s.kiss_frame == kSmoochKiss && g_play_sound != nullptr) {
             for (uint32_t id : kKissSounds) call(rdram, ctx, g_play_sound, id);
@@ -1254,7 +1273,7 @@ void update_smooch(uint8_t* rdram, recomp_context* ctx) {
     s.kiss_gobj[0] = s.kiss_gobj[1] = 0;
     std::fill(std::begin(s.kiss_held), std::end(s.kiss_held), 0u);
     smooch_release(rdram, giver);
-    smooch_release(rdram, taker);
+    if (taker != giver) smooch_release(rdram, taker);
     const int candy = s.kiss_candy != 0 ? place_of_gobj(rdram, s.kiss_candy) : -1;
     s.kiss_candy = 0;
     for (uint32_t gobj : s.kiss_gets) {

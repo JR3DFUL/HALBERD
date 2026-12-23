@@ -515,6 +515,7 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
             }
         }
         s.waited = wait;
+        if (s.frames > 0 && !wait) far_share(rdram, ctx, hp);
     }
     for (int i = 0; i < kPlayers; i++) g.k[i].hp_seen = can_share(rdram, i) ? health(rdram, i) : -1.0f;
 }

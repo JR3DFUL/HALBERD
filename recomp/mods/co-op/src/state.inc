@@ -211,6 +211,7 @@ struct Coop {
         float kiss_gain = 0.0f;  // (each gets what fits of it)
         uint32_t kiss_candy = 0;  // the object of the one whose invincibility is shared; 0 none
         float kiss_mid[3] = {};
+        bool kiss_far = false;  // with a Kirby of another PC (kiss_gobj[1] none): each PC has its own one's
     } share;
     // The goal room's game for everyone (see "goal").
     uint32_t goal_end = 0xFFFFFFFF;  // the level-end object the first to finish made
@@ -302,6 +303,7 @@ uint32_t ks_get(uint8_t* rdram, int i, uint32_t address, int n);  // gulp, below
 void ks_set(uint8_t* rdram, int i, uint32_t address, int n, uint32_t v);
 int ride_under(int place);  // the place a Kirby rides on, -1 none (piggyback, below)
 void smooch_cancel(uint8_t* rdram);
+void far_share(uint8_t* rdram, const recomp_context* ctx, const float hp[]);  // ("others")
 bool smooching(uint8_t* rdram, int i);
 bool in_ride(int place);  // riding or carrying (piggyback, below)
 bool riding(int place);

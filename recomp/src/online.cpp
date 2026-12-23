@@ -55,7 +55,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using Bytes = std::vector<uint8_t>;
 
-constexpr uint32_t kMagic = 0x484F4232;  // "HOB2": the last one goes up when what is sent changes
+constexpr uint32_t kMagic = kGamePacket;
 constexpr const char* kCoOp = "halberd_co_op";
 constexpr const char* kColors = "halberd_kirby_colors";
 constexpr size_t kPartSize = 1000, kMostParts = 1024;

@@ -153,7 +153,25 @@ std::unique_ptr<Socket> Socket::open(uint16_t port) {
     return out;
 }
 
-void Socket::send_now(const Address& to, const std::vector<uint8_t>& data) {
+// The game's packets (not those that ask routers and servers) end with a sum
+// of the rest: one that was damaged on its way is dropped. (UDP's own has 16 bits.)
+namespace {
+bool game_packet(const std::vector<uint8_t>& d) {
+    return d.size() >= 4 && (uint32_t(d[0]) << 24 | uint32_t(d[1]) << 16 | uint32_t(d[2]) << 8 | d[3]) == kGamePacket;
+}
+uint32_t sum_of(const uint8_t* d, size_t n) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++) h = (h ^ d[i]) * 16777619u;
+    return h ^ h >> 15;
+}
+} // namespace
+
+void Socket::send_now(const Address& to, const std::vector<uint8_t>& whole) {
+    std::vector<uint8_t> data = whole;
+    if (game_packet(data)) {
+        const uint32_t sum = sum_of(data.data(), data.size());
+        for (const int by : {24, 16, 8, 0}) data.push_back(static_cast<uint8_t>(sum >> by));
+    }
     const sockaddr_in s = to_system(to);
     ::sendto(static_cast<Handle>(handle_), reinterpret_cast<const char*>(data.data()), static_cast<int>(data.size()), 0,
              reinterpret_cast<const sockaddr*>(&s), sizeof(s));
@@ -194,6 +212,12 @@ bool Socket::receive(int ms, Address& from, std::vector<uint8_t>& data) {
     if (n <= 0) return false;
     data.resize(static_cast<size_t>(n));
     from = from_system(s);
+    if (game_packet(data)) {
+        const size_t rest = data.size() - 4;
+        const uint32_t sum = uint32_t(data[rest]) << 24 | uint32_t(data[rest + 1]) << 16 | uint32_t(data[rest + 2]) << 8 | data[rest + 3];
+        if (rest < 4 || sum != sum_of(data.data(), rest)) data.clear();
+        else data.resize(rest);
+    }
     return true;
 }
 

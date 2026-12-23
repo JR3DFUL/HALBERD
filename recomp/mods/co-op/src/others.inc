@@ -20,7 +20,7 @@ constexpr float kFarMiddle = 14.0f, kFarReach = 16.0f;
 // What a Kirby's PC says of it (Info): these, and in the first word whom it
 // rides on (its PC and player there, 0xFF nobody); its piece of the path, how
 // far along, the top of its head above its feet, the way it goes.
-enum InfoBits : uint32_t { kInfoCatch = 1, kInfoHurt = 2, kInfoStill = 4, kInfoCarries = 8, kInfoLeft = 16 };
+enum InfoBits : uint32_t { kInfoCatch = 1, kInfoHurt = 2, kInfoStill = 4, kInfoCarries = 8, kInfoLeft = 16, kInfoHungry = 32, kInfoKisses = 64, kInfoBusy = 128 };
 
 using halberd::visitors::Info;
 using halberd::visitors::Other;
@@ -57,7 +57,10 @@ uint32_t touch_info(uint8_t* rdram, uint32_t slot) {
     const int i = place_of_slot(slot);
     if (!other_plays(rdram, i) || held(i) || g.pose) return 0;
     const bool guarded = word(rdram, kGuarded + 4 * slot) != 0 || !(health(rdram, i) > 0.0f);
-    return (gulp_free(rdram, i) && !holding(i) && gulp_catchable(rdram, i) ? kInfoCatch : 0u) | (guarded ? 0u : kInfoHurt);
+    const float hp = health(rdram, i);
+    const int kisses = smooch_ready(rdram, i);
+    return (gulp_free(rdram, i) && !holding(i) && gulp_catchable(rdram, i) ? kInfoCatch : 0u) | (guarded ? 0u : kInfoHurt) | (hp > 0.0f && hp < full_health() && can_share(rdram, i) ? kInfoHungry : 0u) |
+           (kisses > 0 ? kInfoKisses : 0u) | (kisses < 0 || ride_under(i) >= 0 ? kInfoBusy : 0u);
 }
 
 // ---- hurt
@@ -505,6 +508,50 @@ void far_catches(uint8_t* rdram, const std::vector<Other>& all) {
 
 // ---- what came
 
+// ---- the health share ("share", "smooch")
+
+// Who ate here touches a Kirby of another PC who lacks health: each PC has its
+// own one kiss, and the other one's gives the health. (Not the candy's
+// invincibility.)
+void far_share(uint8_t* rdram, const recomp_context* ctx, const float hp[]) {
+    Coop::Share& s = g.share;
+    if (!(s.amount > 0.0f) || g_others.empty() || s.giver < 0 || !(hp[s.giver] >= 0.0f)) return;
+    const int from = stack_base(s.giver);
+    for (const Other& o : g_others) {
+        if ((o.info[0] & kInfoHungry) == 0) continue;
+        float at[3], d2 = 0.0f;
+        for (uint32_t k = 0; k < 3; k++) at[k] = word_float(rdram, kPosOf[k] + 4 * kSlotOf[from]), d2 += (o.pos[k] - at[k]) * (o.pos[k] - at[k]);
+        if (!(d2 < kShareReach * kShareReach)) continue;
+        const int ready = smooch_ready(rdram, from);
+        const bool at_once = ready < 0 || (o.info[0] & kInfoBusy) != 0 || d2 < kSmoochNearest * kSmoochNearest;
+        if (!at_once && (ready == 0 || (o.info[0] & kInfoKisses) == 0)) {
+            s.frames++;  // (one in the air or busy: the while waits for them)
+            return;
+        }
+        halberd::visitors::tell(Bytes{}.u8(kSayKiss).u8(o.pc).u8(o.pad).u8(std::max(0, place_person(from))).u8(at_once ? 0 : 1).real(s.amount).real(at[0]).real(at[1]).real(at[2]).data);
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: health share of %.0f with PC %d's player %d%s\n", s.amount, o.pc + 1, o.pad + 1, at_once ? ", at once" : "");
+            fflush(stdout);
+        }
+        s.frames = 0;
+        if (!at_once) smooch_begin_far(rdram, ctx, from, 0.0f, o.pos);
+        return;
+    }
+}
+void kissed_here(uint8_t* rdram, const recomp_context* ctx, int i, Reads& in) {
+    const bool kiss = in.u8() != 0;
+    const float gain = std::clamp(in.real(), 0.0f, 6.0f);
+    float from[3], mid[3];
+    for (float& v : from) v = in.real();
+    if (!in.ok || !(gain > 0.0f) || !can_share(rdram, i) || !(health(rdram, i) > 0.0f)) return;
+    const int base = stack_base(i);
+    if (kiss && g.share.kiss_frame < 0 && smooch_ready(rdram, base) == 1) return smooch_begin_far(rdram, ctx, base, gain, from);
+    for (uint32_t k = 0; k < 3; k++) mid[k] = (word_float(rdram, kPosOf[k] + 4 * kSlotOf[i]) + from[k]) * 0.5f;
+    for (int t = 0; t < kPlayers; t++) {
+        if (stack_base(t) == base && can_share(rdram, t) && health(rdram, t) > 0.0f) give_share(rdram, ctx, t, gain, -1, mid);
+    }
+}
+
 void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, int pc) {
     const int to = in.u8(), pad = in.u8();
     if (!in.ok || to != halberd::online::session_me() || pad >= kPlayers) return;
@@ -519,6 +566,7 @@ void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, i
     }
     const int theirs = in.u8();
     if (!in.ok || theirs >= kPlayers) return;
+    if (what == kSayKiss) return kissed_here(rdram, ctx, i, in);
     if (what == kSayCatch) {  // answered either way
         const bool can = (touch_info(rdram, kSlotOf[i]) & kInfoCatch) != 0 && word(rdram, kLevelEndKindAt) == 1;
         if (can) far_catch(rdram, i, pc, theirs);
@@ -591,7 +639,7 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
         Reads in{m.data};
         const uint8_t what = static_cast<uint8_t>(in.u8());
         if (what == kSayThings || what == kSayHit) things_hear(rdram, ctx, what, in, m.from);
-        else if (what <= kSayOut) others_hear(rdram, ctx, what, in, m.from);
+        else if (what <= kSayKiss) others_hear(rdram, ctx, what, in, m.from);
         else if (what == kSayShow) shows_hear(in, m.from);
     }
     g_others = halberd::visitors::others();

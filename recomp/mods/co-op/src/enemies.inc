@@ -1602,7 +1602,17 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
             start_return(rdram, ctx, i);
         }
     });
-    if (!any_active()) return;
+    if (!any_active()) {
+        // (Alone on this PC: still with those of other PCs.)
+        const Coop::Share& share = g.share;
+        if (others_here() > 0 || share.kiss_frame >= 0 || share.frames > 0 || share.sparkle != 0) {
+            update_smooch(rdram, ctx);
+            if (!any_gulp()) update_share(rdram, ctx);
+        } else {
+            g.k[0].hp_seen = -1.0f, g.k[0].meal = 0.0f;
+        }
+        return;
+    }
     die_together(rdram);
     friendly_fire(rdram, ctx);
     update_smooch(rdram, ctx);

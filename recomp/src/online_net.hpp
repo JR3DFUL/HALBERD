@@ -13,6 +13,8 @@
 
 namespace halberd::online {
 
+constexpr uint32_t kGamePacket = 0x484F4233;  // "HOB3", how the game's packets begin: the last one goes up when what is sent changes
+
 // An IPv4 address and port, in the PC's own byte order.
 struct Address {
     uint32_t ip = 0;
