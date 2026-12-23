@@ -187,10 +187,13 @@ void power_here(uint8_t* rdram, const recomp_context* ctx, int i, Reads& in) {
     if (!in.ok || power == 0 || power > kLastPower) return;
     uint32_t now = power, left = 0;
     if (const uint32_t star = held_up(rdram, i); star != 0) {  // (around_held makes the two one)
-        if (trade(rdram, ctx, carried_power(rdram, star), power, now, left)) g_far_meet[star] = {{now, left, i}, g.frames};
+        if (trade(rdram, ctx, carried_power(rdram, star), power, now, left)) g_far_meet[star] = {{now, left, i}, 3};
         return;
     }
-    if (!takes_power(rdram, i)) return;
+    if (!takes_power(rdram, i)) {  // (not any more: it lies there)
+        loose_star(rdram, ctx, kSlotOf[i], i, power);
+        return;
+    }
     const uint32_t own = ks_get(rdram, i, kAbility, 4);
     if (own != 0 && !trade(rdram, ctx, own, power, now, left)) return;
     give_power(rdram, ctx, i, now, own != 0);
@@ -438,7 +441,9 @@ void show_stands(uint8_t* rdram, const recomp_context* ctx) {
 }
 
 // Power stars between PCs ("others", powers).
-void far_powers(uint8_t* rdram) {
+void far_powers(uint8_t* rdram, const recomp_context* ctx) {
+    for (FarMeet& m : g_far_meet) m.updates -= m.updates > 0;
+    if (const Meet left = std::exchange(g_far_left, {}); left.left != 0 && (left.by == 0 || alive(rdram, left.by))) loose_star(rdram, ctx, kSlotOf[left.by], left.by, left.left);
     static std::array<uint32_t, kSlots> given{};  // by star: its GObj, once somebody got it
     for (uint32_t star = 1; star < kSlots; star++) {
         const uint32_t update = word(rdram, kUpdateOf + 4 * star), gobj = word(rdram, kGObjOf + 4 * star);
@@ -496,9 +501,11 @@ void shows_frame(uint8_t* rdram, const recomp_context* ctx, bool on) {
             if (!on && g_despawn != nullptr && word(rdram, kGObjOf) != 0 && stand_there(rdram, st)) call(rdram, ctx, g_despawn, st.slot);
         }
         g_stands.clear();
+        std::fill(std::begin(g_far_meet), std::end(g_far_meet), FarMeet{});
+        g_far_left = {};
         if (!on) return;
     }
     show_stands(rdram, ctx);
-    far_powers(rdram);
+    far_powers(rdram, ctx);
     if (++updates % 2 == 0 && !g_others.empty()) say_shows(rdram);
 }

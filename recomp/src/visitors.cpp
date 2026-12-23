@@ -237,7 +237,7 @@ bool read(In& in, Pose& p) {
         q.flags = static_cast<uint8_t>(flags & 0x7F);
         for (float& v : q.scale) v = (flags & 0x80) != 0 ? in.fixed(kScaleBy) : 1.0f;
         // (Drawn as it is: only what a model of this size can have.)
-        if (q.list != kirby_draw::kSameList && ((q.list & 7) != 0 || q.list >= kirby_draw::kVisitorModelBytes)) return false;
+        if (q.list != kirby_draw::kSameList && (q.list & 7) != 0) return false;
     }
     p.face[0] &= 0xFF, p.face[1] &= 0xFF;
     return in.ok && std::fabs(p.palette) < 256.0f;

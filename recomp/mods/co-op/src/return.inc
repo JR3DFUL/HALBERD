@@ -301,6 +301,7 @@ bool can_share(uint8_t* rdram, int i) {
 constexpr uint32_t kKsCandyOn = 0x8012E7C9, kKsCandyLeft = 0x8012E82A, kKsCandySparkle = 0x8012E82C;
 constexpr uint32_t kKsCandySong = 0x8012E814, kKsCandyTouch = 0x8012E828, kKsCandyTaken = 0x8012E84C;
 constexpr uint32_t kCandyFrames = 600;  // what the candy gives (func_80121D3C)
+constexpr uint32_t kCandySong = 0x1F;   // and its song
 
 int candy_left(uint8_t* rdram, int i) {
     return (ks_get(rdram, i, kKsCandyOn, 1) & 1) != 0 ? static_cast<int>(ks_get(rdram, i, kKsCandyLeft, 2)) : 0;
@@ -439,9 +440,7 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
                 left = std::min(left, s.candy_far[i]);
                 ks_set(rdram, i, kKsCandyLeft, 2, static_cast<uint32_t>(left));
                 s.candy_seen[i] = left;  // (not as if it ate one)
-                for (int o = 0; o < kPlayers; o++) {  // (the level's song again after it, not the candy's)
-                    if (o != i && can_share(rdram, o) && candy_left(rdram, o) > 0) ks_set(rdram, i, kKsCandySong, 4, ks_get(rdram, o, kKsCandySong, 4));
-                }
+                if (ks_get(rdram, i, kKsCandySong, 4) == kCandySong && s.level_song != 0) ks_set(rdram, i, kKsCandySong, 4, s.level_song);  // (again after it, not the candy's)
                 if (g_trace) {
                     fprintf(stdout, "[halberd] co-op trace: invincibility from another PC for player %d, %d frames left\n", (i == 0 ? lead_person() : g.k[i].person) + 1, left);
                     fflush(stdout);

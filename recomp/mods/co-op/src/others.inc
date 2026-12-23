@@ -62,7 +62,7 @@ uint32_t touch_info(uint8_t* rdram, uint32_t slot) {
     const float hp = health(rdram, i);
     const int kisses = smooch_ready(rdram, i);
     return (gulp_free(rdram, i) && !holding(i) && gulp_catchable(rdram, i) ? kInfoCatch : 0u) | (guarded ? 0u : kInfoHurt) | (hp > 0.0f && hp < full_health() && can_share(rdram, i) ? kInfoHungry : 0u) |
-           (takes_power(rdram, i) ? kInfoTakes : 0u) | (candy_left(rdram, i) > 0 ? kInfoCandy : 0u) | (held_up(rdram, i) != 0 ? kInfoHolds : 0u) | (kisses > 0 ? kInfoKisses : 0u) | (kisses < 0 || ride_under(i) >= 0 ? kInfoBusy : 0u);
+           (takes_power(rdram, i) ? kInfoTakes : 0u) | (hp > 0.0f && can_share(rdram, i) && candy_left(rdram, i) == 0 ? kInfoCandy : 0u) | (held_up(rdram, i) != 0 ? kInfoHolds : 0u) | (kisses > 0 ? kInfoKisses : 0u) | (kisses < 0 || ride_under(i) >= 0 ? kInfoBusy : 0u);
 }
 
 // ---- hurt
@@ -525,7 +525,7 @@ void far_share(uint8_t* rdram, const recomp_context* ctx, const float hp[]) {
     if ((!(s.amount > 0.0f) && candy == 0) || g_others.empty() || s.giver < 0 || !(hp[s.giver] >= 0.0f)) return;
     const int from = stack_base(s.giver);
     for (const Other& o : g_others) {
-        const bool hungry = s.amount > 0.0f && (o.info[0] & kInfoHungry) != 0, takes_candy = candy > 0 && (o.info[0] & kInfoCandy) == 0;
+        const bool hungry = s.amount > 0.0f && (o.info[0] & kInfoHungry) != 0, takes_candy = candy > 0 && (o.info[0] & kInfoCandy) != 0;
         if (!hungry && !takes_candy) continue;
         float at[3], d2 = 0.0f;
         for (uint32_t k = 0; k < 3; k++) at[k] = word_float(rdram, kPosOf[k] + 4 * kSlotOf[from]), d2 += (o.pos[k] - at[k]) * (o.pos[k] - at[k]);
@@ -554,6 +554,13 @@ void kissed_here(uint8_t* rdram, const recomp_context* ctx, int i, Reads& in) {
     const int candy = static_cast<int>(std::min(in.u16(), kCandyFrames));
     if (!in.ok || !can_share(rdram, i) || !(health(rdram, i) > 0.0f)) return;
     const int base = stack_base(i);
+    if (candy > 0) {
+        uint32_t& song = g.share.level_song;
+        song = word(rdram, kSongNow);
+        for (int t = 0; t < kPlayers && song == kCandySong; t++) {  // (one here has it already)
+            if (can_share(rdram, t) && candy_left(rdram, t) > 0) song = ks_get(rdram, t, kKsCandySong, 4);
+        }
+    }
     for (int t = 0; t < kPlayers && candy > 0; t++) {  // (as if it ate one, func_80121F14; update_share sees to how long)
         if (stack_base(t) != base || !can_share(rdram, t) || !(health(rdram, t) > 0.0f) || (ks_get(rdram, t, kKsCandyOn, 1) & 1) != 0) continue;
         ks_set(rdram, t, kKsCandyLeft, 2, 0);

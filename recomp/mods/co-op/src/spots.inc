@@ -494,8 +494,9 @@ struct Meet {
 Meet g_leftover[kSlots];
 struct FarMeet {  // a star held up here that one thrown on another PC met, by its slot
     Meet meet;
-    int frame = -100;
+    int updates = 0;  // it still counts
 } g_far_meet[kSlots];
+Meet g_far_left;  // and the power left over there (far_powers makes its star)
 
 bool power_star(uint8_t* rdram, uint32_t slot) {
     if (slot == 0 || slot >= kSlots || word(rdram, kJobKind + 4 * slot) != kStarJob || byte_at(rdram, kItemKind + slot) != 6) {
@@ -568,10 +569,11 @@ bool takes_power(uint8_t* rdram, int i) {
     return health(rdram, i) > 0.0f && ks_get(rdram, i, kKsMouth, 1) == 0 && ks_get(rdram, i, kAbilityInUse, 4) == 0;
 }
 
-// The star Kirby i holds up, 0: none.
+// The star with a power Kirby i holds up, 0: none.
+uint32_t carried_power(uint8_t* rdram, uint32_t slot);
 uint32_t held_up(uint8_t* rdram, int i) {
     for (uint32_t s = 1; s < kSlots; s++) {
-        if (power_star(rdram, s) && word(rdram, kUpdateOf + 4 * s) == kHeldUpdate && word(rdram, kParentOf + 4 * s) == kSlotOf[i] && word(rdram, kHitEvent + 4 * s) == 0) return s;
+        if (power_star(rdram, s) && word(rdram, kUpdateOf + 4 * s) == kHeldUpdate && word(rdram, kParentOf + 4 * s) == kSlotOf[i] && word(rdram, kHitEvent + 4 * s) == 0 && carried_power(rdram, s) != 0) return s;
     }
     return 0;
 }
@@ -1251,7 +1253,7 @@ void around_star_combine(uint8_t* rdram, recomp_context* ctx, recomp_func_t* ori
 // (func_801C02D0_ovl7's).
 void around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t self = running_slot(rdram);
-    const bool elsewhere = self < kSlots && g.frames - std::exchange(g_far_meet[self].frame, -100) <= 3;
+    const bool elsewhere = self < kSlots && std::exchange(g_far_meet[self].updates, 0) > 0;
     if (g_options.on && self < kSlots && (elsewhere || g_meets[self] != 0)) {
         const uint32_t star = elsewhere ? self : g_meets[self] - 1;
         g_meets[self] = 0;
@@ -1270,7 +1272,7 @@ void around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
         if (made != -1) {
             word(rdram, kCatchArg + 4 * made) = 1;
             call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * made), kInMouth);
-            g_leftover[star] = meet;  // (with a combined one: the power left over, next frame, out of the thrower)
+            (elsewhere ? g_far_left : g_leftover[star]) = meet;  // (with a combined one: the power left over, next frame, out of the thrower)
             if (!elsewhere) word(rdram, kHitEvent + 4 * star) = kStarMixed;
             word(rdram, kUpdateOf + 4 * self) = 0;
             call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * self), kGoneQuietly);
