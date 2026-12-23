@@ -654,6 +654,16 @@ void shows_hear(Reads& in, int pc);  // ("shows")
 void puffs_hear(uint8_t* rdram, const recomp_context* ctx, Reads& in, int pc);  // ("puffs")
 void shows_frame(uint8_t* rdram, const recomp_context* ctx, bool on);
 
+// What was said to a Kirby that is not here any more: a star thrown at it goes
+// back; and one that comes back finds it where it is by now.
+void hear_away(uint8_t* rdram, const recomp_context* ctx, const halberd::visitors::Message& m, bool in_room) {
+    Reads away{m.data};
+    const uint32_t what = away.u8(), to = away.u8(), pad = away.u8(), theirs = away.u8(), power = away.u8();
+    if (!away.ok || to != static_cast<uint32_t>(halberd::online::session_me()) || theirs >= kPlayers || pad >= kPlayers) return;
+    if (what == kSayPower) power_back(m.from, static_cast<int>(theirs), static_cast<int>(pad), power);
+    else if (const int i = place_of_person(static_cast<int>(pad)); what == kSayBack && i >= 0 && in_room) loose_star(rdram, ctx, kSlotOf[i], i, power);
+}
+
 // Once an update (around_level_frame), before the level's.
 void others_frame(uint8_t* rdram, recomp_context* ctx) {
     if (!halberd::online::own_games()) return;
@@ -663,7 +673,7 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
         if (std::exchange(was, false)) std::fill(std::begin(g_far_held), std::end(g_far_held), FarHeld{}), std::fill(std::begin(g_far_gulps), std::end(g_far_gulps), FarGulp{});
         g_others.clear();
         shows_frame(rdram, ctx, false);
-        for (halberd::visitors::Message m; halberd::visitors::hear(m);) {}
+        for (halberd::visitors::Message m; halberd::visitors::hear(m);) hear_away(rdram, ctx, m, false);
         return;
     }
     was = true;
@@ -671,12 +681,7 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
     for (halberd::visitors::Message m; halberd::visitors::hear(m);) {
         if (m.data.empty()) continue;
         if (!m.here || g_things_room == ~0u) {
-            // (A star thrown at one who is in another room by now: back; and that one comes there too.)
-            Reads away{m.data};
-            const uint32_t what = away.u8(), to = away.u8(), pad = away.u8(), theirs = away.u8(), power = away.u8();
-            if (!away.ok || to != static_cast<uint32_t>(halberd::online::session_me()) || theirs >= kPlayers || pad >= kPlayers) continue;
-            if (what == kSayPower) power_back(m.from, static_cast<int>(theirs), static_cast<int>(pad), power);
-            else if (const int i = place_of_person(static_cast<int>(pad)); what == kSayBack && i >= 0 && g_things_room != ~0u) loose_star(rdram, ctx, kSlotOf[i], i, power);
+            hear_away(rdram, ctx, m, g_things_room != ~0u);
             continue;
         }
         Reads in{m.data};

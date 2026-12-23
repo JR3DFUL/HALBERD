@@ -54,6 +54,7 @@ struct Thing {
     bool owed = false;            // gone on another PC, whose word on how (a star taken?) is on its way
     std::deque<ThingHit> hits;
     bool beaten = false;          // the hit that beats it was given to it
+    bool old = false;             // the one here is still that of the life before (beaten, but the game is paused): the next came on another PC
     // another PC's, as it said last
     int leader = -1;
     float pos[3] = {}, along = 0.0f, facing = 0.0f, angle = 0.0f;
@@ -312,7 +313,7 @@ bool thing_hit(uint8_t* rdram, recomp_context* ctx) {
     if (!item) word(rdram, kHpOfSlot + 4 * slot) = float_bits(hp);
     hit_outcome(rdram, ctx, slot, h);
     if (h.result == 1) t.beaten = true;
-    if (h.result == 1 && !t.dead) {  // (its last health went here)
+    if (h.result == 1 && !t.dead && !t.old) {  // (its last health went here)
         t.dead = true;
         halberd::visitors::tell(Bytes{}.u8(kSayHit).u8(i).u8(t.life).u8(1).u8(h.kind).real(0.0f).data);
     }
@@ -333,7 +334,7 @@ void thing_was_hit(uint8_t* rdram, uint32_t out, float hp_before) {
         things_say("pulled in", i);
         return;
     }
-    if (t.dead || (result != 1 && result != 2)) return;
+    if (t.dead || t.old || (result != 1 && result != 2)) return;
     const float damage = std::max(0.0f, hp_before - word_float(rdram, kHpOfSlot + 4 * slot));
     if (result == 2 && !(damage > 0.0f)) return;
     if (result == 1) t.dead = true;
@@ -369,6 +370,7 @@ void things_hear(uint8_t* rdram, const recomp_context* ctx, uint8_t what, Reads&
         const bool here = t.slot != 0;
         if (here && bar_has(t.slot)) return;
         if (static_cast<int8_t>(life - t.life) < 0 || (life == t.life && t.dead && !((t.going > 0 || t.owed) && h.result == 1))) return;
+        if (life != t.life) t.old = here && (t.dead || t.old), t.dead = false;  // (the next one came there)
         t.life = life;
         t.owed = false;
         if (h.result == 1) t.dead = true;
@@ -423,6 +425,7 @@ void things_hear(uint8_t* rdram, const recomp_context* ctx, uint8_t what, Reads&
         Thing& t = g_things[i];
         if ((how & 2) != 0 && i < kListed) byte_at(rdram, kThingTaken + i) |= 1;
         if (!later(life, (how & 1) != 0, t)) continue;
+        t.old = t.slot != 0 && (t.dead || t.old) && (how & 1) == 0;
         t.life = life;
         t.dead = (how & 1) != 0;
         t.owed = t.dead;
@@ -530,12 +533,12 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
         Thing& t = g_things[i];
         const uint32_t gobj = slots[i] != 0 ? word(rdram, kGObjOf + 4 * slots[i]) : 0;
         if (t.slot != 0 && (slots[i] != t.slot || gobj != t.gobj)) {  // it is no more
-            if (!t.off && t.going == 0 && !t.dead) {
+            if (!t.off && t.going == 0 && !t.dead && !t.old) {
                 t.dead = true;
                 things_say("is no more", i, t.pulled ? ", taken in" : "");
             }
             t.slot = t.gobj = 0;
-            t.off = t.pulled = t.beaten = false;
+            t.off = t.pulled = t.beaten = t.old = false;
             t.going = t.asked = 0;
             t.hits.clear();
         }
@@ -566,7 +569,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
             continue;
         }
         const bool led = any && t.leader >= 0 && t.fresh > 0 && !t.dead && (t.leader_pulls || t.leader < me);
-        if (!led || t.pulled) continue;
+        if (!led || t.pulled || t.old) continue;
         if (t.slot != 0) {
             const uint32_t job = word(rdram, kJobKind + 4 * t.slot);
             // (Not a boss: its moves are this PC's own.)
@@ -616,7 +619,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
     for (uint32_t i = 0; i < kThings; i++) {
         if (i < n) seen |= uint64_t((byte_at(rdram, kThingActive + i) & 0x80) != 0 && g_things_wait == 0) << i;
         told += g_things[i].life != 0 || g_things[i].dead || taken(i);
-        there += g_things[i].slot != 0 && !g_things[i].dead;
+        there += g_things[i].slot != 0 && !g_things[i].dead && !g_things[i].old;
     }
     bool down = false;
     const float taken_off = boss_own(rdram, down);
@@ -632,7 +635,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
     b.u8(there);
     for (uint32_t i = 0; i < kThings && there > 0; i++) {
         const Thing& t = g_things[i];
-        if (t.slot == 0 || t.dead) continue;
+        if (t.slot == 0 || t.dead || t.old) continue;
         there--;
         b.u8(i).u8((t.pulled ? 1 : 0) | (word_float(rdram, kFacing + 4 * t.slot) < 0.0f ? 2 : 0));
         for (const uint32_t p : kPosOf) b.real(word_float(rdram, p + 4 * t.slot));
