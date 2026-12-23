@@ -266,7 +266,8 @@ uint32_t palette_copy(uint8_t* rdram, uint32_t src, int player, uint32_t colours
 
 // The 4-bit picture's side that a G_SETTIMG at `at` sets, by its G_LOADBLOCK
 // a few commands on, or by the tile set with it where a frame's list only has
-// that; 0 if it is not a face's (32 in levels, 64 in cutscenes).
+// that; 0 if it is not a face's (32 in levels, 64 in cutscenes), -1 if the list
+// ends with it (the stage select's: the load is in another one).
 int picture_side(uint8_t* rdram, uint32_t at) {
     int tile = 0;
     for (uint32_t k = 1; k <= 6; k++) {
@@ -279,6 +280,7 @@ int picture_side(uint8_t* rdram, uint32_t at) {
             const uint32_t wide = ((w1 >> 12) & 0xFFF) - ((w0 >> 12) & 0xFFF), high = (w1 & 0xFFF) - (w0 & 0xFFF);
             tile = wide != high ? 0 : wide == 31 << 2 ? 32 : wide == 63 << 2 ? 64 : 0;
         }
+        if ((w0 >> 24) == 0xDF && k == 1) return -1;
         if ((w0 >> 24) == 0xDF || (w0 >> 24) == 0xFD) break;
     }
     return tile;
@@ -297,7 +299,7 @@ uint32_t face_copy(uint8_t* rdram, uint32_t at_command, uint32_t src, int player
     static std::array<Face, 32> others;  // seen, and no such face
     static uint32_t tick = 0;
     if (!recoloured(player)) return 0;
-    const int side = picture_side(rdram, at_command);
+    const int told = picture_side(rdram, at_command), side = told < 0 ? 32 : told;
     const bool whole = halberd::kirby_look(player).whole_eyes;
     const uint32_t size = static_cast<uint32_t>(side * side / 2);
     src &= 0x00FFFFFF;
@@ -313,8 +315,13 @@ uint32_t face_copy(uint8_t* rdram, uint32_t at_command, uint32_t src, int player
     if (at == faces.end()) {
         uint8_t bytes[kFaceBytes];
         for (uint32_t i = 0; i < size; i++) bytes[i] = byte_at(rdram, 0x80000000u | (src + i));
-        const bool eyes = whole && kirby_whole_eyes(bytes, side) != 0;
-        if (kirby_face_edges(bytes, side) == 0 && !eyes) {
+        // (Not told, it is one if it has skin all along the top and the bottom.)
+        bool face = true;
+        for (int x = 0; x < side && told < 0; x++) {
+            for (const int px : {kirby_face_px(bytes, x), kirby_face_px(bytes, side * (side - 1) + x)}) face = face && (px == 0 || px == 5);
+        }
+        const bool eyes = face && whole && kirby_whole_eyes(bytes, side) != 0;
+        if (!face || (kirby_face_edges(bytes, side) == 0 && !eyes)) {
             *oldest(others) = {sum, tick, side, whole};
             return 0;
         }
