@@ -660,9 +660,9 @@ void take_join(Reader& r, const Address& from) {  // (locked) the host
             g_socket->send(from, out.data);
             return;
         }
-        for (int p = 1; p < kSeats; p++) {  // (it was on its way in, and starts over)
+        for (int p = 1; p < kSeats; p++) {  // (it was on its way in, or its HALBERD ended, and it starts over)
             const Link& l = g.links[p];
-            if (g.people[p].here && g.people[p].pc == p && l.joins && l.name == name && l.address.ip == from.ip && ms_since(l.heard) > (l.full ? 45000 : 3000)) drop(p, "starts over");  // (full: its HALBERD is starting)
+            if (g.people[p].here && g.people[p].pc == p && (l.joins ? l.name : g.people[p].name) == name && l.address.ip == from.ip && ms_since(l.heard) > (l.joins && l.full ? 45000 : 3000)) drop(p, "starts over");  // (full: its HALBERD is starting)
         }
         if (const std::string why = seat_pc(nonce, name, count, wide, from); !why.empty()) return refuse(from, why);
         if (playing()) {  // (a game each: right into it)
@@ -1070,8 +1070,9 @@ void starting() {  // (locked)
 void turn() {  // (locked) every few milliseconds
     if (g.place == Place::Joining) return join_again();
     if (g.place != Place::Room && g.place != Place::Starting && !playing()) return;
-    // Silence: long at first, while the others' HALBERDs start.
-    const auto silence = [&](const Link& l) { return playing() && (!l.met || l.joins) ? 90000.0 : 10000.0; };
+    // Silence: long at first, while the others' HALBERDs start. With a game each
+    // nobody waits for one who is not heard: time for its router to come back.
+    const auto silence = [&](const Link& l) { return !playing() ? 10000.0 : !l.met || l.joins ? 90000.0 : own_games() ? 60000.0 : 10000.0; };
     if (g.host) {
         for (int p = 1; p < kSeats; p++) {
             if (g.people[p].here && g.people[p].pc == p && ms_since(g.links[p].heard) > silence(g.links[p])) drop(p, "is gone");
