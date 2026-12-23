@@ -67,11 +67,15 @@ struct ThingsOf {  // a PC's
     uint64_t seen = 0, here = 0;
     int fresh = 0;
     uint16_t number = 0;  // its last kSayThings
+    uint32_t ran = 0;     // updates its room's moving pieces have run
 };
 void blocks_forget();  // ("blocks")
+void pieces_forget();  // ("moving pieces")
 Thing g_things[kThings];
 ThingsOf g_things_of[halberd::online::kSeats];
 uint16_t g_says = 0;  // kSayThings sent
+uint32_t g_room_ran = 0, g_room_updates = 0;  // of this room's moving pieces; of the room
+void pieces_pace(uint8_t* rdram, const recomp_context* ctx, uint32_t& ran, uint32_t updates, uint32_t most);  // ("moving pieces")
 std::deque<ThingHit> g_piece_hits[kSlots];  // for what is in no list (a boss's pieces), by slot
 void piece_hit(uint32_t slot, uint8_t result, float damage) {
     ThingHit h;
@@ -449,6 +453,7 @@ void things_hear(uint8_t* rdram, const recomp_context* ctx, uint8_t what, Reads&
         for (int k = 0; k < 3; k++) t.pos[k] = pos[k];
         t.node = node, t.along = along, t.facing = facing, t.angle = angle;
     }
+    if (const uint32_t ran = in.u32(); in.ok) of.ran = ran;
 }
 
 // Whether a place is in the picture, as the list's are asked (func_800F7578).
@@ -500,6 +505,8 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
         for (ThingsOf& o : g_things_of) o = {};
         for (auto& hits : g_piece_hits) hits.clear();
         blocks_forget();
+        g_room_ran = g_room_updates = 0;
+        pieces_forget();
         g_boss_theirs = {}, g_boss_down = {};
         g_elements = {}, g_elements_theirs = {}, g_elements_applied = {};
         bool others = false;
@@ -523,6 +530,11 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
         if (!halberd::visitors::in_my_room(pc)) o = {}, g_boss_down[pc] = false;  // (what it did counts, and is not forgotten: it may only not be heard)
         else any = true, all = all && o.fresh > 0;
         if (o.fresh > 0) o.fresh--;
+    }
+    if (static_cast<int32_t>(word(rdram, kPauseObj)) <= 0) {
+        uint32_t most = 0;
+        for (const ThingsOf& o : g_things_of) most = o.fresh > 0 ? std::max(most, o.ran) : most;
+        pieces_pace(rdram, ctx, g_room_ran, g_room_updates++, most);
     }
     if (g_things_wait > 0) g_things_wait = any && all ? std::min(g_things_wait - 1, 1) : g_things_wait - 1;
     uint32_t slots[kThings] = {};
@@ -643,5 +655,6 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
         for (const uint32_t p : kPosOf) b.real(word_float(rdram, p + 4 * t.slot));
         b.u16(word(rdram, kRailNode + 4 * t.slot)).real(word_float(rdram, kRailProgress + 4 * t.slot)).real(word_float(rdram, kThingAngle + 4 * t.slot));
     }
+    b.u32(g_room_ran);
     halberd::visitors::post(b.data);
 }

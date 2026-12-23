@@ -1143,10 +1143,17 @@ constexpr uint32_t kPieceJob = 0x1D;          // a moving collision piece (func_
 constexpr uint32_t kPieceRecord = 0x4C;       // GObj +0x4C: its record; its number at +0
 constexpr uint32_t kStandsOn = 0x8012E9B8;    // D_8012E9B8 (gPositionState): the piece under Kirby
 
+// Lifts and the like that take hold of the game's Kirby as he steps on one
+// (func_8011E4E4), as D_800DEF90 has them while they wait: not for one of another
+// PC, whose own takes him along there.
+constexpr uint32_t kPieceDoes = 0x800DEF90;  // per slot: GObj.onAnimate
+constexpr uint32_t kPieceTakes[] = {0x80116F80, 0x80117178, 0x8011AEF0, 0x8011AF50, 0x8011B7CC};
+bool others_stand_on(uint8_t piece);  // ("others")
+
 // func_8011E244(): the moving collision piece Kirby stands on (0x14: none).
 void around_stood_on(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     original(rdram, ctx);
-    if (g.swapped || g_view.on || !any_active()) return;
+    if (g.swapped || g_view.on || (!any_active() && !halberd::online::own_games())) return;
     const uint32_t current = word(rdram, kOmCurrentObj);
     const uint32_t slot = current != 0 ? word(rdram, current + kGObjObjId) : kSlots;
     if (slot >= kSlots || word(rdram, kGObjOf + 4 * slot) != current || word(rdram, kJobKind + 4 * slot) != kPieceJob) return;
@@ -1160,11 +1167,13 @@ void around_stood_on(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origina
         const uint8_t* under = global_byte(rdram, i, kStandsOn);
         if (word(rdram, kGrounded + 4 * kSlotOf[i]) == 1 && under != nullptr && *under == piece) by = i;
     });
+    if (by == 0 && others_stand_on(piece) &&
+        std::find(std::begin(kPieceTakes), std::end(kPieceTakes), word(rdram, kPieceDoes + 4 * slot)) == std::end(kPieceTakes)) by = kPlayers;
     if (by != 0) ctx->r2 = static_cast<gpr>(piece);
     static std::array<uint8_t, 256> seen{};  // (trace: who last stood on each piece, +1)
     if (g_trace && seen[piece] != by) {
         fprintf(stdout, "[halberd] co-op trace: stood on: piece %u (slot %02X) %s\n", piece, slot,
-                by != 0 ? kirby_name(kSlotOf[by]) : "by nobody but maybe the lead");
+                by == kPlayers ? "on another PC" : by != 0 ? kirby_name(kSlotOf[by]) : "by nobody but maybe the lead");
         fflush(stdout);
     }
     seen[piece] = static_cast<uint8_t>(by);
@@ -1837,8 +1846,12 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
     }
 }
 
+bool moving_piece(uint8_t* rdram, uint32_t gobj, uint32_t& slot);  // ("moving pieces")
+void piece_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj, uint32_t slot, uint32_t proc);
+
 void around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
+    if (uint32_t slot = 0; moving_piece(rdram, gobj, slot)) return piece_run(rdram, ctx, original, gobj, slot, 0);
     run_object(rdram, ctx, original, gobj, gobj != 0 ? word(rdram, gobj + 4) : 0);  // GObj.next
 }
 
@@ -1849,6 +1862,7 @@ void around_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original
         ctx->r2 = static_cast<gpr>(static_cast<int32_t>(word(rdram, proc + 8)));
         return;
     }
+    if (uint32_t slot = 0; moving_piece(rdram, gobj, slot)) return piece_run(rdram, ctx, original, gobj, slot, proc);
     run_object(rdram, ctx, original, gobj, proc != 0 ? word(rdram, proc + 8) : 0);  // GObjProcess.nextPriProc
     if (gobj != 0) {
         for (const Kirby& p : g.k) {

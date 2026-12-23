@@ -29,6 +29,12 @@ int others_here() { return static_cast<int>(g_others.size()); }
 
 int other_carrier_pc(const Other& o) { return static_cast<int>(o.info[0] >> 8 & 0xFF); }
 int other_carrier_pad(const Other& o) { return static_cast<int>(o.info[0] >> 16 & 0xFF); }
+// The room's moving piece it stands on ("stood on"), in the first word's last five bits, from 1.
+constexpr uint32_t kInfoPieceAt = 27;
+bool others_stand_on(uint8_t piece) {
+    if (!halberd::online::own_games() || piece >= 0x14) return false;
+    return std::any_of(g_others.begin(), g_others.end(), [&](const Other& o) { return o.info[0] >> kInfoPieceAt == piece + 1u; });
+}
 const Other* other(int pc, int pad) {
     for (const Other& o : g_others) {
         if (o.pc == pc && o.pad == pad) return &o;

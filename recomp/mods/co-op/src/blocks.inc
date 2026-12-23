@@ -131,3 +131,104 @@ void blocks_say() {  // now and then
     from += n;
     halberd::visitors::post(b.data);
 }
+
+// ---------------------------------------------------------------- moving pieces
+//
+// A room's platforms, lifts and doors (ovl2_10.c) go by how long the room is
+// there, by a Kirby on them ("stood on") or near them. Each PC runs its own:
+//   - by time: they are to be as far as on the PC that is in the room longest.
+//     One that is behind (came later, was paused) runs them more often until
+//     they are. All of them once, updates and processes in the game's order,
+//     and then all of them again: a process sleeps for as long as an animation
+//     is to run.
+//   - near one: a Kirby of another PC counts, as long as they wait for one.
+
+constexpr uint32_t kPieceJobs[] = {0x1D, 0x1E};  // a moving piece; what is drawn with it
+struct PieceRan {
+    recomp_func_t* original;
+    uint32_t gobj, slot, proc;  // (proc 0: its update)
+};
+std::vector<PieceRan> g_pieces_ran;  // this update, in order
+void pieces_forget() { g_pieces_ran.clear(); }
+
+bool moving_piece(uint8_t* rdram, uint32_t gobj, uint32_t& slot) {
+    if (!halberd::online::own_games() || g.swapped || gobj == 0 || !halberd::game_ram(gobj)) return false;
+    slot = word(rdram, gobj + kGObjObjId);
+    if (slot == 0 || slot >= kSlots || word(rdram, kGObjOf + 4 * slot) != gobj) return false;
+    const uint32_t job = word(rdram, kJobKind + 4 * slot);
+    return job == kPieceJobs[0] || job == kPieceJobs[1];
+}
+
+// Those that wait for Kirby (slot 0) to be near ask where he is by themselves:
+// the nearest one of another PC is there meanwhile.
+struct NearPiece {
+    enum How { kAlong, kHeight, kAbove, kAround };
+    uint8_t* rdram;
+    uint32_t saved[3] = {};
+    bool on = false;
+    NearPiece(uint8_t* mem, uint32_t slot) : rdram(mem) {
+        static constexpr struct { uint32_t does; How how; } kWait[] = {{0x801181AC, kAlong}, {0x8011B464, kAlong}, {0x8011978C, kAlong}, {0x801184B8, kHeight}, {0x8011AA7C, kAbove}, {0x8011B6D8, kAround}};
+        const auto* w = std::find_if(std::begin(kWait), std::end(kWait), [&](const auto& k) { return k.does == word(rdram, kPieceDoes + 4 * slot); });
+        if (w == std::end(kWait) || g_others.empty()) return;
+        const float at[3] = {word_float(rdram, kPosX + 4 * slot), word_float(rdram, kPosY + 4 * slot), word_float(rdram, kPosZ + 4 * slot)};
+        const auto off = [&](const float p[3]) {
+            const float d[3] = {p[0] - at[0], p[1] - at[1], p[2] - at[2]};
+            return w->how == kAlong ? std::fabs(d[0]) : w->how == kHeight ? std::fabs(d[1]) : w->how == kAbove ? -d[1] : std::sqrt(d[0] * d[0] + d[2] * d[2]);
+        };
+        const float own[3] = {word_float(rdram, kPosX), word_float(rdram, kPosY), word_float(rdram, kPosZ)};
+        float least = off(own);
+        const Other* nearest = nullptr;
+        for (const Other& o : g_others) {
+            if (off(o.pos) < least) least = off(o.pos), nearest = &o;
+        }
+        if (nearest == nullptr) return;
+        on = true;
+        for (int k = 0; k < 3; k++) saved[k] = std::exchange(word(rdram, kPosOf[k]), float_bits(nearest->pos[k]));
+    }
+    ~NearPiece() {
+        for (int k = 0; k < 3 && on; k++) word(rdram, kPosOf[k]) = saved[k];
+    }
+};
+
+void piece_run_once(uint8_t* rdram, recomp_context* ctx, const PieceRan& r) {
+    const NearPiece near_one(rdram, r.slot);
+    run_object(rdram, ctx, r.original, r.gobj, r.proc != 0 ? word(rdram, r.proc + 8) : word(rdram, r.gobj + 4));
+}
+// A piece's update, or its process (`proc`), as the game runs it.
+void piece_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj, uint32_t slot, uint32_t proc) {
+    const PieceRan r{original, gobj, slot, proc};
+    if (g_pieces_ran.size() < 256) g_pieces_ran.push_back(r);
+    piece_run_once(rdram, ctx, r);
+}
+bool piece_lives(uint8_t* rdram, const PieceRan& r) {
+    if (word(rdram, kGObjOf + 4 * r.slot) != r.gobj || word(rdram, r.gobj + kGObjObjId) != r.slot) return false;
+    if (r.proc == 0) return word(rdram, r.gobj + 0x14) != 0;  // GObj.onUpdate
+    int n = 0;
+    for (uint32_t p = word(rdram, r.gobj + 0x18); halberd::game_ram(p) && n < 16; p = word(rdram, p), n++) {  // GObj.procListHead, GObjProcess.next
+        if (p == r.proc) return byte_at(rdram, p + 0x15) == 0;  // .paused
+    }
+    return false;
+}
+
+// Once an update (things_frame), before the level's. `ran`, `updates`: this
+// room's here so far; `most`: the most of the other PCs in it.
+void pieces_pace(uint8_t* rdram, const recomp_context* ctx, uint32_t& ran, uint32_t updates, uint32_t most) {
+    constexpr uint32_t kStands = 12, kComing = 60;  // (Kirby comes to stand; the room is only fading in: at once)
+    constexpr uint32_t kCarry = 4;                  // (what one here stands on takes it along)
+    const std::vector<PieceRan> pieces = std::exchange(g_pieces_ran, {});
+    const uint32_t behind = most > ran + 1 && updates >= kStands ? most - ran : 0;
+    bool carries = false;
+    for (int p = 0; p < kPlayers && behind != 0; p++) {
+        carries = carries || (other_plays(rdram, p) && word(rdram, kGrounded + 4 * kSlotOf[p]) == 1 && ks_get(rdram, p, kStandsOn, 1) < 0x14);
+    }
+    const uint32_t more = behind == 0 ? 0 : carries ? std::min({behind, 1 + behind / 10, kCarry}) : updates < kComing ? std::min(behind, 300u) : std::min({behind, 1 + behind / 10, 8u});
+    for (uint32_t n = 0; n < more; n++) {
+        for (const PieceRan& r : pieces) {
+            if (!piece_lives(rdram, r)) continue;
+            recomp_context call = *ctx;
+            call.r4 = static_cast<gpr>(static_cast<int32_t>(r.proc != 0 ? r.proc : r.gobj));
+            piece_run_once(rdram, &call, r);
+        }
+    }
+    ran += 1 + more;
+}

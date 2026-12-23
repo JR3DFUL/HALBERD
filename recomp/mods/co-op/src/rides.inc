@@ -1128,6 +1128,8 @@ Info other_info(uint8_t* rdram, uint32_t slot, int) {
     if (itself && !listed(kCarryNot, action)) bits |= kInfoCarries;
     if (itself && word(rdram, kOnGround + 4 * slot) != 0 && std::fabs(word_float(rdram, kPathSpeed + 4 * slot)) < kRideStill && listed(kCarryStart, action) && !carrying(person)) bits |= kInfoStill;
     if (word_float(rdram, kFacing + 4 * slot) < 0.0f) bits |= kInfoLeft;
+    const uint32_t under = ks_get(rdram, p, kStandsOn, 1);
+    if (under < 0x14 && word(rdram, kGrounded + 4 * slot) == 1 && person >= 0 && !on_head(g_ride[person]) && other_plays(rdram, p) && !held(p)) bits |= under + 1 << kInfoPieceAt;
     info[0] = bits;
     static uint32_t seen[kPlayers] = {};
     if (g_trace && person >= 0 && (seen[person] ^ bits) != 0) {
