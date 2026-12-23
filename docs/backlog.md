@@ -5,6 +5,9 @@ To test by playing (fixed, checked in scripted runs only)
   seen in a test; the player used to land where there is no floor).
 - Zero-Two: joining during the fight, and winning it with three or four players.
 - Boss Battles with two to four players, all the way through, also with Boss Battles Extended.
+- Boss Battles Extended's room guarders: beating each of the fifteen (only Big N-Z was beaten in a
+  test; the others' rooms were run through and ended by hand).
+- Path tracing's steadier light, on a real graphics card.
 - Kirby Colors: all three minigames with friends, abilities and Dedede's ride with player 1 in another color.
 - Miracle Matter with two or more players: that it now takes twice the hits (or more).
 - Real food and Maxim Tomatoes on a ride; combo stars with 3 or 4 players;
@@ -29,6 +32,10 @@ Next, in this order
    Its levels and sounds are the same as the USA game's; the staff list is left as it is.
 5. Done: asset packs (Esc > Assets) with textures, whole pictures, models, music, sounds and lighting,
    and Dump Assets, which saves them all from the ROM. Models are the game's own format only.
+
+6. Online: Co-Op with others over the internet, in a tab of its own. Done: the game can run in step
+   with others' (`online_sync.cpp`). To do: rooms and connecting, one set of options, mods and save for
+   everyone in the room, and Co-Op's own sums the same on every system.
 
 Later
 - Custom levels, mod option pages for more types.
