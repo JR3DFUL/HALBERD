@@ -64,12 +64,12 @@ constexpr uint32_t kHelperJob = 0x13;         // a helper (ovl19)
 
 // The copies, above the game's 8 MB: the models (kModels), their palettes,
 // 32 bytes each (a cutscene's Kirby models hold up to six skin palettes each,
-// their faces, for three players), then his faces with whole eyes
-// (kirby_face.h), up to 64 x 64 4-bit pixels. border_zoom's area is after them.
+// their faces, for three players). His faces (kirby_face.h), up to 64 x 64
+// 4-bit pixels, are after border_zoom's area.
 constexpr uint32_t kPaletteSlots = 128;
-constexpr uint32_t kFaces = kPalettes + 32 * kPaletteSlots, kFaceBytes = 0x800, kFaceSlots = 14;
+constexpr uint32_t kFaces = 0x80ED0000, kFaceBytes = 0x800, kFaceSlots = 64;
 static_assert(kPalettes >= kModelsEnd);
-static_assert(kFaces + kFaceBytes * kFaceSlots <= 0x80B00000);
+static_assert(kPalettes + 32 * kPaletteSlots <= 0x80B00000 && kFaces + kFaceBytes * kFaceSlots <= 0x80EF0000);
 
 struct State {
     Party party;
@@ -264,37 +264,64 @@ uint32_t palette_copy(uint8_t* rdram, uint32_t src, int player, uint32_t colours
     return dst;
 }
 
-// A player's copy of a 4-bit picture, if it is one of Kirby's faces and its
-// player's eyes are whole; 0 if not. Kept by source and what it holds.
-uint32_t face_copy(uint8_t* rdram, uint32_t src, int player) {
+// The 4-bit picture's side that a G_SETTIMG at `at` sets, by its G_LOADBLOCK
+// a few commands on, or by the tile set with it where a frame's list only has
+// that; 0 if it is not a face's (32 in levels, 64 in cutscenes).
+int picture_side(uint8_t* rdram, uint32_t at) {
+    int tile = 0;
+    for (uint32_t k = 1; k <= 6; k++) {
+        const uint32_t w0 = word(rdram, at + 8 * k), w1 = word(rdram, at + 8 * k + 4);
+        if ((w0 >> 24) == 0xF3) {
+            const uint32_t texels = ((w1 >> 12) & 0xFFF) + 1;  // of 16 bits
+            return texels == 256 ? 32 : texels == 1024 ? 64 : 0;
+        }
+        if ((w0 >> 24) == 0xF2) {  // G_SETTILESIZE: 10.2 corners
+            const uint32_t wide = ((w1 >> 12) & 0xFFF) - ((w0 >> 12) & 0xFFF), high = (w1 & 0xFFF) - (w0 & 0xFFF);
+            tile = wide != high ? 0 : wide == 31 << 2 ? 32 : wide == 63 << 2 ? 64 : 0;
+        }
+        if ((w0 >> 24) == 0xDF || (w0 >> 24) == 0xFD) break;
+    }
+    return tile;
+}
+
+// A player's copy of a 4-bit picture (a G_SETTIMG at `at`), if it is one of
+// Kirby's faces and has to change for the player's colours; 0 if not. Kept by
+// what it holds.
+uint32_t face_copy(uint8_t* rdram, uint32_t at_command, uint32_t src, int player) {
     struct Face {
-        uint32_t src = 0, sum = 0, tick = 0;
+        uint32_t sum = 0, tick = 0;
+        int side = 0;
+        bool whole = false;
     };
     static std::array<Face, kFaceSlots> faces;
     static std::array<Face, 32> others;  // seen, and no such face
     static uint32_t tick = 0;
-    if (!recoloured(player) || !halberd::kirby_look(player).whole_eyes) return 0;
+    if (!recoloured(player)) return 0;
+    const int side = picture_side(rdram, at_command);
+    const bool whole = halberd::kirby_look(player).whole_eyes;
+    const uint32_t size = static_cast<uint32_t>(side * side / 2);
     src &= 0x00FFFFFF;
-    if (src == 0 || (src & 3) != 0 || src + kFaceBytes > 0x00800000) return 0;
+    if (side == 0 || src == 0 || (src & 3) != 0 || src + size > 0x00800000) return 0;
     uint32_t sum = 0;
-    for (uint32_t i = 0; i < kFaceBytes; i += 4) sum = sum * 31 + word(rdram, 0x80000000u | (src + i));
+    for (uint32_t i = 0; i < size; i += 4) sum = sum * 31 + word(rdram, 0x80000000u | (src + i));
     tick++;
     for (Face& f : others) {
-        if (f.src == src && f.sum == sum) return f.tick = tick, 0;
+        if (f.sum == sum && f.side == side && f.whole == whole) return f.tick = tick, 0;
     }
     auto oldest = [](auto& list) { return std::min_element(list.begin(), list.end(), [](const Face& a, const Face& b) { return a.tick < b.tick; }); };
-    auto at = std::find_if(faces.begin(), faces.end(), [&](const Face& f) { return f.src == src && f.sum == sum; });
+    auto at = std::find_if(faces.begin(), faces.end(), [&](const Face& f) { return f.sum == sum && f.side == side && f.whole == whole; });
     if (at == faces.end()) {
         uint8_t bytes[kFaceBytes];
-        for (uint32_t i = 0; i < kFaceBytes; i++) bytes[i] = byte_at(rdram, 0x80000000u | (src + i));
-        if (kirby_whole_eyes(bytes, 32) == 0 && kirby_whole_eyes(bytes, 64) == 0) {  // (levels, cutscenes)
-            *oldest(others) = {src, sum, tick};
+        for (uint32_t i = 0; i < size; i++) bytes[i] = byte_at(rdram, 0x80000000u | (src + i));
+        const bool eyes = whole && kirby_whole_eyes(bytes, side) != 0;
+        if (kirby_face_edges(bytes, side) == 0 && !eyes) {
+            *oldest(others) = {sum, tick, side, whole};
             return 0;
         }
         at = oldest(faces);
-        *at = {src, sum, tick};
+        *at = {sum, tick, side, whole};
         const uint32_t dst = kFaces + kFaceBytes * static_cast<uint32_t>(at - faces.begin());
-        for (uint32_t i = 0; i < kFaceBytes; i++) byte_at(rdram, dst + i) = bytes[i];
+        for (uint32_t i = 0; i < size; i++) byte_at(rdram, dst + i) = bytes[i];
     }
     at->tick = tick;
     return kFaces + kFaceBytes * static_cast<uint32_t>(at - faces.begin());
@@ -431,7 +458,7 @@ uint32_t model_copy(uint8_t* rdram, uint32_t src, bool own, int player) {
                 }
             }
         } else if (w0 == 0xFD500000) {  // G_SETTIMG CI 16-bit: a 4-bit picture's load
-            if (const uint32_t face = face_copy(rdram, w1, player); face != 0) word(rdram, dst + o + 4) = (w1 & 0xFF000000) == 0x80000000 ? face : (face & 0x00FFFFFF);
+            if (const uint32_t face = face_copy(rdram, dst + o, w1, player); face != 0) word(rdram, dst + o + 4) = (w1 & 0xFF000000) == 0x80000000 ? face : (face & 0x00FFFFFF);
         } else if ((w0 >> 24) == 0xDE && (w1 >> 24) == 0x80 && in_model(w1, src)) {
             // G_DL to an absolute address in the model (the goal room's
             // model is linked so): into the copy instead.
@@ -479,7 +506,7 @@ void colour_drawn(uint8_t* rdram, uint32_t from, uint32_t to, int depth, int pla
         } else if (w0 == 0xFA000000 || w0 == 0xFB000000) {
             word(rdram, a + 4) = recolour_rgba8(w1, player);
         } else if (w0 == 0xFD500000) {
-            if (const uint32_t face = face_copy(rdram, w1, player); face != 0) word(rdram, a + 4) = (w1 & 0xFF000000) == 0x80000000 ? face : (face & 0x00FFFFFF);
+            if (const uint32_t face = face_copy(rdram, a, w1, player); face != 0) word(rdram, a + 4) = (w1 & 0xFF000000) == 0x80000000 ? face : (face & 0x00FFFFFF);
         } else if ((op == 0xDE || w0 == 0xDB060038) && (w1 >> 24) == 0x80 && !is_copy(w1)) {
             // a list built for this draw (G_DL, or segment 0xE's): up to its end
             uint32_t end = w1;

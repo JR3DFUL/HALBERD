@@ -1,11 +1,13 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: Kirby's faces with whole eyes (KirbyLook::whole_eyes).
+// halberd-recomp: Kirby's faces for other colours, and with whole eyes
+// (KirbyLook::whole_eyes).
 //
 // A face is a 4-bit picture, 32 (levels, minigames) or 64 (cutscenes) pixels
 // square, with the body's palette: 5 the skin, 1 black, 4, 10 and 12 the eyes'
-// light, 7 and 13 their blue, 3, 9 and 11 their rim, 14 and 15 the skin darkened.
+// light, 7 and 13 their blue, 3, 9 and 11 their rim, 14 and 15 the skin darkened,
+// 2, 6 and 8 the cheeks, 8 their edge.
 
 #ifndef HALBERD_KIRBY_FACE_H
 #define HALBERD_KIRBY_FACE_H
@@ -56,6 +58,34 @@ static inline int kirby_find_eyes(const unsigned char* face, int size, unsigned 
         }
     }
     return eyes == 2;
+}
+
+// The game softens the edges of the eyes and the mouth with the cheeks' edge
+// (8), which only shows once the cheeks are not much like the skin: those become
+// the skin a little darker (15). 0, and nothing changed, for anything but a face.
+static inline int kirby_face_edges(unsigned char* face, int size) {
+    const int n = size * size, reach = size / 32;
+    int count[16];
+    int i, x, y, changed = 0;
+    for (i = 0; i < 16; i++) count[i] = 0;
+    for (i = 0; i < n; i++) count[kirby_face_px(face, i)]++;
+    if (100 * (count[0] + count[5]) < 45 * n || count[1] == 0 || count[2] == 0 || count[8] == 0) return 0;
+    for (i = 0; i < n; i++) {
+        int cheek = 0;
+        if (kirby_face_px(face, i) != 8) continue;
+        for (y = i / size - reach; y <= i / size + reach; y++) {
+            for (x = i % size - reach; x <= i % size + reach; x++) {
+                int px;
+                if (y < 0 || y >= size || x < 0 || x >= size) continue;
+                px = kirby_face_px(face, y * size + x);
+                if (px == 2 || px == 6) cheek = 1;
+            }
+        }
+        if (cheek) continue;
+        face[i >> 1] |= (unsigned char)((i & 1) != 0 ? 0x0F : 0xF0);
+        changed++;
+    }
+    return changed;
 }
 
 // Each eye of `face` made whole, black and rim too: the inside colour 13, its

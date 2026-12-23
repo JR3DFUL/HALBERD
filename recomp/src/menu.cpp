@@ -1720,7 +1720,7 @@ void buttons_table(halberd::PlayerInput& player, bool pad) {
     if (ImGui::BeginTable("##buttons", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX)) {
         for (const char* side : {"left", "right"}) {
             ImGui::PushID(side);
-            ImGui::TableSetupColumn("n64", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 5.6f);
+            ImGui::TableSetupColumn("n64", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 6.3f);
             ImGui::TableSetupColumn("bound", ImGuiTableColumnFlags_WidthStretch);
             ImGui::PopID();
         }
@@ -2001,7 +2001,7 @@ void page_online(halberd::Settings& s) {
     static char code[24] = "";
     if (v.place == Place::None || v.place == Place::Joining || v.place == Place::Opening) {
         const bool busy = v.place != Place::None;
-        hint("Co-Op over the internet, on one screen like at home. Everyone needs the same version of HALBERD.");
+        hint("(Experimental) Local + Online Co-Op Supported. Everyone needs the same version of HALBERD.");
         if (std::string pasted; halberd::menu_take_clipboard(pasted)) {
             pasted.erase(std::remove_if(pasted.begin(), pasted.end(), [](unsigned char c) { return std::isspace(c) != 0; }), pasted.end());
             snprintf(code, sizeof(code), "%s", pasted.c_str());

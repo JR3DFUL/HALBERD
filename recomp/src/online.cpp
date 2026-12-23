@@ -453,7 +453,8 @@ void take_people(Reader& r) {
     std::array<Person, kPeople> people;
     for (Person& p : people) {
         p.here = r.u8() != 0;
-        p.name = clean(r.text(), 20);
+        const std::string name = r.text();
+        p.name = name.empty() ? "" : clean(name, 20);
         p.ping = static_cast<int>(r.u16());
         p.pc = std::min(static_cast<int>(r.u8()), kPeople - 1);
         p.color_name = clean_color(r.text());
@@ -537,7 +538,11 @@ void take(const Address& from, const Bytes& data) {
                 g.parts.assign(count, {});
                 g.have_parts = 0;
             }
-            if (g.place == Place::Room) g.place = Place::Starting, g.since = Clock::now();
+            if (g.place == Place::Room || playing()) {  // (playing: Start Again)
+                g.place = Place::Starting;
+                g.since = Clock::now();
+                g.go = {};
+            }
             g.parts[index].assign(data.begin() + static_cast<std::ptrdiff_t>(r.at), data.end());
             while (g.have_parts < count && !g.parts[g.have_parts].empty()) g.have_parts++;
             break;
@@ -685,7 +690,7 @@ void starting() {  // (locked)
         });
         if (!all) return;
         if (pcs_here() < 2) {
-            g.place = Place::Room;
+            g.place = g_session.on ? Place::Playing : Place::Room;
             g.note = "The others did not get the game.";
             return;
         }
