@@ -305,7 +305,7 @@ void bind(const std::function<recomp_func_t*(uint32_t vram)>& game_function) {
         {g_spawn_thing, 0x800FC9C0},
     };
     for (const auto& [f, vram] : functions) f = game_function(vram);
-    halberd::visitors::set_info(other_info);
+    halberd::visitors::set_info(other_info, others_stacked);
     set_party({[] { return g_options.on; }, any_active, [](uint8_t* rdram, uint32_t* slots, int* players) {
                    int n = 0;
                    slots[n] = 0, players[n++] = lead_person();

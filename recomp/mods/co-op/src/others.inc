@@ -17,10 +17,31 @@
 constexpr uint32_t kFarBody = 0x80EFFD00;   // a player's entry (kHitStride) for one of another PC
 constexpr uint32_t kFarShape = 0x80EFFD40;  // and its shape, 0x28 bytes: a ball
 constexpr float kFarMiddle = 14.0f, kFarReach = 16.0f;
-enum Info : uint32_t { kInfoCatch = 1, kInfoHurt = 2 };  // it can be caught, hurt
+// What a Kirby's PC says of it (Info): these, and in the first word whom it
+// rides on (its PC and player there, 0xFF nobody); its piece of the path, how
+// far along, the top of its head above its feet, the way it goes.
+enum InfoBits : uint32_t { kInfoCatch = 1, kInfoHurt = 2, kInfoStill = 4, kInfoCarries = 8, kInfoLeft = 16 };
 
+using halberd::visitors::Info;
 using halberd::visitors::Other;
+std::vector<Other> g_others;  // this update's
 
+int other_carrier_pc(const Other& o) { return static_cast<int>(o.info[0] >> 8 & 0xFF); }
+int other_carrier_pad(const Other& o) { return static_cast<int>(o.info[0] >> 16 & 0xFF); }
+const Other* other(int pc, int pad) {
+    for (const Other& o : g_others) {
+        if (o.pc == pc && o.pad == pad) return &o;
+    }
+    return nullptr;
+}
+float info_float(uint32_t v, float otherwise) {
+    float f;
+    std::memcpy(&f, &v, 4);
+    return std::isfinite(f) && std::fabs(f) < 1e6f ? f : otherwise;
+}
+bool same_stack(int pc, int pad, int person);  // ("ride")
+
+int place_person(int p);  // ("ride")
 int place_of_person(int person) {
     for (int i = 0; i < kPlayers; i++) {
         if (g.k[i].person == person && (i == 0 || g.k[i].active)) return i;
@@ -31,8 +52,7 @@ bool gulp_free(uint8_t* rdram, int i);
 bool other_plays(uint8_t* rdram, int i) {
     return i == 0 ? word(rdram, kJobKind) == kKirbyJob && !going_down(0) && !g.k[0].ret.active : playing(rdram, i) && !g.k[i].ret.active;
 }
-// What a Kirby's PC says of it, with its pose.
-uint32_t other_info(uint8_t* rdram, uint32_t slot, int) {
+uint32_t touch_info(uint8_t* rdram, uint32_t slot) {
     const int i = place_of_slot(slot);
     if (!other_plays(rdram, i) || held(i) || g.pose) return 0;
     const bool guarded = word(rdram, kGuarded + 4 * slot) != 0 || !(health(rdram, i) > 0.0f);
@@ -42,6 +62,9 @@ uint32_t other_info(uint8_t* rdram, uint32_t slot, int) {
 // ---- hurt
 
 int g_far_hurt[halberd::online::kSeats][kPlayers] = {};  // updates until that one is told of the next
+
+Info other_info(uint8_t* rdram, uint32_t slot, int player);  // ("ride")
+void others_stacked(uint8_t* rdram);
 
 void hurt_other(const Other& o, float damage, const float from[3]) {
     g_far_hurt[o.pc][o.pad] = 30;
@@ -64,7 +87,7 @@ void hurt_others(uint8_t* rdram, recomp_context* ctx, const std::vector<Other>& 
         if (other_plays(rdram, i) && !held(i)) kirbies[n++] = kSlotOf[i];
     }
     for (const Other& o : all) {
-        if ((o.info & kInfoHurt) == 0 || g_far_hurt[o.pc][o.pad] > 0) continue;
+        if ((o.info[0] & kInfoHurt) == 0 || g_far_hurt[o.pc][o.pad] > 0) continue;
         for (uint32_t k = 0; k < kHitStride; k += 4) word(rdram, kFarBody + k) = 0;
         for (uint32_t k = 0; k < 0x28; k += 4) word(rdram, kFarShape + k) = 0;
         word(rdram, kFarBody + 0x1C) = 1;
@@ -79,7 +102,8 @@ void hurt_others(uint8_t* rdram, recomp_context* ctx, const std::vector<Other>& 
             const uint32_t count = std::min<uint32_t>(word(rdram, kHitLists[l]->count), kHitLists[l]->capacity);
             for (uint32_t i = 0; i < count && !hit; i++) {
                 const uint32_t e = kHitLists[l]->entries + kHitStride * i, owner = word(rdram, e);
-                if (kirby_behind(rdram, owner, kirbies, n) == kSlots || !ability_attack(rdram, l, i) || (word(rdram, e + 0x10) & 0x40000000u) != 0) continue;
+                const uint32_t by = kirby_behind(rdram, owner, kirbies, n);
+                if (by == kSlots || same_stack(o.pc, o.pad, place_person(place_of_slot(by))) || !ability_attack(rdram, l, i) || (word(rdram, e + 0x10) & 0x40000000u) != 0) continue;
                 const uint32_t at[10] = {owner, 0, float_bits(kFfDamage), 0, 0, 0, 0, word(rdram, e + 0x18), word(rdram, e + 0x1C), word(rdram, e + 0x20)};
                 for (uint32_t k = 0; k < 10; k++) word(rdram, kFfAttack + 4 * k) = at[k];
                 for (uint32_t k = 0; k < 9; k++) word(rdram, kFfContact + 4 * k) = 0;
@@ -404,7 +428,7 @@ void update_far_gulp(uint8_t* rdram, recomp_context* ctx, int h, const std::vect
                     for (const Other& o : all) {
                         float d2 = 0.0f;
                         for (int k = 0; k < 3; k++) d2 += (o.pos[k] - u.at[k]) * (o.pos[k] - u.at[k]);
-                        if ((o.pc != f.pc || o.pad != f.pad) && (o.info & kInfoHurt) != 0 && g_far_hurt[o.pc][o.pad] == 0 && d2 < kThrownReach * kThrownReach) hurt_other(o, kThrownDamage, u.at);
+                        if ((o.pc != f.pc || o.pad != f.pad) && (o.info[0] & kInfoHurt) != 0 && g_far_hurt[o.pc][o.pad] == 0 && d2 < kThrownReach * kThrownReach) hurt_other(o, kThrownDamage, u.at);
                     }
                 }
             }
@@ -440,8 +464,8 @@ void far_catches(uint8_t* rdram, const std::vector<Other>& all) {
         const uint32_t from = kSlotOf[h];
         const float th = word_float(rdram, kHeading + 4 * from), fx = halberd::same::sin(th), fz = halberd::same::cos(th);
         for (const Other& o : all) {
-            if ((o.info & kInfoCatch) == 0) {
-                if (g_trace) fprintf(stdout, "[halberd] co-op trace: others: PC %d's player %d cannot be caught (%X)\n", o.pc + 1, o.pad + 1, o.info);
+            if ((o.info[0] & kInfoCatch) == 0) {
+                if (g_trace) fprintf(stdout, "[halberd] co-op trace: others: PC %d's player %d cannot be caught (%X)\n", o.pc + 1, o.pad + 1, o.info[0]);
                 continue;
             }
             const float dx = o.pos[0] - word_float(rdram, kPosX + 4 * from), dy = o.pos[1] - word_float(rdram, kPosY + 4 * from), dz = o.pos[2] - word_float(rdram, kPosZ + 4 * from);
@@ -485,7 +509,7 @@ void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, i
     const int theirs = in.u8();
     if (!in.ok || theirs >= kPlayers) return;
     if (what == kSayCatch) {  // answered either way
-        const bool can = (other_info(rdram, kSlotOf[i], pad) & kInfoCatch) != 0 && word(rdram, kLevelEndKindAt) == 1;
+        const bool can = (touch_info(rdram, kSlotOf[i]) & kInfoCatch) != 0 && word(rdram, kLevelEndKindAt) == 1;
         if (can) far_catch(rdram, i, pc, theirs);
         const FarHeld& f = g_far_held[i];
         halberd::visitors::tell(Bytes{}.u8(kSayCaught).u8(pc).u8(theirs).u8(pad).u8(can ? 1 : 0).u8(can ? f.power : 0).real(can ? f.damage : 0.0f).data);
@@ -534,6 +558,7 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
     const bool on = things_on(rdram) && g_options.on;
     if (!on) {
         if (std::exchange(was, false)) std::fill(std::begin(g_far_held), std::end(g_far_held), FarHeld{}), std::fill(std::begin(g_far_gulps), std::end(g_far_gulps), FarGulp{});
+        g_others.clear();
         for (halberd::visitors::Message m; halberd::visitors::hear(m);) {}
         return;
     }
@@ -546,7 +571,8 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
         if (what == kSayThings || what == kSayHit) things_hear(rdram, what, in, m.from);
         else if (what <= kSayOut) others_hear(rdram, ctx, what, in, m.from);
     }
-    const std::vector<Other> all = halberd::visitors::others();
+    g_others = halberd::visitors::others();
+    const std::vector<Other>& all = g_others;
     hurt_others(rdram, ctx, all);
     update_far_held(rdram, ctx);
     for (int h = 0; h < kPlayers; h++) update_far_gulp(rdram, ctx, h, all);

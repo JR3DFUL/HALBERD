@@ -80,7 +80,7 @@ struct Kirby {
     uint32_t number = 0;
     KirbyLook look;
     bool looks = false;
-    uint32_t info = 0;
+    Info info{};
     bool hidden = false, moved = false;  // (hide, place_at)
     float to[3] = {};
 };
@@ -124,6 +124,7 @@ std::deque<Told> g_told;
 uint32_t g_told_number = 1;
 std::deque<Message> g_heard;
 InfoOf* g_info = nullptr;
+void (*g_before_draw)(uint8_t*) = nullptr;
 // Which visitor (its model and colors) another PC's Kirby is: pc * kPads + pad, -1 free.
 std::array<int, kKirbyVisitors> g_visitors = [] {
     std::array<int, kKirbyVisitors> a;
@@ -551,7 +552,7 @@ void frame(uint8_t* rdram, recomp_context* ctx) {
         Out o(kPose, own);
         o.u8(static_cast<uint32_t>(players[i]));
         o.u32(number);
-        o.u32(g_info != nullptr ? g_info(rdram, slots[i], players[i]) : 0);
+        for (const uint32_t v : g_info != nullptr ? g_info(rdram, slots[i], players[i]) : Info{}) o.u32(v);
         write_pose(o, pose);
         online::visit_send(o.data);
     }
@@ -618,7 +619,7 @@ void place_at(int pc, int pad, const float* pos) {
     k.moved = pos != nullptr;
     for (int i = 0; i < 3 && pos != nullptr; i++) k.to[i] = pos[i];
 }
-void set_info(InfoOf* info) { g_info = info; }
+void set_info(InfoOf* info, void (*before_draw)(uint8_t*)) { g_info = info, g_before_draw = before_draw; }
 
 void post(const std::vector<uint8_t>& data) {
     if (!online::own_games()) return;
@@ -654,6 +655,7 @@ void draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* kirby_draw_func) {
         int visitor;
         Pose pose;
     };
+    if (g_before_draw != nullptr) g_before_draw(rdram);
     static std::vector<One> all;
     all.clear();
     {
@@ -755,7 +757,9 @@ void take(int pc, const uint8_t* data, size_t size) {
     if (!in.ok || pad >= kPads) return;
     Kirby& k = other.kirbys[pad];
     if (kind == kPose) {
-        const uint32_t number = in.u32(), info = in.u32();
+        const uint32_t number = in.u32();
+        Info info;
+        for (uint32_t& v : info) v = in.u32();
         Pose pose;
         if (!read(in, pose) || !(p == other.place) || (number <= k.number && k.number - number < 1000)) return;
         const float gap = static_cast<float>(since(k.at));

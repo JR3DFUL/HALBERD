@@ -855,8 +855,13 @@ bool halberd::kirby_draw::read_pose(uint8_t* rdram, uint32_t slot, Pose& pose) {
     if (gobj == 0 || !game_ram(gobj)) return false;
     uint32_t parts[kPoseParts];
     pose = {};
-    pose.count = parts_of(rdram, word(rdram, gobj + kGObjDObj), parts);
-    if (pose.count == 0) return false;
+    const uint32_t root = word(rdram, gobj + kGObjDObj);
+    pose.count = parts_of(rdram, root, parts);
+    if (pose.count == 0) {  // (another model, with more parts: where it is and how it is turned)
+        if (root == 0 || !game_ram(root)) return false;
+        parts[0] = root;
+        pose.count = 1;
+    }
     pose.model = word(rdram, kModelIdOf + 4 * slot);
     pose.shown = (word(rdram, kHiddenOf + 4 * slot) & 0x40) == 0;
     for (int i = 0; i < pose.count; i++) {
