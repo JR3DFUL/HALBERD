@@ -106,9 +106,45 @@ uint32_t pool_room(uint8_t* rdram, uint32_t pool) {
     }
     return 0;
 }
+// More room for a level's files (more Kirbys, each in a form of its own, need
+// more than the game counted on): one free block for each pool, put into its
+// ring once it is full, between two that are never free (free neighbours are
+// made one). A new level's pools are made without it. True if it was put in.
+bool pool_more(uint8_t* rdram, uint32_t pool) {
+    constexpr uint32_t kPools = 0x800D7BC0, kBefore = 0, kNext = 4, kSize = 8, kUsed = 0xC, kHead = 0x10;
+    constexpr uint32_t kMore[] = {0x80DE8000, 0x80DEC000, 0x80DF4000, 0x80E10000, 0x80E68000};  // (below the visitors' models, kirby_draw.hpp)
+    const uint32_t first = word(rdram, kPools + 4 * pool), from = kMore[pool], block = from + kHead, to = kMore[pool + 1] - kHead;
+    uint32_t at = first;
+    for (int k = 0; k < 20000; k++) {
+        if (!halberd::game_ram(at) || at == 0 || at == from) return false;
+        at = word(rdram, at + kNext);
+        if (at == first) break;
+    }
+    if (at != first) return false;
+    const uint32_t next = word(rdram, first + kNext);
+    word(rdram, from + kBefore) = first, word(rdram, from + kNext) = block, word(rdram, from + kSize) = 0, word(rdram, from + kUsed) = 1;
+    word(rdram, block + kBefore) = from, word(rdram, block + kNext) = to, word(rdram, block + kSize) = to - block - kHead, word(rdram, block + kUsed) = 0;
+    word(rdram, to + kBefore) = block, word(rdram, to + kNext) = next, word(rdram, to + kSize) = 0, word(rdram, to + kUsed) = 1;
+    word(rdram, next + kBefore) = to;
+    word(rdram, first + kNext) = from;
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: more room for files, pool %u\n", pool);
+        fflush(stdout);
+    }
+    return true;
+}
+
 // (`extra`: what is to be loaded.)
 bool pools_have_room(uint8_t* rdram, uint32_t extra) {
     return pool_room(rdram, 0) >= 0x80 && pool_room(rdram, 1) >= 0x300 && pool_room(rdram, 2) >= 0x2000 && pool_room(rdram, 3) >= 0x30000 + extra;
+}
+
+// Room for a stand-in's files, if need be out of what is added.
+bool room_for_stand(uint8_t* rdram, uint32_t model_size) {
+    if (pools_have_room(rdram, model_size)) return true;
+    bool more = false;
+    for (uint32_t pool = 0; pool < 4; pool++) more = pool_more(rdram, pool) || more;
+    return more && pools_have_room(rdram, model_size);
 }
 
 // Whose it is, of the players here: -1 nobody's.
@@ -187,6 +223,13 @@ void say_shows(uint8_t* rdram) {
         // (On a head he has Dedede's ride's model, "ride": he alone of it is drawn.)
         const uint32_t model = word(rdram, kModelSpecOf + 4 * slot);
         if (model != kPlainKirby && !(model == kRidePoseModel && half(rdram, kRidingWhat) != 2)) add(slot, g.k[i].person, true);
+    }
+    // Waddle Dee's rides ("dedede"): Kirby's object is the vehicle, he and the
+    // Kirby in it are two more.
+    if (half(rdram, kRidingWhat) == kVehicleActions) {
+        for (const uint32_t slot : {1u, 2u}) {
+            if (word(rdram, kJobKind + 4 * slot) == kHelperJob) add(slot, lead_person(), word(rdram, kModelSpecOf + 4 * slot) == kPlainKirby);
+        }
     }
     for (uint32_t slot = 1; slot < kSlots; slot++) {
         const uint32_t job = word(rdram, kJobKind + 4 * slot);
@@ -315,7 +358,7 @@ void show_stands(uint8_t* rdram, const recomp_context* ctx) {
             for (uint32_t s = kShowFirst; s < kShowLast; s++) unused += word(rdram, kJobKind + 4 * s) == 0xFFFFFFFF;
             const auto made = std::count_if(g_stands.begin(), g_stands.end(), [](const Stand& o) { return o.slot != 0; });
             if (unused <= kShowFree || made >= static_cast<std::ptrdiff_t>(kShowMost) || word(rdram, kGObjOf) == 0 || g_assign_process == nullptr || g_set_model == nullptr ||
-                g_model_set == nullptr || g_anim_set == nullptr || m.draw >= kDraws || m.link >= kLinks || !file_there(rdram, m.model, halberd::rom_files::kModels) || !pools_have_room(rdram, file_size(rdram, m.model, halberd::rom_files::kModels))) continue;
+                g_model_set == nullptr || g_anim_set == nullptr || m.draw >= kDraws || m.link >= kLinks || !file_there(rdram, m.model, halberd::rom_files::kModels) || !room_for_stand(rdram, file_size(rdram, m.model, halberd::rom_files::kModels))) continue;
             const uint32_t saved = word(rdram, kOmCurrentObj);
             word(rdram, kOmCurrentObj) = word(rdram, kGObjOf);
             const int32_t slot = call(rdram, ctx, g_request_track_general, kEffectJob, kShowFirst, kShowLast);
@@ -396,34 +439,6 @@ void far_powers(uint8_t* rdram) {
             break;
         }
     }
-}
-
-// More room for a level's files (more Kirbys, each in a form of its own, need
-// more than the game counted on): one free block for each pool, put into its
-// ring once it is full, between two that are never free (free neighbours are
-// made one). A new level's pools are made without it. True if it was put in.
-bool pool_more(uint8_t* rdram, uint32_t pool) {
-    constexpr uint32_t kPools = 0x800D7BC0, kBefore = 0, kNext = 4, kSize = 8, kUsed = 0xC, kHead = 0x10;
-    constexpr uint32_t kMore[] = {0x80DE8000, 0x80DEC000, 0x80DF4000, 0x80E10000, 0x80E68000};  // (below the visitors' models, kirby_draw.hpp)
-    const uint32_t first = word(rdram, kPools + 4 * pool), from = kMore[pool], block = from + kHead, to = kMore[pool + 1] - kHead;
-    uint32_t at = first;
-    for (int k = 0; k < 20000; k++) {
-        if (!halberd::game_ram(at) || at == 0 || at == from) return false;
-        at = word(rdram, at + kNext);
-        if (at == first) break;
-    }
-    if (at != first) return false;
-    const uint32_t next = word(rdram, first + kNext);
-    word(rdram, from + kBefore) = first, word(rdram, from + kNext) = block, word(rdram, from + kSize) = 0, word(rdram, from + kUsed) = 1;
-    word(rdram, block + kBefore) = from, word(rdram, block + kNext) = to, word(rdram, block + kSize) = to - block - kHead, word(rdram, block + kUsed) = 0;
-    word(rdram, to + kBefore) = block, word(rdram, to + kNext) = next, word(rdram, to + kSize) = 0, word(rdram, to + kUsed) = 1;
-    word(rdram, next + kBefore) = to;
-    word(rdram, first + kNext) = from;
-    if (g_trace) {
-        fprintf(stdout, "[halberd] co-op trace: more room for files, pool %u\n", pool);
-        fflush(stdout);
-    }
-    return true;
 }
 
 // func_800A8358(size | pool): it would look for room with no end.
