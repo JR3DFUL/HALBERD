@@ -17,6 +17,19 @@
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-ff8fba">
 </p>
 
+<table>
+  <tr>
+    <td width="50%"><a href="assets/screenshots/piggyback-mine-cart.jpg"><img alt="Four Kirbys riding on each other in a mine cart, among glowing crystals" src="assets/screenshots/piggyback-mine-cart.jpg"></a></td>
+    <td width="50%"><a href="assets/screenshots/abilities-ripple-star.jpg"><img alt="Four Kirbys using their abilities on Ripple Star" src="assets/screenshots/abilities-ripple-star.jpg"></a></td>
+  </tr>
+  <tr>
+    <td width="50%"><a href="assets/screenshots/abilities-water.jpg"><img alt="Four Kirbys using their abilities by reflecting water" src="assets/screenshots/abilities-water.jpg"></a></td>
+    <td width="50%"><a href="assets/screenshots/piggyback-beach.jpg"><img alt="A Kirby flying over the beach with two others on its head" src="assets/screenshots/piggyback-beach.jpg"></a></td>
+  </tr>
+</table>
+
+<p align="center">Four-player co-op, with path tracing, bloom, depth of field and motion blur.</p>
+
 > [!IMPORTANT]
 > HALBERD does not include the game. You need a legal dump of **Kirby 64: The Crystal Shards
 > (USA)** from a cartridge you own. HALBERD is an unofficial fan project and is not affiliated with
