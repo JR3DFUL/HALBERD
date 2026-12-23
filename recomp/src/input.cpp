@@ -35,6 +35,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <SDL2/SDL.h>
@@ -69,6 +70,7 @@ struct Snapshot {
 };
 std::mutex g_snapshot_mutex;
 std::array<Snapshot, kPorts> g_snapshot;
+uint16_t g_pressed_since = 0;  // on port 1 (input_own)
 
 std::atomic<uint64_t> g_game_frames{0};
 
@@ -537,6 +539,18 @@ void halberd::input_poll() {
 
     std::lock_guard lock{g_snapshot_mutex};
     g_snapshot = snap;
+    g_pressed_since |= snap[0].buttons;
+}
+
+// Online: this PC's player is the one of port 1 here, whoever they are in the
+// game. What was pressed since the last time counts, however short.
+halberd::online::StepInput halberd::input_own() {
+    std::lock_guard lock{g_snapshot_mutex};
+    online::StepInput in;
+    in.buttons = g_snapshot[0].buttons | std::exchange(g_pressed_since, uint16_t{0});
+    in.x = static_cast<int8_t>(std::lround(g_snapshot[0].x * 80.0f));
+    in.y = static_cast<int8_t>(std::lround(g_snapshot[0].y * 80.0f));
+    return in;
 }
 
 namespace {
@@ -569,8 +583,8 @@ bool halberd::input_get_player(int player, uint16_t* buttons, float* x, float* y
     if (online::in_step()) {
         const online::StepInput in = online::step_input(player);
         *buttons = in.buttons;
-        *x = in.x / 127.0f;
-        *y = in.y / 127.0f;
+        *x = in.x / 80.0f;
+        *y = in.y / 80.0f;
         return true;
     }
     std::lock_guard lock{g_snapshot_mutex};
@@ -582,7 +596,7 @@ bool halberd::input_get_player(int player, uint16_t* buttons, float* x, float* y
 }
 
 bool halberd::input_player_plugged(int player) {
-    if (online::in_step()) return player >= 0 && player < kPorts && (online::step_players() >> player & 1) != 0;
+    if (online::in_step()) return player >= 0 && player < kPorts && online::step_input(player).here;
     std::lock_guard lock{g_pads_mutex};
     return player >= 0 && player < kPorts && (in_use_mask_locked() & (1 << player)) != 0;
 }
@@ -634,7 +648,25 @@ uint16_t halberd::input_port_buttons(int port) {
     return g_snapshot[port].buttons;
 }
 
+// Online: what the game's controller has in this step (as input_get).
+halberd::online::StepInput halberd::input_of_step(int controller_num) {
+    online::StepInput in = online::step_input(player_port(controller_num));
+    if (controller_num == 0 && g_lead_start_held.load()) {
+        if (in.buttons & 0x1000) {  // CONT_START
+            in.buttons &= ~0x1000;
+        } else {
+            g_lead_start_held.store(false);
+        }
+    }
+    return in;
+}
+
 bool halberd::input_get(int controller_num, uint16_t* buttons, float* x, float* y) {
+    if (online::in_step()) {  // (the steps have it: online_sync.cpp)
+        *buttons = 0;
+        *x = *y = 0.0f;
+        return controller_num >= 0 && controller_num < kPorts && (online::step_players() >> controller_num & 1) != 0;
+    }
     const bool game_player = controller_num == 0;
     controller_num = player_port(controller_num);
     if (controller_num < 0 || controller_num >= kPorts || (connected_mask() & (1 << controller_num)) == 0) {
@@ -657,6 +689,7 @@ bool halberd::input_get(int controller_num, uint16_t* buttons, float* x, float* 
 
 void halberd::input_set_rumble(int controller_num, bool on) {
     controller_num = player_port(controller_num);
+    if (online::in_session()) controller_num = controller_num == online::session_me() ? 0 : -1;
     if (controller_num < 0 || controller_num >= kPorts) return;
     const double strength = settings().players[controller_num].rumble / 100.0;
     std::lock_guard lock{g_pads_mutex};

@@ -154,6 +154,10 @@ motion_blur = 10
 # Volume in percent: 0 (mute) to 100 (full).
 volume = 100
 
+[online]
+# Your name, as others in a room see it.
+name = ""
+
 [enhancements]
 # Zoom the picture slightly so the game's black frame is out of view.
 remove_black_border = false
@@ -793,6 +797,7 @@ private:
 
     void audio() {
         get_double("audio", "volume", s_.volume, 0.0, 100.0);
+        get_string("online", "name", s_.online_name);
     }
 
     void enhancements() {
@@ -1263,6 +1268,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.motion_blur.on != b.motion_blur.on, "graphics", "motion_blur_on", boolean(b.motion_blur.on));
     add(a.motion_blur.amount != b.motion_blur.amount, "graphics", "motion_blur", std::to_string(b.motion_blur.amount));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
+    add(a.online_name != b.online_name, "online", "name", toml_string(b.online_name));
     add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
         boolean(b.remove_black_border));
     add(a.japanese_hud != b.japanese_hud, "japanese", "hud", boolean(b.japanese_hud));

@@ -1,0 +1,81 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// halberd-recomp: Online, Co-Op with others over the internet (online.cpp).
+
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace halberd::online {
+
+constexpr int kPeople = 4;
+
+// ---- for the menu
+
+enum class Place {
+    None,     // in no room
+    Opening,  // the host's room is not open yet
+    Joining,  // the room has not answered yet
+    Room,     // in one, before the game
+    Starting, // the host's game is on its way to the others
+    Playing,
+};
+struct Person {
+    std::string name;  // "" nobody
+    int ping = 0;      // ms to the host and back
+    bool here = false;
+};
+struct View {
+    Place place = Place::None;
+    bool host = false;
+    int me = 0;
+    std::string code;     // the room's, the host has it
+    std::string problem;  // why there is no room, or not any more
+    std::string note;     // about the one there is
+    std::array<Person, kPeople> people;
+    int people_here = 0;
+    std::string waiting_for;  // the game waits for them (a name)
+};
+View view();
+void host_room(const std::string& name);
+void join_room(const std::string& code, const std::string& name);
+void start();  // the host's, for everyone: HALBERD starts again, in the same game
+void leave();
+void shut_down();  // HALBERD ends
+
+// ---- a game with others
+
+// Before anything of the data folder is read: is this HALBERD one of those
+// that start() started?
+void session_begin();
+bool in_session();
+// What the game reads and writes (save, mods, their options, cheats): the
+// player's own, or while a guest what the host sent.
+std::filesystem::path state_dir();
+void session_settings();  // after the settings are read: the host's mods and cheats
+bool session_mod_allowed(const std::string& id);
+float session_wide(float own);  // how wide the game thinks the picture is: the widest one's
+
+// ---- the steps (online_sync.cpp), on the game's threads
+
+struct StepInput {
+    uint16_t buttons = 0;
+    int8_t x = 0, y = 0;  // the stick, -80 to 80
+    bool here = false;    // the player is still there
+};
+using StepInputs = std::array<StepInput, kPeople>;
+
+// Puts in this PC's input as of now, and waits (calling `yield`) until
+// everyone's for `step` is there.
+StepInputs take_step(uint32_t step, const StepInput& own, void (*yield)(uint8_t*), uint8_t* rdram);
+void checked(uint32_t step, uint32_t sum);  // what the game holds at this step, to compare
+uint32_t session_players();                 // a bit each, as the game started
+int session_me();
+uint32_t session_seed();
+
+} // namespace halberd::online

@@ -62,6 +62,7 @@ extern char** environ;
 
 #include "halberd.hpp"
 #include "menu.hpp"
+#include "online.hpp"
 #include "settings.hpp"
 #include "shader_filters.hpp"
 
@@ -412,6 +413,7 @@ int g_log_fd = 2;
     nanosleep(&ts, nullptr);
 #endif
     halberd::portable_finish();
+    halberd::online::shut_down();
     halberd::restart_if_requested();
     _exit(halberd::exit_code());
 }
@@ -1373,9 +1375,11 @@ int main(int argc, char** argv) {
         return halberd::filters::check() ? 0 : 1;  // (shader_filters.cpp)
     }
 
-    recomp::register_config_path(opt.data_dir);
+    halberd::online::session_begin();
+    recomp::register_config_path(halberd::online::state_dir());
 
     halberd::load_settings(opt.settings_path);
+    halberd::online::session_settings();
     halberd::cheats_load();
     halberd::mods_prepare();
     halberd::filters::load();          // (shader_filters.cpp)
@@ -1487,6 +1491,7 @@ int main(int argc, char** argv) {
     SDL_Quit();
     fprintf(stdout, "[halberd] exit %d\n", halberd::exit_code());
     halberd::portable_finish();
+    halberd::online::shut_down();
     halberd::restart_if_requested();
     return halberd::exit_code();
 }

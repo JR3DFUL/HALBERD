@@ -263,7 +263,7 @@ void step_out(uint8_t* rdram) {
         // (it coasts on about 38 once its stick lets go), or behind if that
         // one was taken.
         const float th = word_float(rdram, kHeading);  // the lead's facing on the ground
-        const float fx = std::sin(th), fz = std::cos(th);
+        const float fx = halberd::same::sin(th), fz = halberd::same::cos(th);
         const uint32_t slot = kSlotOf[i];
         const float px = word_float(rdram, kPosX + 4 * slot), pz = word_float(rdram, kPosZ + 4 * slot);
         const float along = (px - word_float(rdram, kPosX)) * fx + (pz - word_float(rdram, kPosZ)) * fz;
@@ -312,7 +312,7 @@ void step_out(uint8_t* rdram) {
             }
             return;
         }
-        const float ahead = std::sin(th) * right[0] + std::cos(th) * right[1];  // the lead's facing, on screen
+        const float ahead = halberd::same::sin(th) * right[0] + halberd::same::cos(th) * right[1];  // the lead's facing, on screen
         who.step = (ahead >= 0.0f ? 1.0f : -1.0f) * (k.step_back ? -0.45f : 0.45f);  // ahead of it (or behind)
     });
 }
@@ -599,7 +599,7 @@ void around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origi
         if (lag) pose_write(rdram, parts, n, g_title.poses[then].data());
         float dx = kTitlePlaces[k].dx, dz = kTitlePlaces[k].dz;
         if (g_title.results) {  // (the cast turns)
-            const float yaw = word_float(rdram, root + kDObjAngleY), c = std::cos(yaw), sn = std::sin(yaw);
+            const float yaw = word_float(rdram, root + kDObjAngleY), c = halberd::same::cos(yaw), sn = halberd::same::sin(yaw);
             dx = kResultsPlaces[k].dx * c + kResultsPlaces[k].dz * sn;
             dz = kResultsPlaces[k].dz * c - kResultsPlaces[k].dx * sn;
         }

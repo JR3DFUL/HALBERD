@@ -377,7 +377,7 @@ void hook_infinite_flight(uint8_t* rdram, recomp_context*) {
 // the screen covers everything shown. Only that matrix: what is drawn comes
 // from the camera's own, untouched.
 void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
-    const float widen = halberd::widescreen_factor();
+    const float widen = halberd::online::session_wide(halberd::widescreen_factor());
     const float aspect = float_of(ctx->r7);
     if (widen > 1.0f && aspect > 0.0f) {
         ctx->r7 = bits_of(aspect * widen);
@@ -391,7 +391,7 @@ void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
 // it, and is clear of its sides when it is over. Returns &dobj->scale.
 void around_wipe(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     original(rdram, ctx);
-    const float widen = halberd::widescreen_factor();
+    const float widen = halberd::online::session_wide(halberd::widescreen_factor());
     const uint32_t scale = static_cast<uint32_t>(ctx->r2);
     if (widen <= 1.001f || (scale & 0xFF800003) != 0x80000000) return;
     for (uint32_t a : {scale, scale + 4}) {

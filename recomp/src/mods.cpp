@@ -63,6 +63,7 @@
 
 #include "halberd.hpp"
 #include "native_mods.hpp"
+#include "online.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -105,7 +106,7 @@ Included* included(const std::string& id) {
 }
 
 fs::path mods_dir() {
-    return halberd::options().data_dir / "mods";
+    return halberd::online::state_dir() / "mods";
 }
 
 bool* setting(const std::string& id) {
@@ -585,6 +586,7 @@ void halberd::mods_before_game() {
     const std::vector<std::pair<std::string, bool>> before = settings().mods;
     for (const ModInfo& m : g_mods) {
         if (m.id.empty()) continue;
+        if (online::in_session()) set_setting(m.id, m.usable && online::session_mod_allowed(m.id));  // (as the host has it)
         if (setting(m.id) == nullptr) {  // new here
             if (m.included) {
                 take_old_settings(m.id);
@@ -594,7 +596,7 @@ void halberd::mods_before_game() {
         }
         if (!m.usable || (m.patch && m.id != g_patch)) set_setting(m.id, false);  // (the game code is without that patch)
     }
-    if (settings().mods != before) {
+    if (settings().mods != before && !online::in_session()) {
         Settings was = settings();
         was.mods = before;
         std::string why;
@@ -678,7 +680,7 @@ bool halberd::mods_load_failed(const std::string& message) {
     Settings was = settings();
     for (auto& [id, on] : was.mods) on = !on;  // (all written)
     std::string why;
-    save_settings_changes(options().settings_path, was, settings(), why);
+    if (!online::in_session()) save_settings_changes(options().settings_path, was, settings(), why);
     g_retry_at = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
     g_retry.store(true);
     return true;

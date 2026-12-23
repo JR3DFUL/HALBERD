@@ -135,6 +135,9 @@ struct Settings {
     // [audio]
     double volume = 100.0;  // percent
 
+    // [online]
+    std::string online_name;  // what others see
+
     // An older file's [enhancements], before they were mods: a mod's switch
     // ("" for the option) or option (mods.cpp, take_old_settings).
     struct OldModSetting {

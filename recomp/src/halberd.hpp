@@ -28,6 +28,10 @@ namespace RT64 {
 struct Application;
 }
 
+namespace halberd::online {
+struct StepInput;
+}
+
 namespace halberd {
     inline constexpr const char* kVersion = "0.3.2";
     inline constexpr const char* kModGameId = "kirby64";  // a mod.json's game_id
@@ -322,6 +326,10 @@ namespace halberd {
     bool input_player_plugged(int player);
     // A port's buttons whether or not the game counts it (co-op's log).
     uint16_t input_port_buttons(int port);
+    // Online: this PC's player as of now, and what a controller of the game's
+    // has in the step it is in (online_sync.cpp).
+    online::StepInput input_own();
+    online::StepInput input_of_step(int controller_num);
     // VIs counted by input_on_vi (the clock of the scripted inputs).
     uint64_t input_game_frames();
 

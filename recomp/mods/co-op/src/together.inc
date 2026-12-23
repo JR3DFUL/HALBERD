@@ -422,7 +422,7 @@ bool gulp_catchable(uint8_t* rdram, int i) {
 // Whether `to` is in the inhale of `from` (slots).
 bool gulp_in_reach(uint8_t* rdram, uint32_t from, uint32_t to) {
     const float th = word_float(rdram, kHeading + 4 * from);
-    const float fx = std::sin(th), fz = std::cos(th);
+    const float fx = halberd::same::sin(th), fz = halberd::same::cos(th);
     const float dx = word_float(rdram, kPosX + 4 * to) - word_float(rdram, kPosX + 4 * from);
     const float dy = word_float(rdram, kPosY + 4 * to) - word_float(rdram, kPosY + 4 * from);
     const float dz = word_float(rdram, kPosZ + 4 * to) - word_float(rdram, kPosZ + 4 * from);
@@ -439,9 +439,9 @@ bool gulp_in_reach(uint8_t* rdram, uint32_t from, uint32_t to) {
 void gulp_mouth(uint8_t* rdram, int h, float out[3]) {
     const uint32_t slot = kSlotOf[h];
     const float th = word_float(rdram, kHeading + 4 * slot);
-    out[0] = word_float(rdram, kPosX + 4 * slot) + 8.0f * std::sin(th);
+    out[0] = word_float(rdram, kPosX + 4 * slot) + 8.0f * halberd::same::sin(th);
     out[1] = word_float(rdram, kPosY + 4 * slot) + 10.0f;
-    out[2] = word_float(rdram, kPosZ + 4 * slot) + 8.0f * std::cos(th);
+    out[2] = word_float(rdram, kPosZ + 4 * slot) + 8.0f * halberd::same::cos(th);
 }
 
 void gulp_victim_at(uint8_t* rdram, int v, const float p[3], bool model) {
@@ -1165,7 +1165,7 @@ void smooch_face(uint8_t* rdram, int i, int j) {
     const float th = word_float(rdram, kHeading + 4 * a);
     const float dx = word_float(rdram, kPosX + 4 * b) - word_float(rdram, kPosX + 4 * a);
     const float dz = word_float(rdram, kPosZ + 4 * b) - word_float(rdram, kPosZ + 4 * a);
-    if (!std::isfinite(th) || !(dx * std::sin(th) + dz * std::cos(th) < 0.0f)) return;
+    if (!std::isfinite(th) || !(dx * halberd::same::sin(th) + dz * halberd::same::cos(th) < 0.0f)) return;
     float to = th + 3.1415927f;
     if (to >= 6.2831855f) to -= 6.2831855f;
     word(rdram, kFacing + 4 * a) = float_bits(-word_float(rdram, kFacing + 4 * a));

@@ -354,8 +354,8 @@ void ride_drawn_at(uint8_t* rdram, int p, float& x, float& z) {
     const int bottom = person >= 0 ? ride_place(ride_bottom(person, &depth)) : -1;
     if (depth > 0 && bottom >= 0) {
         const float yaw = word_float(rdram, kHeading + 4 * ride_slot(bottom));  // (the bottom's way along the path, ride_draw_on_head)
-        x -= static_cast<float>(depth) * kRideBack * std::sin(yaw);
-        z -= static_cast<float>(depth) * kRideBack * std::cos(yaw);
+        x -= static_cast<float>(depth) * kRideBack * halberd::same::sin(yaw);
+        z -= static_cast<float>(depth) * kRideBack * halberd::same::cos(yaw);
     }
 }
 
@@ -377,7 +377,7 @@ bool ride_lands(uint8_t* rdram, int r, int c) {
     const float before = word_float(rdram, kCurPosY), now = word_float(rdram, kPosY);
     const bool through = before >= top - kRideWindow && now <= top + kRideWindow;
     if (g_trace && through && across < 3.0f * kRideReach) {
-        const float yaw = word_float(rdram, kAngleY + 4 * cs), fx = std::sin(yaw), fz = std::cos(yaw);
+        const float yaw = word_float(rdram, kAngleY + 4 * cs), fx = halberd::same::sin(yaw), fz = halberd::same::cos(yaw);
         const float ahead = (rx - cx) * fx + (rz - cz) * fz, aside = (rx - cx) * fz - (rz - cz) * fx;
         const float px = word_float(rdram, kPosX) - word_float(rdram, kPosX + 4 * cs), pz = word_float(rdram, kPosZ) - word_float(rdram, kPosZ + 4 * cs);
         fprintf(stdout,
@@ -676,15 +676,15 @@ void ride_draw_pose(uint8_t* rdram, uint32_t dobj, const float feet[3]) {
     // Dedede's back, as the animation has it)
     const float lean = word_float(rdram, n3 + kDObjAngleX);
     const float ky = word_float(rdram, kirby + kDObjPosY), kz = word_float(rdram, kirby + kDObjPosZ);
-    const float under[3] = {word_float(rdram, kirby + kDObjPosX), ky * std::cos(lean) - kz * std::sin(lean),
-                            ky * std::sin(lean) + kz * std::cos(lean)};
+    const float under[3] = {word_float(rdram, kirby + kDObjPosX), ky * halberd::same::cos(lean) - kz * halberd::same::sin(lean),
+                            ky * halberd::same::sin(lean) + kz * halberd::same::cos(lean)};
     float off[3];
     for (uint32_t k = 0; k < 3; k++) {
         off[k] = word_float(rdram, dobj + kDObjScale + 4 * k) *
                  (word_float(rdram, n1 + kDObjPosX + 4 * k) + word_float(rdram, n2 + kDObjPosX + 4 * k) +
                   word_float(rdram, n3 + kDObjPosX + 4 * k) + under[k]);
     }
-    const float yaw = word_float(rdram, dobj + kDObjAngleY), c = std::cos(yaw), sn = std::sin(yaw);
+    const float yaw = word_float(rdram, dobj + kDObjAngleY), c = halberd::same::cos(yaw), sn = halberd::same::sin(yaw);
     const float root[3] = {feet[0] - (off[0] * c + off[2] * sn),
                            feet[1] + kKirbyMiddle * word_float(rdram, dobj + kDObjScale + 4) - off[1],
                            feet[2] - (-off[0] * sn + off[2] * c)};
@@ -826,8 +826,8 @@ bool ride_draw_on_head(uint8_t* rdram, uint32_t gobj) {
         const int below = ride_place(chain[k]);
         const float seat = g_ride[k == 0 ? person : chain[k - 1]].seat;  // (the rider at this level's)
         at[1] += seat >= 0.0f ? seat : ride_height(rdram, below >= 0 ? ride_gobj(rdram, below) : 0);
-        at[0] -= kRideBack * std::sin(yaw);
-        at[2] -= kRideBack * std::cos(yaw);
+        at[0] -= kRideBack * halberd::same::sin(yaw);
+        at[2] -= kRideBack * halberd::same::cos(yaw);
     }
     if (!std::isfinite(at[0] + at[1] + at[2])) return false;
     s.dobj = dobj;
@@ -1126,7 +1126,7 @@ bool boards_another(uint8_t* rdram, uint32_t node) {
         if (p < 0 || !playing(rdram, i) || g.k[i].ret.active || g.k[i].fresh_windows > 0) continue;
         const float x = word_float(rdram, kPosX + 4 * kSlotOf[i]), z = word_float(rdram, kPosZ + 4 * kSlotOf[i]);
         if (!std::exchange(seen[p], true)) from[p][0] = x, from[p][1] = z;
-        came[i] = std::hypot(x - from[p][0], z - from[p][1]) > kBoardsAfter;
+        came[i] = halberd::same::hypot(x - from[p][0], z - from[p][1]) > kBoardsAfter;
     }
     int by = there(0) ? on_ground(0) : -1;
     for (int i = 1; i < kPlayers && by < 0; i++) {
@@ -1185,7 +1185,7 @@ void dedede_steer() {
         if (person < 0 || person >= kPlayers) return;
         const Pad& p = g.people[person].pad;
         buttons |= p.held & ~(kDirections | kStartButton);
-        const float push = std::max(std::hypot(static_cast<float>(p.x), static_cast<float>(p.y)), (p.held & kDirections) != 0 ? 80.0f : 0.0f);
+        const float push = std::max(halberd::same::hypot(static_cast<float>(p.x), static_cast<float>(p.y)), (p.held & kDirections) != 0 ? 80.0f : 0.0f);
         if (push > most) {
             most = push;
             by = person;
@@ -1227,9 +1227,9 @@ void dedede_steer() {
 void rider_offset(uint8_t* rdram, float n, float out[3]) {
     const uint32_t root = word(rdram, word(rdram, kGObjOf) + kGObjDObj);
     const float yaw = root != 0 ? word_float(rdram, root + kDObjAngleY) : 0.0f;
-    out[0] = -std::sin(yaw) * kStackBack * n;
+    out[0] = -halberd::same::sin(yaw) * kStackBack * n;
     out[1] = kStackStep * n;
-    out[2] = -std::cos(yaw) * kStackBack * n;
+    out[2] = -halberd::same::cos(yaw) * kStackBack * n;
 }
 
 // Where the stack stands: the vehicle's Kirby, the Kirby Dedede carries,

@@ -5,24 +5,20 @@
 
 #pragma once
 
-#include <array>
 #include <cstdint>
 
+#include "online.hpp"
 #include "recomp.h"
 
 namespace halberd::online {
-
-struct StepInput {
-    uint16_t buttons = 0;
-    int8_t x = 0, y = 0;  // the stick, -127 to 127
-};
-using StepInputs = std::array<StepInput, 4>;
 
 // Whether the game gets its input step by step, the same on every PC.
 bool in_step();
 // Of the step the game is in: a player's input, and who plays (a bit each).
 StepInput step_input(int player);
 uint32_t step_players();
+// For what is to be by chance, but the same for everyone.
+uint32_t step_chance();
 
 // contSetPlayerPads: the game takes the controllers, once per update.
 void around_pads(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);

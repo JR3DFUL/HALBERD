@@ -44,6 +44,8 @@ IMPORT(void*, recomphook_get_return_ptr, (void))
 // Whether the mod is on. The mods HALBERD comes with are loaded either way,
 // so that they can be switched while the game runs.
 IMPORT(s32, halberd_mod_on, (void))
+// A number by chance: the same on every PC in Online, so for all chance.
+IMPORT(u32, halberd_random, (void))
 // How much wider than 4:3 the picture is (1 at 4:3).
 IMPORT(f32, halberd_widescreen_factor, (void))
 // The most health a Kirby has, for co-op's revivals and sharing (6).

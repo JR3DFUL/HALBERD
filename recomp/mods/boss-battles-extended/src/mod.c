@@ -70,7 +70,6 @@ extern u8 D_800E7880[];    // by slot: what kind it is
 extern GuarderRoom D_80229594_ovl18[];
 extern s32 D_8022BC94_ovl18;   // the room's rows of enemies
 extern u8 D_8022BCD0_ovl18[];  // by row: through
-u32 osGetCount(void);
 void func_800A2C80(void);
 void func_800A2D5C(void);
 void func_800A2D68(void);
@@ -132,7 +131,7 @@ static s32 make_list(void) {
         for (i = 0; i < 15; i++) n = add(n, &kGuarders[i]);
     }
     if (recomp_get_config_u32("random_order")) {
-        u32 seed = osGetCount();
+        u32 seed = halberd_random();
         for (i = n - 1; i > 0; i--) {
             s32 with;
             Fight swap;

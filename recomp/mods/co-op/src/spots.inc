@@ -291,7 +291,7 @@ void spot_make_room(uint8_t* rdram, const recomp_context* ctx) {
     const float progress = word_float(rdram, kRailProgress);
     if (still != 4 || !path_point(rdram, ctx, node, progress, base)) return;
     const auto from_him = [&](int i) {
-        return std::hypot(word_float(rdram, kPosX + 4 * kSlotOf[i]) - base[0], word_float(rdram, kPosZ + 4 * kSlotOf[i]) - base[2]);
+        return halberd::same::hypot(word_float(rdram, kPosX + 4 * kSlotOf[i]) - base[0], word_float(rdram, kPosZ + 4 * kSlotOf[i]) - base[2]);
     };
     static constexpr float kPlaces[] = {-kHisRoom, kHisRoom, -kHisRoom - kSceneWidth, kHisRoom + kSceneWidth, kHisRoom + 2.0f * kSceneWidth};
     bool taken[std::size(kPlaces)] = {};
@@ -813,13 +813,13 @@ void flyback_star_face(uint8_t* rdram, uint32_t star, const float at[3], float s
     }
     for (float& c : u) c /= std::sqrt(u2);
     const float w[3] = {d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]};  // d x u
-    const float cs = std::cos(spin), sn = std::sin(spin);
+    const float cs = halberd::same::cos(spin), sn = halberd::same::sin(spin);
     const float y[3] = {u[0] * cs + w[0] * sn, u[1] * cs + w[1] * sn, u[2] * cs + w[2] * sn};
-    const float p = std::atan2(-d[2], std::sqrt(d[0] * d[0] + d[1] * d[1]));
-    const float h = d[0] * d[0] + d[1] * d[1] > 1e-8f ? std::atan2(d[1], d[0]) : 0.0f;
-    const float cp = std::cos(p), sp = std::sin(p), ch = std::cos(h), sh = std::sin(h);
+    const float p = halberd::same::atan2(-d[2], std::sqrt(d[0] * d[0] + d[1] * d[1]));
+    const float h = d[0] * d[0] + d[1] * d[1] > 1e-8f ? halberd::same::atan2(d[1], d[0]) : 0.0f;
+    const float cp = halberd::same::cos(p), sp = halberd::same::sin(p), ch = halberd::same::cos(h), sh = halberd::same::sin(h);
     const float q[3] = {ch * y[0] + sh * y[1], -sh * y[0] + ch * y[1], y[2]};  // Rz(h)^T y
-    const float r = std::atan2(sp * q[0] + cp * q[2], q[1]);                   // (Ry(p)^T q).z, .y
+    const float r = halberd::same::atan2(sp * q[0] + cp * q[2], q[1]);                   // (Ry(p)^T q).z, .y
     word(rdram, kTurnX + 4 * star) = float_bits(r);
     word(rdram, kTurnY + 4 * star) = float_bits(p);
     word(rdram, kTurnZ + 4 * star) = float_bits(h);

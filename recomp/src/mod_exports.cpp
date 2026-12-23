@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <random>
 #include <string>
 
 #include "librecomp/helpers.hpp"
@@ -13,6 +14,7 @@
 #include "librecomp/overlays.hpp"
 
 #include "halberd.hpp"
+#include "online_sync.hpp"
 
 namespace {
 
@@ -28,6 +30,11 @@ void mod_on(uint8_t*, recomp_context* ctx, size_t mod_index) {
 
 void picture_width(uint8_t*, recomp_context* ctx) {
     ctx->f0.fl = halberd::widescreen_factor();
+}
+
+void random_number(uint8_t*, recomp_context* ctx) {
+    static std::mt19937 any{std::random_device{}()};
+    ctx->r2 = static_cast<gpr>(static_cast<int32_t>(halberd::online::in_step() ? halberd::online::step_chance() : any()));
 }
 
 void set_full_health(uint8_t*, recomp_context* ctx) {
@@ -59,6 +66,7 @@ void halberd::register_mod_exports() {
     register_ext_base_export("halberd_mod_on", mod_on);
     register_ext_base_export("halberd_option_line", option_line);
     register_ext_base_export("halberd_option_unread", option_unread);
+    register_base_export("halberd_random", random_number);
     register_base_export("halberd_widescreen_factor", picture_width);
     register_base_export("halberd_set_full_health", set_full_health);
     register_base_export("halberd_game_kirby", mod_game_kirby);

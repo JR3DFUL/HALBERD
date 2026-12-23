@@ -56,6 +56,7 @@
 #include <toml++/toml.hpp>
 
 #include "halberd.hpp"
+#include "online.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -383,7 +384,7 @@ void log_cheat(const Cheat& c) {
 // saves/<name>.before-cheats, once.
 void keep_save() {
     std::error_code ec;
-    const fs::path dir = halberd::options().data_dir / "saves";
+    const fs::path dir = halberd::online::state_dir() / "saves";
     for (const auto& entry : fs::directory_iterator(dir, ec)) {
         if (!entry.is_regular_file(ec) || entry.path().extension() != ".bin") continue;
         fs::path kept = entry.path();
@@ -414,7 +415,7 @@ std::shared_ptr<Cheat> flight_cheat() {
 }
 
 fs::path folder() {
-    return halberd::options().data_dir / "cheats";
+    return halberd::online::state_dir() / "cheats";
 }
 
 } // namespace
@@ -439,7 +440,7 @@ void halberd::cheats_load() {
     // The player's, then HALBERD's own (recomp/cheats, next to the program).
     // (<data>/patches: the folder's name before the menu had a Cheats page)
     const fs::path exe = executable_dir();
-    for (const fs::path& dir : {folder(), options().data_dir / "patches", exe / "cheats", exe / ".." / "Resources" / "cheats",
+    for (const fs::path& dir : {folder(), online::state_dir() / "patches", exe / "cheats", exe / ".." / "Resources" / "cheats",
                                 exe / ".." / "share" / "halberd-recomp" / "cheats"}) {
         for (const auto& entry : fs::directory_iterator(dir, ec)) {
             if (entry.is_regular_file(ec) && entry.path().extension() == ".toml") files.push_back(entry.path());

@@ -95,7 +95,7 @@ bool last_boss(uint8_t* rdram, uint32_t slot) {
 // are the object's axes, the third toward the boss).
 using Turn = std::array<std::array<float, 3>, 3>;
 Turn turn_of(float r, float p, float h) {
-    const float sr = std::sin(r), cr = std::cos(r), sp = std::sin(p), cp = std::cos(p), sh = std::sin(h), ch = std::cos(h);
+    const float sr = halberd::same::sin(r), cr = halberd::same::cos(r), sp = halberd::same::sin(p), cp = halberd::same::cos(p), sh = halberd::same::sin(h), ch = halberd::same::cos(h);
     return Turn{{{cp * ch, cp * sh, -sp},
                  {sr * sp * ch - cr * sh, sr * sp * sh + cr * ch, sr * cp},
                  {cr * sp * ch + sr * sh, cr * sp * sh - sr * ch, cr * cp}}};
@@ -105,7 +105,7 @@ Turn fly_turn(uint8_t* rdram, uint32_t slot) {
                    word_float(rdram, kFlyAngle[2] + 4 * slot));
 }
 void fly_angles(uint8_t* rdram, uint32_t slot, const Turn& m) {
-    const float angle[3] = {std::atan2(m[1][2], m[2][2]), std::asin(std::clamp(-m[0][2], -1.0f, 1.0f)), std::atan2(m[0][1], m[0][0])};
+    const float angle[3] = {halberd::same::atan2(m[1][2], m[2][2]), halberd::same::asin(std::clamp(-m[0][2], -1.0f, 1.0f)), halberd::same::atan2(m[0][1], m[0][0])};
     for (int k = 0; k < 3; k++) {
         if (!std::isfinite(angle[k])) return;
     }

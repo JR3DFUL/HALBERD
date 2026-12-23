@@ -273,6 +273,8 @@ add_executable(halberd-recomp
     src/menu_widescreen.cpp
     src/path_trace_capture.cpp
     src/input.cpp
+    src/online.cpp
+    src/online_net.cpp
     src/online_sync.cpp
     src/input_script.cpp
     src/test_aids.cpp
@@ -393,7 +395,7 @@ target_include_directories(halberd-recomp PRIVATE
 )
 
 if (NOT (MSVC AND NOT HALBERD_CLANG_CL))
-    target_compile_options(halberd-recomp PRIVATE -fno-strict-aliasing)
+    target_compile_options(halberd-recomp PRIVATE -fno-strict-aliasing -ffp-contract=off)  # (same_math.hpp)
 endif()
 
 # librecomp's RSP vector unit (rsp_vu_impl.hpp, used by the recompiled
@@ -450,6 +452,7 @@ if (WIN32)
     # package's lib/x64 on the library path (SDL2main is never pulled in:
     # SDL_MAIN_HANDLED, console main()).
     target_link_directories(halberd-recomp PRIVATE "${HALBERD_RT64_SDL2_WIN}/lib/x64")
+    target_link_libraries(halberd-recomp PRIVATE ws2_32)  # (Online)
     # The DLLs the executable loads at start: SDL2 and RT64's shader
     # compiler (dxcompiler.dll, which loads dxil.dll), next to the .exe.
     set(HALBERD_WIN_RUNTIME_DLLS

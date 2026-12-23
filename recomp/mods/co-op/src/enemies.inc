@@ -323,7 +323,7 @@ void update_targets(uint8_t* rdram) {
                 const uint32_t k = kSlotOf[i];
                 const float dx = word_float(rdram, kPosX + 4 * k) - word_float(rdram, kPosX + 4 * s);
                 const float dz = word_float(rdram, kPosZ + 4 * k) - word_float(rdram, kPosZ + 4 * s);
-                const float d = std::atan2(dx, dz) - word_float(rdram, kAngleY + 4 * s);
+                const float d = halberd::same::atan2(dx, dz) - word_float(rdram, kAngleY + 4 * s);
                 snprintf(item, sizeof(item), " %c%d %.0f", i == 0 ? 'L' : 'P', i == 0 ? 1 : g.k[i].person + 1,
                          std::fabs(std::remainder(d, 6.2831853f)) * 57.29578f);
                 line += item;
@@ -1770,13 +1770,13 @@ void around_last_boss_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t*
     };
     // Toward the middle, and as it stands with none (across the boss from each other).
     const auto toward = [&](Way& now, Way want, float most) {
-        const float angle = std::acos(std::clamp(dot(now, want), -1.0f, 1.0f));
+        const float angle = halberd::same::acos(std::clamp(dot(now, want), -1.0f, 1.0f));
         if (angle <= most) {
             now = want;
             return;
         }
         if (!square(want, now)) return;
-        for (int c = 0; c < 3; c++) now[c] = now[c] * std::cos(most) + want[c] * std::sin(most);
+        for (int c = 0; c < 3; c++) now[c] = now[c] * halberd::same::cos(most) + want[c] * halberd::same::sin(most);
         unit(now);
     };
     const bool middle = unit(ahead) && square(up, ahead);
@@ -1801,7 +1801,7 @@ void around_last_boss_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t*
     const Way& y = cam.up;
     const Way x = {y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]};
     const float distance = word_float(rdram, kDistance), picture = word_float(rdram, kPicture);
-    const float own = std::tan(picture * 0.5f * kRad);  // half its height, per unit of depth
+    const float own = halberd::same::tan(picture * 0.5f * kRad);  // half its height, per unit of depth
     const auto reach = [&](int p) {  // half the height a player needs, in units
         const Way& at = cam.turn[p][2];
         return std::max((kRound * std::fabs(dot(at, x)) + kRoomX) / kWide, kRound * std::fabs(dot(at, y)) + kRoomY);
@@ -1829,7 +1829,7 @@ void around_last_boss_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t*
     const uint16_t held = pad;
     pad = static_cast<uint16_t>((held & ~kSteer) | steer);
     word(rdram, kDistance) = float_bits(distance + cam.back);
-    word(rdram, kPicture) = float_bits(2.0f * std::atan(own + cam.wider) / kRad);
+    word(rdram, kPicture) = float_bits(2.0f * halberd::same::atan(own + cam.wider) / kRad);
     original(rdram, ctx);
     word(rdram, kDistance) = float_bits(word_float(rdram, kDistance) - cam.back);  // (the game moves it when the fight is won)
     word(rdram, kPicture) = float_bits(picture);
@@ -1918,8 +1918,8 @@ bool ring_frame(uint8_t* rdram, const recomp_context* ctx) {
         if (count != 0) g_ring.weight[p] = std::clamp(g_ring.weight[p] + (in[p] ? 1.0f : -1.0f) / kRingJoin, 0.0f, 1.0f);
         const float w = g_ring.weight[p];
         sum += w;
-        x += w * std::cos(2.0f * kPi * g_ring.last[p]);
-        z += w * std::sin(2.0f * kPi * g_ring.last[p]);
+        x += w * halberd::same::cos(2.0f * kPi * g_ring.last[p]);
+        z += w * halberd::same::sin(2.0f * kPi * g_ring.last[p]);
         along += w * moved[p];
         height += w * g_ring.pos[p][1];
     }
@@ -1929,7 +1929,7 @@ bool ring_frame(uint8_t* rdram, const recomp_context* ctx) {
     }
     g_ring.at += along / sum;
     const float clear = std::min(1.0f, std::sqrt(x * x + z * z) / sum / 0.3f);  // how clear their middle is
-    const float off = ring_way(g_ring.at, std::atan2(z, x) / (2.0f * kPi));
+    const float off = ring_way(g_ring.at, halberd::same::atan2(z, x) / (2.0f * kPi));
     g_ring.at += std::clamp(off * 0.1f, -kRingTurn, kRingTurn) * clear;
     g_ring.at -= std::floor(g_ring.at);
     if (!path_point(rdram, ctx, node, g_ring.at, g_ring.point)) {
@@ -1952,7 +1952,7 @@ void ring_fit(uint8_t* rdram, uint32_t state) {
     if (!(n > 1.0f) || !(distance > 1.0f) || !(picture > 1.0f)) return;
     look[0] /= n;
     look[1] /= n;
-    const float own = std::tan(picture * 0.5f * kRad) * kWide;  // half its width, per unit of depth
+    const float own = halberd::same::tan(picture * 0.5f * kRad) * kWide;  // half its width, per unit of depth
     float needed = distance, width = own, deep[kPlayers], side[kPlayers], weight[kPlayers];
     for (int p = 0; p < kPlayers; p++) {
         const float dx = g_ring.pos[p][0] - g_ring.point[0], dz = g_ring.pos[p][2] - g_ring.point[2];
@@ -1969,7 +1969,7 @@ void ring_fit(uint8_t* rdram, uint32_t state) {
     g_ring.back += (needed - distance - g_ring.back) * kRingEase;
     g_ring.wider += (std::min(width, 0.9f) - own - g_ring.wider) * kRingEase;
     word(rdram, state + 0xC) = float_bits(distance + g_ring.back);
-    word(rdram, state + 0x10) = float_bits(2.0f * std::atan((own + g_ring.wider) / kWide) / kRad);
+    word(rdram, state + 0x10) = float_bits(2.0f * halberd::same::atan((own + g_ring.wider) / kWide) / kRad);
 }
 
 // func_800FA438(slot, state): the camera's settings from the followed slot's

@@ -33,6 +33,7 @@
 #include "asset_dump.hpp"
 #include "asset_packs.hpp"
 #include "halberd.hpp"
+#include "online.hpp"
 #include "settings.hpp"
 #include "shader_filters.hpp"
 
@@ -46,6 +47,7 @@ std::atomic<bool> g_typing{false};      // a text box has the keyboard (present 
 std::atomic<bool> g_clipboard_wanted{false};  // "Paste": the main thread reads it (menu_main_thread)
 std::mutex g_clipboard_mutex;
 std::optional<std::string> g_clipboard;
+std::optional<std::string> g_to_clipboard;  // "Copy": likewise
 std::string g_portable_problem;
 std::atomic<uint32_t> g_changes{0};
 std::atomic<int> g_fullscreen_request{-1};  // -1 none, 0 windowed, 1 fullscreen
@@ -1807,6 +1809,103 @@ void reset_settings(halberd::Settings& s) {
     if (s.fullscreen != now.fullscreen) g_fullscreen_request.store(s.fullscreen ? 1 : 0);
 }
 
+// Who is in the room.
+void people_rows(const halberd::online::View& v) {
+    if (Rows rows{"##people"}) {
+        for (int p = 0; p < halberd::online::kPeople; p++) {
+            const halberd::online::Person& who = v.people[p];
+            row(("Player " + std::to_string(p + 1)).c_str());
+            ImGui::AlignTextToFramePadding();
+            if (!who.here) {
+                ImGui::TextDisabled("%s", who.name.empty() ? "-" : (who.name + " (Left)").c_str());
+                continue;
+            }
+            std::string text = who.name;
+            if (p == v.me) text += " (You)";
+            else if (p == 0) text += " (Host)";
+            if (p != 0) text += "   " + std::to_string(who.ping) + " ms";
+            ImGui::TextUnformatted(text.c_str());
+        }
+    }
+}
+
+void page_online(halberd::Settings& s) {
+    namespace online = halberd::online;
+    using online::Place;
+    const online::View v = online::view();
+    static char code[24] = "";
+    if (v.place == Place::None || v.place == Place::Joining || v.place == Place::Opening) {
+        const bool busy = v.place != Place::None;
+        hint("Co-Op over the internet, on one screen like at home. Everyone needs the same version of HALBERD.");
+        if (std::string pasted; halberd::menu_take_clipboard(pasted)) {
+            pasted.erase(std::remove_if(pasted.begin(), pasted.end(), [](unsigned char c) { return std::isspace(c) != 0; }), pasted.end());
+            snprintf(code, sizeof(code), "%s", pasted.c_str());
+        }
+        ImGui::BeginDisabled(busy);
+        if (Rows rows{"##online"}) {
+            row("Name");
+            char name[17];
+            snprintf(name, sizeof(name), "%s", s.online_name.c_str());
+            if (ImGui::InputTextWithHint("##name", "Kirby", name, sizeof(name))) s.online_name = name;
+            row("Room Code");
+            const float paste = ImGui::CalcTextSize("Paste").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x;
+            ImGui::SetNextItemWidth(-paste);
+            ImGui::InputTextWithHint("##code", "XXXX-XXXX-XXXX", code, sizeof(code), ImGuiInputTextFlags_CharsUppercase);
+            ImGui::SameLine();
+            if (ImGui::Button("Paste")) g_clipboard_wanted.store(true);
+            problem_line(v.problem);
+        }
+        ImGui::Spacing();
+        if (ImGui::Button("Host a Room")) online::host_room(s.online_name);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(code[0] == '\0');
+        if (ImGui::Button("Join")) online::join_room(code, s.online_name);
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
+        if (busy) {
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) online::leave();
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("%s", v.place == Place::Opening ? "Opening the room..." : "Joining...");
+        }
+        return;
+    }
+    if (v.host && v.place == Place::Room) {
+        if (Rows rows{"##room"}) {
+            row("Room Code");
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(v.code.c_str());
+            ImGui::SameLine();
+            if (ImGui::Button("Copy")) {
+                std::lock_guard lock{g_clipboard_mutex};
+                g_to_clipboard = v.code;
+            }
+        }
+        hint("It holds your address on the internet: give it to friends only.");
+    }
+    people_rows(v);
+    if (!v.note.empty()) hint(v.note.c_str());
+    if (v.place == Place::Room) {
+        hint(v.host ? "HALBERD starts again for everyone, with your save, mods and cheats." : "The game starts when the host starts it. Your own save stays as it is.");
+    }
+    ImGui::Spacing();
+    ImGui::BeginDisabled(v.place == Place::Starting);
+    if (v.host) {
+        ImGui::BeginDisabled(v.people_here < 2);
+        if (ImGui::Button(v.place == Place::Playing ? "Start Again" : "Start")) online::start();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+    }
+    if (ImGui::Button(v.host ? "Close Room" : "Leave")) online::leave();
+    ImGui::EndDisabled();
+    if (v.place == Place::Starting) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Starting...");
+    }
+}
+
 void page_general(halberd::Settings& s) {
     page_audio(s);
     section("Japanese Version");
@@ -1940,6 +2039,18 @@ void draw_fps(float font) {
     dl->AddText(f, big, ImVec2(p0.x + pad, p0.y + pad), ImGui::GetColorU32(kStarLight), main_text);
 }
 
+// Online: who the game waits for.
+void draw_waiting(float font, const std::string& name) {
+    const std::string text = "Waiting for " + name + "...";
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const ImVec2 size = ImGui::GetFont()->CalcTextSizeA(font, FLT_MAX, 0.0f, text.c_str());
+    const float pad = font * 0.4f;
+    const ImVec2 at((ImGui::GetIO().DisplaySize.x - size.x) * 0.5f, font * 1.2f);
+    dl->AddRectFilled(ImVec2(at.x - pad, at.y - pad), ImVec2(at.x + size.x + pad, at.y + size.y + pad),
+                      ImGui::GetColorU32(alpha(kPlum, 0.85f)), font * 0.3f);
+    dl->AddText(ImGui::GetFont(), font, at, ImGui::GetColorU32(kStarLight), text.c_str());
+}
+
 // ------------------------------------------------------------ frame
 
 struct FrameState {
@@ -1959,7 +2070,7 @@ struct FrameState {
 };
 FrameState g_frame;
 
-constexpr int kTabCount = 6;
+constexpr int kTabCount = 7;
 
 void save_if_changed() {
     std::string why;
@@ -1997,6 +2108,7 @@ bool halberd::menu_open() {
 // A changed setting is only seen in a new picture, so the game goes on for
 // kChangeUpdates after each change.
 void halberd::menu_hold_game() {
+    if (online::in_session()) return;  // (the others would wait too)
     constexpr int kChangeUpdates = 4;
     static int go_on = 0;
     static uint32_t seen = 0;
@@ -2163,6 +2275,12 @@ bool halberd::menu_take_window_size_request(int& width, int& height) {
 }
 
 void halberd::menu_main_thread() {
+    std::optional<std::string> copy;
+    {
+        std::lock_guard lock{g_clipboard_mutex};
+        copy.swap(g_to_clipboard);
+    }
+    if (copy) SDL_SetClipboardText(copy->c_str());
     if (!g_clipboard_wanted.exchange(false)) return;
     char* text = SDL_GetClipboardText();
     std::lock_guard lock{g_clipboard_mutex};
@@ -2234,7 +2352,8 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         save_if_changed();
     }
     const bool show_fps = settings().show_fps;
-    if (!open && !show_fps) {
+    const std::string waiting_for = online::in_session() ? online::view().waiting_for : "";
+    if (!open && !show_fps && waiting_for.empty()) {
         return nullptr;
     }
     ImGuiIO& io = ImGui::GetIO();
@@ -2293,6 +2412,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
     if (show_fps) {
         draw_fps(font);
     }
+    if (!waiting_for.empty()) draw_waiting(font, waiting_for);
     if (!open) {
         ImGui::Render();
         return ImGui::GetDrawData();
@@ -2333,7 +2453,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1) || (!typing && ImGui::IsKeyPressed(ImGuiKey_S))) {
             g_frame.requested_tab = (g_frame.tab + 1) % kTabCount;
         }
-        static const char* const kTabs[kTabCount] = {"Display", "Mods", "Cheats", "Assets", "Controls", "General"};
+        static const char* const kTabs[kTabCount] = {"Display", "Mods", "Cheats", "Assets", "Controls", "Online", "General"};
         halberd::Settings& s = settings_for_menu();
         take_caught(s);
         if (static halberd::Settings shown = s; !(shown == s)) {
@@ -2354,10 +2474,16 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
                     keep_place();
                     switch (i) {
                         case 0: page_display(s); break;
-                        case 1: page_mods(); break;
-                        case 2: page_cheats(); break;
+                        case 1:
+                        case 2:
+                            if (halberd::online::in_session()) hint("They stay as they are while you play online.");
+                            ImGui::BeginDisabled(halberd::online::in_session());
+                            i == 1 ? page_mods() : page_cheats();
+                            ImGui::EndDisabled();
+                            break;
                         case 3: page_assets(); break;
                         case 4: page_controls(s); break;
+                        case 5: page_online(s); break;
                         default: page_general(s); break;
                     }
                     ImGui::EndChild();

@@ -1,0 +1,1063 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// halberd-recomp: Online. Everyone's PC runs the whole game, and they send each
+// other only what is pressed: the game does the same with the same input
+// (online_sync.cpp), so all see the same one, with Co-Op's one screen.
+//
+//   - A room: the host's PC answers on a UDP port, the others find it by the
+//     room's code (online_net.cpp). They only talk to the host, which passes on.
+//   - start(): the host sends its save, which of the mods that come with HALBERD
+//     and which cheats are on, and their options. Then every HALBERD starts
+//     again, as the game has to be the same from its first update on. The
+//     guests keep what they were sent apart (data folder/online), so nothing of
+//     theirs changes; only the host's save goes on.
+//   - Playing: the input a PC reads now is for a few updates later (`delay`), so
+//     that it is there in time. Each packet has all the other does not have yet,
+//     so a lost one costs nothing but time. A game that lacks someone's input
+//     waits for it. Who makes others wait gives their own input later from then on.
+//   - Someone who is gone (they say so, or are silent for long) is one who
+//     presses nothing: the host decides from which update on, for everyone.
+
+#include "online.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <sstream>
+#include <thread>
+#include <utility>
+
+#include "halberd.hpp"
+#include "online_net.hpp"
+#include "settings.hpp"
+
+namespace fs = std::filesystem;
+
+namespace halberd::online {
+namespace {
+
+using Clock = std::chrono::steady_clock;
+using Bytes = std::vector<uint8_t>;
+
+constexpr uint32_t kMagic = 0x484F4231;  // "HOB1": the last one goes up when what is sent changes
+constexpr const char* kCoOp = "halberd_co_op";
+constexpr size_t kPartSize = 1000, kMostParts = 1024;
+constexpr size_t kMostInputs = 48;  // of a player in one packet
+constexpr uint32_t kCheckEvery = 32;
+
+double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+uint32_t now_ms() { return static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count()); }
+
+// ---------------------------------------------------------------- packets
+
+enum class Type : uint8_t { Join = 1, Welcome, Refuse, Room, Ping, Pong, Part, Need, Go, Input, Bye };
+
+struct Writer {
+    Bytes data;
+    Writer(Type type, uint64_t token) {
+        u32(kMagic);
+        u8(static_cast<uint8_t>(type));
+        u64(token);
+    }
+    void u8(uint32_t v) { data.push_back(static_cast<uint8_t>(v)); }
+    void u16(uint32_t v) { u8(v >> 8), u8(v); }
+    void u32(uint32_t v) { u16(v >> 16), u16(v); }
+    void u64(uint64_t v) { u32(static_cast<uint32_t>(v >> 32)), u32(static_cast<uint32_t>(v)); }
+    void text(const std::string& s) {
+        const size_t n = std::min<size_t>(s.size(), 255);
+        u8(static_cast<uint32_t>(n));
+        data.insert(data.end(), s.begin(), s.begin() + static_cast<std::ptrdiff_t>(n));
+    }
+};
+struct Reader {
+    const Bytes& data;
+    size_t at = 0;
+    bool ok = true;
+    explicit Reader(const Bytes& d) : data(d) {}
+    uint32_t u8() {
+        if (at >= data.size()) return ok = false, 0;
+        return data[at++];
+    }
+    uint32_t u16() { const uint32_t a = u8(); return a << 8 | u8(); }
+    uint32_t u32() { const uint32_t a = u16(); return a << 16 | u16(); }
+    uint64_t u64() { const uint64_t a = u32(); return a << 32 | u32(); }
+    std::string text() {
+        const size_t n = u8();
+        if (at + n > data.size()) return ok = false, "";
+        std::string s(data.begin() + static_cast<std::ptrdiff_t>(at), data.begin() + static_cast<std::ptrdiff_t>(at + n));
+        at += n;
+        return s;
+    }
+};
+
+// Letters, digits and such only: names are shown on others' PCs.
+std::string clean(const std::string& name) {
+    std::string out;
+    for (const unsigned char c : name) {
+        if (c >= 0x20 && c < 0x7F && out.size() < 16) out += static_cast<char>(c);
+    }
+    while (!out.empty() && out.back() == ' ') out.pop_back();
+    out.erase(0, std::min(out.find_first_not_of(' '), out.size()));
+    return out.empty() ? "Kirby" : out;
+}
+
+// ---------------------------------------------------------------- the game that is sent
+//
+// Names and values, one after the other: "mod:<id>", "cheat:<id>",
+// "value:<id>", "file:<path in the data folder>", and a few of its own.
+
+struct Pack {
+    std::vector<std::pair<std::string, std::string>> all;
+    const std::string* find(const std::string& key) const {
+        for (const auto& [k, v] : all) {
+            if (k == key) return &v;
+        }
+        return nullptr;
+    }
+    std::string get(const std::string& key) const {
+        const std::string* v = find(key);
+        return v != nullptr ? *v : "";
+    }
+    void set(const std::string& key, const std::string& value) {
+        for (auto& [k, v] : all) {
+            if (k == key) {
+                v = value;
+                return;
+            }
+        }
+        all.emplace_back(key, value);
+    }
+};
+
+void put(Bytes& out, const std::string& s) {
+    for (int i = 3; i >= 0; i--) out.push_back(static_cast<uint8_t>(s.size() >> (8 * i)));
+    out.insert(out.end(), s.begin(), s.end());
+}
+Bytes to_bytes(const Pack& p) {
+    Bytes out;
+    for (const auto& [k, v] : p.all) put(out, k), put(out, v);
+    return out;
+}
+bool from_bytes(const Bytes& in, Pack& p) {
+    size_t at = 0;
+    auto take = [&](std::string& s) {
+        if (in.size() - at < 4) return false;
+        const size_t n = size_t(in[at]) << 24 | size_t(in[at + 1]) << 16 | size_t(in[at + 2]) << 8 | in[at + 3];
+        at += 4;
+        if (n > in.size() - at) return false;
+        s.assign(in.begin() + static_cast<std::ptrdiff_t>(at), in.begin() + static_cast<std::ptrdiff_t>(at + n));
+        at += n;
+        return true;
+    };
+    while (at < in.size()) {
+        std::string k, v;
+        if (!take(k) || !take(v)) return false;
+        p.all.emplace_back(std::move(k), std::move(v));
+    }
+    return true;
+}
+
+std::string read_file(const fs::path& path) {
+    std::ifstream f(path, std::ios::binary);
+    std::stringstream s;
+    s << f.rdbuf();
+    return s.str();
+}
+bool write_file(const fs::path& path, const void* data, size_t size) {
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    f.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+    f.close();
+    return f.good();
+}
+
+// (By player: two HALBERDs on one PC may share the data folder.)
+fs::path online_dir(int player) { return options().data_dir / "online" / ("player-" + std::to_string(player + 1)); }
+std::string save_name() { return "saves/" + std::string(reinterpret_cast<const char*>(kGameId)) + ".bin"; }
+
+// Only these are taken from a host: folder, one more at most, plain name.
+bool good_path(const std::string& path) {
+    if (path == save_name()) return true;
+    if (path.size() > 200 || path.find("..") != std::string::npos) return false;
+    for (const unsigned char c : path) {
+        if (!(std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '/' || c == ' ')) return false;
+    }
+    auto is = [&](const char* folder, const char* end, int slashes) {
+        return path.rfind(folder, 0) == 0 && path.size() > std::strlen(folder) + std::strlen(end) && path.ends_with(end) &&
+               std::count(path.begin(), path.end(), '/') == slashes;
+    };
+    return is("mod_config/", ".json", 1) || is("cheats/", ".toml", 1) || is("mods/", ".txt", 2);
+}
+
+Pack make_pack() {
+    Pack p;
+    const fs::path own = options().data_dir;
+    auto file = [&](const fs::path& path, const std::string& name) {
+        std::error_code ec;
+        if (!fs::is_regular_file(path, ec) || fs::file_size(path, ec) > (256u << 10) || !good_path(name)) return;
+        p.set("file:" + name, read_file(path));
+    };
+    file(own / save_name(), save_name());
+    for (const ModInfo& m : mods_list()) {
+        if (!m.included) continue;
+        p.set("mod:" + m.id, m.id == kCoOp || mod_enabled(m.id) ? "1" : "0");
+        file(own / "mod_config" / (m.id + ".json"), "mod_config/" + m.id + ".json");
+    }
+    std::error_code ec;
+    for (const auto& folder : fs::directory_iterator(own / "mods", ec)) {  // (changed Kirby colors)
+        if (!folder.is_directory(ec)) continue;
+        for (const auto& f : fs::directory_iterator(folder.path(), ec)) {
+            if (f.path().extension() == ".txt") file(f.path(), "mods/" + folder.path().filename().string() + "/" + f.path().filename().string());
+        }
+    }
+    for (const CheatInfo& c : cheats_list()) {
+        if (!c.enabled) continue;
+        p.set("cheat:" + c.id, "1");
+        if (c.needs_value) p.set("value:" + c.id, std::to_string(c.value));
+        const std::string name = c.id.substr(0, c.id.find('/'));
+        file(own / "cheats" / (name + ".toml"), "cheats/" + name + ".toml");
+    }
+    return p;
+}
+
+// ---------------------------------------------------------------- the state
+
+struct Link {  // a PC this one talks to: the host's three guests, a guest's host
+    Address address;
+    std::string name;
+    uint32_t nonce = 0;  // the guest's own number: a second Join of the same one
+    float wide = 1.0f;
+    int ping = 0;
+    Clock::time_point heard = Clock::now(), pinged{}, sent{};
+    bool known = false;  // the address is
+    size_t need = 0;     // parts it has
+    bool full = false;   // all of them
+    std::array<uint32_t, kPeople> has{};   // how many inputs of each it has
+    std::array<uint16_t, kPeople> late{};  // how many updates it waited for each
+};
+
+struct State {
+    std::mutex mutex;
+    Place place = Place::None;
+    bool host = false;
+    int me = 0;
+    std::string name, code, problem, note;
+    uint16_t key = 0;
+    uint64_t token = 0;
+    uint32_t nonce = 0;
+    std::array<Person, kPeople> people;
+    std::array<Link, kPeople> links;  // the host's by player; a guest's is [0]
+    Clock::time_point since = Clock::now();
+
+    // Starting
+    Bytes pack;                 // the host's
+    std::vector<Bytes> parts;   // a guest's, as they come
+    size_t have_parts = 0, size = 0;
+    Clock::time_point go{};     // the host said Go from then on
+    bool gone = false;          // on the way to the next HALBERD
+
+    // Playing
+    std::array<std::vector<StepInput>, kPeople> inputs;
+    std::array<bool, kPeople> left{};  // the host: gives their input itself
+    std::array<uint16_t, kPeople> late{};
+    uint32_t step = 0, delay = 3, least_delay = 2;
+    uint16_t made_late = 0, made_late_before = 0;  // how many updates others waited for this one
+    int calm = 0;
+    int waiting = -1;
+    Clock::time_point waiting_since{};
+    bool changed = false;      // own input since the last packet
+    std::array<uint32_t, 64> sums{};
+    uint32_t summed = 0;       // steps, of the last one
+    std::array<std::pair<uint32_t, uint32_t>, kPeople> their_sum{};
+    bool apart = false;
+    bool alone = false;        // a guest whose host is gone
+};
+State g;
+std::unique_ptr<Socket> g_socket;  // the thread's
+std::thread g_thread;
+std::atomic<bool> g_stop{false};
+
+// The session this HALBERD was started for.
+struct Session {
+    bool on = false, host = false;
+    int me = 0;
+    uint32_t players = 0;
+    float wide = 1.0f;
+    uint32_t seed = 0;
+    Pack pack;
+};
+Session g_session;
+
+std::mt19937_64& chance() {
+    static std::mt19937_64 r{(uint64_t(std::random_device{}()) << 32) ^ std::random_device{}()};
+    return r;
+}
+
+void say(const std::string& what) {
+    fprintf(stdout, "[halberd] online: %s\n", what.c_str());
+    fflush(stdout);
+}
+
+bool playing() { return g.place == Place::Playing; }
+
+template <class F>
+void for_links(F&& f) {  // (locked) those there are: player, link
+    for (int p = 0; p < kPeople; p++) {
+        if (g.host ? (p != 0 && g.people[p].here) : p == 0) f(p, g.links[p]);
+    }
+}
+
+void fill_people(Writer& w) {
+    for (const Person& p : g.people) {
+        w.u8(p.here ? 1 : 0);
+        w.text(p.name);
+        w.u16(static_cast<uint32_t>(std::clamp(p.ping, 0, 9999)));
+    }
+}
+
+void drop(int p, const char* why) {  // (locked) the host: someone is gone
+    if (!g.people[p].here) return;
+    g.people[p].here = false;
+    say(g.people[p].name + " " + why);
+    if (playing()) {
+        g.left[p] = true;
+        g.note = g.people[p].name + " left.";
+    } else {
+        g.people[p] = {};
+        g.links[p] = {};
+    }
+}
+
+void lost_host(const char* why) {  // (locked) a guest
+    say(why);
+    if (playing()) {
+        if (g.alone) return;
+        g.alone = true;
+        for (int p = 0; p < kPeople; p++) g.people[p].here = p == g.me;
+        g.note = "The host left. This game is not saved.";
+    } else {
+        g.place = Place::None;
+        g.problem = why;
+    }
+}
+
+// ---------------------------------------------------------------- what comes in
+
+void take_inputs(Reader& r, Link& link, int from) {  // (locked)
+    for (int p = 0; p < kPeople; p++) link.has[p] = std::max(link.has[p], r.u32());
+    for (int p = 0; p < kPeople; p++) link.late[p] = static_cast<uint16_t>(r.u16());
+    const uint16_t made_late = static_cast<uint16_t>(r.u16());
+    const uint32_t sum_step = r.u32(), sum = r.u32();
+    if (!r.ok) return;
+    if (!g.host) g.made_late = made_late;
+    if (g.host && sum_step != 0) g.their_sum[from] = {sum_step, sum};
+    for (int k = static_cast<int>(r.u8()); k > 0 && r.ok; k--) {
+        const uint32_t p = r.u8(), first = r.u32(), n = r.u8();
+        for (uint32_t i = 0; i < n; i++) {
+            StepInput in;
+            in.buttons = static_cast<uint16_t>(r.u16());
+            in.x = static_cast<int8_t>(std::clamp<int>(static_cast<int8_t>(r.u8()), -80, 80));
+            in.y = static_cast<int8_t>(std::clamp<int>(static_cast<int8_t>(r.u8()), -80, 80));
+            in.here = r.u8() != 0;
+            // (A guest only speaks for itself; the host for everyone but this one.)
+            if (!r.ok || p >= kPeople || (g.host ? int(p) != from || g.left[p] : int(p) == g.me)) continue;
+            if (first + i == g.inputs[p].size()) g.inputs[p].push_back(in);
+        }
+    }
+}
+
+void refuse(const Address& to, const std::string& why) {
+    Writer w(Type::Refuse, 0);
+    w.text(why);
+    g_socket->send(to, w.data);
+}
+
+void take_join(Reader& r, const Address& from) {  // (locked) the host
+    const uint32_t key = r.u16(), nonce = r.u32();
+    const std::string version = r.text(), name = clean(r.text());
+    const float wide = static_cast<float>(r.u16()) / 1000.0f;
+    if (!r.ok || key != g.key || (g.place != Place::Room && g.place != Place::Starting && g.place != Place::Playing)) return;
+    int at = -1;
+    for (int p = 1; p < kPeople; p++) {
+        if (g.people[p].here && g.links[p].nonce == nonce) at = p;
+    }
+    if (at < 0) {
+        if (version != kVersion) return refuse(from, "The host has HALBERD " + std::string(kVersion) + ".");
+        if (g.place != Place::Room) return refuse(from, "They are playing already.");
+        for (int p = 1; p < kPeople && at < 0; p++) {
+            if (!g.people[p].here) at = p;
+        }
+        if (at < 0) return refuse(from, "The room is full.");
+        g.links[at] = {};
+        g.links[at].nonce = nonce;
+        g.people[at] = {name, 0, true};
+        say(name + " joined");
+    }
+    Link& l = g.links[at];
+    l.address = from;
+    l.known = true;
+    l.heard = Clock::now();
+    l.name = name;
+    l.wide = std::clamp(std::isfinite(wide) ? wide : 1.0f, 1.0f, 4.0f);
+    Writer w(Type::Welcome, g.token);
+    w.u8(static_cast<uint32_t>(at));
+    fill_people(w);
+    g_socket->send(from, w.data);
+}
+
+void take_people(Reader& r) {
+    std::array<Person, kPeople> people;
+    for (Person& p : people) {
+        p.here = r.u8() != 0;
+        p.name = clean(r.text());
+        p.ping = static_cast<int>(r.u16());
+        if (!p.here && !playing()) p.name.clear();
+    }
+    if (!r.ok) return;
+    if (playing()) {
+        for (int p = 0; p < kPeople; p++) {
+            if (g.people[p].here && !people[p].here) g.note = g.people[p].name + " left.";
+        }
+    }
+    g.people = people;
+}
+
+void take(const Address& from, const Bytes& data) {
+    Reader r(data);
+    if (r.u32() != kMagic) return;
+    const Type type = static_cast<Type>(r.u8());
+    const uint64_t token = r.u64();
+    if (!r.ok) return;
+    std::lock_guard lock{g.mutex};
+    if (type == Type::Join) {
+        if (g.host) take_join(r, from);
+        return;
+    }
+    if (g.place == Place::Joining) {
+        if (type == Type::Refuse) {
+            std::string why = r.text();
+            why.erase(std::remove_if(why.begin(), why.end(), [](unsigned char c) { return c < 0x20 || c >= 0x7F; }), why.end());
+            g.problem = why;
+            g.place = Place::None;
+        } else if (type == Type::Welcome) {
+            const int me = static_cast<int>(r.u8());
+            if (me < 1 || me >= kPeople) return;
+            g.me = me;
+            g.token = token;
+            g.links[0].address = from;
+            g.links[0].known = true;
+            g.links[0].heard = Clock::now();
+            take_people(r);
+            g.place = Place::Room;
+            say("in the room");
+        }
+        return;
+    }
+    if (g.place == Place::None || token != g.token) return;
+    int who = -1;
+    if (g.host) {
+        // After the game started a guest's port may be another one: it says who it is.
+        if (type == Type::Input) {
+            who = static_cast<int>(r.u8());
+            if (who < 1 || who >= kPeople || !g.people[who].here) return;
+            g.links[who].address = from;
+            g.links[who].known = true;
+        } else {
+            for_links([&](int p, Link& l) { if (l.known && l.address == from) who = p; });
+        }
+    } else {
+        if (type == Type::Input) r.u8();
+        if (from == g.links[0].address) who = 0;
+    }
+    if (who < 0) return;
+    Link& l = g.links[who];
+    l.heard = Clock::now();
+    switch (type) {
+        case Type::Room:
+            if (!g.host) take_people(r);
+            break;
+        case Type::Ping: {
+            Writer w(Type::Pong, g.token);
+            w.u32(r.u32());
+            g_socket->send(from, w.data);
+            break;
+        }
+        case Type::Pong: {
+            const int ping = static_cast<int>(now_ms() - r.u32());
+            if (!r.ok || ping < 0 || ping > 5000) break;
+            l.ping = l.ping == 0 ? ping : (l.ping * 3 + ping) / 4;
+            if (g.host) g.people[who].ping = l.ping;
+            break;
+        }
+        case Type::Part: {
+            const uint32_t size = r.u32(), index = r.u32();
+            const size_t count = (size + kPartSize - 1) / kPartSize;
+            if (g.host || !r.ok || size == 0 || count > kMostParts || index >= count) break;
+            if (g.size != size || g.parts.size() != count) {
+                g.size = size;
+                g.parts.assign(count, {});
+                g.have_parts = 0;
+            }
+            if (g.place == Place::Room) g.place = Place::Starting, g.since = Clock::now();
+            g.parts[index].assign(data.begin() + static_cast<std::ptrdiff_t>(r.at), data.end());
+            while (g.have_parts < count && !g.parts[g.have_parts].empty()) g.have_parts++;
+            break;
+        }
+        case Type::Need:
+            if (g.host) {
+                l.need = std::max<size_t>(l.need, r.u32());
+                l.full = l.full || r.u8() != 0;
+            }
+            break;
+        case Type::Go:
+            if (!g.host && g.size != 0 && g.have_parts == g.parts.size() && g.go == Clock::time_point{}) g.go = Clock::now();
+            break;
+        case Type::Input:
+            if (playing()) take_inputs(r, l, who);
+            break;
+        case Type::Bye:
+            if (g.host) drop(who, "left");
+            else lost_host("The host closed the room.");
+            break;
+        default: break;
+    }
+}
+
+// ---------------------------------------------------------------- what goes out
+
+void send_inputs(int to, Link& l) {  // (locked) all the other one lacks
+    Writer w(Type::Input, g.token);
+    w.u8(static_cast<uint32_t>(g.me));
+    for (int p = 0; p < kPeople; p++) w.u32(static_cast<uint32_t>(g.inputs[p].size()));
+    for (int p = 0; p < kPeople; p++) w.u16(g.late[p]);
+    uint32_t made_late = 0;
+    if (g.host) {
+        made_late = g.late[to];
+        for_links([&](int p, Link& other) { if (p != to) made_late += other.late[to]; });
+    }
+    w.u16(made_late);
+    w.u32(g.summed);
+    w.u32(g.sums[g.summed / kCheckEvery % g.sums.size()]);
+    const size_t count_at = w.data.size();
+    uint32_t streams = 0;
+    w.u8(0);
+    for (int p = 0; p < kPeople; p++) {
+        if (g.host ? p == to : p != g.me) continue;
+        const auto& in = g.inputs[p];
+        const size_t first = std::min<size_t>(l.has[p], in.size()), n = std::min(in.size() - first, kMostInputs);
+        if (n == 0) continue;
+        streams++;
+        w.u8(static_cast<uint32_t>(p));
+        w.u32(static_cast<uint32_t>(first));
+        w.u8(static_cast<uint32_t>(n));
+        for (size_t i = first; i < first + n; i++) {
+            w.u16(in[i].buttons);
+            w.u8(static_cast<uint8_t>(in[i].x));
+            w.u8(static_cast<uint8_t>(in[i].y));
+            w.u8(in[i].here ? 1 : 0);
+        }
+    }
+    w.data[count_at] = static_cast<uint8_t>(streams);
+    g_socket->send(l.address, w.data);
+    l.sent = Clock::now();
+}
+
+float own_wide() { return widescreen_factor(); }
+
+void join_again() {  // (locked) a guest, until the room answers
+    static Clock::time_point last{};
+    if (ms_since(last) < 400) return;
+    last = Clock::now();
+    Writer w(Type::Join, 0);
+    w.u16(g.key);
+    w.u32(g.nonce);
+    w.text(kVersion);
+    w.text(g.name);
+    w.u16(static_cast<uint32_t>(own_wide() * 1000.0f));
+    const uint16_t port = g.links[0].address.port;
+    g_socket->send(g.links[0].address, w.data);
+    // The same house: a router may not send its own address back in.
+    g_socket->send({0xFFFFFFFF, port}, w.data);
+    g_socket->send({0x7F000001, port}, w.data);
+    if (ms_since(g.since) > 12000) {
+        g.place = Place::None;
+        g.problem = "No answer. Check the code; the host's router may not let you in.";
+    }
+}
+
+// Writes what the next HALBERD is to play and starts it.
+void go_there(Pack pack) {  // (locked)
+    if (g.gone) return;
+    g.gone = true;
+    pack.set("token", std::to_string(g.token));
+    pack.set("me", std::to_string(g.me));
+    pack.set("host", g.host ? "1" : "0");
+    pack.set("ip", std::to_string(g.links[0].address.ip));
+    pack.set("port", std::to_string(g.host ? g_socket->port() : g.links[0].address.port));
+    pack.set("code", g.code);
+    const Bytes all = to_bytes(pack);
+    std::error_code ec;
+    fs::remove_all(online_dir(g.me), ec);  // (HALBERD's own folder: the last session's)
+    if (!write_file(online_dir(g.me) / "session", all.data(), all.size())) {
+        g.place = Place::None;
+        g.problem = "The game could not be written to the data folder.";
+        return;
+    }
+#if defined(_WIN32)
+    _putenv_s("HALBERD_ONLINE", std::to_string(g.me + 1).c_str());
+#else
+    setenv("HALBERD_ONLINE", std::to_string(g.me + 1).c_str(), 1);
+#endif
+    say("starting the game with everyone");
+    request_restart();
+}
+
+void starting() {  // (locked)
+    static Clock::time_point last{};
+    if (g.gone || ms_since(last) < 20) return;
+    last = Clock::now();
+    if (g.host) {
+        bool all = true;
+        const size_t count = (g.pack.size() + kPartSize - 1) / kPartSize;
+        for_links([&](int p, Link& l) {
+            if (l.full) return;
+            all = false;
+            if (ms_since(g.since) > 20000) return drop(p, "did not get the game");
+            for (size_t i = l.need; i < std::min(count, l.need + 24); i++) {
+                Writer w(Type::Part, g.token);
+                w.u32(static_cast<uint32_t>(g.pack.size()));
+                w.u32(static_cast<uint32_t>(i));
+                const size_t from = i * kPartSize, to = std::min(from + kPartSize, g.pack.size());
+                w.data.insert(w.data.end(), g.pack.begin() + static_cast<std::ptrdiff_t>(from), g.pack.begin() + static_cast<std::ptrdiff_t>(to));
+                g_socket->send(l.address, w.data);
+            }
+        });
+        if (!all) return;
+        if (g.go == Clock::time_point{}) g.go = Clock::now();
+        for_links([&](int, Link& l) { g_socket->send(l.address, Writer(Type::Go, g.token).data); });
+        if (ms_since(g.go) < 600) return;
+        Pack pack;
+        from_bytes(g.pack, pack);
+        go_there(std::move(pack));
+        return;
+    }
+    const bool full = g.size != 0 && g.have_parts == g.parts.size();
+    Writer w(Type::Need, g.token);
+    w.u32(static_cast<uint32_t>(g.have_parts));
+    w.u8(full ? 1 : 0);
+    g_socket->send(g.links[0].address, w.data);
+    // (All here, but the host is off already: every Go was lost.)
+    const bool off = full && ms_since(g.links[0].heard) > 1500;
+    if (!full || (!off && (g.go == Clock::time_point{} || ms_since(g.go) < 300))) return;
+    Bytes all;
+    for (const Bytes& p : g.parts) all.insert(all.end(), p.begin(), p.end());
+    Pack pack;
+    if (all.size() != g.size || !from_bytes(all, pack)) {
+        g.place = Place::None;
+        g.problem = "The host's game did not arrive whole.";
+        return;
+    }
+    go_there(std::move(pack));
+}
+
+void turn() {  // (locked) every few milliseconds
+    if (g.place == Place::Joining) return join_again();
+    if (g.place != Place::Room && g.place != Place::Starting && !playing()) return;
+    // Silence: long at first, while the others' HALBERDs start.
+    const double silence = playing() ? (g.step < 60 ? 90000.0 : 10000.0) : 10000.0;
+    if (g.host) {
+        for (int p = 1; p < kPeople; p++) {
+            if (g.people[p].here && ms_since(g.links[p].heard) > silence) drop(p, "is gone");
+        }
+        static Clock::time_point last{};
+        if (ms_since(last) > 500) {
+            last = Clock::now();
+            for_links([&](int, Link& l) {
+                if (!l.known) return;
+                Writer w(Type::Room, g.token);
+                fill_people(w);
+                g_socket->send(l.address, w.data);
+            });
+        }
+    } else if (!g.alone && ms_since(g.links[0].heard) > silence) {
+        lost_host("The host is gone.");
+        if (!playing()) return;
+    }
+    for_links([&](int, Link& l) {
+        if (!l.known || g.alone || ms_since(l.pinged) < 500) return;
+        l.pinged = Clock::now();
+        Writer w(Type::Ping, g.token);
+        w.u32(now_ms());
+        g_socket->send(l.address, w.data);
+    });
+    if (g.place == Place::Starting) return starting();
+    if (!playing()) return;
+    if (!g.alone) {
+        for_links([&](int p, Link& l) {
+            if (l.known && (g.changed || ms_since(l.sent) > 20)) send_inputs(p, l);
+        });
+    }
+    g.changed = false;
+    if (!g.host || g.apart) return;
+    for (int p = 1; p < kPeople; p++) {
+        const auto [step, sum] = g.their_sum[p];
+        if (step == 0 || step > g.summed || g.summed - step >= kCheckEvery * g.sums.size()) continue;
+        if (g.sums[step / kCheckEvery % g.sums.size()] == sum) continue;
+        g.apart = true;
+        g.note = g.people[p].name + "'s game is not the same any more. Start Again puts everyone back together.";
+        say(g.note + " (step " + std::to_string(step) + ")");
+        break;
+    }
+}
+
+void run(bool open) {
+    if (open) {
+        const Way way = open_way(*g_socket);
+        std::lock_guard lock{g.mutex};
+        if (g.place == Place::Opening) {
+            g.code = make_code(way.address, g.key);
+            g.place = Place::Room;
+            g.note = !public_ip(way.address.ip) ? "Only players in your own network can join: your address on the internet could not be found."
+                     : way.opened ? ""
+                                  : "Your router did not open the way in. If others can't join, have it send UDP port " + std::to_string(g_socket->port()) + " on to this PC.";
+            say("room open" + std::string(way.opened ? ", the router lets others in" : ""));
+        }
+    }
+    while (!g_stop.load()) {
+        Address from;
+        Bytes data;
+        for (int n = 0; n < 200 && g_socket->receive(n == 0 ? 4 : 0, from, data); n++) take(from, data);
+        std::lock_guard lock{g.mutex};
+        turn();
+    }
+}
+
+void start_thread(bool open) {
+    g_stop.store(false);
+    g_thread = std::thread{run, open};
+}
+
+// Out of the room; the others hear of it.
+void stop(bool say_bye) {
+    if (g_thread.joinable()) {
+        g_stop.store(true);
+        g_thread.join();
+    }
+    if (g_socket == nullptr) return;
+    std::lock_guard lock{g.mutex};
+    if (say_bye) {
+        for (int i = 0; i < 3; i++) {
+            for_links([&](int, Link& l) { if (l.known) g_socket->send(l.address, Writer(Type::Bye, g.token).data); });
+        }
+        if (g.host && g.place != Place::Opening) close_way(g_socket->port());
+    }
+    g_socket.reset();
+}
+
+void forget() {  // (locked)
+    g.place = Place::None;
+    g.host = false;
+    g.me = 0;
+    g.code.clear(), g.note.clear(), g.problem.clear();
+    g.people = {};
+    g.links = {};
+    g.pack.clear(), g.parts.clear();
+    for (auto& in : g.inputs) in.clear();
+    g.have_parts = g.size = 0;
+    g.go = {};
+    g.gone = false;
+    g.since = Clock::now();
+}
+
+} // namespace
+
+// ---------------------------------------------------------------- the menu's
+
+View view() {
+    std::lock_guard lock{g.mutex};
+    View v;
+    v.place = g.place;
+    v.host = g.host;
+    v.me = g.me;
+    v.code = g.code;
+    v.problem = g.problem;
+    v.note = g.note;
+    v.people = g.people;
+    v.people_here = static_cast<int>(std::count_if(g.people.begin(), g.people.end(), [](const Person& p) { return p.here; }));
+    if (g.waiting >= 0 && ms_since(g.waiting_since) > 700) v.waiting_for = g.people[g.waiting].name;
+    return v;
+}
+
+void host_room(const std::string& name) {
+    stop(true);
+    std::unique_lock lock{g.mutex};
+    forget();
+    for (uint16_t port = kPort; port < kPort + 10 && g_socket == nullptr; port++) g_socket = Socket::open(port);
+    if (g_socket == nullptr) {
+        g.problem = "No network.";
+        return;
+    }
+    g.host = true;
+    g.name = clean(name);
+    g.people[0] = {g.name, 0, true};
+    g.key = static_cast<uint16_t>(chance()() & 0xFFF);
+    g.token = chance()() | 1;
+    g.place = Place::Opening;
+    lock.unlock();
+    start_thread(true);
+}
+
+void join_room(const std::string& code, const std::string& name) {
+    stop(true);
+    std::unique_lock lock{g.mutex};
+    forget();
+    Address to;
+    uint16_t key = 0;
+    if (!read_code(code, to, key)) {
+        g.problem = "That is not a room code.";
+        return;
+    }
+    g_socket = Socket::open(0);
+    if (g_socket == nullptr) {
+        g.problem = "No network.";
+        return;
+    }
+    g.name = clean(name);
+    g.key = key;
+    g.nonce = static_cast<uint32_t>(chance()()) | 1;
+    g.links[0].address = to;
+    g.place = Place::Joining;
+    lock.unlock();
+    start_thread(false);
+}
+
+void start() {
+    {
+        std::lock_guard lock{g.mutex};
+        if (!g.host || (g.place != Place::Room && !playing())) return;
+    }
+    Pack p = make_pack();  // (not locked: it asks the mods and cheats)
+    std::lock_guard lock{g.mutex};
+    float wide = own_wide();
+    int slowest = 0, second = 0, n = 0;
+    for (int i = 0; i < kPeople; i++) {
+        if (!g.people[i].here) continue;
+        p.set("name" + std::to_string(i), g.people[i].name);
+        n++;
+        if (i == 0) continue;
+        wide = std::max(wide, g.links[i].wide);
+        const int ping = g.links[i].ping;
+        if (ping > slowest) second = std::exchange(slowest, ping);
+        else second = std::max(second, ping);
+    }
+    if (n < 2) return;
+    // From one PC through the host to another, in updates of 1/60 s, and one to spare.
+    const double way = (slowest + second) / 2.0;
+    p.set("delay", std::to_string(std::clamp(static_cast<int>(way / (1000.0 / 60.0)) + 2, 2, 15)));
+    p.set("wide", std::to_string(wide));
+    p.set("seed", std::to_string(static_cast<uint32_t>(chance()())));
+    g.pack = to_bytes(p);
+    if (g.pack.size() > kPartSize * kMostParts) {
+        g.note = "Your cheats and colors are too large to send.";
+        return;
+    }
+    for (Link& l : g.links) l.need = 0, l.full = false;
+    g.go = {};
+    g.since = Clock::now();
+    g.place = Place::Starting;
+    say("sending the game (" + std::to_string(g.pack.size()) + " bytes) to " + std::to_string(n - 1));
+}
+
+void leave() {
+    const bool was = in_session();
+    stop(true);
+    {
+        std::lock_guard lock{g.mutex};
+        forget();
+    }
+    if (was) request_restart();  // (back to the player's own game)
+}
+
+void shut_down() {
+    bool on = false;
+    {
+        std::lock_guard lock{g.mutex};
+        on = !g.gone;  // (else the next HALBERD goes on)
+    }
+    stop(on);
+}
+
+// ---------------------------------------------------------------- the session
+
+void session_begin() {
+    const char* e = std::getenv("HALBERD_ONLINE");
+    const int player = e != nullptr ? std::atoi(e) - 1 : -1;
+    // (Only this start: the menu's Restart is the player's own game again.)
+#if defined(_WIN32)
+    _putenv_s("HALBERD_ONLINE", "");
+#else
+    unsetenv("HALBERD_ONLINE");
+#endif
+    if (player < 0 || player >= kPeople) return;
+    Session s;
+    const std::string all = read_file(online_dir(player) / "session");
+    if (all.empty() || !from_bytes({all.begin(), all.end()}, s.pack)) return;
+    auto number = [&](const char* key) { return std::strtoull(s.pack.get(key).c_str(), nullptr, 10); };
+    s.host = number("host") != 0;
+    s.me = static_cast<int>(number("me"));
+    s.seed = static_cast<uint32_t>(number("seed"));
+    s.wide = std::clamp(static_cast<float>(std::atof(s.pack.get("wide").c_str())), 1.0f, 4.0f);
+    if (s.me != player) return;
+    std::lock_guard lock{g.mutex};
+    forget();
+    g.host = s.host;
+    g.me = s.me;
+    g.token = number("token");
+    g.code = s.pack.get("code");
+    g.delay = std::clamp<uint32_t>(static_cast<uint32_t>(number("delay")), 2, 15);
+    for (int p = 0; p < kPeople; p++) {
+        const std::string name = s.pack.get("name" + std::to_string(p));
+        if (name.empty()) continue;
+        g.people[p] = {clean(name), 0, true};
+        s.players |= 1u << p;
+    }
+    const uint16_t port = static_cast<uint16_t>(number("port"));
+    if (s.host) {
+        // (The HALBERD before may be a moment in letting go of it.)
+        for (int i = 0; i < 50 && g_socket == nullptr; i++) {
+            g_socket = Socket::open(port);
+            if (g_socket == nullptr) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    } else {
+        g_socket = Socket::open(0);
+        g.links[0].address = {static_cast<uint32_t>(number("ip")), port};
+        g.links[0].known = true;
+        for (const auto& [key, value] : s.pack.all) {
+            if (key.rfind("file:", 0) == 0 && good_path(key.substr(5))) write_file(online_dir(s.me) / key.substr(5), value.data(), value.size());
+        }
+    }
+    if (g_socket == nullptr) {
+        forget();
+        g.problem = "No network.";
+        return;
+    }
+    for (Link& l : g.links) l.heard = Clock::now();
+    g.place = Place::Playing;
+    s.on = true;
+    g_session = std::move(s);
+    say(std::string("playing as player ") + std::to_string(g.me + 1) + (g.host ? ", the host" : "") + ", input " + std::to_string(g.delay) + " updates ahead");
+    start_thread(false);
+}
+
+bool in_session() { return g_session.on; }
+int session_me() { return g_session.me; }
+uint32_t session_players() { return g_session.players; }
+uint32_t session_seed() { return g_session.seed; }
+float session_wide(float own) { return g_session.on ? g_session.wide : own; }
+fs::path state_dir() { return g_session.on && !g_session.host ? online_dir(g_session.me) : options().data_dir; }
+bool session_mod_allowed(const std::string& id) { return !g_session.on || g_session.pack.get("mod:" + id) == "1"; }
+
+void session_settings() {
+    if (!g_session.on) return;
+    Settings& s = settings_for_menu();
+    for (auto& [id, on] : s.mods) on = false;
+    s.cheats.clear();
+    s.cheat_values.clear();
+    for (const auto& [key, value] : g_session.pack.all) {
+        if (key.rfind("mod:", 0) == 0) {
+            const std::string id = key.substr(4);
+            const auto at = std::find_if(s.mods.begin(), s.mods.end(), [&](const auto& m) { return m.first == id; });
+            if (at != s.mods.end()) at->second = value == "1";
+            else s.mods.emplace_back(id, value == "1");
+        } else if (key.rfind("cheat:", 0) == 0) {
+            s.cheats.emplace_back(key.substr(6), value == "1");
+        } else if (key.rfind("value:", 0) == 0) {
+            s.cheat_values.emplace_back(key.substr(6), std::atoi(value.c_str()));
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the steps
+
+StepInputs take_step(uint32_t step, const StepInput& own, void (*yield)(uint8_t*), uint8_t* rdram) {
+    StepInputs out;
+    bool waited[kPeople] = {};
+    for (bool first = true;; first = false) {
+        {
+            std::lock_guard lock{g.mutex};
+            if (first) {
+                g.step = step;
+                auto& mine = g.inputs[g.me];
+                while (mine.size() <= step + g.delay) {
+                    StepInput in = own;
+                    in.here = true;
+                    mine.push_back(in);
+                }
+                g.changed = true;
+                // Others waited for this one's input: give it later. A long
+                // while of none: sooner again.
+                if (step >= 240 && step % 60 == 0) {
+                    const int more = static_cast<uint16_t>(g.made_late - g.made_late_before);
+                    if (g.host) {
+                        uint32_t all = 0;
+                        for_links([&](int, Link& l) { all += l.late[0]; });
+                        g.made_late = static_cast<uint16_t>(all);
+                    }
+                    g.made_late_before = g.made_late;
+                    if (more >= 4 && g.delay < 15) {
+                        g.delay++;
+                        g.calm = 0;
+                        say("input " + std::to_string(g.delay) + " updates ahead");
+                    } else if (more != 0) {
+                        g.calm = 0;
+                    } else if (++g.calm >= 45 && g.delay > g.least_delay) {
+                        g.delay--;
+                        g.calm = 0;
+                        say("input " + std::to_string(g.delay) + " updates ahead");
+                    }
+                }
+            }
+            int lacks = -1;
+            for (int p = 0; p < kPeople; p++) {
+                auto& in = g.inputs[p];
+                const bool playing_here = (g_session.players >> p & 1) != 0;
+                // Nobody, or someone who is gone: presses nothing.
+                if (p != g.me && (!playing_here || g.alone || (g.host && g.left[p]))) {
+                    while (in.size() <= step + (g.host ? g.delay : 0)) in.push_back({});
+                }
+                if (in.size() <= step && lacks < 0) lacks = p;
+                if (in.size() <= step) waited[p] = true;
+            }
+            if (lacks < 0) {
+                for (int p = 0; p < kPeople; p++) {
+                    out[p] = g.inputs[p][step];
+                    if (waited[p] && step >= 240) g.late[p]++;
+                }
+                g.waiting = -1;
+                return out;
+            }
+            if (g.waiting < 0) g.waiting_since = Clock::now();
+            g.waiting = lacks;
+            if (quit_requested()) return out;
+        }
+        yield(rdram);
+    }
+}
+
+void checked(uint32_t step, uint32_t sum) {
+    if (step == 0 || step % kCheckEvery != 0) return;
+    std::lock_guard lock{g.mutex};
+    g.sums[step / kCheckEvery % g.sums.size()] = sum;
+    g.summed = step;
+}
+
+} // namespace halberd::online
