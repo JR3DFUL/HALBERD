@@ -7,7 +7,7 @@
       TAG must be "v" + kVersion (recomp/src/halberd.hpp), and
       docs/releases/TAG.md (the release notes) must exist.
 
-  recomp/tools/release.py files TAG ARTIFACTS OUT
+  recomp/tools/release.py files TAG ARTIFACTS OUT [with|without|add]
       ARTIFACTS holds the CI artifacts as actions/download-artifact puts
       them (one folder per artifact): HALBERD-Windows-x64/ (the unpacked
       folder), HALBERD-Linux-x64/ (.tar.xz and .AppImage) and
@@ -19,7 +19,12 @@
       and checks each: recomplauncher.json at its top (the AppImage's
       root), byte-identical to recomp/dist/recomplauncher.json, and no ROM
       (.z64, .v64, .n64) inside. The AppImage is listed with unsquashfs
-      (squashfs-tools), never run.
+      (squashfs-tools), never run. "without" leaves the macOS file out,
+      "add" makes only that one.
+
+  recomp/tools/release.py notes TAG FILE with|without
+      Sets the macOS line of the release notes in FILE: "with" is the line
+      in docs/releases/TAG.md, "without" says that the file comes later.
 """
 import shutil
 import struct
@@ -32,6 +37,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 MANIFEST = ROOT / "recomp" / "dist" / "recomplauncher.json"
 ROM_SUFFIXES = (".z64", ".v64", ".n64")
+MACOS_LINE = "- **macOS (Apple silicon):**"
+RELEASES = "https://github.com/JR3DFUL/HALBERD/releases/tag/"
 
 
 def die(msg):
@@ -97,24 +104,53 @@ def contents(path):
     die("unknown kind of file: %s" % name)
 
 
-def files(tag, artifacts, out):
+def macos_line(text, name):
+    lines = [l for l in text.splitlines() if l.startswith(MACOS_LINE)]
+    if len(lines) != 1:
+        die("%s has %d lines that start with \"%s\", not one" % (name, len(lines), MACOS_LINE))
+    return lines[0]
+
+
+def notes(tag, path, macos):
+    folder, path = ROOT / "docs" / "releases", Path(path)
+    if macos == "with":
+        line = macos_line((folder / (tag + ".md")).read_text(encoding="utf-8"), tag + ".md")
+    else:
+        def number(t):
+            return tuple(int(n) for n in t[1:].split("-")[0].split("."))
+        older = [p.stem for p in folder.glob("v*.md") if "-" not in p.stem and number(p.stem) < number(tag)]
+        line = MACOS_LINE + " not here yet, it will be added later."
+        if older:
+            last = max(older, key=number)
+            line += " Until then, use [%s](%s%s)." % (last, RELEASES, last)
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace(macos_line(text, path.name), line), encoding="utf-8")
+    print("release: " + line)
+
+
+def files(tag, artifacts, out, macos="with"):
     artifacts, out = Path(artifacts), Path(out)
     out.mkdir(parents=True, exist_ok=True)
     made = []
 
-    win = artifacts / "HALBERD-Windows-x64"
-    if not (win / "halberd-recomp.exe").is_file():
-        die("no halberd-recomp.exe in %s" % win)
-    target = out / ("HALBERD-%s-Windows-x64.zip" % tag)
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in sorted(win.rglob("*")):
-            if p.is_file():
-                z.write(p, p.relative_to(win).as_posix())
-    made.append(target)
+    if macos != "add":
+        win = artifacts / "HALBERD-Windows-x64"
+        if not (win / "halberd-recomp.exe").is_file():
+            die("no halberd-recomp.exe in %s" % win)
+        target = out / ("HALBERD-%s-Windows-x64.zip" % tag)
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+            for p in sorted(win.rglob("*")):
+                if p.is_file():
+                    z.write(p, p.relative_to(win).as_posix())
+        made.append(target)
 
-    for folder, fname in (("HALBERD-Linux-x64", "HALBERD-%s-Linux-x64.tar.xz"),
-                          ("HALBERD-Linux-x64", "HALBERD-%s-Linux-x64.AppImage"),
-                          ("HALBERD-macOS-arm64", "HALBERD-%s-macOS-arm64.zip")):
+    copies = []
+    if macos != "add":
+        copies += [("HALBERD-Linux-x64", "HALBERD-%s-Linux-x64.tar.xz"),
+                   ("HALBERD-Linux-x64", "HALBERD-%s-Linux-x64.AppImage")]
+    if macos != "without":
+        copies += [("HALBERD-macOS-arm64", "HALBERD-%s-macOS-arm64.zip")]
+    for folder, fname in copies:
         src = artifacts / folder / (fname % tag)
         if not src.is_file():
             have = sorted(p.name for p in (artifacts / folder).glob("*")) if (artifacts / folder).is_dir() else []
@@ -142,8 +178,10 @@ def files(tag, artifacts, out):
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "check":
         check(sys.argv[2])
-    elif len(sys.argv) == 5 and sys.argv[1] == "files":
-        files(sys.argv[2], sys.argv[3], sys.argv[4])
+    elif len(sys.argv) in (5, 6) and sys.argv[1] == "files" and sys.argv[5:] in ([], ["with"], ["without"], ["add"]):
+        files(*sys.argv[2:])
+    elif len(sys.argv) == 5 and sys.argv[1] == "notes" and sys.argv[4] in ("with", "without"):
+        notes(sys.argv[2], sys.argv[3], sys.argv[4])
     else:
         sys.exit(__doc__)
 
