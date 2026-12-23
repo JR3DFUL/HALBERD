@@ -511,7 +511,7 @@ void far_catches(uint8_t* rdram, const std::vector<Other>& all) {
 
 // ---- powers ("shows")
 void power_here(uint8_t* rdram, const recomp_context* ctx, int i, Reads& in);
-void star_taken(uint8_t* rdram, int pc, int pad, int theirs, Reads& in);
+void star_taken(uint8_t* rdram, const recomp_context* ctx, int pc, int pad, int theirs, Reads& in);
 
 // ---- the health share ("share", "smooch")
 
@@ -573,7 +573,7 @@ void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, i
     if (!in.ok || theirs >= kPlayers) return;
     if (what == kSayKiss) return kissed_here(rdram, ctx, i, in);
     if (what == kSayPower) return power_here(rdram, ctx, i, in);
-    if (what == kSayTakeStar) return star_taken(rdram, pc, pad, theirs, in);
+    if (what == kSayTakeStar) return star_taken(rdram, ctx, pc, pad, theirs, in);
     if (what == kSayCatch) {  // answered either way
         const bool can = (touch_info(rdram, kSlotOf[i]) & kInfoCatch) != 0 && word(rdram, kLevelEndKindAt) == 1;
         if (can) far_catch(rdram, i, pc, theirs);

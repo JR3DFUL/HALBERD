@@ -939,7 +939,7 @@ void elements_shared(uint8_t* rdram) {
     if (s.gobj != g_boss_join.gobj) {
         s = {};
         s.gobj = g_boss_join.gobj;
-        g_elements_applied = {};
+        g_elements_applied = g_elements_theirs = {};
         fight_begins();
         for (uint32_t e = 0; e < kElements; e++) s.last[e] = hits(e);
     }
@@ -1021,7 +1021,7 @@ void update_boss_shared(uint8_t* rdram) {
         const bool grew = s.gobj == g_boss_join.gobj && s.bars == g_boss_bars;
         s.bars = g_boss_bars;
         s.gobj = g_boss_join.gobj, s.most = most, s.last = hp;
-        if (!grew) s.own = s.coming = s.owed = 0.0f, s.down_for = 0, g_boss_applied = {}, fight_begins();
+        if (!grew) s.own = s.coming = s.owed = 0.0f, s.down_for = 0, g_boss_applied = g_boss_theirs = {}, g_boss_down = {}, fight_begins();  // (what they did to the one before is not of this one)
     }
     if (hp < s.last) {
         const float lost = s.last - hp, theirs = std::min(lost, s.coming);

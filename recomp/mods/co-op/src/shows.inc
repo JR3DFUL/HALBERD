@@ -106,8 +106,9 @@ uint32_t pool_room(uint8_t* rdram, uint32_t pool) {
     }
     return 0;
 }
-bool pools_have_room(uint8_t* rdram) {
-    return pool_room(rdram, 0) >= 0x80 && pool_room(rdram, 1) >= 0x300 && pool_room(rdram, 2) >= 0x2000 && pool_room(rdram, 3) >= 0x30000;
+// (`extra`: what is to be loaded.)
+bool pools_have_room(uint8_t* rdram, uint32_t extra) {
+    return pool_room(rdram, 0) >= 0x80 && pool_room(rdram, 1) >= 0x300 && pool_room(rdram, 2) >= 0x2000 && pool_room(rdram, 3) >= 0x30000 + extra;
 }
 
 // Whose it is, of the players here: -1 nobody's.
@@ -129,7 +130,7 @@ int shown_by(uint8_t* rdram, uint32_t slot) {
 // asks for it (kSayTakeStar), and gets the power if the star is still there.
 void power_here(uint8_t* rdram, const recomp_context* ctx, int i, Reads& in) {
     const uint32_t power = in.u8();
-    if (!in.ok || power == 0 || power > kLastPower || !other_plays(rdram, i) || !(health(rdram, i) > 0.0f) || ks_get(rdram, i, kKsMouth, 1) != 0) return;
+    if (!in.ok || power == 0 || power > kLastPower || !takes_power(rdram, i)) return;
     const uint32_t own = ks_get(rdram, i, kAbility, 4);
     uint32_t now = power, left = 0;
     if (own != 0 && !trade(rdram, ctx, own, power, now, left)) return;
@@ -141,14 +142,16 @@ void power_here(uint8_t* rdram, const recomp_context* ctx, int i, Reads& in) {
     }
 }
 bool star_lies(uint8_t* rdram, uint32_t slot) {
-    const uint32_t update = slot < kSlots ? word(rdram, kUpdateOf + 4 * slot) : 0;
-    return power_star(rdram, slot) && update != 0 && update != kHeldUpdate && update != kThrownUpdates[0] && update != kThrownUpdates[1] && word(rdram, kHitEvent + 4 * slot) == 0 &&
+    constexpr uint32_t kLying[] = {0x801BF618, 0x801C0958, 0x801C1718};  // func_801BF618_ovl7's kinds (not one on its way into a mouth, held up or thrown)
+    return power_star(rdram, slot) && std::find(std::begin(kLying), std::end(kLying), word(rdram, kUpdateOf + 4 * slot)) != std::end(kLying) &&
            half(rdram, kItemId + 2 * slot) <= kLastPower;
 }
-void star_taken(uint8_t* rdram, int pc, int pad, int theirs, Reads& in) {
+void star_taken(uint8_t* rdram, const recomp_context* ctx, int pc, int pad, int theirs, Reads& in) {
     const uint32_t slot = in.u8();
     if (!in.ok || !star_lies(rdram, slot)) return;
-    word(rdram, kHitEvent + 4 * slot) = kStarBursts;
+    if (g_assign_process == nullptr) return;
+    word(rdram, kUpdateOf + 4 * slot) = 0;  // (a second one who asks gets nothing)
+    call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * slot), kStarQuiet);
     halberd::visitors::tell(Bytes{}.u8(kSayPower).u8(pc).u8(theirs).u8(pad).u8(half(rdram, kItemId + 2 * slot)).data);
 }
 
@@ -313,7 +316,7 @@ void show_stands(uint8_t* rdram, const recomp_context* ctx) {
             for (uint32_t s = kShowFirst; s < kShowLast; s++) unused += word(rdram, kJobKind + 4 * s) == 0xFFFFFFFF;
             const auto made = std::count_if(g_stands.begin(), g_stands.end(), [](const Stand& o) { return o.slot != 0; });
             if (unused <= kShowFree || made >= static_cast<std::ptrdiff_t>(kShowMost) || word(rdram, kGObjOf) == 0 || g_assign_process == nullptr || g_set_model == nullptr ||
-                g_model_set == nullptr || g_anim_set == nullptr || m.draw >= kDraws || m.link >= kLinks || !file_there(rdram, m.model, halberd::rom_files::kModels) || !pools_have_room(rdram)) continue;
+                g_model_set == nullptr || g_anim_set == nullptr || m.draw >= kDraws || m.link >= kLinks || !file_there(rdram, m.model, halberd::rom_files::kModels) || !pools_have_room(rdram, file_size(rdram, m.model, halberd::rom_files::kModels))) continue;
             const uint32_t saved = word(rdram, kOmCurrentObj);
             word(rdram, kOmCurrentObj) = word(rdram, kGObjOf);
             const int32_t slot = call(rdram, ctx, g_request_track_general, kEffectJob, kShowFirst, kShowLast);
