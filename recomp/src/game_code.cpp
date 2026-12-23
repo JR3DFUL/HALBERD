@@ -74,6 +74,7 @@
 #include "recomp.h"
 #include "librecomp/game.hpp"
 #include "librecomp/overlays.hpp"
+#include "librecomp/mods.hpp"
 #include "librecomp/sections.h"
 #include "ultramodern/ultramodern.hpp"
 
@@ -1289,13 +1290,13 @@ struct Built {
     size_t code_size = 0;
     double ms = 0;
     // For mods (game_code_offer_to_mods): the hooked functions' entries in
-    // `funcs` with the stub the game calls and the body mods may change, and
+    // `funcs` (the stub the game calls) with the slot that has the body, and
     // the instruction words HALBERD compiled in (ROM offset, word as stored).
     struct Hooked {
         FuncEntry* entry;
-        recomp_func_t* stub;
-        recomp_func_t* body;
+        size_t slot;
         uint32_t body_size;
+        recomp::mods::PatchData stub_start{};  // before mods load
     };
     std::vector<Hooked> hooked;
     std::vector<std::pair<uint32_t, uint32_t>> changed_words;
@@ -1880,7 +1881,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     for (size_t s = 0; s < context.sections.size(); s++) {
         const N64Recomp::Section& section = context.sections[s];
         std::vector<FuncEntry> entries;
-        std::vector<std::pair<size_t, size_t>> hooked_here;  // entry, body
+        std::vector<std::array<size_t, 3>> hooked_here;  // entry, body, slot
         for (size_t fi : context.section_functions[s]) {
             const N64Recomp::Function& f = context.functions[fi];
             if (f.reimplemented || (!f.name.empty() && !f.ignored && !f.words.empty())) {
@@ -1889,15 +1890,14 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
                 e.offset = f.rom - section.rom_addr;
                 // 0: mods cannot hook it (the runtime's, or stubbed out).
                 e.rom_size = f.reimplemented || f.words.size() <= 2 ? 0 : static_cast<uint32_t>(f.words.size() * 4);
-                if (auto body = body_of.find(fi); body != body_of.end()) hooked_here.emplace_back(entries.size(), body->second);
+                if (auto body = body_of.find(fi); body != body_of.end()) hooked_here.push_back({entries.size(), body->second, inputs.entry_func_hooks.at(fi)});
                 entries.push_back(e);
             }
         }
         if (entries.empty()) continue;
         out.funcs.push_back(std::move(entries));
-        for (const auto& [at, body] : hooked_here) {
-            FuncEntry* e = &out.funcs.back()[at];
-            out.hooked.push_back({e, e->func, code->functions[body], static_cast<uint32_t>(context.functions[body].words.size() * 4)});
+        for (const auto& [at, body, slot] : hooked_here) {
+            out.hooked.push_back({&out.funcs.back()[at], slot, static_cast<uint32_t>(context.functions[body].words.size() * 4)});
         }
         SectionTableEntry t{};
         t.rom_addr = section.rom_addr;
@@ -2020,16 +2020,38 @@ void halberd::register_game_code() {
     recomp::overlays::register_overlays(sections, overlays);
 }
 
+void unpatch_func(void* target_func, const recomp::mods::PatchData& data);  // librecomp's (mods.cpp)
+
+// Where the jump leads that librecomp's patch_func wrote at a function's start.
+static recomp_func_t* jump_of_mod(const uint8_t* at) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+    constexpr size_t kTarget = 8;  // ldr x2, #8; br x2; the address
+#else
+    constexpr size_t kTarget = 2;  // movabs rax, the address; jmp rax
+#endif
+    recomp_func_t* to = nullptr;
+    std::memcpy(&to, at + kTarget, sizeof(to));
+    return to;
+}
+
 // Mods change functions through librecomp's section table: a replacement
 // writes a jump at the function's start, a hook rebuilds it from the ROM and
-// does the same. While mods load, a function HALBERD hooks stands there as
-// its body, so HALBERD's hook runs around whatever a mod made of it; and the
-// ROM in memory has HALBERD's instruction words, so a rebuilt function keeps
-// them. While the game runs the table has the stubs the game must call.
+// does the same. A function HALBERD hooks stands there as its stub, which is
+// what a mod's code calls too; once mods are loaded, the jump a mod wrote into
+// a stub becomes the body the stub runs, so HALBERD's hook is around whatever
+// a mod made of it. While mods load, the ROM in memory has HALBERD's
+// instruction words, so a rebuilt function keeps them.
 void halberd::game_code_offer_to_mods(bool loading) {
-    for (const Built::Hooked& h : g_built.hooked) {
-        h.entry->func = loading ? h.body : h.stub;
+    for (Built::Hooked& h : g_built.hooked) {
         h.entry->rom_size = loading ? h.body_size : 0;
+        void* const stub = reinterpret_cast<void*>(h.entry->func);
+        auto& start = h.stub_start.replaced_bytes;
+        if (loading) {
+            std::memcpy(start.data(), stub, start.size());
+        } else if (std::memcmp(start.data(), stub, start.size()) != 0) {
+            g_wrap_original[h.slot] = jump_of_mod(static_cast<const uint8_t*>(stub));
+            unpatch_func(stub, h.stub_start);
+        }
     }
     if (!loading) return;
     const std::span<const uint8_t> rom = recomp::get_rom();
