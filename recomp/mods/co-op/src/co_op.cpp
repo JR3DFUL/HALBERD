@@ -397,6 +397,7 @@ const halberd::AddNativeMod g_mod{{
         {"func_801DBBCC_ovl16", around_element_hit},
         {"func_801E073C_ovl17", around_zero_hit},
         {"func_800A8D64", around_model_let_go},
+        {"func_800AA78C", around_blend},
         {"func_800A9F98", around_set_anim},
         {"func_800AA0C4", around_set_anim},
         {"request_track_general", around_request_track},

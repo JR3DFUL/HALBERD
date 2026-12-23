@@ -504,6 +504,20 @@ void own_body(uint8_t* rdram, const recomp_context* ctx, uint32_t gobj) {
     word(rdram, kOmCurrentObj) = saved;
 }
 
+// func_800AA78C(anim, model, time): Kirby goes over into an animation of
+// body `model`, which the game takes him to have by now. Not so if his mouth
+// was emptied for him (the one in it is gone): the joints of the one body would
+// be drawn with the other's lists.
+void around_blend(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t gobj = word(rdram, kOmCurrentObj), model = static_cast<uint32_t>(ctx->r5);
+    const uint32_t slot = halberd::game_ram(gobj) && gobj != 0 ? word(rdram, gobj + kGObjObjId) : kSlots;
+    const auto body = [](uint32_t m) { return m == kBodies3[0] || m == kBodies3[1]; };
+    if (g_options.on && slot < kSlots && word(rdram, kJobKind + 4 * slot) == kKirbyJob && body(model) && body(word(rdram, kBodyOf + 4 * slot)) && word(rdram, gobj + kGObjDObj) != 0) {
+        body_set(rdram, ctx, slot, gobj, model);
+    }
+    original(rdram, ctx);
+}
+
 // Partner v's model plays `anim` (and its face's, anim + 1), as Kirby's
 // own action would (func_801230E8), again each time it ends; moved on a
 // frame (process 2's animUpdateModelTreeAnimation, which does not run while
