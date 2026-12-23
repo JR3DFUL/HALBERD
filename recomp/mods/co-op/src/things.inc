@@ -102,7 +102,7 @@ struct Reads {
 };
 
 bool things_on(uint8_t* rdram) {
-    return halberd::online::own_games() && word(rdram, kGameState) == kStateInLevel;
+    return halberd::online::own_games() && level_played(rdram);
 }
 uint32_t thing_entry(uint8_t* rdram, uint32_t i) { return word(rdram, kThingList) + kThingBytes * i; }
 uint32_t thing_count(uint8_t* rdram) {

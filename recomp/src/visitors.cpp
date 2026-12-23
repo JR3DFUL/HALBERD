@@ -57,6 +57,7 @@ constexpr uint32_t kFinished = 3, kBossBeaten = 4, kGameBeaten = 7;  // (kLevelR
 constexpr uint32_t kNextHow = 0x800BE4FC, kNextWorld = 0x800BE52C, kNextLevel = 0x800BE530, kNextRoom = 0x800BE534, kNextEntrance = 0x800BE538;
 constexpr uint32_t kFade = 0x800D6B24;         // there is one
 constexpr uint32_t kPlanets = 11, kStages = 12, kInLevel = 15;
+constexpr uint32_t kBattles = 33;  // Boss Battles: each PC goes there by itself, and who is at the same boss is seen
 constexpr int kPcs = online::kSeats, kPads = online::kPeople;
 
 uint32_t& word(uint8_t* rdram, uint32_t a) { return *reinterpret_cast<uint32_t*>(rdram + (a - 0x80000000u)); }
@@ -258,7 +259,7 @@ Pose between(const Pose& a, const Pose& b, float t) {
 
 bool same_level(const Place& a, const Place& b) { return a.world == b.world && a.level == b.level; }
 bool same_room(const Place& a, const Place& b) {
-    return a.state == kInLevel && a == b;
+    return (a.state == kInLevel || a.state == kBattles) && a == b;
 }
 
 // ---------------------------------------------------------------- to where the others are
@@ -671,7 +672,7 @@ void frame(uint8_t* rdram, recomp_context* ctx) {
     }
     if (online::session_me() == 0 && updates % 60 == 0) send_changes(0);
     const Place own = place(rdram);
-    const bool in_level = own.state == kInLevel && word(rdram, kLevelResult) == 1;
+    const bool in_level = (own.state == kInLevel || own.state == kBattles) && word(rdram, kLevelResult) == 1;
     bool others = false;
     {
         std::lock_guard lock(g_mutex);
@@ -733,7 +734,7 @@ void frame(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     // Who plays here: once in a level those whose Kirbys are there.
-    if (own.state == kInLevel && updates % 30 == 0) {
+    if ((own.state == kInLevel || own.state == kBattles) && updates % 30 == 0) {
         uint32_t pads = 0;
         const int n = kirby_draw::kirbys(rdram, slots, players);
         for (int i = 0; i < n; i++) pads |= players[i] >= 0 && players[i] < kPads ? 1u << players[i] : 0u;
@@ -1073,6 +1074,7 @@ void gone(int pc) {
 std::string where(int pc) {
     std::lock_guard lock(g_mutex);
     const Place p = pc == online::session_me() ? g_own : pc >= 0 && pc < kPcs ? g_pcs[pc].place : Place{};
+    if (p.state == kBattles) return "Boss Battles";
     if (p.state != kInLevel) return "";
     return p.world == 6 ? "Dark Star" : std::to_string(p.world + 1) + "-" + std::to_string(p.level + 1);
 }
