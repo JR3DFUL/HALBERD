@@ -218,6 +218,20 @@ void hook_fatal_printf(uint8_t* rdram, recomp_context* ctx) {
     fflush(stdout);
 }
 
+// pop_spobj: a sprite from the free ones. Those done with wait for two pictures
+// before they are free again (func_800AC610). With a picture that takes long the
+// game goes on without drawing, and a minigame that makes its health bars and
+// clock anew runs out: "Can't get spobj in mglib", for good. Then the waiting
+// ones are free at once, the older ones first.
+void hook_pop_sprite(uint8_t* rdram, recomp_context*) {
+    constexpr int32_t kFree = static_cast<int32_t>(0x800DD6E0), kNew = kFree + 4, kOld = kFree + 12;  // (each: first, last)
+    for (const int32_t waiting : {kOld, kNew}) {
+        if (MEM_W(0, kFree) != 0) return;
+        MEM_W(0, kFree) = MEM_W(0, waiting);
+        MEM_W(0, waiting) = MEM_W(4, waiting) = 0;
+    }
+}
+
 // Run a host function when a game function starts.
 struct EntryHook {
     const char* func;
@@ -249,6 +263,7 @@ constexpr EntryHook kEntryHooks[] = {
     {"func_80003DC0", halberd::input_sync_game_ports},  // the game's players from its ports, each frame (input.cpp)
     {"func_80170D88_ovl3", hook_infinite_flight},       // puffed-up Kirby, each frame (above)
     {"fatal_printf", hook_fatal_printf},  // (above)
+    {"pop_spobj", hook_pop_sprite},       // (above)
     {"func_80000510", hook_update},  // gtlMain's stack check: once per game update (achievements.cpp)
 };
 
