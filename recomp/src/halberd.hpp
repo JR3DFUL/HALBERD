@@ -284,6 +284,10 @@ namespace halberd {
     bool japanese_can_choose();
     void japanese_choose();
     std::string japanese_problem();
+    // Where in the USA game's ROM what is at `rom` is from (itself, if it is there).
+    uint32_t japanese_origin(uint32_t rom);
+    void japanese_around_hud(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+    void japanese_bind(recomp_func_t* boss_health);
 
     // ------------------------------------------------------------ rt64_context.cpp
     std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(
@@ -329,6 +333,7 @@ namespace halberd {
     // Online: this PC's player as of now, and what a controller of the game's
     // has in the step it is in (online_sync.cpp).
     online::StepInput input_own(int local);
+    bool input_own_plugged(int local);  // as input_player_plugged, of this PC's own
     online::StepInput input_of_step(int controller_num);
     // VIs counted by input_on_vi (the clock of the scripted inputs).
     uint64_t input_game_frames();

@@ -238,7 +238,7 @@ void hook_update(uint8_t* rdram, recomp_context* ctx) {
 }
 // dma_read(ROM address, address, size)
 void hook_dma_read(uint8_t*, recomp_context* ctx) {
-    halberd::pictures::read_from_rom(uint32_t(ctx->r4), uint32_t(ctx->r5), uint32_t(ctx->r6));
+    halberd::pictures::read_from_rom(halberd::japanese_origin(uint32_t(ctx->r4)), uint32_t(ctx->r5), uint32_t(ctx->r6));
 }
 constexpr EntryHook kEntryHooks[] = {
     {"dma_read", hook_dma_read},  // which pictures are in memory (picture_packs.cpp)
@@ -288,6 +288,7 @@ void around_planet_move(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
 }
 // (Kirby's colours are kirby_draw.cpp's; mods in C++ bring their own.)
 constexpr Wrap kWraps[] = {
+    {"func_800BDE0C", nullptr, halberd::japanese_around_hud},  // the HUD (japanese.cpp)
     {"func_80154D60_ovl6", nullptr, around_cutscene},  // a cutscene plays
     {"alCSPPlay", nullptr, halberd::sound_packs::around_play},  // a song starts, its volume, and its end (sound_packs.cpp)
     {"alCSPSetVol", nullptr, halberd::sound_packs::around_volume},
@@ -1852,6 +1853,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_func_800A2C80 = only_func_at(0x800A2C80);
     g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
     halberd::sound_packs::bind(only_func_at(0x8002CF00));  // alCSPSetVol
+    halberd::japanese_bind(only_func_at(0x800BD208));
     for (const halberd::NativeMod& m : halberd::native_mods()) {
         if (m.bind != nullptr) m.bind(only_func_at);
     }
@@ -2042,6 +2044,9 @@ static recomp_func_t* jump_of_mod(const uint8_t* at) {
 // a mod made of it. While mods load, the ROM in memory has HALBERD's
 // instruction words, so a rebuilt function keeps them.
 void halberd::game_code_offer_to_mods(bool loading) {
+    static bool offered = false;
+    if (!loading && !offered) return;  // (no mods were loaded)
+    offered = true;
     for (Built::Hooked& h : g_built.hooked) {
         h.entry->rom_size = loading ? h.body_size : 0;
         void* const stub = reinterpret_cast<void*>(h.entry->func);

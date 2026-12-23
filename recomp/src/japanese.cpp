@@ -12,15 +12,19 @@
 // the byte, and in banks 3 and 5 every file has the same number in both. So
 // the chosen files are laid out after the end of the ROM in memory, together
 // with the USA game's files around them (a file's size is how far off the next
-// one is), and the game's tables are pointed there. A picture already loaded
-// stays until its screen is left.
+// one is), and the game's tables are pointed there. Pictures already loaded are
+// changed where they are if the other one fits (change_loaded), the rest once
+// the game loads it again. The pause menu's words are drawn where the Japanese
+// game has them.
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <span>
 #include <string>
@@ -33,6 +37,7 @@
 #include "librecomp/game.hpp"
 
 #include "halberd.hpp"
+#include "picture_packs.hpp"
 #include "rom_files.hpp"
 #include "settings.hpp"
 
@@ -50,6 +55,31 @@ std::vector<uint8_t> g_rom;      // the Japanese one, z64 order
 Tables g_japanese;
 std::string g_problem;           // why the file chosen is not used
 std::atomic<bool> g_ready{false}, g_asking{false};
+
+// Where the pause menu's words are: x, y and picture of twelve
+// (func_800BC328 on, in ovl1), read from both games.
+constexpr uint32_t kPauseWords = 0x800D552C, kPauseCount = 12;
+struct PauseWord {
+    uint32_t x = 0, y = 0, picture = 0;
+};
+using PauseWords = std::array<PauseWord, kPauseCount>;
+PauseWords g_pause{};  // the Japanese game's; picture 0: not found
+
+PauseWords pause_words(std::span<const uint8_t> rom, uint32_t at) {
+    PauseWords words;
+    for (uint32_t i = 0; i < kPauseCount; i++) words[i] = {be32(rom, at + 12 * i), be32(rom, at + 12 * i + 4), be32(rom, at + 12 * i + 8)};
+    return words;
+}
+PauseWords find_pause_words(std::span<const uint8_t> rom, const PauseWords& usa) {
+    for (uint32_t at = 0x60000; at < 0x90000; at += 4) {
+        if (be32(rom, at + 8) != usa[0].picture) continue;
+        const PauseWords words = pause_words(rom, at);
+        bool same = true;
+        for (uint32_t i = 0; i < kPauseCount; i++) same = same && words[i].picture == usa[i].picture && words[i].x < 320 && words[i].y < 240;
+        if (same) return words;
+    }
+    return {};
+}
 
 // The table of banks: eight addresses as far apart as the USA game's, a few
 // words more or less.
@@ -84,6 +114,7 @@ bool take(std::vector<uint8_t> rom, const std::string& name, std::string& why) {
     std::lock_guard lock(g_mutex);
     g_rom = std::move(rom);
     g_japanese = japanese;
+    g_pause = find_pause_words(g_rom, pause_words(usa, kPauseWords - own.base));
     g_ready = true;
     return true;
 }
@@ -115,9 +146,108 @@ uint32_t& word(uint8_t* rdram, uint32_t address) {
     return *reinterpret_cast<uint32_t*>(rdram + (address - 0x80000000u));
 }
 
+// The USA game's pictures among the files laid out, by where each ends up.
+struct Copied {
+    uint32_t to, from;  // in our room, in the USA game's ROM
+};
+std::map<uint32_t, Copied> g_copied[2];
+std::mutex g_copied_mutex;
+
 int g_shown = 0;
 int g_half = 0;
 uint32_t g_rom_size = 0;  // of the USA game's; the files are laid out after it
+
+// The pictures the game has loaded: for each bank a table of where (0: not).
+constexpr uint32_t kLoaded = 0x800D0104, kLoadedCount = 0x800D0124;
+constexpr uint32_t kHead = 16;  // a picture's: kind, width and height, then where its colors and palette are
+
+uint8_t byte(const uint8_t* rdram, uint32_t address) {
+    return rdram[(address - 0x80000000u) ^ 3];
+}
+bool in_ram(uint32_t address, uint32_t size) {
+    return address >= 0x80000400u && (address & 7) == 0 && address + size <= 0x80800000u;
+}
+uint32_t loaded_at(uint8_t* rdram, uint32_t bank, uint32_t number) {
+    const uint32_t table = word(rdram, kLoaded + 4 * bank);
+    if (!in_ram(table & ~7u, 4) || number >= word(rdram, kLoadedCount + 4 * bank)) return 0;
+    const uint32_t at = word(rdram, table + 4 * number);
+    return in_ram(at, kHead) ? at : 0;
+}
+// Is it this file, as the game loaded it? (Its two addresses may be made to
+// fit where it is: func_800A8C40.)
+bool holds(uint8_t* rdram, uint32_t at, std::span<const uint8_t> file) {
+    if (!in_ram(at, uint32_t(file.size()))) return false;
+    for (uint32_t i = 0; i < file.size(); i++) {
+        if ((i < 8 || i >= kHead) && byte(rdram, at + i) != file[i]) return false;
+    }
+    return true;
+}
+// How much room it has there: its block's (func_800A8358: before it the blocks
+// around, its size and who uses it), or what is in it.
+uint32_t room_at(uint8_t* rdram, uint32_t at, uint32_t size) {
+    const uint32_t block = at - 16, next = word(rdram, block + 4), room = word(rdram, block + 8);
+    const bool is_block = in_ram(next, 16) && word(rdram, next) == block && room >= size && room < 0x40000 && block + 16 + room <= 0x80800000u;
+    return is_block ? room : size;
+}
+// Does anything have an address in it? (A sprite, which has its size as well.)
+bool in_use(uint8_t* rdram, uint32_t at, uint32_t size, uint32_t entry) {
+    for (uint32_t a = 0x80000400u; a < 0x80800000u; a += 4) {
+        if (a >= at && a < at + size) continue;
+        const uint32_t v = word(rdram, a);
+        if (v >= at && v < at + size && a != entry) return true;
+    }
+    return false;
+}
+
+// The loaded pictures of the parts that changed, where the other one fits.
+void change_loaded(uint8_t* rdram, std::span<const uint8_t> usa, const Tables& own, int parts) {
+    for (uint32_t bank = 0; bank <= 5; bank++) {
+        const uint32_t files = own.entries(bank, kPictures) - 1;
+        for (uint32_t i = 0; i < files; i++) {
+            const int part = part_of(bank, kPictures, i) & (kHud | kText | kTitle);
+            const uint32_t at = part != 0 ? loaded_at(rdram, bank, i) : 0;
+            if (at == 0) continue;
+            const Range a = own.file(usa, bank, kPictures, i), b = g_japanese.file(g_rom, bank, kPictures, i);
+            if (!good(a, usa.size()) || !good(b, g_rom.size()) || a.to - a.from <= kHead || b.to - b.from <= kHead) continue;
+            const std::span<const uint8_t> ours = usa.subspan(a.from, a.to - a.from), theirs = std::span<const uint8_t>(g_rom).subspan(b.from, b.to - b.from);
+            const std::span<const uint8_t> to = (parts & part) != 0 ? theirs : ours, from = (parts & part) != 0 ? ours : theirs;
+            if (holds(rdram, at, to) || !holds(rdram, at, from)) continue;
+            const bool alike = to.size() == from.size() && std::equal(to.begin(), to.begin() + kHead, from.begin());
+            const uint32_t entry = word(rdram, kLoaded + 4 * bank) + 4 * i;
+            if (!alike && (to.size() > room_at(rdram, at, uint32_t(from.size())) || in_use(rdram, at, uint32_t(from.size()), entry))) continue;
+            const uint32_t moved = word(rdram, at + 8) - be32(from, 8);  // 0 or where it is
+            for (uint32_t k = 0; k < to.size(); k++) {
+                if (k < 8 || k >= kHead) rdram[(at + k - 0x80000000u) ^ 3] = to[k];
+            }
+            word(rdram, at + 8) = be32(to, 8) + moved;
+            word(rdram, at + 12) = be32(to, 12) + moved;
+            // (For the packs' pictures: which one is there.)
+            const uint32_t header = own.header[bank], table = own.table(bank, kPictures);
+            const uint32_t rom = word(rdram, header + 4 * (kPictures * 2 + 1)) + word(rdram, table + 4 * i);
+            halberd::pictures::read_from_rom(halberd::japanese_origin(rom), at, uint32_t(to.size()));
+        }
+    }
+}
+
+// The pause menu's words, each where its picture's own game has it.
+void place_pause_words(uint8_t* rdram, std::span<const uint8_t> usa, const Tables& own) {
+    if (g_pause[0].picture == 0) return;
+    const PauseWords here = pause_words(usa, kPauseWords - own.base);
+    for (uint32_t i = 0; i < kPauseCount; i++) {
+        const uint32_t bank = here[i].picture >> 16, number = here[i].picture & 0xFFFF;
+        bool theirs = (g_shown & kText) != 0;
+        if (const uint32_t at = loaded_at(rdram, bank, number); at != 0) {
+            const uint32_t size = be32(g_rom, g_japanese.file(g_rom, bank, kPictures, number).from + 4);
+            if (size != be32(usa, own.file(usa, bank, kPictures, number).from + 4)) theirs = word(rdram, at + 4) == size;
+        }
+        const PauseWord& to = theirs ? g_pause[i] : here[i];
+        word(rdram, kPauseWords + 12 * i) = to.x;
+        word(rdram, kPauseWords + 12 * i + 4) = to.y;
+    }
+}
+
+std::atomic<bool> g_hud_again{false};  // the HUD is to be drawn anew
+recomp_func_t* g_boss_health = nullptr;  // func_800BD208(segment, full)
 
 // Lays the files of `parts` out and points the game's tables at them.
 void show(uint8_t* rdram, int parts) {
@@ -129,6 +259,7 @@ void show(uint8_t* rdram, int parts) {
     uint8_t* const rom = const_cast<uint8_t*>(recomp::get_rom().data());
     uint32_t end = g_rom_size + uint32_t(g_half ^= 1) * kRoom;
     const uint32_t most = end + kRoom;
+    std::map<uint32_t, Copied> copied;
     for (uint32_t bank = 0; bank <= 5; bank++) {
         for (const Kind kind : {kModels, kPictures, kAnimations}) {
             const uint32_t table = own.table(bank, kind), entries = own.entries(bank, kind);
@@ -167,6 +298,7 @@ void show(uint8_t* rdram, int parts) {
                     const Range r = file(i, theirs);
                     word(rdram, table + 4 * i) = end - start;
                     if (r.to <= r.from) continue;
+                    if (!theirs) copied[end] = {end + (r.to - r.from), r.from};
                     std::memcpy(rom + end, (theirs ? g_rom.data() : usa.data()) + r.from, r.to - r.from);
                     end += r.to - r.from;
                 }
@@ -178,6 +310,12 @@ void show(uint8_t* rdram, int parts) {
             word(rdram, own.header[bank] + 4 * (kind * 2 + 1)) = start;
         }
     }
+    {
+        std::lock_guard copied_lock(g_copied_mutex);
+        g_copied[g_half] = std::move(copied);
+    }
+    change_loaded(rdram, usa, own, parts);
+    if (((parts ^ g_shown) & kHud) != 0) g_hud_again = true;
     g_shown = parts;
     fprintf(stdout, "[halberd] Japanese version: showing%s%s%s%s%s\n", parts & kHud ? " its HUD" : "", parts & kItems ? " its items" : "",
             parts & kText ? " its text" : "", parts & kTitle ? " its title" : "", parts == 0 ? " nothing of it" : "");
@@ -214,11 +352,42 @@ uint32_t halberd::japanese_boot(uint32_t more_room) {
 // Each game update (hook_update).
 void halberd::japanese_frame(uint8_t* rdram) {
     const int parts = wanted();
-    if (parts == 0 && g_shown == 0) return;
+    static bool placed = false;
+    if (parts == 0 && g_shown == 0 && !placed) return;
     // (ovl1's data is there from the start, and as in the ROM again after a reset.)
     const uint32_t header = word(rdram, kTable + 4 * 3);
     if (header < 0x80000000u || header >= 0x80800000u) return;
     if (parts != g_shown || (parts & kText && word(rdram, header + 4 * 3) < g_rom_size)) show(rdram, parts);
+    const std::span<const uint8_t> usa = recomp::get_rom().first(g_rom_size);
+    if (static Tables own; own.base != 0 || own.read(usa, kUsaTableRom, kTable)) {
+        std::lock_guard lock(g_mutex);
+        place_pause_words(rdram, usa, own);
+        placed = true;
+    }
+}
+
+// func_800BDE0C draws the HUD's parts that changed. All of it, as at a level's
+// start, after another set of pictures: at once, not one by one with the
+// sounds of filling up.
+void halberd::japanese_around_hud(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    constexpr uint32_t kDrawAll = 0x800F4D14, kAtOnce = 0x800BE508, kLives = 0x800D6EA0, kPower = 0x800D6EA8, kBossShown = 0x800D6EAC;
+    if (!g_hud_again.exchange(false) || word(rdram, kDrawAll) != 0) return original(rdram, ctx);
+    const uint32_t at_once = word(rdram, kAtOnce);
+    word(rdram, kDrawAll) = word(rdram, kAtOnce) = 1;
+    word(rdram, kLives) = word(rdram, kPower) = ~0u;
+    const recomp_context saved = *ctx;
+    original(rdram, ctx);
+    word(rdram, kAtOnce) = at_once;
+    for (uint32_t i = 0; g_boss_health != nullptr && i < std::min(word(rdram, kBossShown), 30u); i++) {
+        recomp_context call = saved;
+        call.r4 = i;
+        call.r5 = 1;
+        g_boss_health(rdram, &call);
+    }
+}
+
+void halberd::japanese_bind(recomp_func_t* boss_health) {
+    g_boss_health = boss_health;
 }
 
 bool halberd::japanese_ready() {
@@ -228,6 +397,16 @@ bool halberd::japanese_ready() {
 std::string halberd::japanese_problem() {
     std::lock_guard lock(g_mutex);
     return g_problem;
+}
+
+uint32_t halberd::japanese_origin(uint32_t rom) {
+    if (rom < g_rom_size) return rom;
+    std::lock_guard lock(g_copied_mutex);
+    for (const auto& half : g_copied) {
+        auto at = half.upper_bound(rom);
+        if (at != half.begin() && rom < (--at)->second.to) return rom - at->first + at->second.from;
+    }
+    return rom;
 }
 
 // The menu's Choose: a file dialog of its own thread (macOS allows them on
