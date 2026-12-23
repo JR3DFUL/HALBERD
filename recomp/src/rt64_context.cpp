@@ -634,7 +634,8 @@ public:
             start = kRateListAddr;
         }
         rates_.tasks++;
-        app_->processDisplayLists(app_->core.RDRAM, start, 0, true);
+        // (What was made of it above, too.)
+        if (drawn == dl || !halberd::list_never_ends(rdram_, drawn)) app_->processDisplayLists(app_->core.RDRAM, start, 0, true);
         halberd::texture_filter_restore(rdram_, bodies_undo_);
         halberd::bg_blocks_restore(rdram_);
         halberd::texture_filter_restore(rdram_, filter_undo_);  // RT64 has read the list (texture_filter.cpp)
