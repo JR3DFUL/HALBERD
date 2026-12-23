@@ -1,0 +1,28 @@
+# HALBERD's build id: a hash of its own source, the same wherever that is built
+# (line ends do not count). Online only puts the same builds together: each PC
+# works the game out for itself (src/online.cpp).
+# cmake -DSOURCE=<recomp> -DOUTPUT=<build_id.cpp> -P build_id.cmake
+file(GLOB_RECURSE files RELATIVE "${SOURCE}" "${SOURCE}/src/*" "${SOURCE}/mods/*" "${SOURCE}/mod-api/*" "${SOURCE}/cheats/*")
+list(APPEND files "CMakeLists.txt" "deps.sh")
+list(SORT files)
+set(all "")
+foreach (file IN LISTS files)
+    if (NOT file MATCHES "\\.(bin|c|h|cpp|hpp|inc|json|sh|txt|toml)$" OR file MATCHES "/build/")
+        continue()
+    endif()
+    file(READ "${SOURCE}/${file}" text HEX)
+    string(REGEX REPLACE "(..)" "\\1 " text "${text}")
+    string(REPLACE "0d " "" text "${text}")
+    string(SHA1 sum "${text}")
+    string(APPEND all "${file} ${sum}\n")
+endforeach()
+string(SHA1 id "${all}")
+string(SUBSTRING "${id}" 0 8 id)
+set(text "// Made by cmake/build_id.cmake.\n#include \"halberd.hpp\"\nconst char* const halberd::kBuild = \"${id}\";\n")
+set(old "")
+if (EXISTS "${OUTPUT}")
+    file(READ "${OUTPUT}" old)
+endif()
+if (NOT text STREQUAL old)
+    file(WRITE "${OUTPUT}" "${text}")
+endif()

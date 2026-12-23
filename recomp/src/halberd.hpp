@@ -34,7 +34,8 @@ struct StepInput;
 }
 
 namespace halberd {
-    inline constexpr const char* kVersion = "0.3.2";
+    inline constexpr const char* kVersion = "0.3.3";
+    extern const char* const kBuild;  // which source (cmake/build_id.cmake)
     inline constexpr const char* kModGameId = "kirby64";  // a mod.json's game_id
     inline constexpr const char* kExpectedRomSha1 = "6cea2d46b929a3bb347b060a77fccc83526fb855";
     inline constexpr const char8_t* kGameId = u8"kirby64.n64.us.1.0";
@@ -160,6 +161,7 @@ namespace halberd {
     struct FilterUndo {
         uint32_t address;
         uint32_t word;
+        uint32_t ours;  // put there instead
     };
     constexpr uint32_t kBodyCombine[2] = {0xFCFFFFFF, 0xFFFDF2F9};  // such a body's colours: one colour, the picture's alpha
     bool texture_filter_active();

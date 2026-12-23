@@ -54,7 +54,7 @@ struct Target {
 };
 std::array<Target, kSlots> g_targets;
 int g_target_frames = 0;
-uint32_t g_target_rand = halberd::online::in_step() ? 0x4B697262u : std::random_device{}() | 1u;  // (in step: the same on every PC)
+uint32_t g_target_rand = 0;  // (0: none yet)
 // Test aid: HALBERD_COOP_TEST_TARGET=1: every enemy goes for the lead; 2-4:
 // for that player (if playing as a partner; else the first partner).
 const int g_target_test = [] {
@@ -88,6 +88,8 @@ int target_partners(uint8_t* rdram, uint32_t out[]) {
 
 uint32_t target_random() {
     uint32_t& x = g_target_rand;
+    // (Online the same on every PC. Not before the first use: as the program starts it does not know of the session yet.)
+    if (x == 0) x = (halberd::online::in_step() ? halberd::online::session_seed() ^ 0x4B697262u : std::random_device{}()) | 1u;
     x ^= x << 13;
     x ^= x >> 17;
     x ^= x << 5;

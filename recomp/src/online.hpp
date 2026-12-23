@@ -69,6 +69,7 @@ void shut_down();  // HALBERD ends
 // that start() started?
 void session_begin();
 bool in_session();
+bool session_known();  // session_begin has run
 Share session_share();
 bool shared_game();  // in one, and it is everyone's (online_sync.cpp)
 bool own_games();    // in one, each PC with its own

@@ -43,6 +43,7 @@ struct Test {
     int players = 0;
     uint32_t seed = 0;
     FILE* out = nullptr;
+    bool plays = false;  // (HALBERD_SYNC_REAL=1: only recorded, the players play)
     int joins = 0;  // HALBERD_SYNC_JOIN=<which of this PC's players>:<step>:<step they leave at>
     uint32_t from = 0, to = 0;
     bool there(int local, uint32_t step) const { return joins != local || (step >= from && step < to); }
@@ -53,6 +54,7 @@ Test& test() {
         char file[512] = "";
         if (const char* e = std::getenv("HALBERD_SYNC_TEST"); e != nullptr && std::sscanf(e, "%d:%u:%511s", &t.players, &t.seed, file) == 3) {
             t.out = std::fopen(file, "wb");
+            t.plays = std::getenv("HALBERD_SYNC_REAL") == nullptr;
             if (const char* j = std::getenv("HALBERD_SYNC_JOIN"); j != nullptr) std::sscanf(j, "%d:%u:%u", &t.joins, &t.from, &t.to);
         }
         return t;
@@ -89,11 +91,11 @@ void others_here(const Test& t, const StepInputs& own, const bool (&has)[4]) {
     for (int i = 1; i < 4; i++) {
         if (has[i]) {
             away[i] = own[i].here ? 0 : away[i] + 1;
-            if (away[i] == (t.out != nullptr ? 60 : kGivenBack)) player_gone(i);
+            if (away[i] >= (t.plays ? 60 : kGivenBack)) player_gone(i);
             held[i] = true;
             continue;
         }
-        const bool start = t.out != nullptr ? t.joins == i && t.there(i, g_step) : (input_own(i).buttons & 0x1000) != 0;
+        const bool start = t.plays ? t.joins == i && t.there(i, g_step) : (input_own(i).buttons & 0x1000) != 0;
         if (start && !std::exchange(held[i], start)) want_player(i);
         held[i] = start;
     }
@@ -150,7 +152,8 @@ void record(uint8_t* rdram, const Test& t) {
 
 } // namespace
 
-bool in_step() { return shared_game() || !in_session() && test().out != nullptr; }
+// (The test only from session_begin on, as with a real session: what asks too early shows.)
+bool in_step() { return shared_game() || (session_known() && !in_session() && test().out != nullptr); }
 StepInput step_input(int player) { return player >= 0 && player < 4 ? g_now[player] : StepInput{}; }
 uint32_t step_players() { return shared_game() ? session_players() | g_seen : (1u << test().players) - 1u; }
 uint32_t step_chance() {
@@ -169,14 +172,14 @@ void around_pads(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
         if (g_step % 32 == 0) checked(g_step, sum_of(rdram));
         // (HALBERD_SYNC_TEST too: each PC plays its own player's.)
         StepInputs own;
-        const StepInputs made = t.out != nullptr ? made_up(t, g_step, state) : StepInputs{};
+        const StepInputs made = t.plays ? made_up(t, g_step, state) : StepInputs{};
         bool has[4] = {};
         for (int p = 0; p < 4; p++) {
             const int local = session_local(p);
             if (local < 0) continue;
             has[local] = true;
-            own[local] = t.out != nullptr ? made[p] : input_own(local);
-            own[local].here = local == 0 || (t.out != nullptr ? t.there(local, g_step) : input_own_plugged(local));
+            own[local] = t.plays ? made[p] : input_own(local);
+            own[local].here = local == 0 || (t.plays ? t.there(local, g_step) : input_own_plugged(local));
         }
         others_here(t, own, has);
         g_now = take_step(g_step, own, yield_self_1ms, rdram);

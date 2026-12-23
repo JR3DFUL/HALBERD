@@ -37,6 +37,7 @@
 #include "librecomp/game.hpp"
 
 #include "halberd.hpp"
+#include "online.hpp"
 #include "picture_packs.hpp"
 #include "rom_files.hpp"
 #include "settings.hpp"
@@ -139,6 +140,7 @@ int part_of(uint32_t bank, Kind kind, uint32_t number) {
 int wanted() {
     const halberd::Settings& s = halberd::settings();
     if (!g_ready) return 0;
+    if (halberd::online::shared_game()) return (s.japanese_hud ? kHud : 0) | (s.japanese_title ? kTitle : 0);  // (the others' game has the same models and animations)
     return (s.japanese_hud ? kHud : 0) | (s.japanese_items ? kItems : 0) | (s.japanese_text ? kText : 0) | (s.japanese_title ? kTitle : 0);
 }
 

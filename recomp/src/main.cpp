@@ -1344,7 +1344,7 @@ int main(int argc, char** argv) {
         halberd::menu_set_open(true);
     }
 
-    fprintf(stdout, "[halberd] halberd-recomp %s\n", halberd::kVersion);
+    fprintf(stdout, "[halberd] halberd-recomp %s, build %s\n", halberd::kVersion, halberd::kBuild);
 
     std::error_code ec;
     std::filesystem::create_directories(opt.data_dir, ec);

@@ -807,7 +807,7 @@ private:
     void audio() {
         get_double("audio", "volume", s_.volume, 0.0, 100.0);
         get_string("online", "name", s_.online_name);
-        get_int("online", "players", s_.online_players, 1, 3);
+        get_int("online", "players", s_.online_players, 1, 4);
         get_enum("online", "hud", s_.online_hud, kHudNames);
         get_enum("online", "bounds", s_.online_bounds, kBoundsNames);
     }

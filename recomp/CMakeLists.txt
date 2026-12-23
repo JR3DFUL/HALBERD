@@ -241,7 +241,16 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/lighting_defaults.hpp"
      CONTENT "constexpr char kDefaults[] = R\"lighting(@HALBERD_LIGHTING@)lighting\";\n" @ONLY)
 file(GLOB HALBERD_MOD_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/mods/*/src/*.cpp")
 
+# Which source this is, for Online (cmake/build_id.cmake): looked at in every build.
+set(HALBERD_BUILD_ID_CPP "${CMAKE_CURRENT_BINARY_DIR}/build_id.cpp")
+add_custom_target(halberd-build-id
+    COMMAND ${CMAKE_COMMAND} "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}" "-DOUTPUT=${HALBERD_BUILD_ID_CPP}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_id.cmake"
+    BYPRODUCTS "${HALBERD_BUILD_ID_CPP}"
+    VERBATIM)
+
 add_executable(halberd-recomp
+    "${HALBERD_BUILD_ID_CPP}"
     src/main.cpp
     src/app_state.cpp
     src/app_icon.cpp
@@ -304,6 +313,8 @@ add_executable(halberd-recomp
     # library leaves to the command-line tools (unmodified source).
     "${N64MODERNRUNTIME_DIR}/N64Recomp/src/config.cpp"
 )
+
+add_dependencies(halberd-recomp halberd-build-id)
 
 # ---------------------------------------------------------------- shaders
 # Path tracing's shaders (shaders/, src/path_trace_render.cpp), compiled as

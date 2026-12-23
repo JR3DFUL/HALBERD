@@ -2107,8 +2107,8 @@ void people_rows(const halberd::online::View& v) {
             ImGui::AlignTextToFramePadding();
             std::string text = who.name;
             if (who.pad == 0) {
-                if (who.pc == v.me) text += " (You)";
-                else if (who.pc == 0) text += " (Host)";
+                if (who.pc == 0) text += " (Host)";
+                else if (who.pc == v.me) text += " (You)";
                 if (v.place == halberd::online::Place::Playing && own) {
                     if (const std::string where = halberd::visitors::where(who.pc); !where.empty()) text += "   " + where;
                 }

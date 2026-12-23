@@ -196,7 +196,18 @@ void scene_frame(uint8_t* rdram) {
     });
     bool any_hidden = false;
     for_partners([&](int i) { any_hidden = any_hidden || g_scene.hidden[i]; });
-    if (!any_hidden) g_ladder_scene = false;
+    if (!any_hidden) {
+        g_ladder_scene = false;
+        return;
+    }
+    // On a ladder one after another behind the lead's climb. (Worked out here, not as they are
+    // drawn: a slow PC leaves draws out, and where they come off it goes by this.)
+    g_ladder_scene = g_ladder_scene || (word(rdram, kFuncOf) == kMapIn && byte_at(rdram, kMapInKind) == kMapInLadder);
+    int rank = 0;
+    for_partners([&](int i) {
+        if (!g_scene.hidden[i] || dedede_aboard(i)) return;
+        g_scene_dy[i] = g_ladder_scene ? (g_ladder_up ? -kLadderGap : kLadderGap) * static_cast<float>(++rank) : 0.0f;
+    });
 }
 
 // Partner i put on the lead's spot (as it joins, a room starts, a boss's
@@ -336,15 +347,9 @@ void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
     bool any = false;
     for_partners([&](int i) { any = any || g_scene.hidden[i]; });
     if (!any || !unit(right[0], right[1]) || !unit(away[0], away[1])) return;
-    // (kept to the scene's end: the lead's last frame of it is drawn after its action changed)
-    g_ladder_scene = g_ladder_scene || (word(rdram, kFuncOf) == kMapIn && byte_at(rdram, kMapInKind) == kMapInLadder);
-    const bool ladder = g_ladder_scene;
-    int rank = 0;
     for_partners([&](int i) {
         if (!g_scene.hidden[i] || dedede_aboard(i)) return;
-        g_scene_dy[i] = 0.0f;
-        if (ladder) {  // on the ladder, one after another behind the lead's climb
-            g_scene_dy[i] = (g_ladder_up ? -kLadderGap : kLadderGap) * static_cast<float>(++rank);
+        if (g_ladder_scene) {  // (kept to the scene's end: the lead's last frame of it is drawn after its action changed)
             draw_copy(rdram, ctx, original, gobj, 0, std::max(0, g.k[i].person), 0.0f, 0.0f, g_scene_dy[i]);
             return;
         }

@@ -22,6 +22,7 @@
 
 #include "asset_packs.hpp"
 #include "halberd.hpp"
+#include "online.hpp"
 #include "rom_files.hpp"
 
 namespace {
@@ -156,6 +157,7 @@ bool halberd::model_packs::any(const std::string& pack) {
 void halberd::model_packs::boot(uint32_t at) { g_room = at; }
 
 void halberd::model_packs::frame(uint8_t* rdram) {
+    if (halberd::online::shared_game()) return;  // (everyone's game has to be the same, and the others may not have them)
     const uint32_t header = word(rdram, kTable);
     if (header < 0x80000000u || header >= 0x80800000u || g_room == 0 || recomp::get_rom().size() < size_t(g_room) + kRoom) return;
     {
