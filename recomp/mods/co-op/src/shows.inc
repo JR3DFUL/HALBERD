@@ -18,6 +18,7 @@ constexpr uint32_t kPlainKirby = 0x20007;                // a level's Kirby (vis
 constexpr uint32_t kDraws = 48, kLinks = 0x20;           // gDrawFuncList's functions, the object manager's drawing lists
 constexpr size_t kShowMost = 12;                         // stand-ins here
 constexpr int kShowFree = 6;                             // slots left for the game's own effects
+constexpr uint32_t kColorsMost = 6;                      // colors told of one
 
 struct MadeOf {  // how an object got its model, and how it moves
     uint32_t model = 0;
@@ -35,6 +36,7 @@ struct Shown {  // one told by another PC
     bool lies = false;    // a power star that can be inhaled
     MadeOf of;
     float pos[3] = {}, turn[3] = {}, size[3] = {};
+    std::vector<uint32_t> colors;  // of its materials (a power star's: its powers')
 };
 struct Stand {  // and what stands for it here
     int pc = 0;
@@ -91,6 +93,22 @@ void around_set_anim(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origina
         }
     }
     original(rdram, ctx);
+}
+
+// The colors (MObj, at 0x58: RGBA) of an object's materials, its parts in order.
+std::vector<uint32_t> color_places(uint8_t* rdram, uint32_t gobj) {
+    constexpr uint32_t kMaterials = 0x80, kColor = 0x58;  // (DObj; the next material is a material's first word)
+    std::vector<uint32_t> places, parts{word(rdram, gobj + kGObjDObj)};
+    for (int n = 0; !parts.empty() && n < 24; n++) {
+        const uint32_t d = parts.back();
+        parts.pop_back();
+        if (d == 0 || !halberd::game_ram(d)) continue;
+        uint32_t m = word(rdram, d + kMaterials);
+        for (int k = 0; k < 4 && m != 0 && halberd::game_ram(m) && places.size() < kColorsMost; k++, m = word(rdram, m)) places.push_back(m + kColor);
+        if (n > 0) parts.push_back(word(rdram, d + kDObjNext));
+        parts.push_back(word(rdram, d + kDObjFirstChild));
+    }
+    return places;
 }
 
 // The most a file can have in one of the level's four pools (D_800D7BC0: its
@@ -166,9 +184,14 @@ int shown_by(uint8_t* rdram, uint32_t slot) {
 // asks for it (kSayTakeStar), and gets the power if the star is still there.
 void power_here(uint8_t* rdram, const recomp_context* ctx, int i, Reads& in) {
     const uint32_t power = in.u8();
-    if (!in.ok || power == 0 || power > kLastPower || !takes_power(rdram, i)) return;
-    const uint32_t own = ks_get(rdram, i, kAbility, 4);
+    if (!in.ok || power == 0 || power > kLastPower) return;
     uint32_t now = power, left = 0;
+    if (const uint32_t star = held_up(rdram, i); star != 0) {  // (around_held makes the two one)
+        if (trade(rdram, ctx, carried_power(rdram, star), power, now, left)) g_far_meet[star] = {{now, left, i}, g.frames};
+        return;
+    }
+    if (!takes_power(rdram, i)) return;
+    const uint32_t own = ks_get(rdram, i, kAbility, 4);
     if (own != 0 && !trade(rdram, ctx, own, power, now, left)) return;
     give_power(rdram, ctx, i, now, own != 0);
     loose_star(rdram, ctx, kSlotOf[i], i, left);
@@ -215,6 +238,9 @@ void say_shows(uint8_t* rdram) {
             const float v = word_float(rdram, root + kDObjScale + 4 * k);
             b.u16(static_cast<uint32_t>(std::isfinite(v) ? std::clamp(v, 0.0f, 60.0f) * 1000.0f : 0.0f));
         }
+        const std::vector<uint32_t> colors = itself ? std::vector<uint32_t>{} : color_places(rdram, gobj);  // (a Kirby's are his player's)
+        b.u8(static_cast<uint32_t>(colors.size()));
+        for (const uint32_t at : colors) b.u8(word(rdram, at) >> 24).u16(word(rdram, at) >> 8);
         n++;
     };
     for (int i = 0; i < kPlayers; i++) {
@@ -270,6 +296,10 @@ void shows_hear(Reads& in, int pc) {
         for (float& v : s.pos) v = in.real();
         for (float& v : s.turn) v = static_cast<float>(static_cast<int16_t>(in.u16())) / 10000.0f;
         for (float& v : s.size) v = static_cast<float>(in.u16()) / 1000.0f;
+        for (uint32_t k = std::min(in.u8(), kColorsMost); k > 0; k--) {
+            const uint32_t red = in.u8();
+            s.colors.push_back(red << 24 | in.u16() << 8);
+        }
         if (in.ok) all.push_back(s);
     }
     if (!in.ok) return;
@@ -399,6 +429,9 @@ void show_stands(uint8_t* rdram, const recomp_context* ctx) {
             word(rdram, root + kDObjAngleX + 4 * k) = float_bits(st.is.turn[k]);
             word(rdram, root + kDObjScale + 4 * k) = float_bits(st.is.size[k]);
         }
+        if (const std::vector<uint32_t> colors = color_places(rdram, st.gobj); colors.size() == st.is.colors.size()) {
+            for (size_t k = 0; k < colors.size(); k++) word(rdram, colors[k]) = st.is.colors[k] | (word(rdram, colors[k]) & 0xFF);
+        }
         if (st.is.itself) halberd::visitors::in_form(st.pc, st.is.pad, true);
         if (const int player = halberd::visitors::player_of(st.pc, st.is.pad); player >= 0) colour_slot(rdram, st.slot, st.is.itself, player);
     }
@@ -417,7 +450,7 @@ void far_powers(uint8_t* rdram) {
         if (power > kLastPower || given[star] == gobj || !kirby_slot(thrower)) continue;
         for (const Other& o : g_others) {
             const float dx = word_float(rdram, kPosX + 4 * star) - o.pos[0], dy = word_float(rdram, kPosY + 4 * star) - o.pos[1], dz = word_float(rdram, kPosZ + 4 * star) - o.pos[2];
-            if ((o.info[0] & kInfoTakes) == 0 || !(dx * dx + dz * dz <= kReach * kReach && dy > -kReach && dy < 2.0f * kReach)) continue;
+            if ((o.info[0] & (kInfoTakes | kInfoHolds)) == 0 || !(dx * dx + dz * dz <= kReach * kReach && dy > -kReach && dy < ((o.info[0] & kInfoHolds) != 0 ? 3.0f : 2.0f) * kReach)) continue;
             given[star] = gobj;
             word(rdram, kHitEvent + 4 * star) = kStarBursts;
             halberd::visitors::tell(Bytes{}.u8(kSayPower).u8(o.pc).u8(o.pad).u8(std::max(0, place_person(place_of_slot(thrower)))).u8(power).data);

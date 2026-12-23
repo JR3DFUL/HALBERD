@@ -492,6 +492,10 @@ struct Meet {
 // By the thing in flight a held star took in: the power left over, knocked out of its thrower next
 // frame (pass_powers; made by the held star, it burst the new one).
 Meet g_leftover[kSlots];
+struct FarMeet {  // a star held up here that one thrown on another PC met, by its slot
+    Meet meet;
+    int frame = -100;
+} g_far_meet[kSlots];
 
 bool power_star(uint8_t* rdram, uint32_t slot) {
     if (slot == 0 || slot >= kSlots || word(rdram, kJobKind + 4 * slot) != kStarJob || byte_at(rdram, kItemKind + slot) != 6) {
@@ -562,6 +566,14 @@ bool takes_power(uint8_t* rdram, int i) {
     if (i != 0 && (!playing(rdram, i) || g.k[i].ret.active || held(i))) return false;
     if (going_down(i) || g.pose || g.k[i].ret.active) return false;
     return health(rdram, i) > 0.0f && ks_get(rdram, i, kKsMouth, 1) == 0 && ks_get(rdram, i, kAbilityInUse, 4) == 0;
+}
+
+// The star Kirby i holds up, 0: none.
+uint32_t held_up(uint8_t* rdram, int i) {
+    for (uint32_t s = 1; s < kSlots; s++) {
+        if (power_star(rdram, s) && word(rdram, kUpdateOf + 4 * s) == kHeldUpdate && word(rdram, kParentOf + 4 * s) == kSlotOf[i] && word(rdram, kHitEvent + 4 * s) == 0) return s;
+    }
+    return 0;
 }
 
 // Kirby i gets a power, as swallowing one does (func_8011E190: its ability,
@@ -1239,12 +1251,13 @@ void around_star_combine(uint8_t* rdram, recomp_context* ctx, recomp_func_t* ori
 // (func_801C02D0_ovl7's).
 void around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t self = running_slot(rdram);
-    if (g_options.on && self < kSlots && g_meets[self] != 0) {
-        const uint32_t star = g_meets[self] - 1;
+    const bool elsewhere = self < kSlots && g.frames - std::exchange(g_far_meet[self].frame, -100) <= 3;
+    if (g_options.on && self < kSlots && (elsewhere || g_meets[self] != 0)) {
+        const uint32_t star = elsewhere ? self : g_meets[self] - 1;
         g_meets[self] = 0;
         const uint32_t mine = power_star(rdram, self) && word(rdram, kHitEvent + 4 * self) == 0 ? carried_power(rdram, self) : 0;
-        const uint32_t theirs = in_flight(rdram, star) ? carried_power(rdram, star) : 0;
-        const Meet meet = g_meet[self];
+        const Meet meet = elsewhere ? g_far_meet[self].meet : g_meet[self];
+        const uint32_t theirs = elsewhere ? meet.now : in_flight(rdram, star) ? carried_power(rdram, star) : 0;
         const uint32_t now = mine != 0 && theirs != 0 ? meet.now : 0;
         int32_t made = -1;
         if (now != mine && now != 0 && now <= kLastPower && g_dump_star != nullptr && g_assign_process != nullptr) {
@@ -1258,7 +1271,7 @@ void around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
             word(rdram, kCatchArg + 4 * made) = 1;
             call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * made), kInMouth);
             g_leftover[star] = meet;  // (with a combined one: the power left over, next frame, out of the thrower)
-            word(rdram, kHitEvent + 4 * star) = kStarMixed;
+            if (!elsewhere) word(rdram, kHitEvent + 4 * star) = kStarMixed;
             word(rdram, kUpdateOf + 4 * self) = 0;
             call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * self), kGoneQuietly);
             if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kCombineSound);
