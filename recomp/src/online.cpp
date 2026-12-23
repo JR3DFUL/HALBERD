@@ -276,15 +276,22 @@ struct Waiting {  // who asked to join a game that goes on
     Clock::time_point heard{};
 };
 
+struct Knock {  // a PC the host's router is to let in: it is sent something, until it answers
+    Address address;
+    Clock::time_point until{};
+};
+
 struct State {
     std::mutex mutex;
+    std::vector<Knock> knocks;
+    uint64_t seen_by = 0;  // the host, when its router did not open the port (stay_seen)
     std::vector<Waiting> waiting_room;
     Bytes late_pack;            // the game for who joins now
     Clock::time_point late_since{};
     Place place = Place::None;
     bool host = false;
     int me = 0;
-    std::string name, code, problem, note;
+    std::string name, code, own_code, problem, note;
     uint16_t key = 0;
     uint64_t token = 0;
     uint32_t nonce = 0;
@@ -951,7 +958,8 @@ void join_again() {  // (locked) a guest, until the room answers
     // The same house: a router may not send its own address back in.
     g_socket->send({0xFFFFFFFF, port}, w.data);
     g_socket->send({0x7F000001, port}, w.data);
-    if (ms_since(g.since) > 12000) {
+    if (ms_since(g.since) > (g.own_code.empty() ? 12000 : 300000)) {
+        g.own_code.clear();
         g.place = Place::None;
         g.problem = "No answer. Check the code; the host's router may not let you in.";
     }
@@ -968,6 +976,14 @@ void go_there(Pack pack) {  // (locked)
     pack.set("ip", std::to_string(g.links[0].address.ip));
     pack.set("port", std::to_string(g.host ? g_socket->port() : g.links[0].address.port));
     pack.set("code", g.code);
+    if (g.host) {  // (their routers' and this one's know each other by these)
+        for_links([&](int p, Link& l) {
+            if (l.known) pack.set("at" + std::to_string(p), std::to_string(uint64_t(l.address.ip) << 16 | l.address.port));
+        });
+        pack.set("seen_by", std::to_string(g.seen_by));
+    } else {
+        pack.set("own_port", std::to_string(g_socket->port()));
+    }
     for (int i = 0; i < kPeople; i++) {  // (for those who join later)
         const std::string number = std::to_string(i);
         pack.set("own_color" + number, std::to_string(g.colors[i].color));
@@ -1070,6 +1086,19 @@ void starting() {  // (locked)
 void turn() {  // (locked) every few milliseconds
     if (g.place == Place::Joining) return join_again();
     if (g.place != Place::Room && g.place != Place::Starting && !playing()) return;
+    if (static Clock::time_point last{}; g.host && !g.knocks.empty() && ms_since(last) > 300) {
+        last = Clock::now();
+        std::erase_if(g.knocks, [&](const Knock& k) {
+            bool in = false;
+            for_links([&](int, Link& l) { in = in || (l.known && l.address == k.address); });
+            return in || Clock::now() > k.until;
+        });
+        for (const Knock& k : g.knocks) g_socket->send(k.address, {0});  // (what it says does not matter)
+    }
+    if (static Clock::time_point last{}; g.host && g.seen_by != 0 && ms_since(last) > 15000) {
+        last = Clock::now();
+        stay_seen(*g_socket, g.seen_by);
+    }
     // Silence: long at first, while the others' HALBERDs start. With a game each
     // nobody waits for one who is not heard: time for its router to come back.
     const auto silence = [&](const Link& l) { return !playing() ? 10000.0 : !l.met || l.joins ? 90000.0 : own_games() ? 60000.0 : 10000.0; };
@@ -1193,12 +1222,12 @@ void run(bool open) {
         if (g.place == Place::Opening) {
             g.code = make_code(way.address, g.key);
             g.place = Place::Room;
-            g.note = !public_ip(way.address.ip) ? "Only players in your own network can join: your address on the internet could not be found."
-                     : way.opened ? ""
-                                  : "";
+            if (!public_ip(way.address.ip)) g.note = "Only players in your own network can join: your address on the internet could not be found.";
+            g.seen_by = way.opened ? 0 : seen_by();
             say("room open" + std::string(way.opened ? ", the router lets others in" : ", the router did not open UDP port " + std::to_string(g_socket->port())));
         }
     }
+    bool asked = false;
     while (!g_stop.load()) {
         Address from;
         Bytes data;
@@ -1217,6 +1246,19 @@ void run(bool open) {
                 p.set("seed", std::to_string(g_session.seed));  // (the game that goes on)
                 g.late_pack = to_bytes(p);
                 if (g.late_pack.size() > kPartSize * kMostParts) g.late_pack.clear();
+            }
+        }
+        // A host that does not answer: this PC's own code, for it to let this one in.
+        bool ask = false;
+        {
+            std::lock_guard lock{g.mutex};
+            ask = g.place == Place::Joining && !g.waits && !asked && ms_since(g.since) > 4000;
+        }
+        if (Address own; ask) {
+            asked = true;
+            if (seen_as(*g_socket, own) && public_ip(own.ip)) {
+                std::lock_guard lock{g.mutex};
+                if (g.place == Place::Joining && !g.waits) g.own_code = make_code(own, g.key);
             }
         }
         std::lock_guard lock{g.mutex};
@@ -1253,7 +1295,9 @@ void forget() {  // (locked)
     g.host = false;
     g.share = Share::Screen;
     g.me = 0;
-    g.code.clear(), g.note.clear(), g.problem.clear();
+    g.code.clear(), g.own_code.clear(), g.note.clear(), g.problem.clear();
+    g.knocks.clear();
+    g.seen_by = 0;
     g.people = {};
     g.links = {};
     g.pack.clear(), g.parts.clear();
@@ -1288,6 +1332,7 @@ View view() {
     v.me = g.me;
     v.share = g.share;
     v.code = g.code;
+    v.own_code = g.place == Place::Joining && !g.waits ? g.own_code : "";
     v.problem = g.problem;
     v.note = g.note;
     v.people = g.people;
@@ -1320,6 +1365,19 @@ void host_room(const std::string& name, int players, Share share) {
     lock.unlock();
     set_colors();
     start_thread(true);
+}
+
+bool let_in(const std::string& code) {
+    Address to;
+    uint16_t key = 0;
+    if (!read_code(code, to, key) || !public_ip(to.ip)) return false;
+    std::lock_guard lock{g.mutex};
+    if (!g.host || (g.place != Place::Room && !playing()) || key != g.key || code == g.code) return false;
+    std::erase_if(g.knocks, [&](const Knock& k) { return k.address == to; });
+    if (g.knocks.size() >= kSeats) g.knocks.erase(g.knocks.begin());
+    g.knocks.push_back({to, Clock::now() + std::chrono::minutes(5)});
+    say("letting a player in");
+    return true;
 }
 
 void set_share(Share share) {
@@ -1540,13 +1598,24 @@ void session_begin() {
     }
     const uint16_t port = static_cast<uint16_t>(number("port"));
     if (s.host) {
+        g.seen_by = number("seen_by");
+        for (int p = 1; p < kSeats; p++) {
+            const uint64_t at = number(("at" + std::to_string(p)).c_str());
+            if (at != 0) g.knocks.push_back({{static_cast<uint32_t>(at >> 16), static_cast<uint16_t>(at)}, Clock::now() + std::chrono::minutes(5)});
+        }
         // (The HALBERD before may be a moment in letting go of it.)
         for (int i = 0; i < 50 && g_socket == nullptr; i++) {
             g_socket = Socket::open(port);
             if (g_socket == nullptr) std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     } else {
-        g_socket = Socket::open(0);
+        // (The same port as before: the host's router may let in no other.)
+        const uint16_t own = static_cast<uint16_t>(number("own_port"));
+        for (int i = 0; i < 50 && own != 0 && g_socket == nullptr; i++) {
+            g_socket = Socket::open(own);
+            if (g_socket == nullptr) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        if (g_socket == nullptr) g_socket = Socket::open(0);
         g.links[0].address = {static_cast<uint32_t>(number("ip")), port};
         g.links[0].known = true;
         for (const auto& [key, value] : s.pack.all) {

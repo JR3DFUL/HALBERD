@@ -16,6 +16,7 @@
 #include "online_net.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -362,13 +363,21 @@ bool find_router(Router& r) {
     return false;
 }
 
-// This socket's address as a STUN server sees it (RFC 5389, a binding request).
-bool ask_stun(Socket& socket, Address& out) {
+// STUN (RFC 5389): a binding request.
+std::vector<uint8_t> stun_request() {
+    std::vector<uint8_t> ask = {0, 1, 0, 0, 0x21, 0x12, 0xA4, 0x42};
+    for (int i = 0; i < 12; i++) ask.push_back(static_cast<uint8_t>(chance()()));
+    return ask;
+}
+std::atomic<uint64_t> g_stun{0};  // the server that answered: address and port
+
+} // namespace
+
+bool seen_as(Socket& socket, Address& out) {
     for (const auto& [host, port] : {std::pair{"stun.cloudflare.com", 3478}, std::pair{"stun.l.google.com", 19302}}) {
         Address server;
         if (!look_up(host, static_cast<uint16_t>(port), server)) continue;
-        std::vector<uint8_t> ask = {0, 1, 0, 0, 0x21, 0x12, 0xA4, 0x42};
-        for (int i = 0; i < 12; i++) ask.push_back(static_cast<uint8_t>(chance()()));
+        const std::vector<uint8_t> ask = stun_request();
         for (int turn = 0; turn < 3; turn++) {
             socket.send(server, ask);
             const auto until = Clock::now() + std::chrono::milliseconds(500);
@@ -381,6 +390,7 @@ bool ask_stun(Socket& socket, Address& out) {
                     if (type == 0x20 && size >= 8 && i + 12 <= d.size() && d[i + 5] == 1) {  // XOR-MAPPED-ADDRESS
                         out.port = static_cast<uint16_t>((d[i + 6] << 8 | d[i + 7]) ^ 0x2112);
                         out.ip = (uint32_t(d[i + 8]) << 24 | d[i + 9] << 16 | d[i + 10] << 8 | d[i + 11]) ^ 0x2112A442u;
+                        g_stun = uint64_t(server.ip) << 16 | server.port;
                         return true;
                     }
                     i += 4 + ((size + 3) & ~3u);
@@ -391,7 +401,10 @@ bool ask_stun(Socket& socket, Address& out) {
     return false;
 }
 
-} // namespace
+uint64_t seen_by() { return g_stun.load(); }
+void stay_seen(Socket& socket, uint64_t server) {
+    if (server != 0) socket.send({static_cast<uint32_t>(server >> 16), static_cast<uint16_t>(server)}, stun_request());
+}
 
 Way open_way(Socket& socket) {
     Way way;
@@ -415,7 +428,7 @@ Way open_way(Socket& socket) {
         }
         way.opened = false;  // (another router is before it)
     }
-    if (Address seen; ask_stun(socket, seen) && public_ip(seen.ip)) {
+    if (Address seen; seen_as(socket, seen) && public_ip(seen.ip)) {
         way.address = seen;
         return way;
     }

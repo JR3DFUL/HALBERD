@@ -47,6 +47,7 @@ struct View {
     int me = 0;
     Share share = Share::Screen;
     std::string code;     // the room's, the host has it
+    std::string own_code; // joining, and no answer yet: what the host can let this PC in with
     std::string problem;  // why there is no room, or not any more
     std::string note;     // about the one there is
     std::array<Person, kSeats> people;  // by seat
@@ -58,6 +59,9 @@ struct View {
 View view();
 void host_room(const std::string& name, int players, Share share);  // (players: on this PC)
 void join_room(const std::string& code, const std::string& name, int players);
+// The host's router lets in only whom this PC has sent something: it does, to
+// the PC that shows this code (View::own_code). False: not one for this room.
+bool let_in(const std::string& code);
 void set_share(Share share);  // the host's, in the room
 bool may_share(Share share);  // everyone in the room has a place with it
 void set_colors();  // this PC's players' Kirby Colors, as they are now (while playing: the host's)

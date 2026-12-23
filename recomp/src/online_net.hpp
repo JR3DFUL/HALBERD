@@ -45,6 +45,13 @@ private:
 uint32_t local_ip();
 bool public_ip(uint32_t ip);  // reachable from anywhere, as addresses go
 
+// This socket's address as the internet sees it (it asks a public server). May take seconds.
+bool seen_as(Socket& socket, Address& out);
+// Asks that server (seen_by: the one that answered, 0 none) again, without
+// waiting: the router goes on keeping the address for the socket.
+uint64_t seen_by();
+void stay_seen(Socket& socket, uint64_t server);
+
 // How others get to a port of this PC. Takes a few seconds.
 struct Way {
     Address address;     // where to

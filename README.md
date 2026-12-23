@@ -146,7 +146,8 @@ version of HALBERD and their own ROM.
   - *Stage*: everyone can roam the stage. Finishing it brings everyone.
   - *Planet*: everyone can roam to any stage on the planet the host is on.
   - *Free Roam*: everyone can go anywhere.
-- Players in the same room share its enemies, items and bosses, and can hit, inhale and ride each other.
+- Players in the same room share its enemies, items, bosses, breakable blocks and moving platforms, and
+  can hit, inhale and ride each other.
   With *Own*, each PC moves bosses by itself: they do the same on every PC, but can be a moment apart.
 - Boss Battles work with both. With *Own*, everyone starts them on their own PC and fights the same boss
   together. The bonus games for four are for *Shared*.
@@ -156,8 +157,9 @@ version of HALBERD and their own ROM.
 - While playing, **START** on one more controller joins if there is a free place. Unplugging it
   leaves; with *Shared* the place is free again after half a minute.
 - With *Own*, others can join (or come back) while you play. With *Shared*, they wait for the host's **Start Again**.
-- HALBERD connects straight to the host's PC. If the router does not let others in by itself, forward
-  UDP port 26464 to that PC, and allow HALBERD in the firewall.
+- HALBERD connects straight to the host's PC. If a player gets no answer, a guest code shows up on their
+  screen: the host enters it under **Guest Code** and picks **Let In**. If that does not help, forward UDP
+  port 26464 to the host's PC, and allow HALBERD in the firewall.
 
 ## Saves
 

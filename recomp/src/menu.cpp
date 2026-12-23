@@ -2188,6 +2188,21 @@ bool eye_button(const char* id) {
     return pressed;
 }
 
+// A code to give to others: hidden, until the eye is picked.
+void code_line(const std::string& code, const char* eye) {
+    ImGui::AlignTextToFramePadding();
+    std::string shown = code;
+    if (!g_code_shown) std::replace_if(shown.begin(), shown.end(), [](char c) { return c != '-'; }, '*');
+    ImGui::TextUnformatted(shown.c_str());
+    ImGui::SameLine();
+    eye_button(eye);
+    ImGui::SameLine();
+    if (ImGui::Button("Copy")) {
+        std::lock_guard lock{g_clipboard_mutex};
+        g_to_clipboard = code;
+    }
+}
+
 void page_online(halberd::Settings& s) {
     namespace online = halberd::online;
     using online::Place;
@@ -2233,22 +2248,41 @@ void page_online(halberd::Settings& s) {
             ImGui::AlignTextToFramePadding();
             ImGui::TextDisabled("%s", v.place == Place::Opening ? "Opening the room..." : v.waits ? "They are playing. Waiting for the host's Start Again..." : "Joining...");
         }
+        if (!v.own_code.empty()) {
+            hint("No answer yet. Check the room code, or send the host your guest code to be let in.");
+            if (Rows rows{"##guest"}) {
+                row("Guest Code");
+                code_line(v.own_code, "##showown");
+            }
+        }
         return;
     }
     if (v.host && (v.place == Place::Room || v.place == Place::Playing)) {
         if (Rows rows{"##room"}) {
             row("Room Code");
-            ImGui::AlignTextToFramePadding();
-            std::string shown = v.code;
-            if (!g_code_shown) std::replace_if(shown.begin(), shown.end(), [](char c) { return c != '-'; }, '*');
-            ImGui::TextUnformatted(shown.c_str());
-            ImGui::SameLine();
-            eye_button("##showcode");
-            ImGui::SameLine();
-            if (ImGui::Button("Copy")) {
-                std::lock_guard lock{g_clipboard_mutex};
-                g_to_clipboard = v.code;
+            code_line(v.code, "##showcode");
+            row("Guest Code");
+            static char guest[24] = "";
+            static std::string wrong;
+            if (std::string pasted; halberd::menu_take_clipboard(pasted)) {
+                pasted.erase(std::remove_if(pasted.begin(), pasted.end(), [](unsigned char c) { return std::isspace(c) != 0; }), pasted.end());
+                snprintf(guest, sizeof(guest), "%s", pasted.c_str());
+                wrong.clear();
             }
+            const ImGuiStyle& style = ImGui::GetStyle();
+            ImGui::SetNextItemWidth(-(ImGui::CalcTextSize("Paste").x + ImGui::CalcTextSize("Let In").x + style.FramePadding.x * 4.0f + style.ItemSpacing.x * 2.0f));
+            if (ImGui::InputTextWithHint("##guest", "XXXX-XXXX-XXXX", guest, sizeof(guest), ImGuiInputTextFlags_CharsUppercase | (g_code_shown ? 0 : ImGuiInputTextFlags_Password))) wrong.clear();
+            ImGui::SetItemTooltip("%s", "For a player who gets no answer: the code on their screen.");
+            ImGui::SameLine();
+            if (ImGui::Button("Paste")) g_clipboard_wanted.store(true);
+            ImGui::SameLine();
+            ImGui::BeginDisabled(guest[0] == '\0');
+            if (ImGui::Button("Let In")) {
+                if (online::let_in(guest)) guest[0] = '\0', wrong.clear();
+                else wrong = "That is not a guest code for this room.";
+            }
+            ImGui::EndDisabled();
+            problem_line(wrong);
         }
     }
     people_rows(v);
