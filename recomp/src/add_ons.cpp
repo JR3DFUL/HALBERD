@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 #include <variant>
 #include <vector>
@@ -20,6 +21,7 @@
 #include "librecomp/mods.hpp"
 #include "menu.hpp"
 #include "online.hpp"
+#include "settings.hpp"
 #include "visitors.hpp"
 
 namespace {
@@ -109,16 +111,38 @@ bool halberd::mod_switches_online(const std::string& id) {
     return false;
 }
 
-// Test aid: HALBERD_TEST_CHANGES=<update>=<line>;...: changed as from the menu.
+// Test aid: HALBERD_TEST_CHANGES=<update>=<line>;...: changed as from the menu
+// Also what the Online page does: "host|<n>" (a room; its code goes to the file
+// HALBERD_TEST_CODE), "join|" (with the code there), "start|", and in the game
+// "share|<n>", "again|", "leave|".
 void halberd::add_ons_test() {
     static const char* const env = std::getenv("HALBERD_TEST_CHANGES");
     if (env == nullptr) return;
     static uint32_t updates = 0;
     updates++;
+    if (const char* file = std::getenv("HALBERD_TEST_CODE"); file != nullptr && updates % 30 == 0) {
+        if (const online::View v = online::view(); v.host && !v.code.empty()) std::ofstream(file) << v.code << "\n";
+    }
     const std::string all = env;
     for (size_t at = 0; at < all.size();) {
         const size_t end = std::min(all.find(';', at), all.size()), is = all.find('=', at);
-        if (is < end && std::strtoul(all.c_str() + at, nullptr, 10) == updates) change(all.substr(is + 1, end - is - 1));
+        if (is < end && std::strtoul(all.c_str() + at, nullptr, 10) == updates) {
+            const std::string line = all.substr(is + 1, end - is - 1);
+            const char* const file = std::getenv("HALBERD_TEST_CODE");
+            const std::string what = line.substr(0, line.find('|'));
+            const auto share = static_cast<online::Share>(std::atoi(line.c_str() + std::min(line.size(), what.size() + 1)));
+            const bool on = online::in_session();
+            if (what == "host" && !on) online::host_room(settings().online_name, settings().online_players, share);
+            else if (what == "start" && !on) online::start();
+            else if (what == "again" && on) online::start();
+            else if (what == "leave" && on) online::leave();
+            else if (what == "share" && on) online::set_share(share);
+            else if (what == "join" && !on && file != nullptr) {
+                std::string code;
+                std::ifstream(file) >> code;
+                online::join_room(code, settings().online_name, settings().online_players);
+            } else if (what.size() == 1) change(line);
+        }
         at = end + 1;
     }
 }

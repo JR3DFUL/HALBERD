@@ -2120,6 +2120,12 @@ void people_rows(const halberd::online::View& v) {
                 ImGui::TextDisabled("  %s", who.color_name.c_str());
             }
         }
+        for (const std::string& name : v.want_in) {
+            row("Joining");
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(name.c_str());
+            restart_tag("Start Again");
+        }
     }
 }
 
@@ -2217,11 +2223,11 @@ void page_online(halberd::Settings& s) {
             if (ImGui::Button("Cancel")) online::leave();
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled("%s", v.place == Place::Opening ? "Opening the room..." : "Joining...");
+            ImGui::TextDisabled("%s", v.place == Place::Opening ? "Opening the room..." : v.waits ? "They are playing. Waiting for the host's Start Again..." : "Joining...");
         }
         return;
     }
-    if (v.host && v.place == Place::Room) {
+    if (v.host && (v.place == Place::Room || v.place == Place::Playing)) {
         if (Rows rows{"##room"}) {
             row("Room Code");
             ImGui::AlignTextToFramePadding();
@@ -2289,7 +2295,7 @@ void page_online(halberd::Settings& s) {
     ImGui::Spacing();
     ImGui::BeginDisabled(v.place == Place::Starting);
     if (v.host) {
-        ImGui::BeginDisabled(v.pcs < 2);
+        ImGui::BeginDisabled(v.pcs < 2 && v.want_in.empty());
         const bool due = playing && restart_needed(s);
         if (due) {
             ImGui::PushStyleColor(ImGuiCol_Button, kStar);

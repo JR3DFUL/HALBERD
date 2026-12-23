@@ -154,7 +154,7 @@ version of HALBERD and their own ROM.
 - Only the mods that come with HALBERD work online, and no ROM hacks.
 - While playing, **START** on one more controller joins if there is a free place. Unplugging it
   leaves; with *Shared* the place is free again after half a minute.
-- No other PC can join after the start. The host's **Start Again** brings everyone back into one game.
+- With *Own*, others can join (or come back) while you play. With *Shared*, they wait for the host's **Start Again**.
 - HALBERD connects straight to the host's PC. If the router does not let others in by itself, forward
   UDP port 26464 to that PC, and allow HALBERD in the firewall.
 

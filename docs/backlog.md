@@ -34,7 +34,7 @@ Next, in this order
    and Dump Assets, which saves them all from the ROM. Models are the game's own format only.
 
 6. Online: done, to test over the real internet, through routers, and between Windows, Linux and macOS.
-   Later: joining after the start, ROM hacks and players' own mods.
+   Later: ROM hacks and players' own mods.
    HUD: Own (a game on each PC, up to 16 players) has enemies, items, most bosses' health, hits,
    inhaling and piggyback across PCs. Still missing there: what enemies and bosses throw or call,
    bosses' moves, Adeleine's and Miracle Matter's health, flames, shots and held stars of other

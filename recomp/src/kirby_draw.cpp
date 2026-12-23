@@ -85,6 +85,9 @@ struct State {
         int player = 0;
     } models[kModelCopies];
     uint32_t model_tick = 0;
+    // When each copy was last put in a frame's list (frames_drawn), also of
+    // those forgotten since: RT64 may still be at that frame.
+    uint32_t model_drawn[kModelCopies] = {};
     std::array<uint32_t, kSlots> slot_model{};  // the source behind a slot's copy
     std::array<uint32_t, kPaletteSlots> body_palettes{};  // in the Kirbys' own models
     std::array<uint32_t, kSlots> actor_model{};  // a cutscene's
@@ -458,17 +461,49 @@ void recolour_model(uint8_t* rdram, uint32_t src, uint32_t dst, uint32_t bytes, 
     }
 }
 
+// The frames drawn so far (the game's own count starts again with each scene).
+uint32_t frames_drawn(uint8_t* rdram) {
+    static uint32_t seen = 0, frames = 1;
+    if (const uint32_t now = word(rdram, kDrawnFrame); now != seen) seen = now, frames++;
+    return frames;
+}
+
+// A place for a copy: the one not drawn for longest, never one that this frame
+// or the last two draw from (with another model there, RT64 would read any
+// bytes of it as commands). None: kModelCopies, and the one used least gets
+// free: what is drawn from it goes back to its own model.
+uint32_t model_place(uint8_t* rdram, uint32_t frame) {
+    for (uint32_t i = 0; i < kSlots; i++) {
+        const uint32_t model = word(rdram, kModelOf + 4 * i);
+        if (is_copy(model) && word(rdram, kGObjOf + 4 * i) != 0) g.model_drawn[(model - kModels) / kModelBytes] = frame;
+    }
+    uint32_t slot = kModelCopies, least = 0;
+    for (uint32_t i = 0; i < kModelCopies; i++) {
+        if (g.models[i].used < g.models[least].used) least = i;
+        if (g.model_drawn[i] != 0 && frame - g.model_drawn[i] < 3) continue;
+        if (slot == kModelCopies || g.models[i].used < g.models[slot].used) slot = i;
+    }
+    const uint32_t gone = kModels + kModelBytes * (slot != kModelCopies ? slot : least);
+    for (uint32_t i = 0; i < kSlots; i++) {
+        if (word(rdram, kModelOf + 4 * i) != gone || g.slot_model[i] == 0) continue;
+        word(rdram, kModelOf + 4 * i) = g.slot_model[i];
+        g.slot_model[i] = 0;
+    }
+    return slot;
+}
+
 // A player's copy of a model (whatever is drawn through segment 4): body
 // palette loads (G_SETTIMG of a 16-colour TLUT holding skin colours)
 // pointed at recoloured palettes, skin coloured primitive and environment
 // colours (the arms; the goal room's Kirby, greyscale textures tinted by
 // them) recoloured. Copies are kept by source and player, and reused.
 uint32_t model_copy(uint8_t* rdram, uint32_t src, bool own, int player) {
-    const uint32_t sum = model_sum(rdram, src);
+    const uint32_t sum = model_sum(rdram, src), frame = frames_drawn(rdram);
     for (uint32_t i = 0; i < kModelCopies; i++) {
         State::ModelCopy& m = g.models[i];
         if (m.src == src && m.sum == sum && m.player == player) {
             m.used = ++g.model_tick;
+            g.model_drawn[i] = frame;
             return kModels + kModelBytes * i;
         }
     }
@@ -480,21 +515,13 @@ uint32_t model_copy(uint8_t* rdram, uint32_t src, bool own, int player) {
     }
     if (!body) return 0;
     palette_room();
-    uint32_t slot = 0;
-    for (uint32_t i = 1; i < kModelCopies; i++) {
-        if (g.models[i].used < g.models[slot].used) slot = i;
-    }
+    const uint32_t slot = model_place(rdram, frame);
+    if (slot == kModelCopies) return 0;
+    g.model_drawn[slot] = frame;
     const uint32_t dst = kModels + kModelBytes * slot;
     recolour_model(rdram, src, dst, kModelBytes, own, player);
     if (own && party_on()) colour_ribbon(rdram, dst, player);  // (whose she carries)
     g.models[slot] = {src, sum, ++g.model_tick, player};
-    // Slots drawn from what this copy held go back to their own models.
-    for (uint32_t i = 0; i < kSlots; i++) {
-        if (word(rdram, kModelOf + 4 * i) == dst && g.slot_model[i] != src) {
-            word(rdram, kModelOf + 4 * i) = g.slot_model[i];
-            g.slot_model[i] = 0;
-        }
-    }
     return dst;
 }
 
@@ -629,6 +656,7 @@ Rgb halberd::kirby_draw::hud_colour(int player) {
 void halberd::kirby_draw_frame(uint8_t* rdram) {
     const uint32_t generation = kirby_looks_generation();
     const bool party = party_on();
+    frames_drawn(rdram);
     // A new room (or Kirby) with player 1 alone: what the copies are of may
     // be other models now. (With partners, their joining sees to it.)
     static uint32_t room[2] = {};
@@ -680,8 +708,12 @@ void halberd::kirby_draw::colour_slot(uint8_t* rdram, uint32_t slot, bool own, i
     const uint32_t cur = word(rdram, kModelOf + 4 * slot);
     if (cur == 0) return;
     if (is_copy(cur)) {
-        const State::ModelCopy& m = g.models[(cur - kModels) / kModelBytes];
-        if ((m.player == player && recoloured(player)) || g.slot_model[slot] == 0) return;
+        State::ModelCopy& m = g.models[(cur - kModels) / kModelBytes];
+        if ((m.player == player && recoloured(player)) || g.slot_model[slot] == 0) {
+            m.used = ++g.model_tick;
+            g.model_drawn[(cur - kModels) / kModelBytes] = frames_drawn(rdram);
+            return;
+        }
         word(rdram, kModelOf + 4 * slot) = g.slot_model[slot];  // another player's copy: from its source again
     }
     if (!recoloured(player)) return;

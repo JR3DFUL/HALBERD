@@ -28,6 +28,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <random>
 #include <set>
 #include <string>
 #include <utility>
@@ -102,6 +103,7 @@ struct Pc {
     uint32_t next = 0;  // the number of its next message (0: none came yet)
     uint32_t got = 0;   // it has this PC's up to there
     uint32_t where = 0; // the number of its last kWhere
+    uint32_t run = 0, run_before = 0;  // which start of its HALBERD
     std::vector<uint8_t> progress;  // what its save has (share_progress)
 };
 std::mutex g_mutex;
@@ -522,7 +524,8 @@ void say_where(const Place& own) {
     std::unique_lock lock(g_mutex);
     const Place t = g_target;
     const bool on = g_target_on && online::session_me() == 0;
-    o.u32(++number);
+    static const uint32_t run = std::random_device{}() | 1;
+    o.u32(run), o.u32(g_told_number), o.u32(++number);
     o.u8(own.entrance), o.u8((g_said_door ? 1 : 0) | (g_said_goal ? 2 : 0));
     o.u8(g_finish.number), o.u8(g_finish.result), o.u8(g_finish.world), o.u8(g_finish.level);
     o.u8(on ? 1 : 0), o.u8(t.world), o.u8(t.level), o.u16(t.room), o.u8(t.entrance);
@@ -874,8 +877,16 @@ void take(int pc, const uint8_t* data, size_t size) {
     std::lock_guard lock(g_mutex);
     Pc& other = g_pcs[pc];
     if (kind == kWhere) {
-        const uint32_t where = in.u32();
-        if (!in.ok || where <= other.where) return;  // (an older one, late)
+        const uint32_t run = in.u32(), told = in.u32(), where = in.u32();
+        if (!in.ok) return;
+        if (run != other.run) {  // new here (or its HALBERD was started again): what was told before is not for this one
+            if (other.run != 0 && run == other.run_before) return;  // (an old one, late)
+            const uint32_t before = other.run;
+            other = {};
+            other.run = run, other.run_before = before;
+            other.next = std::max(told, 1u);
+        }
+        if (where <= other.where) return;  // (an older one, late)
         p.entrance = static_cast<uint8_t>(in.u8());
         const uint32_t how = in.u8();
         Finish f;
@@ -899,6 +910,7 @@ void take(int pc, const uint8_t* data, size_t size) {
             if (in.ok && share < static_cast<uint32_t>(online::kShares)) online::take_rules(rules, static_cast<online::Share>(share));
         }
         if (!in.ok) return;
+        other.where = where;
         other.got = std::max(other.got, got);
         if (pc == 0) g_target = t, g_target_on = on;
         other.door = (how & 1) != 0;

@@ -67,7 +67,7 @@ uint32_t now_ms() { return static_cast<uint32_t>(std::chrono::duration_cast<std:
 
 // ---------------------------------------------------------------- packets
 
-enum class Type : uint8_t { Join = 1, Welcome, Refuse, Room, Ping, Pong, Part, Need, Go, Input, Bye, Colors, Want, Give, Visit, Players };
+enum class Type : uint8_t { Join = 1, Welcome, Refuse, Room, Ping, Pong, Part, Need, Go, Input, Bye, Colors, Want, Give, Visit, Players, Wait };
 
 struct Writer {
     Bytes data;
@@ -261,12 +261,25 @@ struct Link {  // a PC this one talks to: the host's three guests, a guest's hos
     bool met = false;    // it was heard from (not yet: its HALBERD may still be starting)
     size_t need = 0;     // parts it has
     bool full = false;   // all of them
+    bool joins = false;  // comes into a game that goes on: it is sent the game, and starts
     std::array<uint32_t, kPeople> has{};   // how many inputs of each it has
     std::array<uint16_t, kPeople> late{};  // how many updates it waited for each
 };
 
+struct Waiting {  // who asked to join a game that goes on
+    uint32_t nonce = 0;
+    std::string name;
+    int count = 1;
+    float wide = 1.0f;
+    Address address;
+    Clock::time_point heard{};
+};
+
 struct State {
     std::mutex mutex;
+    std::vector<Waiting> waiting_room;
+    Bytes late_pack;            // the game for who joins now
+    Clock::time_point late_since{};
     Place place = Place::None;
     bool host = false;
     int me = 0;
@@ -287,6 +300,7 @@ struct State {
     size_t have_parts = 0, size = 0;
     Clock::time_point go{};     // the host said Go from then on
     bool gone = false;          // on the way to the next HALBERD
+    bool waits = false;         // a guest, until the host's Start Again
 
     // Playing
     std::array<std::vector<StepInput>, kPeople> inputs;
@@ -340,6 +354,7 @@ struct Session {
 };
 Session g_session;
 bool g_begun = false;
+std::atomic<bool> g_late_wanted{false};  // State::late_pack is to be made
 std::atomic<int> g_share{0};  // the session's now (the host may change the bounds while playing)
 // Which of this PC's players has each place, -1: none (any thread).
 std::array<std::atomic<int>, kPeople> g_local{-1, -1, -1, -1};
@@ -566,40 +581,74 @@ void refuse(const Address& to, const std::string& why) {
     g_socket->send(to, w.data);
 }
 
+// Places for a PC that comes in. "", or why not.
+std::string seat_pc(uint32_t nonce, const std::string& name, int count, float wide, const Address& from) {  // (locked)
+    std::vector<int> places;
+    for (int p = 1; p < seats() && static_cast<int>(places.size()) < count; p++) {
+        if (!g.people[p].here) places.push_back(p);
+    }
+    if (places.empty()) return "The room is full.";
+    if (static_cast<int>(places.size()) < count) return "The room has no place for " + std::to_string(count) + " more.";
+    const int at = places[0];
+    visitors::gone(at);
+    Link& l = g.links[at];
+    l = {};
+    l.nonce = nonce;
+    l.address = from;
+    l.known = true;
+    l.name = name;
+    l.wide = wide;
+    add_people(at, count, name, places);
+    say(name + " joined" + (count > 1 ? " with " + std::to_string(count) + " players" : ""));
+    return "";
+}
+
 void take_join(Reader& r, const Address& from) {  // (locked) the host
     const uint32_t key = r.u16(), nonce = r.u32();
     const std::string version = r.text(), name = clean(r.text());
-    const float wide = static_cast<float>(r.u16()) / 1000.0f;
+    const float said = static_cast<float>(r.u16()) / 1000.0f, wide = std::clamp(std::isfinite(said) ? said : 1.0f, 1.0f, 4.0f);
     const int count = std::clamp(static_cast<int>(r.u8()), 1, g.share == Share::Screen ? kPeople - 1 : kPeople);
     if (!r.ok || key != g.key || (g.place != Place::Room && g.place != Place::Starting && g.place != Place::Playing)) return;
-    int at = -1;
-    for (int p = 1; p < kSeats; p++) {
-        if (g.people[p].here && g.people[p].pc == p && g.links[p].nonce == nonce) at = p;
-    }
-    if (at < 0) {
+    const auto seat = [&] {
+        for (int p = 1; p < kSeats; p++) {
+            if (g.people[p].here && g.people[p].pc == p && g.links[p].nonce == nonce) return p;
+        }
+        return -1;
+    };
+    if (seat() < 0) {
         if (version != this_build()) {
             const bool same = version.substr(0, version.find(' ')) == kVersion;
             return refuse(from, same ? "The host has another build of HALBERD " + std::string(kVersion) + "." : "The host has HALBERD " + std::string(kVersion) + ".");
         }
-        if (g.place != Place::Room) return refuse(from, "They are playing already.");
-        std::vector<int> places;
-        for (int p = 1; p < seats() && static_cast<int>(places.size()) < count; p++) {
-            if (!g.people[p].here) places.push_back(p);
+        // With one game for all, and while it starts: they wait until the host's Start Again.
+        if (g.place == Place::Starting || (playing() && shared_game())) {
+            auto w = std::find_if(g.waiting_room.begin(), g.waiting_room.end(), [&](const Waiting& o) { return o.nonce == nonce; });
+            if (w == g.waiting_room.end()) {
+                if (g.waiting_room.size() >= 8) return refuse(from, "The room is full.");
+                w = g.waiting_room.insert(w, Waiting{});
+                say(name + " waits for Start Again");
+            }
+            *w = {nonce, name, count, wide, from, Clock::now()};
+            Writer out(Type::Wait, 0, g.me);
+            g_socket->send(from, out.data);
+            return;
         }
-        if (places.empty()) return refuse(from, "The room is full.");
-        if (static_cast<int>(places.size()) < count) return refuse(from, "The room has no place for " + std::to_string(count) + " more.");
-        at = places[0];
-        g.links[at] = {};
-        g.links[at].nonce = nonce;
-        add_people(at, count, name, places);
-        say(name + " joined" + (count > 1 ? " with " + std::to_string(count) + " players" : ""));
+        if (const std::string why = seat_pc(nonce, name, count, wide, from); !why.empty()) return refuse(from, why);
+        if (playing()) {  // (a game each: right into it)
+            g.links[seat()].joins = true;
+            g.late_since = Clock::now();
+            g.late_pack.clear();
+            g_late_wanted.store(true);
+        }
+        g.tell = true;
     }
+    const int at = seat();
     Link& l = g.links[at];
     l.address = from;
     l.known = true;
     l.heard = Clock::now();
     l.name = name;
-    l.wide = std::clamp(std::isfinite(wide) ? wide : 1.0f, 1.0f, 4.0f);
+    l.wide = wide;
     Writer w(Type::Welcome, g.token, g.me);
     w.u8(static_cast<uint32_t>(at));
     fill_people(w);
@@ -663,6 +712,9 @@ void take(const Address& from, const Bytes& data) {
             why.erase(std::remove_if(why.begin(), why.end(), [](unsigned char c) { return c < 0x20 || c >= 0x7F; }), why.end());
             g.problem = why;
             g.place = Place::None;
+        } else if (type == Type::Wait) {
+            g.since = Clock::now();  // (as long as the host answers)
+            g.waits = true;
         } else if (type == Type::Welcome) {
             const int me = static_cast<int>(r.u8());
             if (me < 1 || me >= kSeats) return;
@@ -736,7 +788,7 @@ void take(const Address& from, const Bytes& data) {
             if (playing() && shared_game()) take_inputs(r, l, who);
             break;
         case Type::Colors:
-            if (!g.host || g.place != Place::Room) break;
+            if (!g.host || (g.place != Place::Room && !(playing() && l.joins))) break;
             for (int pad = 0; pad < kPeople; pad++) {
                 const int color = static_cast<int>(r.u8());
                 const std::string name = clean_color(r.text()), line = clean_color(r.text(), 100);
@@ -776,6 +828,7 @@ void take(const Address& from, const Bytes& data) {
         case Type::Visit: {
             const int pc = static_cast<int>(r.u8());
             if (!own_games() || !playing() || g.alone || !r.ok || pc >= kSeats || pc == g.me || (g.host && pc != who)) break;
+            l.joins = false;  // (it plays)
             const uint8_t* body = data.data() + r.at;
             const size_t size = data.size() - r.at;
             visitors::take(pc, body, size);
@@ -908,25 +961,41 @@ void go_there(Pack pack) {  // (locked)
     request_restart();
 }
 
+void send_parts(const Link& l, const Bytes& pack) {  // (locked) the next ones it lacks
+    const size_t count = (pack.size() + kPartSize - 1) / kPartSize;
+    for (size_t i = l.need; i < std::min(count, l.need + 24); i++) {
+        Writer w(Type::Part, g.token, g.me);
+        w.u32(static_cast<uint32_t>(pack.size()));
+        w.u32(static_cast<uint32_t>(i));
+        const size_t from = i * kPartSize, to = std::min(from + kPartSize, pack.size());
+        w.data.insert(w.data.end(), pack.begin() + static_cast<std::ptrdiff_t>(from), pack.begin() + static_cast<std::ptrdiff_t>(to));
+        g_socket->send(l.address, w.data);
+    }
+}
+
+// Who joins a game that goes on (a game each): sent the game, then told to start.
+void send_late() {  // (locked) the host
+    static Clock::time_point last{};
+    if (g.late_pack.empty() || ms_since(last) < 20) return;
+    last = Clock::now();
+    for_links([&](int, Link& l) {
+        if (!l.joins || !l.known) return;
+        if (l.full) g_socket->send(l.address, Writer(Type::Go, g.token, g.me).data);
+        else send_parts(l, g.late_pack);
+    });
+}
+
 void starting() {  // (locked)
     static Clock::time_point last{};
     if (g.gone || ms_since(last) < 20) return;
     last = Clock::now();
     if (g.host) {
         bool all = true;
-        const size_t count = (g.pack.size() + kPartSize - 1) / kPartSize;
         for_links([&](int p, Link& l) {
             if (l.full) return;
             all = false;
             if (ms_since(g.since) > 20000) return drop(p, "did not get the game");
-            for (size_t i = l.need; i < std::min(count, l.need + 24); i++) {
-                Writer w(Type::Part, g.token, g.me);
-                w.u32(static_cast<uint32_t>(g.pack.size()));
-                w.u32(static_cast<uint32_t>(i));
-                const size_t from = i * kPartSize, to = std::min(from + kPartSize, g.pack.size());
-                w.data.insert(w.data.end(), g.pack.begin() + static_cast<std::ptrdiff_t>(from), g.pack.begin() + static_cast<std::ptrdiff_t>(to));
-                g_socket->send(l.address, w.data);
-            }
+            send_parts(l, g.pack);
         });
         if (!all) return;
         if (pcs_here() < 2) {
@@ -965,7 +1034,7 @@ void turn() {  // (locked) every few milliseconds
     if (g.place == Place::Joining) return join_again();
     if (g.place != Place::Room && g.place != Place::Starting && !playing()) return;
     // Silence: long at first, while the others' HALBERDs start.
-    const auto silence = [&](const Link& l) { return playing() && !l.met ? 90000.0 : 10000.0; };
+    const auto silence = [&](const Link& l) { return playing() && (!l.met || l.joins) ? 90000.0 : 10000.0; };
     if (g.host) {
         for (int p = 1; p < kSeats; p++) {
             if (g.people[p].here && g.people[p].pc == p && ms_since(g.links[p].heard) > silence(g.links[p])) drop(p, "is gone");
@@ -1007,6 +1076,7 @@ void turn() {  // (locked) every few milliseconds
         w.u32(now_ms());
         g_socket->send(l.address, w.data);
     });
+    if (g.host && playing() && own_games()) send_late();
     if (g.place == Place::Starting) return starting();
     if (playing() && own_games() && g.pads != 0) {
         if (g.host) seat_pads(g.me, g.pads);
@@ -1076,6 +1146,7 @@ void turn() {  // (locked) every few milliseconds
     }
 }
 
+void fill_session(Pack& p);
 void run(bool open) {
     if (open) {
         const Way way = open_way(*g_socket);
@@ -1093,6 +1164,21 @@ void run(bool open) {
         Address from;
         Bytes data;
         for (int n = 0; n < 200 && g_socket->receive(n == 0 ? 4 : 0, from, data); n++) take(from, data);
+        if (g_late_wanted.load()) {  // (a moment later: its players and colors are known then)
+            bool now = false;
+            {
+                std::lock_guard lock{g.mutex};
+                now = ms_since(g.late_since) > 900;
+            }
+            if (now && g_late_wanted.exchange(false)) {
+                Pack p = make_pack();  // (not locked)
+                std::lock_guard lock{g.mutex};
+                fill_session(p);
+                p.set("next_token", std::to_string(g.token));
+                g.late_pack = to_bytes(p);
+                if (g.late_pack.size() > kPartSize * kMostParts) g.late_pack.clear();
+            }
+        }
         std::lock_guard lock{g.mutex};
         turn();
     }
@@ -1142,6 +1228,9 @@ void forget() {  // (locked)
     g.rules_from = 0;
     g.rules_known = false;
     g.changes.clear(), g.to_change.clear();
+    g.waiting_room.clear();
+    g.waits = false;
+    g.late_pack.clear();
     g.change_number = 0;
     g.giving = {};
     for (auto& l : g_local) l = -1;
@@ -1163,6 +1252,10 @@ View view() {
     v.note = g.note;
     v.people = g.people;
     v.pcs = pcs_here();
+    v.waits = g.waits && g.place == Place::Joining;
+    for (const Waiting& w : g.waiting_room) {
+        if (ms_since(w.heard) < 3000) v.want_in.push_back(w.name);
+    }
     if (g.waiting >= 0 && ms_since(g.waiting_since) > 700) v.waiting_for = g.people[g.waiting].name;
     return v;
 }
@@ -1192,6 +1285,7 @@ void host_room(const std::string& name, int players, Share share) {
 void set_share(Share share) {
     std::lock_guard lock{g.mutex};
     if (g.host && playing() && own_games() && share != Share::Screen) {  // (the bounds, while playing)
+        if (g.share != share) say("stay in: " + std::to_string(static_cast<int>(share)));
         g.share = share;
         g_share.store(static_cast<int>(share));
         g.tell = true;
@@ -1256,19 +1350,12 @@ void join_room(const std::string& code, const std::string& name, int players) {
     start_thread(false);
 }
 
-void start() {
-    {
-        std::lock_guard lock{g.mutex};
-        if (!g.host || (g.place != Place::Room && !playing())) return;
-    }
-    // (An option changed just now is not in its file yet.)
-    if (const double left = 1.3 - mod_options_changed_ago(); left > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(left));
-    Pack p = make_pack();  // (not locked: it asks the mods and cheats)
-    std::lock_guard lock{g.mutex};
+namespace {
+// The pack for a session: `p` as make_pack left it, and who plays.
+void fill_session(Pack& p) {  // (locked)
     float wide = own_wide();
     int slowest = 0, second = 0;
     p.set("mod:" + std::string(kColors), "1");  // (on for everyone: who joins later may have picked one)
-    const int n = pcs_here();
     for (int i = 0; i < kSeats; i++) {
         if (!g.people[i].here) continue;
         const std::string number = std::to_string(i);
@@ -1286,20 +1373,38 @@ void start() {
         if (ping > slowest) second = std::exchange(slowest, ping);
         else second = std::max(second, ping);
     }
-    if (n < 2) return;
     // From one PC through the host to another, in updates of 1/60 s, and one to spare.
     const double way = (slowest + second) / 2.0;
     p.set("delay", std::to_string(std::clamp(static_cast<int>(way / (1000.0 / 60.0)) + 2, 2, 15)));
     p.set("wide", std::to_string(wide));
     p.set("share", std::to_string(static_cast<int>(g.share)));
     p.set("seed", std::to_string(static_cast<uint32_t>(chance()())));
+}
+
+} // namespace
+
+void start() {
+    {
+        std::lock_guard lock{g.mutex};
+        if (!g.host || (g.place != Place::Room && !playing())) return;
+    }
+    // (An option changed just now is not in its file yet.)
+    if (const double left = 1.3 - mod_options_changed_ago(); left > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(left));
+    Pack p = make_pack();  // (not locked: it asks the mods and cheats)
+    std::lock_guard lock{g.mutex};
+    for (const Waiting& w : std::exchange(g.waiting_room, {})) {  // (they come in now)
+        if (ms_since(w.heard) < 3000 && seat_pc(w.nonce, w.name, w.count, w.wide, w.address).empty()) g.tell = true;
+    }
+    const int n = pcs_here();
+    if (n < 2) return;
+    fill_session(p);
     p.set("next_token", std::to_string(chance()() | 1));
     g.pack = to_bytes(p);
     if (g.pack.size() > kPartSize * kMostParts) {
         g.note = "Your cheats and colors are too large to send.";
         return;
     }
-    for (Link& l : g.links) l.need = 0, l.full = false;
+    for (Link& l : g.links) l.need = 0, l.full = false, l.joins = false;
     g.go = {};
     g.since = Clock::now();
     g.place = Place::Starting;
@@ -1354,6 +1459,7 @@ void session_begin() {
     g.me = s.me;
     g.token = number("token");
     g.code = s.pack.get("code");
+    if (Address own; s.host) read_code(g.code, own, g.key);  // (for who joins later)
     g.share = s.share;
     g.delay = std::clamp<uint32_t>(static_cast<uint32_t>(number("delay")), 2, 15);
     for (int p = 0; p < seats(); p++) {
@@ -1441,6 +1547,7 @@ bool host_rules(Rules& rules) {
 }
 void take_rules(const Rules& rules, Share share) {  // (locked: from take, through visitors.cpp)
     if (!own_games() || g_session.host || share == Share::Screen) return;
+    if (g.share != share) say("stay in: " + std::to_string(static_cast<int>(share)));
     g_share.store(static_cast<int>(share));
     g.share = share;
     g.rules = rules;

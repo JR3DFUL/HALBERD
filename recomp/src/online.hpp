@@ -52,6 +52,8 @@ struct View {
     std::array<Person, kSeats> people;  // by seat
     int pcs = 0;          // how many are in
     std::string waiting_for;  // the game waits for them (a name)
+    std::vector<std::string> want_in;  // they get in with Start Again
+    bool waits = false;       // joining: this one is let in with the host's Start Again
 };
 View view();
 void host_room(const std::string& name, int players, Share share);  // (players: on this PC)
