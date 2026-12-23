@@ -904,6 +904,14 @@ int copy_tree(uint8_t* rdram, uint32_t gobj, uint32_t to) {
 }
 } // namespace
 
+// The same parts for the model at another place (loaded anew in another room):
+// what points into it there.
+static void move_tree(uint8_t* rdram, uint32_t tree, uint32_t from, uint32_t to, uint32_t bytes) {
+    for (uint32_t a = tree; a < tree + kVisitorTreeBytes; a += 4) {
+        if (const uint32_t v = word(rdram, a); v >= from && v < from + bytes) word(rdram, a) = v - from + to;
+    }
+}
+
 bool halberd::kirby_draw::drawing_visitor() {
     return g_visitor_drawn;
 }
@@ -956,7 +964,13 @@ void halberd::kirby_draw::draw_visitor(uint8_t* rdram, recomp_context* ctx, reco
         const uint32_t bank = word(rdram, kModelsLoaded + 4 * (id >> 16));
         return bank != 0 && game_ram(bank) ? word(rdram, bank + 4 * (id & 0xFFFF)) : 0u;
     };
-    if (const uint32_t id = word(rdram, kModelIdOf); (id == kLevelKirby || id == kLevelKirbyToo) && src != 0 && game_ram(src) && loaded(id) == src) {
+    // The others stand about as Kirby does with nothing in his mouth (their
+    // other forms are objects of their own, in_form): with a full one here, or
+    // a power's form, their parts stay the ones he had last. Only one never
+    // seen so lends them his full body.
+    const uint32_t id = word(rdram, kModelIdOf), plain = loaded(kLevelKirby);
+    const bool kept = g.visitor_src != 0 && g.visitor_id == kLevelKirby && plain != 0 && game_ram(plain) && word(rdram, tree + kGObjDObj) == tree + kGObjBytes;
+    if ((id == kLevelKirby || (id == kLevelKirbyToo && !kept)) && src != 0 && game_ram(src) && loaded(id) == src) {
         // (Everyone's parts are of the model noted here, also those of who is
         // not to be seen now and is again while he has another form.)
         if (g.visitor_id != id || g.visitor_src != src || g.visitor_room != room || g.visitor_gobj != gobj) {
@@ -967,8 +981,13 @@ void halberd::kirby_draw::draw_visitor(uint8_t* rdram, recomp_context* ctx, reco
         g.visitor_room = room;
         g.visitor_gobj = gobj;
         g.visitor_parts = copy_tree(rdram, gobj, tree);
-    } else if (g.visitor_room != room || g.visitor_gobj != gobj || word(rdram, tree + kGObjDObj) != tree + kGObjBytes || g.visitor_src == 0 || loaded(g.visitor_id) != g.visitor_src) {
-        return;  // (he has another form, and was not seen here as himself)
+    } else if (kept) {
+        if (plain != g.visitor_src) {
+            for (uint32_t v = 0; v < uint32_t(halberd::kKirbyVisitors); v++) move_tree(rdram, kVisitorTrees + kVisitorTreeBytes * v, g.visitor_src, plain, word(rdram, plain - 8));
+            g.visitor_src = plain;
+        }
+    } else {
+        return;  // (he has another form, and was not seen as himself)
     }
     if (g.visitor_src == 0 || g.visitor_parts == 0) return;
     // His copy of the model, or a new one: never where one is that this frame
