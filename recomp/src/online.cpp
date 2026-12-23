@@ -62,10 +62,11 @@ enum class Type : uint8_t { Join = 1, Welcome, Refuse, Room, Ping, Pong, Part, N
 
 struct Writer {
     Bytes data;
-    Writer(Type type, uint64_t token) {
+    Writer(Type type, uint64_t token, int me) {
         u32(kMagic);
         u8(static_cast<uint8_t>(type));
         u64(token);
+        u8(static_cast<uint32_t>(me));  // who it is from
     }
     void u8(uint32_t v) { data.push_back(static_cast<uint8_t>(v)); }
     void u16(uint32_t v) { u8(v >> 8), u8(v); }
@@ -338,9 +339,9 @@ void drop(int p, const char* why) {  // (locked) the host: someone is gone
 }
 
 void lost_host(const char* why) {  // (locked) a guest
+    if (g.alone) return;
     say(why);
     if (playing()) {
-        if (g.alone) return;
         g.alone = true;
         for (int p = 0; p < kPeople; p++) g.people[p].here = p == g.me;
         g.note = "The host left. This game is not saved.";
@@ -376,7 +377,7 @@ void take_inputs(Reader& r, Link& link, int from) {  // (locked)
 }
 
 void refuse(const Address& to, const std::string& why) {
-    Writer w(Type::Refuse, 0);
+    Writer w(Type::Refuse, 0, g.me);
     w.text(why);
     g_socket->send(to, w.data);
 }
@@ -408,7 +409,7 @@ void take_join(Reader& r, const Address& from) {  // (locked) the host
     l.heard = Clock::now();
     l.name = name;
     l.wide = std::clamp(std::isfinite(wide) ? wide : 1.0f, 1.0f, 4.0f);
-    Writer w(Type::Welcome, g.token);
+    Writer w(Type::Welcome, g.token, g.me);
     w.u8(static_cast<uint32_t>(at));
     fill_people(w);
     g_socket->send(from, w.data);
@@ -436,6 +437,7 @@ void take(const Address& from, const Bytes& data) {
     if (r.u32() != kMagic) return;
     const Type type = static_cast<Type>(r.u8());
     const uint64_t token = r.u64();
+    const int sender = static_cast<int>(r.u8());
     if (!r.ok) return;
     std::lock_guard lock{g.mutex};
     if (type == Type::Join) {
@@ -463,30 +465,20 @@ void take(const Address& from, const Bytes& data) {
         return;
     }
     if (g.place == Place::None || token != g.token) return;
-    int who = -1;
-    if (g.host) {
-        // After the game started a guest's port may be another one: it says who it is.
-        if (type == Type::Input) {
-            who = static_cast<int>(r.u8());
-            if (who < 1 || who >= kPeople || !g.people[who].here) return;
-            g.links[who].address = from;
-            g.links[who].known = true;
-        } else {
-            for_links([&](int p, Link& l) { if (l.known && l.address == from) who = p; });
-        }
-    } else {
-        if (type == Type::Input) r.u8();
-        if (from == g.links[0].address) who = 0;
-    }
-    if (who < 0) return;
+    // (Whoever has the token is in the room. By number, not by address: that
+    // is another one after the start, and may be in one's own network.)
+    const int who = g.host ? sender : 0;
+    if (sender < 0 || sender >= kPeople || (sender == 0) == g.host || (g.host && !g.people[who].here)) return;
     Link& l = g.links[who];
+    l.address = from;
+    l.known = true;
     l.heard = Clock::now();
     switch (type) {
         case Type::Room:
             if (!g.host) take_people(r);
             break;
         case Type::Ping: {
-            Writer w(Type::Pong, g.token);
+            Writer w(Type::Pong, g.token, g.me);
             w.u32(r.u32());
             g_socket->send(from, w.data);
             break;
@@ -535,8 +527,7 @@ void take(const Address& from, const Bytes& data) {
 // ---------------------------------------------------------------- what goes out
 
 void send_inputs(int to, Link& l) {  // (locked) all the other one lacks
-    Writer w(Type::Input, g.token);
-    w.u8(static_cast<uint32_t>(g.me));
+    Writer w(Type::Input, g.token, g.me);
     for (int p = 0; p < kPeople; p++) w.u32(static_cast<uint32_t>(g.inputs[p].size()));
     for (int p = 0; p < kPeople; p++) w.u16(g.late[p]);
     uint32_t made_late = 0;
@@ -577,7 +568,7 @@ void join_again() {  // (locked) a guest, until the room answers
     static Clock::time_point last{};
     if (ms_since(last) < 400) return;
     last = Clock::now();
-    Writer w(Type::Join, 0);
+    Writer w(Type::Join, 0, g.me);
     w.u16(g.key);
     w.u32(g.nonce);
     w.text(kVersion);
@@ -633,7 +624,7 @@ void starting() {  // (locked)
             all = false;
             if (ms_since(g.since) > 20000) return drop(p, "did not get the game");
             for (size_t i = l.need; i < std::min(count, l.need + 24); i++) {
-                Writer w(Type::Part, g.token);
+                Writer w(Type::Part, g.token, g.me);
                 w.u32(static_cast<uint32_t>(g.pack.size()));
                 w.u32(static_cast<uint32_t>(i));
                 const size_t from = i * kPartSize, to = std::min(from + kPartSize, g.pack.size());
@@ -642,8 +633,13 @@ void starting() {  // (locked)
             }
         });
         if (!all) return;
+        if (std::count_if(g.people.begin(), g.people.end(), [](const Person& p) { return p.here; }) < 2) {
+            g.place = Place::Room;
+            g.note = "The others did not get the game.";
+            return;
+        }
         if (g.go == Clock::time_point{}) g.go = Clock::now();
-        for_links([&](int, Link& l) { g_socket->send(l.address, Writer(Type::Go, g.token).data); });
+        for_links([&](int, Link& l) { g_socket->send(l.address, Writer(Type::Go, g.token, g.me).data); });
         if (ms_since(g.go) < 600) return;
         Pack pack;
         from_bytes(g.pack, pack);
@@ -651,7 +647,7 @@ void starting() {  // (locked)
         return;
     }
     const bool full = g.size != 0 && g.have_parts == g.parts.size();
-    Writer w(Type::Need, g.token);
+    Writer w(Type::Need, g.token, g.me);
     w.u32(static_cast<uint32_t>(g.have_parts));
     w.u8(full ? 1 : 0);
     g_socket->send(g.links[0].address, w.data);
@@ -683,7 +679,7 @@ void turn() {  // (locked) every few milliseconds
             last = Clock::now();
             for_links([&](int, Link& l) {
                 if (!l.known) return;
-                Writer w(Type::Room, g.token);
+                Writer w(Type::Room, g.token, g.me);
                 fill_people(w);
                 g_socket->send(l.address, w.data);
             });
@@ -695,7 +691,7 @@ void turn() {  // (locked) every few milliseconds
     for_links([&](int, Link& l) {
         if (!l.known || g.alone || ms_since(l.pinged) < 500) return;
         l.pinged = Clock::now();
-        Writer w(Type::Ping, g.token);
+        Writer w(Type::Ping, g.token, g.me);
         w.u32(now_ms());
         g_socket->send(l.address, w.data);
     });
@@ -756,7 +752,7 @@ void stop(bool say_bye) {
     std::lock_guard lock{g.mutex};
     if (say_bye) {
         for (int i = 0; i < 3; i++) {
-            for_links([&](int, Link& l) { if (l.known) g_socket->send(l.address, Writer(Type::Bye, g.token).data); });
+            for_links([&](int, Link& l) { if (l.known) g_socket->send(l.address, Writer(Type::Bye, g.token, g.me).data); });
         }
         if (g.host && g.place != Place::Opening) close_way(g_socket->port());
     }

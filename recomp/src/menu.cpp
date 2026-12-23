@@ -32,6 +32,7 @@
 
 #include "asset_dump.hpp"
 #include "asset_packs.hpp"
+#include "button_icons.hpp"
 #include "halberd.hpp"
 #include "online.hpp"
 #include "settings.hpp"
@@ -1439,6 +1440,61 @@ std::string key_label(int sc) {
     return SDL_GetScancodeName(static_cast<SDL_Scancode>(sc));
 }
 
+// A key or button as the Controls page shows it: its picture, or its name.
+struct Shown {
+    int icon = -1;
+    std::string text;  // after the picture: what that leaves open
+};
+
+Shown shown_key(int sc) {
+    // Two of a kind, and keys the pack has under their other sign.
+    int as = sc;
+    std::string text;
+    if (sc >= SDL_SCANCODE_LCTRL && sc <= SDL_SCANCODE_RGUI) {
+        const bool right = sc >= SDL_SCANCODE_RCTRL;
+        as = right ? sc - (SDL_SCANCODE_RCTRL - SDL_SCANCODE_LCTRL) : sc;
+        text = right ? "Right" : "Left";
+    } else if (sc >= SDL_SCANCODE_KP_MULTIPLY && sc <= SDL_SCANCODE_KP_0) {
+        if (sc >= SDL_SCANCODE_KP_1) as = sc - SDL_SCANCODE_KP_1 + SDL_SCANCODE_1;
+        if (sc == SDL_SCANCODE_KP_MINUS) as = SDL_SCANCODE_MINUS;
+        text = "Keypad";
+    } else if (sc == SDL_SCANCODE_EQUALS) {
+        text = "=";
+    } else if (sc == SDL_SCANCODE_COMMA) {
+        text = ",";
+    } else if (sc == SDL_SCANCODE_PERIOD) {
+        text = ".";
+    } else if (sc == SDL_SCANCODE_SLASH) {
+        text = "/";
+    }
+    const int icon = halberd::icons::find("k" + std::to_string(as));
+    return {icon, icon < 0 ? key_label(sc) : text};
+}
+
+Shown shown_pad(const halberd::PadInput& in, halberd::PadStyle style) {
+    using Kind = halberd::PadInput::Kind;
+    using Style = halberd::PadStyle;
+    const char* const letter = style == Style::Switch         ? "n"
+                               : style == Style::PlayStation3 ? "3"
+                               : style == Style::PlayStation4 ? "4"
+                               : style == Style::PlayStation5 ? "5"
+                                                              : "x";
+    const std::string name = pad_label(in, style);
+    std::string id = letter, text;
+    if (in.kind == Kind::Button) {
+        id += "b" + std::to_string(in.index);
+        const bool small = in.index == SDL_CONTROLLER_BUTTON_BACK || in.index == SDL_CONTROLLER_BUTTON_START;
+        if (small && style != Style::Switch && style != Style::Xbox) text = name;
+    } else if (in.index == SDL_CONTROLLER_AXIS_TRIGGERLEFT || in.index == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+        id += in.index == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? "t0" : "t1";
+    } else {
+        id += in.index == SDL_CONTROLLER_AXIS_LEFTX || in.index == SDL_CONTROLLER_AXIS_LEFTY ? "s0" : "s1";
+        text = name.substr(name.size() - 1);  // the arrow
+    }
+    const int icon = halberd::icons::find(id);
+    return {icon, icon < 0 ? name : text};
+}
+
 template <typename T, typename Label>
 std::string binding_text(const std::vector<T>& list, Label label) {
     std::string t;
@@ -1561,20 +1617,32 @@ void take_caught(halberd::Settings& s) {
     stop_waiting();
 }
 
-// A cell: framed like the drop-down lists, the binding as its text.
-bool binding_cell(const char* id, const std::string& text, bool waiting) {
+// A cell: framed like the drop-down lists, with what is bound.
+bool binding_cell(const char* id, const std::vector<Shown>& what, float height, bool waiting) {
     ImGui::PushStyleColor(ImGuiCol_Button, waiting ? alpha(kPinkDeep, 0.75f) : kPlumMid);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, waiting ? alpha(kPinkDeep, 0.9f) : kPlumHigh);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, alpha(kPinkDeep, 0.75f));
-    const bool pressed = ImGui::Button(id, ImVec2(-FLT_MIN, 0.0f));
+    const bool pressed = ImGui::Button(id, ImVec2(-FLT_MIN, height));
     ImGui::PopStyleColor(3);
     const ImVec2 a = ImGui::GetItemRectMin();
     const ImVec2 b = ImGui::GetItemRectMax();
     const ImVec2 pad = ImGui::GetStyle().FramePadding;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->PushClipRect(a, ImVec2(b.x - pad.x * 0.5f, b.y), true);
-    rich_text(dl, ImVec2(a.x + pad.x, a.y + pad.y), text.empty() ? "-" : text,
-              ImGui::GetColorU32(waiting ? kStarLight : text.empty() ? kMuted : kCream));
+    const float middle = (a.y + b.y) * 0.5f, top = middle - ImGui::GetFontSize() * 0.5f, size = (b.y - a.y) * 1.08f;
+    float x = a.x + pad.x;
+    if (what.empty()) rich_text(dl, ImVec2(x, top), "-", ImGui::GetColorU32(kMuted));
+    for (size_t i = 0; i < what.size(); i++) {
+        const Shown& s = what[i];
+        if (i != 0) x += pad.x;
+        if (s.icon >= 0) {
+            halberd::icons::draw(dl, s.icon, ImVec2(x, middle), size);
+            x += size + pad.x * 0.5f;
+        }
+        if (s.text.empty()) continue;
+        rich_text(dl, ImVec2(x, top), s.text, ImGui::GetColorU32(waiting ? kStarLight : s.icon >= 0 ? kMuted : kCream));
+        x += rich_width(s.text) + pad.x * 0.5f;
+    }
     dl->PopClipRect();
     return pressed;
 }
@@ -1582,6 +1650,8 @@ bool binding_cell(const char* id, const std::string& text, bool waiting) {
 // The player's keys or controller buttons, in two columns.
 void buttons_table(halberd::PlayerInput& player, bool pad) {
     bool cell_hovered = false;
+    const float height = std::round(ImGui::GetFontSize() * 2.0f);
+    const halberd::PadStyle style = halberd::input_pad_style(g_rebind.player);
     if (ImGui::BeginTable("##buttons", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX)) {
         for (const char* side : {"left", "right"}) {
             ImGui::PushID(side);
@@ -1596,13 +1666,15 @@ void buttons_table(halberd::PlayerInput& player, bool pad) {
             if ((i & 1) == 0) ImGui::TableNextRow();
             ImGui::PushID(c);
             ImGui::TableSetColumnIndex((i & 1) * 2);
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (height - ImGui::GetFrameHeight()) * 0.5f);
             rich_label(kControlLabels[c], kCream);
             ImGui::TableSetColumnIndex((i & 1) * 2 + 1);
             const bool waiting = g_rebind.control == c && g_rebind.pad == pad;
-            const std::string text = waiting ? (pad ? "Press a button..." : "Press a key...")
-                                     : pad   ? pad_text(player, c)
-                                             : binding_text(player.keys[c], key_label);
-            if (binding_cell("##bound", text, waiting)) {
+            std::vector<Shown> what;
+            if (waiting) what.push_back({-1, pad ? "Press a button..." : "Press a key..."});
+            else if (pad) for (const halberd::PadInput& in : player.pad[c]) what.push_back(shown_pad(in, style));
+            else for (const int key : player.keys[c]) what.push_back(shown_key(key));
+            if (binding_cell("##bound", what, height, waiting)) {
                 start_waiting(c, pad);
             }
             cell_hovered |= ImGui::IsItemHovered();

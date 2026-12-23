@@ -162,19 +162,21 @@ add_subdirectory(${N64MODERNRUNTIME_DIR} ${CMAKE_BINARY_DIR}/N64ModernRuntime EX
 # ---------------------------------------------------------------- game code
 
 # What the game is recompiled with, compiled into the program: N64Recomp's
-# configuration and the symbol file (names, addresses and sizes; no code).
+# configuration and the symbol file (names, addresses and sizes; no code), and
+# the pictures of keys and buttons.
 set(HALBERD_EMBEDDED_CPP "${CMAKE_BINARY_DIR}/embedded/gamecode_inputs.cpp")
 add_custom_command(
     OUTPUT "${HALBERD_EMBEDDED_CPP}"
     COMMAND "${CMAKE_COMMAND}"
             "-DOUT=${HALBERD_EMBEDDED_CPP}"
-            "-DNAMES=halberd_embedded_config|halberd_embedded_symbols"
-            "-DFILES=${CMAKE_CURRENT_SOURCE_DIR}/kirby64.toml|${CMAKE_CURRENT_SOURCE_DIR}/symbols/kirby.us.syms.toml"
+            "-DNAMES=halberd_embedded_config|halberd_embedded_symbols|halberd_button_icons"
+            "-DFILES=${CMAKE_CURRENT_SOURCE_DIR}/kirby64.toml|${CMAKE_CURRENT_SOURCE_DIR}/symbols/kirby.us.syms.toml|${CMAKE_CURRENT_SOURCE_DIR}/src/button_icons.png"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/kirby64.toml"
             "${CMAKE_CURRENT_SOURCE_DIR}/symbols/kirby.us.syms.toml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/button_icons.png"
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
-    COMMENT "Embedding kirby64.toml and the symbol file"
+    COMMENT "Embedding kirby64.toml, the symbol file and the button pictures"
     VERBATIM)
 
 # ---------------------------------------------------------------- app
@@ -282,6 +284,7 @@ add_executable(halberd-recomp
     src/menu.cpp
     src/menu_render.cpp
     src/path_trace_render.cpp
+    src/button_icons.cpp
     src/picture_effects.cpp
     src/picture_tap.cpp
     src/shader_filters.cpp
@@ -570,6 +573,7 @@ set(HALBERD_THIRD_PARTY_LICENSES
     "ddspp.txt|${RT64_DIR}/src/contrib/ddspp/LICENSE"
     "stb.txt|${RT64_DIR}/src/contrib/stb/LICENSE"
     "DynaPuff.txt|${CMAKE_CURRENT_SOURCE_DIR}/dist/licenses/DynaPuff.txt"   # the menu's title font
+    "XeluControllerPrompts.txt|${CMAKE_CURRENT_SOURCE_DIR}/dist/licenses/XeluControllerPrompts.txt"   # the menu's keys and buttons
     "xBRZ.txt|${XBRZ_DIR}/xbrz.h"   # GPL-3.0 notice at its top (as HALBERD's COPYING)
     "RecompAchievements.txt|${RECOMPACHIEVEMENTS_DIR}/LICENSE"
     "rcheevos.txt|${RECOMPACHIEVEMENTS_DIR}/sdk/third_party/rcheevos/LICENSE"
