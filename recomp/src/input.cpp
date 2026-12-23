@@ -41,6 +41,7 @@
 
 #include "halberd.hpp"
 #include "menu.hpp"
+#include "online_sync.hpp"
 #include "settings.hpp"
 
 namespace {
@@ -181,6 +182,7 @@ void sync_game_ports(uint8_t* rdram) {
 // count too (an older menu wrote connected_ports = 2, which shut players
 // 3-4 out of co-op).
 int connected_mask() {
+    if (halberd::online::in_step()) return static_cast<int>(halberd::online::step_players());
     const int fixed = halberd::settings().connected_ports;
     std::lock_guard lock{g_pads_mutex};
     int now = in_use_mask_locked();
@@ -564,6 +566,13 @@ bool halberd::input_get_player(int player, uint16_t* buttons, float* x, float* y
     if (player < 0 || player >= kPorts || (connected_mask() & (1 << player)) == 0) {
         return false;
     }
+    if (online::in_step()) {
+        const online::StepInput in = online::step_input(player);
+        *buttons = in.buttons;
+        *x = in.x / 127.0f;
+        *y = in.y / 127.0f;
+        return true;
+    }
     std::lock_guard lock{g_snapshot_mutex};
     const Snapshot& s = g_snapshot[player];
     *buttons = s.buttons;
@@ -573,6 +582,7 @@ bool halberd::input_get_player(int player, uint16_t* buttons, float* x, float* y
 }
 
 bool halberd::input_player_plugged(int player) {
+    if (online::in_step()) return player >= 0 && player < kPorts && (online::step_players() >> player & 1) != 0;
     std::lock_guard lock{g_pads_mutex};
     return player >= 0 && player < kPorts && (in_use_mask_locked() & (1 << player)) != 0;
 }
@@ -619,6 +629,7 @@ uint16_t halberd::input_port_buttons(int port) {
     if (port < 0 || port >= kPorts) {
         return 0;
     }
+    if (online::in_step()) return online::step_input(port).buttons;
     std::lock_guard lock{g_snapshot_mutex};
     return g_snapshot[port].buttons;
 }

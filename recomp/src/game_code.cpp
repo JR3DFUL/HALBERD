@@ -84,6 +84,7 @@
 #include "menu.hpp"
 #include "model_packs.hpp"
 #include "native_mods.hpp"
+#include "online_sync.hpp"
 #include "path_trace.hpp"
 #include "picture_packs.hpp"
 #include "settings.hpp"
@@ -295,6 +296,7 @@ constexpr Wrap kWraps[] = {
     {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
     {"func_8009E8F4", nullptr, around_particles},   // the 2D effects (widescreen)
     {"func_800BB98C", nullptr, around_wipe},        // the star wipe (widescreen)
+    {"contSetPlayerPads", nullptr, halberd::online::around_pads},  // the game takes the controllers (online_sync.cpp)
     {"func_80159828_ovl4", nullptr, around_planets},  // the planet select starts
     {"func_80158E98_ovl4", nullptr, around_planet_move},  // the planet select: on to another planet
 };

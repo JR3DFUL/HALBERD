@@ -86,6 +86,7 @@
 #include "halberd.hpp"
 #include "kirby_draw.hpp"
 #include "native_mods.hpp"
+#include "online_sync.hpp"
 #include "settings.hpp"
 #include "sound_packs.hpp"
 

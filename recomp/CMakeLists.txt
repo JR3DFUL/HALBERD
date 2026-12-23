@@ -273,6 +273,7 @@ add_executable(halberd-recomp
     src/menu_widescreen.cpp
     src/path_trace_capture.cpp
     src/input.cpp
+    src/online_sync.cpp
     src/input_script.cpp
     src/test_aids.cpp
     src/rom_picker.cpp
