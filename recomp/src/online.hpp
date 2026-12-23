@@ -58,7 +58,7 @@ void host_room(const std::string& name, int players, Share share);  // (players:
 void join_room(const std::string& code, const std::string& name, int players);
 void set_share(Share share);  // the host's, in the room
 bool may_share(Share share);  // everyone in the room has a place with it
-void set_colors();  // this PC's players' Kirby Colors, as they are now
+void set_colors();  // this PC's players' Kirby Colors, as they are now (while playing: the host's)
 void start();  // the host's, for everyone: HALBERD starts again, in the same game
 void leave();
 void shut_down();  // HALBERD ends
@@ -86,6 +86,7 @@ bool seat_free(int pad);            // whether this one of this PC's players may
 std::filesystem::path state_dir();
 void session_settings();  // after the settings are read: the host's mods and cheats
 bool session_mod_allowed(const std::string& id);
+bool session_cheat(const std::string& id);  // everyone has its codes
 Person session_color(int player);  // (color and color_line)
 // Someone else on this PC: joins if a place is free, and gives it back.
 void want_player(int local);
@@ -103,6 +104,10 @@ using StepInputs = std::array<StepInput, kPeople>;
 
 // Puts in this PC's input as of now (its players from 0), and waits (calling `yield`) until
 // everyone's for `step` is there.
+// The host's changes to mods and cheats (add_ons.cpp) in the one game for all:
+// told with the inputs, they count from the same step on for everyone.
+void step_change(const std::string& line);
+std::vector<std::string> step_changes(uint32_t step);  // those that count from this one on
 StepInputs take_step(uint32_t step, const StepInputs& own, void (*yield)(uint8_t*), uint8_t* rdram);
 void checked(uint32_t step, uint32_t sum);  // what the game holds at this step, to compare
 uint32_t session_players();                 // a bit each, as the game started

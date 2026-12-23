@@ -18,6 +18,7 @@
 #include "ultramodern/ultramodern.hpp"
 #include "ultramodern/renderer_context.hpp"
 #include "ultramodern/input.hpp"
+#include "librecomp/config.hpp"
 #include "librecomp/game.hpp"
 #include "librecomp/rsp.hpp"
 
@@ -428,14 +429,25 @@ namespace halberd {
     std::vector<std::pair<std::string, std::filesystem::path>> mods_on();
     bool mods_rom_patched();   // a ROM hack is on
     bool mod_enabled(const std::string& id);
-    uint32_t mod_option_pick(const std::string& id, const std::string& option, std::string* name = nullptr);  // an Enum option's, and its name
-    std::string mod_option_line(const std::string& id, const std::string& option);  // (mods.cpp, "options_from")
+    // An Enum option's, and its name (`own`: as this PC has it, also while playing online).
+    uint32_t mod_option_pick(const std::string& id, const std::string& option, std::string* name = nullptr, bool own = false);
+    std::string mod_option_line(const std::string& id, const std::string& option, bool own = false);  // (mods.cpp, "options_from")
     void mod_option_unread(const std::string& id, const std::string& option);
     bool included_mod_on(const std::string& id);  // for the game's thread
     void mod_set_enabled(const std::string& id, bool on);
     void mod_options_changed();
     std::vector<std::string> mods_load_order();
     void mod_move(const std::string& id, int by);
+
+    // ------------------------------------------------------------ add_ons.cpp
+    // The menu's changes to mods and cheats: online the host's, for everyone.
+    void change_mod(const std::string& id, bool on);
+    void change_option(const std::string& id, const std::string& option, const recomp::config::ConfigValueVariant& value);
+    void change_cheat(const std::string& id, bool on);
+    void change_cheat_value(const std::string& id, int value);
+    void add_on_apply(const std::string& line);  // one that is to count now
+    bool mod_switches_online(const std::string& id);  // its switch may change while playing online
+    void add_ons_test();  // each game update (HALBERD_TEST_CHANGES)
 
     // ------------------------------------------------------------ mod_exports.cpp
     void register_mod_exports();  // what mods can call of HALBERD's (mod-api/halberd_mod.h), before they load

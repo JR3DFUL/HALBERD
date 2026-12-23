@@ -871,8 +871,8 @@ static std::optional<halberd::online::Person> session_pick(const std::string& id
     return halberd::online::session_color(option[1] - '1');
 }
 
-uint32_t halberd::mod_option_pick(const std::string& id, const std::string& option, std::string* name) {
-    if (const auto p = session_pick(id, option)) {
+uint32_t halberd::mod_option_pick(const std::string& id, const std::string& option, std::string* name, bool own) {
+    if (const auto p = session_pick(id, option); p && !own) {
         if (name != nullptr) *name = p->color_name;
         return static_cast<uint32_t>(p->color);
     }
@@ -888,8 +888,8 @@ uint32_t halberd::mod_option_pick(const std::string& id, const std::string& opti
     return *n;
 }
 
-std::string halberd::mod_option_line(const std::string& id, const std::string& option) {
-    if (const auto p = session_pick(id, option)) return p->color_line;
+std::string halberd::mod_option_line(const std::string& id, const std::string& option, bool own) {
+    if (const auto p = session_pick(id, option); p && !own) return p->color_line;
     const auto* line = picked_line(id, option);
     return line != nullptr ? line->second : "";
 }

@@ -275,6 +275,7 @@ add_executable(halberd-recomp
     src/menu_widescreen.cpp
     src/path_trace_capture.cpp
     src/input.cpp
+    src/add_ons.cpp
     src/online.cpp
     src/online_net.cpp
     src/online_sync.cpp

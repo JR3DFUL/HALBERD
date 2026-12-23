@@ -49,6 +49,7 @@ struct Message {
 void post(const std::vector<uint8_t>& data);
 void tell(const std::vector<uint8_t>& data);
 bool hear(Message& message);
+void tell_change(const std::string& line);  // the host's change to a mod or a cheat (add_ons.cpp)
 
 // As the planet select and a planet's stages open: 1, chosen already.
 int pick_world(uint8_t* rdram);

@@ -128,8 +128,8 @@ only partly tested.
 
 ## Online (experimental)
 
-Play over the internet with up to four PCs, each with up to four players (four in all with *Camera*, see
-below). Everyone needs the same version of HALBERD and their own ROM.
+Play over the internet, with players on one PC and on others in any mix. Everyone needs the same
+version of HALBERD and their own ROM.
 
 1. The host opens Esc > Online, picks **Host a Room** and sends the room code to friends. The code
    contains the host's internet address, so give it only to people you know.
@@ -138,20 +138,23 @@ below). Everyone needs the same version of HALBERD and their own ROM.
 
 - The host's save, mods, options and cheats are used, and progress is saved on the host's PC only. Your
   own save stays as it is. Everyone brings their own Kirby color (Kirby Colors).
-- The host can set Friendly Fire and what swallowing another Kirby does in the room; they are Co-Op's options.
+- **HUD** (the host's, chosen before the start):
+  - *Own* (default): each PC has its own camera and HUD, with up to four players on it. Up to 16 players in all.
+  - *Shared*: one camera and HUD for everyone, as in co-op on one PC. Up to four players in all.
+- **Player Bounds** (the host's, with *Own*) sets how far apart players can be:
+  - *Room* (default): everyone can roam the room. Entering the next one brings everyone.
+  - *Stage*: everyone can roam the stage. Finishing it brings everyone.
+  - *Planet*: everyone can roam to any stage on the planet the host is on.
+  - *Free Roam*: everyone can go anywhere.
+- Players in the same room share its enemies, items and most bosses' health, and can hit, inhale and ride each other.
+  Not shared yet with *Own*: what enemies and bosses throw, how bosses move, and the health of
+  Adeleine and Miracle Matter. Flames, shots and held stars of players on other PCs are not shown.
+- The host can change Player Bounds, mods, their options and cheats while playing; they change for everyone.
+  Those marked *Start Again* wait for that. For the others Esc > Add-Ons is off while playing.
 - Only the mods that come with HALBERD work online, and no ROM hacks.
-- While playing with *Camera*, **START** on one more controller joins if there is a free place. Unplugging
-  it leaves, and the place is free again after half a minute.
+- While playing, **START** on one more controller joins if there is a free place. Unplugging it
+  leaves; with *Shared* the place is free again after half a minute.
 - No other PC can join after the start. The host's **Start Again** brings everyone back into one game.
-- **Player Bounds** (the host's, in the room) sets how far apart players can be:
-  - *Camera*: one game with one camera, as in co-op on one PC.
-  - *Room* (default): everyone roams the whole room. Going into the next one brings everyone.
-  - *Stage*: everyone roams the whole stage. Finishing it brings everyone.
-  - *Planet*: everyone picks their own stage, on the planet the host is on.
-  - *Free Roam*: everyone goes where they like.
-- With all but *Camera*, each PC runs its own game, with up to four players on each (16 in all), who
-  share that PC's camera. You see each other's Kirbys where you meet; enemies and bosses are each PC's
-  own, and nobody can touch another PC's Kirbys.
 - HALBERD connects straight to the host's PC. If the router does not let others in by itself, forward
   UDP port 26464 to that PC, and allow HALBERD in the firewall.
 

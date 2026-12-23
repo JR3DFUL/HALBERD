@@ -26,7 +26,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <mutex>
+#include <string>
 #include <utility>
 
 #include "halberd.hpp"
@@ -123,6 +125,15 @@ struct Told {
 std::deque<Told> g_told;
 uint32_t g_told_number = 1;
 std::deque<Message> g_heard;
+// The host's changes to mods and cheats, by what they change: told again and
+// again, the newest counts. A guest's: how new what it has is, and what to do.
+struct Change {
+    uint32_t number;
+    std::string line;
+};
+std::map<std::string, Change> g_changes;
+uint32_t g_change_number = 0;
+std::deque<std::string> g_to_apply;
 InfoOf* g_info = nullptr;
 void (*g_before_draw)(uint8_t*) = nullptr;
 // Which visitor (its model and colors) another PC's Kirby is: pc * kPads + pad, -1 free.
@@ -136,7 +147,7 @@ double since(Clock::time_point t) { return std::chrono::duration<double>(Clock::
 
 // ---------------------------------------------------------------- packets: what it is, where, and more
 
-enum Kind : uint8_t { kWhere, kPose, kLook, kPost, kTell };
+enum Kind : uint8_t { kWhere, kPose, kLook, kPost, kTell, kChange };
 constexpr size_t kPlaceBytes = 6;  // with the kind
 
 struct Out {
@@ -422,6 +433,34 @@ int pick_level(uint8_t* rdram) {
     return 1;
 }
 
+// The host's changes: those since `newer`, or some of all of them in turn.
+void send_changes(uint32_t newer) {
+    static std::string last;  // (sent, of those in turn)
+    std::unique_lock lock(g_mutex);
+    if (g_changes.empty()) return;
+    Out o(kChange, g_own);
+    const auto add = [&](const Change& c) {
+        if (o.data.size() + c.line.size() + 5 > 1150) return false;
+        o.u32(c.number), o.u8(static_cast<uint32_t>(c.line.size()));
+        o.data.insert(o.data.end(), c.line.begin(), c.line.end());
+        return true;
+    };
+    if (newer != 0) {
+        for (const auto& [what, c] : g_changes) {
+            if (c.number >= newer && !add(c)) break;
+        }
+    } else {
+        auto it = g_changes.upper_bound(last);
+        for (size_t n = 0; n < g_changes.size(); n++, ++it) {
+            if (it == g_changes.end()) it = g_changes.begin();
+            if (!add(it->second)) break;
+            last = it->first;
+        }
+    }
+    lock.unlock();
+    online::visit_send(o.data);
+}
+
 // The messages not everyone has yet, again until they do.
 void send_told(const Place& own, uint32_t updates) {
     static uint32_t sent = 0, at = 0;
@@ -457,6 +496,15 @@ void frame(uint8_t* rdram, recomp_context* ctx) {
     static Place last;
     static uint32_t looks = 0;
     updates++;
+    for (;;) {
+        std::unique_lock lock(g_mutex);
+        if (g_to_apply.empty()) break;
+        const std::string line = std::move(g_to_apply.front());
+        g_to_apply.pop_front();
+        lock.unlock();
+        add_on_apply(line);
+    }
+    if (online::session_me() == 0 && updates % 60 == 0) send_changes(0);
     const Place own = place(rdram);
     const bool in_level = own.state == kInLevel && word(rdram, kLevelResult) == 1;
     bool others = false;
@@ -642,6 +690,16 @@ void tell(const std::vector<uint8_t>& data) {
     t.data.insert(t.data.end(), data.begin(), data.end());
     if (t.data.size() <= 255) g_told.push_back(std::move(t));
 }
+void tell_change(const std::string& line) {
+    if (!online::own_games() || line.size() > 255) return;
+    uint32_t number = 0;
+    {
+        std::lock_guard lock(g_mutex);
+        number = ++g_change_number;
+        g_changes[line.substr(0, line.rfind('|'))] = {number, line};
+    }
+    send_changes(number);
+}
 bool hear(Message& message) {
     std::lock_guard lock(g_mutex);
     if (g_heard.empty()) return false;
@@ -739,6 +797,19 @@ void take(int pc, const uint8_t* data, size_t size) {
         }
         other.place = p;
         other.heard = Clock::now();
+        return;
+    }
+    if (kind == kChange) {
+        while (pc == 0 && online::session_me() != 0 && in.left > 0) {
+            const uint32_t number = in.u32(), n = in.u8();
+            if (!in.ok || n > in.left) return;
+            std::string line(in.at, in.at + n);
+            in.at += n, in.left -= n;
+            Change& c = g_changes[line.substr(0, line.rfind('|'))];
+            if (number <= c.number) continue;
+            c = {number, line};
+            g_to_apply.push_back(std::move(line));
+        }
         return;
     }
     if (kind == kPost || kind == kTell) {

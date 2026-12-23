@@ -160,6 +160,7 @@ uint32_t step_chance() {
 
 void around_pads(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     original(rdram, ctx);
+    add_ons_test();
     if (!in_step()) return;
     const Test& t = test();
     const uint32_t state = word(rdram, kGameState);
@@ -180,6 +181,7 @@ void around_pads(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
         others_here(t, own, has);
         g_now = take_step(g_step, own, yield_self_1ms, rdram);
         for (int p = 0; p < 4; p++) g_seen |= g_now[p].here ? 1u << p : 0;
+        for (const std::string& line : step_changes(g_step)) add_on_apply(line);
     } else {
         g_now = made_up(t, g_step, state);
     }
@@ -198,6 +200,7 @@ void around_pads(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
         if (g_long[p] <= 0) g_long[p] = 2;
         g_held[p] = now;
     }
+    if (shared_game()) cheats_apply_ram(rdram);  // (not each VI: the same for everyone)
 }
 
 } // namespace halberd::online

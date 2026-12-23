@@ -1259,7 +1259,7 @@ void message_box(const char* msg) {
 
 void on_vi() {
     halberd::input_on_vi();
-    halberd::cheats_apply_ram(halberd::rdram_now());
+    if (!halberd::online::shared_game()) halberd::cheats_apply_ram(halberd::rdram_now());  // (that one by its steps: online_sync.cpp)
 }
 
 std::string thread_name(const OSThread* t) {

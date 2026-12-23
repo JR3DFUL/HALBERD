@@ -32,7 +32,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -227,12 +229,21 @@ Pack make_pack() {
             if (f.path().extension() == ".txt") file(f.path(), "mods/" + folder.path().filename().string() + "/" + f.path().filename().string());
         }
     }
+    // (Those that are off too: the host may switch them on later.)
+    size_t codes = 0;
     for (const CheatInfo& c : cheats_list()) {
-        if (!c.enabled) continue;
-        p.set("cheat:" + c.id, "1");
+        const std::string name = c.id.substr(0, c.id.find('/')), to = "file:cheats/" + name + ".toml";
+        for (const char* folder : {"cheats", "patches"}) {
+            const fs::path path = own / folder / (name + ".toml");
+            if (!fs::is_regular_file(path, ec) || !p.get(to).empty()) continue;
+            if (!c.enabled && codes + fs::file_size(path, ec) > (128u << 10)) continue;
+            file(path, "cheats/" + name + ".toml");
+            codes += p.get(to).size();
+        }
+        const bool ours = !fs::exists(own / "cheats" / (name + ".toml"), ec) && !fs::exists(own / "patches" / (name + ".toml"), ec);
+        if (ours || !p.get(to).empty()) p.set("has:" + c.id, "1");
         if (c.needs_value) p.set("value:" + c.id, std::to_string(c.value));
-        const std::string name = c.id.substr(0, c.id.find('/'));
-        file(own / "cheats" / (name + ".toml"), "cheats/" + name + ".toml");
+        if (c.enabled) p.set("cheat:" + c.id, "1");
     }
     return p;
 }
@@ -301,6 +312,15 @@ struct State {
     Rules rules{}, next_rules{};
     uint32_t rules_from = 0;
     bool rules_known = false;
+    // The host's changes to mods and cheats in the one game for all.
+    struct Change {
+        uint32_t number, from;  // it counts from this step on
+        std::string line;
+        bool done = false;
+    };
+    std::deque<Change> changes;                   // on their way to the others, or to come
+    std::map<std::string, std::string> to_change;  // the host: the ones to send next, by what they change
+    uint32_t change_number = 0;
 };
 State g;
 std::unique_ptr<Socket> g_socket;  // the thread's
@@ -477,6 +497,13 @@ void take_inputs(Reader& r, Link& link, int from) {  // (locked)
             g.rules_from = rules_from;
             g.rules_known = true;
         }
+    }
+    for (int n = g.host ? 0 : static_cast<int>(r.u8()); n > 0 && r.ok; n--) {
+        const uint32_t number = r.u32(), starts = r.u32();
+        const std::string line = r.text();
+        if (!r.ok || number <= g.change_number) continue;
+        g.change_number = number;
+        g.changes.push_back({number, starts, line});
     }
     if (!r.ok) return;
     if (!g.host) g.made_late = made_late;
@@ -757,6 +784,8 @@ void send_inputs(int to, Link& l) {  // (locked) all the other one lacks
         w.u32(g.rules_from);
         for (const uint16_t v : g.rules) w.u16(v);
         for (const uint16_t v : g.next_rules) w.u16(v);
+        w.u8(static_cast<uint32_t>(g.changes.size()));
+        for (const State::Change& c : g.changes) w.u32(c.number), w.u32(c.from), w.text(c.line);
     }
     const size_t count_at = w.data.size();
     uint32_t streams = 0;
@@ -1057,6 +1086,8 @@ void forget() {  // (locked)
     g.pads = 0;
     g.rules_from = 0;
     g.rules_known = false;
+    g.changes.clear(), g.to_change.clear();
+    g.change_number = 0;
     g.giving = {};
     for (auto& l : g_local) l = -1;
 }
@@ -1127,18 +1158,20 @@ void set_colors() {
     for (int i = 0; i < kPeople; i++) {
         const std::string option = "p" + std::to_string(i + 1);
         if (!mod_enabled(kColors)) break;
-        now[i].color = static_cast<int>(std::min(mod_option_pick(kColors, option, &now[i].color_name), 5u));
-        now[i].color_line = mod_option_line(kColors, option);
+        now[i].color = static_cast<int>(std::min(mod_option_pick(kColors, option, &now[i].color_name, true), 5u));
+        now[i].color_line = mod_option_line(kColors, option, true);
         now[i].color_name = now[i].color == 0 ? "" : clean_color(now[i].color_name);
     }
     std::lock_guard lock{g.mutex};
-    if (g.place == Place::Playing || g.place == Place::Starting) return;
+    if (g.place == Place::Starting || (playing() && !g.host)) return;
     g.colors = now;
-    for (int p = 0, i = 0; p < kSeats && g.host; p++) {
-        if (!g.people[p].here || g.people[p].pc != 0 || i >= kPeople) continue;
+    g.tell = true;
+    for (int p = 0; p < kSeats && g.host; p++) {
+        if (!g.people[p].here || g.people[p].pc != 0) continue;
+        const auto i = static_cast<size_t>(g.people[p].pad);
         g.people[p].color = now[i].color;
         g.people[p].color_name = now[i].color_name;
-        g.people[p].color_line = now[i++].color_line;
+        g.people[p].color_line = now[i].color_line;
     }
 }
 
@@ -1415,6 +1448,7 @@ uint32_t session_seed() { return g_session.seed; }
 float session_wide(float own) { return shared_game() ? g_session.wide : own; }
 fs::path state_dir() { return g_session.on && !g_session.host ? online_dir(g_session.me) : options().data_dir; }
 bool session_mod_allowed(const std::string& id) { return !g_session.on || g_session.pack.get("mod:" + id) == "1"; }
+bool session_cheat(const std::string& id) { return !g_session.on || g_session.pack.get("has:" + id) == "1"; }
 
 void session_settings() {
     if (!g_session.on) return;
@@ -1422,6 +1456,7 @@ void session_settings() {
     for (auto& [id, on] : s.mods) on = false;
     s.cheats.clear();
     s.cheat_values.clear();
+    s.infinite_flight = false;  // (a cheat too)
     for (const auto& [key, value] : g_session.pack.all) {
         if (key.rfind("mod:", 0) == 0) {
             const std::string id = key.substr(4);
@@ -1437,6 +1472,41 @@ void session_settings() {
 }
 
 // ---------------------------------------------------------------- the steps
+
+void step_change(const std::string& line) {
+    std::lock_guard lock{g.mutex};
+    g.to_change[line.substr(0, line.rfind('|'))] = line;
+}
+
+std::vector<std::string> step_changes(uint32_t step) {
+    std::lock_guard lock{g.mutex};
+    std::vector<std::string> now;
+    for (State::Change& c : g.changes) {
+        if (c.from <= step && !std::exchange(c.done, true)) now.push_back(c.line);
+    }
+    // (By then everyone is past them: nobody is that many steps behind.)
+    while (!g.changes.empty() && g.changes.front().done && step >= g.changes.front().from + 120) g.changes.pop_front();
+    return now;
+}
+
+namespace {
+void send_changes(uint32_t step) {  // (locked) the host, once its own input for the step is in
+    // (No input of that step has gone out yet: who has it has the change.)
+    const uint32_t from = static_cast<uint32_t>(std::max<size_t>(g.inputs[0].size(), step + g.delay)) + 2;
+    size_t size = 0;
+    for (const State::Change& c : g.changes) size += c.line.size() + 9;
+    for (auto it = g.to_change.begin(); it != g.to_change.end();) {
+        if (it->second.size() > 255) {
+            it = g.to_change.erase(it);
+            continue;
+        }
+        if (size != 0 && size + it->second.size() > 350) break;  // (the next ones when these are through)
+        size += it->second.size() + 9;
+        g.changes.push_back({++g.change_number, from, it->second});
+        it = g.to_change.erase(it);
+    }
+}
+} // namespace
 
 StepInputs take_step(uint32_t step, const StepInputs& own, void (*yield)(uint8_t*), uint8_t* rdram) {
     StepInputs out;
@@ -1457,6 +1527,7 @@ StepInputs take_step(uint32_t step, const StepInputs& own, void (*yield)(uint8_t
                         if (from != 0 && in.size() > from + 12 && in.size() <= from + 16) in.back().buttons |= 0x1000;
                     }
                 }
+                if (g.host && !g.to_change.empty()) send_changes(step);
                 g.changed = true;
                 // Others waited for this one's input: give it later. A long
                 // while of none: sooner again.

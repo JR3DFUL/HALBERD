@@ -475,7 +475,12 @@ private:
 
 // `restart`: the setting takes effect the next time HALBERD starts.
 // Small, after what it is about: a change is for the next start.
-void restart_tag(const char* when = "Restart") {
+bool hosting() { return halberd::online::in_session() && halberd::online::session_me() == 0; }
+void save_if_changed();
+bool restart_needed(const halberd::Settings& s);
+
+void restart_tag(const char* when = nullptr) {
+    if (when == nullptr) when = hosting() ? "Start Again" : "Restart";  // (Restart leaves the online game)
     ImGui::SameLine();
     ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
     ImGui::PushFont(nullptr, ImGui::GetFontSize() * 0.75f);
@@ -1107,7 +1112,6 @@ void mod_option_rows(const std::string& id, bool on) {
     namespace rm = recomp::mods;
     std::vector<rc::ConfigOption> options = rm::get_mod_config_schema(id).options;
     std::stable_sort(options.begin(), options.end(), [](const auto& a, const auto& b) { return name_before(a.name, b.name); });
-    const bool hosts = halberd::online::in_session() && halberd::online::session_me() != 0;  // (Co-Op's are the host's then)
     for (const rc::ConfigOption& o : options) {
         if (o.hidden) continue;
         const rc::ConfigValueVariant value = rm::get_mod_config_value(id, o.id);
@@ -1116,7 +1120,7 @@ void mod_option_rows(const std::string& id, bool on) {
         const bool* ticked = std::get_if<bool>(&value);
         sub_row(o.name.c_str(), on && (ticked == nullptr || *ticked));
         // (infinite flight: no exhaustion at all)
-        ImGui::BeginDisabled(!on || (id == "halberd_co_op" && hosts) || (id == "halberd_co_op" && o.id == "flight_exhaustion" && halberd::infinite_flight_now()));
+        ImGui::BeginDisabled(!on || (id == "halberd_co_op" && o.id == "flight_exhaustion" && halberd::infinite_flight_now()));
         if (const auto* n = std::get_if<rc::ConfigOptionNumber>(&o.variant)) {
             const double* now = std::get_if<double>(&value);
             float v = static_cast<float>(now != nullptr ? *now : n->default_value);
@@ -1157,8 +1161,7 @@ void mod_option_rows(const std::string& id, bool on) {
         ImGui::EndDisabled();
         ImGui::PopID();
         if (changed) {
-            rm::set_mod_config_value(id, o.id, *changed);
-            halberd::mod_options_changed();
+            halberd::change_option(id, o.id, *changed);
         }
     }
 }
@@ -1167,7 +1170,8 @@ void mod_option_rows(const std::string& id, bool on) {
 void page_mods(bool hacks) {
     std::vector<halberd::ModInfo> mods = halberd::mods_list();
     std::erase_if(mods, [&](const auto& m) { return m.patch != hacks; });
-    if (hacks && mods.empty()) hint("No ROM hacks yet: put a .bps file in the folder and restart.");
+    const bool online = halberd::online::in_session();  // (the host's)
+    if (hacks && mods.empty() && !online) hint("No ROM hacks yet: put a .bps file in the folder and restart.");
     std::stable_sort(mods.begin(), mods.end(), [](const auto& a, const auto& b) { return name_before(a.name, b.name); });
     const std::vector<std::string> order = halberd::mods_load_order();
     if (Rows rows{"##mods", 18.5f}) {  // (the longest name of an option, indented)
@@ -1177,10 +1181,11 @@ void page_mods(bool hacks) {
             bool on = halberd::mod_enabled(m.id);
             std::string tag = hacks ? "" : m.version.empty() ? "" : "Version " + m.version;
             if (!m.authors.empty()) tag += (tag.empty() ? "By " : ", by ") + m.authors;
-            const bool ordered = on && !m.live && !m.patch && order.size() > 1;
+            const bool ordered = on && !m.live && !m.patch && order.size() > 1 && !online;
             const bool folds = m.usable && (ordered || (m.hack_folder.empty() && has_options(m.id)));
-            if (entry(m.name.c_str(), on, tag.empty() ? " " : tag.c_str(), m.usable, !m.live && !m.id.empty(), folds)) {
-                halberd::mod_set_enabled(m.id, on);
+            const bool switches = m.usable && (!online || halberd::mod_switches_online(m.id));
+            if (entry(m.name.c_str(), on, tag.empty() ? " " : tag.c_str(), switches, !m.live && !m.id.empty(), folds)) {
+                halberd::change_mod(m.id, on);
             }
             const bool shown = folds && fold(m.id);
             problem_line(on && m.on_at_start ? "" : m.problem);
@@ -1265,13 +1270,13 @@ void cheat_value_row(const halberd::CheatInfo& c, bool on, int depth) {
         const std::vector<std::string>& names = halberd::power_names();
         if (ImGui::BeginCombo("##value", names[static_cast<size_t>(c.value)].c_str())) {
             for (int v = 0; v <= c.value_max; v++) {
-                if (ImGui::Selectable(names[static_cast<size_t>(v)].c_str(), v == c.value)) halberd::cheat_set_value(c.id, v);
+                if (ImGui::Selectable(names[static_cast<size_t>(v)].c_str(), v == c.value)) halberd::change_cheat_value(c.id, v);
                 if (v == c.value) ImGui::SetItemDefaultFocus();
             }
             ImGui::EndCombo();
         }
     } else if (int v = c.value; ImGui::SliderInt("##value", &v, 0, c.value_max)) {
-        halberd::cheat_set_value(c.id, v);
+        halberd::change_cheat_value(c.id, v);
     }
     ImGui::EndDisabled();
 }
@@ -1279,6 +1284,10 @@ void cheat_value_row(const halberd::CheatInfo& c, bool on, int depth) {
 void page_cheats() {
     if (static const bool launcher = std::getenv("RL_SESSION") != nullptr; launcher) hint("No achievements while cheats are on.");
     std::vector<halberd::CheatInfo> cheats = halberd::cheats_list();
+    // (Online: one added since the game started is not on the others' PCs yet.)
+    for (halberd::CheatInfo& c : cheats) {
+        if (c.problem.empty() && !halberd::online::session_cheat(c.id)) c.problem = "The others have it from Start Again on.";
+    }
     const auto listed = [](const halberd::CheatInfo& c) { return c.group.empty() ? c.name : c.group; };
     std::stable_sort(cheats.begin(), cheats.end(), [&](const auto& a, const auto& b) { return name_before(listed(a), listed(b)); });
     if (Rows rows{"##cheats", 18.5f}) {
@@ -1316,7 +1325,7 @@ void page_cheats() {
                 ImGui::PopStyleColor();
                 if (c.changes_code) restart_tag();
             }
-            if (changed) halberd::cheat_set_enabled(c.id, on);
+            if (changed) halberd::change_cheat(c.id, on);
             const bool shown = folds ? fold("cheat/" + c.id) : on && c.needs_value;
             problem_line(c.problem);
             if (shown) cheat_value_row(c, on, c.group.empty() ? 1 : 2);
@@ -1994,8 +2003,9 @@ void page_add_ons() {
     static int shown = 0;
     if (const int open = sub_tabs("##addons", kNames, 4); open >= 0) shown = open;
     ImGui::PushID(shown);
-    const bool online = shown != 0 && halberd::online::in_session();
-    if (online) hint("They stay as they are while you play online.");
+    // (Cheats and mods the host changes for everyone: change_mod.)
+    const bool online = shown == 3 && halberd::online::in_session();
+    if (online) hint("ROM hacks are off while you play online.");
     ImGui::BeginDisabled(online);
     switch (shown) {
         case 0: page_assets(); break;
@@ -2246,15 +2256,13 @@ void page_online(halberd::Settings& s) {
             row("Friendly Fire");  // (Co-Op's own option)
             bool fire = halberd::mod_flag("halberd_co_op", "friendly_fire", false);
             if (ImGui::Checkbox("##friendlyfire", &fire)) {
-                recomp::mods::set_mod_config_value("halberd_co_op", "friendly_fire", fire);
-                halberd::mod_options_changed();
+                halberd::change_option("halberd_co_op", "friendly_fire", fire);
             }
             const auto choice = [](const char* name, const char* id, uint32_t otherwise, const char* const* items, int count) {
                 row(name);
                 int pick = static_cast<int>(halberd::mod_choice("halberd_co_op", id, otherwise));
                 if (enum_combo((std::string("##") + id).c_str(), pick, items, count)) {
-                    recomp::mods::set_mod_config_value("halberd_co_op", id, static_cast<uint32_t>(pick));
-                    halberd::mod_options_changed();
+                    halberd::change_option("halberd_co_op", id, static_cast<uint32_t>(pick));
                 }
             };
             static const char* const kDamage[] = {"Nothing", "1 Health", "Instakill"};
@@ -2282,11 +2290,24 @@ void page_online(halberd::Settings& s) {
     ImGui::BeginDisabled(v.place == Place::Starting);
     if (v.host) {
         ImGui::BeginDisabled(v.pcs < 2);
-        if (ImGui::Button(v.place == Place::Playing ? "Start Again" : "Start")) online::start();
+        const bool due = playing && restart_needed(s);
+        if (due) {
+            ImGui::PushStyleColor(ImGuiCol_Button, kStar);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kStarLight);
+            ImGui::PushStyleColor(ImGuiCol_Text, kPlum);
+        }
+        if (ImGui::Button(playing ? "Start Again" : "Start")) {
+            save_if_changed();
+            online::start();
+        }
+        if (due) ImGui::PopStyleColor(3);
         ImGui::EndDisabled();
         ImGui::SameLine();
     }
-    if (ImGui::Button(v.host ? "Close Room" : "Leave")) online::leave();
+    if (ImGui::Button(v.host ? "Close Room" : "Leave")) {
+        save_if_changed();  // (HALBERD may start again)
+        online::leave();
+    }
     ImGui::EndDisabled();
     if (v.place == Place::Starting) {
         ImGui::SameLine();
@@ -2437,8 +2458,17 @@ FrameState g_frame;
 
 constexpr int kTabCount = 5;
 
+std::atomic<bool> g_save_soon{false};
+
 void save_if_changed() {
     std::string why;
+    if (halberd::online::in_session() && !hosting()) {  // (these are the host's here)
+        const halberd::Settings& now = halberd::settings();
+        g_frame.before.mods = now.mods;
+        g_frame.before.cheats = now.cheats;
+        g_frame.before.cheat_values = now.cheat_values;
+        g_frame.before.infinite_flight = now.infinite_flight;
+    }
     if (!halberd::save_settings_changes(halberd::options().settings_path, g_frame.before, halberd::settings(), why)) {
         fprintf(stderr, "[halberd] menu: could not save settings: %s\n", why.c_str());
     }
@@ -2462,6 +2492,10 @@ bool restart_needed(const halberd::Settings& s) {
 }
 
 } // namespace
+
+void halberd::menu_save_soon() {
+    g_save_soon.store(true);
+}
 
 bool halberd::menu_open() {
     return g_open.load();
@@ -2723,6 +2757,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         stop_rebinding();
         save_if_changed();
     }
+    if (!open && g_save_soon.exchange(false) && g_frame.opened) save_if_changed();
     const bool show_fps = settings().show_fps;
     const std::string waiting_for = online::in_session() ? online::view().waiting_for : "";
     if (!open && !show_fps && waiting_for.empty()) {
@@ -2898,7 +2933,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
             rich_text(dl, ImVec2(x0, resume_min.y + st.FramePadding.y), hint_line, ImGui::GetColorU32(kMuted));
             dl->PopClipRect();
         }
-        const bool restart_due = restart_needed(s);
+        const bool restart_due = !hosting() && restart_needed(s);  // (else Start Again does)
         if (restart_due) {
             ImGui::PushStyleColor(ImGuiCol_Button, kStar);
             ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kStarLight);
