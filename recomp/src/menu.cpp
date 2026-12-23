@@ -923,10 +923,11 @@ void page_display(halberd::Settings& s) {
 // ------------------------------------------------------------ mods and cheats
 //
 // A list each (mods.cpp, cheats.cpp), an entry switched on or off by itself;
-// its options show under it while it is on.
+// the row opens its options.
 
-// A list entry: its switch (the name is the checkbox's label) and a tag.
-bool entry(const char* name, bool& on, const char* tag = nullptr, bool usable = true, bool restart = false) {
+// A list entry: its switch and a tag. The name switches it too, unless
+// something is under the entry (`folds`): then the row opens that, fold().
+bool entry(const char* name, bool& on, const char* tag = nullptr, bool usable = true, bool restart = false, bool folds = false) {
     focus_if_first();
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
@@ -943,7 +944,11 @@ bool entry(const char* name, bool& on, const char* tag = nullptr, bool usable = 
     }
     ImGui::BeginDisabled(!usable);
     ImGui::PushStyleColor(ImGuiCol_Text, on ? kCream : kOff);
-    const bool changed = ImGui::Checkbox(name, &on);
+    const bool changed = ImGui::Checkbox(folds ? "##on" : name, &on);
+    if (folds) {
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+        ImGui::TextUnformatted(name);
+    }
     ImGui::PopStyleColor();
     ImGui::EndDisabled();
     if (wide) {
@@ -960,14 +965,22 @@ bool entry(const char* name, bool& on, const char* tag = nullptr, bool usable = 
 }
 
 // At the end of an entry's row, the arrow that shows and hides what is under
-// it; true while shown (until HALBERD ends).
+// it, as a click anywhere else on the row does; true while shown (until
+// HALBERD ends).
 bool fold(const std::string& id) {
     static std::set<std::string> open;
     const float size = ImGui::GetFrameHeight();
     ImGui::TableSetColumnIndex(1);
     ImGui::SameLine();
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - size));
-    if (ImGui::ArrowButton("##fold", open.count(id) != 0 ? ImGuiDir_Up : ImGuiDir_Down) && open.erase(id) == 0) open.insert(id);
+    bool turn = ImGui::ArrowButton("##fold", open.count(id) != 0 ? ImGuiDir_Up : ImGuiDir_Down);
+    const ImGuiTable* table = ImGui::GetCurrentTable();
+    const ImRect row(table->InnerClipRect.Min.x, table->RowPosY1, table->InnerClipRect.Max.x, ImGui::GetItemRectMax().y + ImGui::GetStyle().CellPadding.y);
+    if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && row.Contains(ImGui::GetIO().MousePos)) {
+        ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(ImGuiCol_HeaderHovered, 0.35f));
+        turn |= ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    }
+    if (turn && open.erase(id) == 0) open.insert(id);
     return open.count(id) != 0;
 }
 
@@ -1061,8 +1074,9 @@ bool has_options(const std::string& id) {
     return std::any_of(options.begin(), options.end(), [](const auto& o) { return !o.hidden; });
 }
 
-// A mod's options from its mod.json's config_schema, by name.
-void mod_option_rows(const std::string& id) {
+// A mod's options from its mod.json's config_schema, by name; muted while the
+// mod is off.
+void mod_option_rows(const std::string& id, bool on) {
     namespace rc = recomp::config;
     namespace rm = recomp::mods;
     std::vector<rc::ConfigOption> options = rm::get_mod_config_schema(id).options;
@@ -1073,9 +1087,9 @@ void mod_option_rows(const std::string& id) {
         std::optional<rc::ConfigValueVariant> changed;
         ImGui::PushID(o.id.c_str());
         const bool* ticked = std::get_if<bool>(&value);
-        sub_row(o.name.c_str(), ticked == nullptr || *ticked);
+        sub_row(o.name.c_str(), on && (ticked == nullptr || *ticked));
         // (infinite flight: no exhaustion at all)
-        ImGui::BeginDisabled(id == "halberd_co_op" && o.id == "flight_exhaustion" && halberd::infinite_flight_now());
+        ImGui::BeginDisabled(!on || (id == "halberd_co_op" && o.id == "flight_exhaustion" && halberd::infinite_flight_now()));
         if (const auto* n = std::get_if<rc::ConfigOptionNumber>(&o.variant)) {
             const double* now = std::get_if<double>(&value);
             float v = static_cast<float>(now != nullptr ? *now : n->default_value);
@@ -1133,15 +1147,16 @@ void page_mods() {
             bool on = halberd::mod_enabled(m.id);
             std::string tag = m.patch ? "ROM hack, one at a time" : m.version.empty() ? "" : "Version " + m.version;
             if (!m.authors.empty()) tag += (tag.empty() ? "By " : ", by ") + m.authors;
-            if (entry(m.name.c_str(), on, tag.empty() ? " " : tag.c_str(), m.usable, !m.live && !m.id.empty())) {
+            const bool ordered = on && !m.live && !m.patch && order.size() > 1;
+            const bool folds = m.usable && (ordered || has_options(m.id));
+            if (entry(m.name.c_str(), on, tag.empty() ? " " : tag.c_str(), m.usable, !m.live && !m.id.empty(), folds)) {
                 halberd::mod_set_enabled(m.id, on);
             }
-            const bool ordered = !m.live && !m.patch && order.size() > 1;
-            const bool shown = on && (ordered || has_options(m.id)) && fold(m.id);
+            const bool shown = folds && fold(m.id);
             problem_line(on && m.on_at_start ? "" : m.problem);
             if (on) problem_line(m.note);
             if (shown) {
-                mod_option_rows(m.id);
+                mod_option_rows(m.id, on);
                 if (ordered) {  // (whose changes to the game come first)
                     const size_t at = static_cast<size_t>(std::find(order.begin(), order.end(), m.id) - order.begin());
                     sub_row("Load Order");
@@ -1208,8 +1223,9 @@ void add_code_popup() {
 }
 
 // What a cheat's ?s are: a power or a number.
-void cheat_value_row(const halberd::CheatInfo& c, int depth) {
-    sub_row(c.picks_power ? "Power" : "Value", true, depth);
+void cheat_value_row(const halberd::CheatInfo& c, bool on, int depth) {
+    sub_row(c.picks_power ? "Power" : "Value", on, depth);
+    ImGui::BeginDisabled(!on);
     if (c.picks_power) {
         const std::vector<std::string>& names = halberd::power_names();
         if (ImGui::BeginCombo("##value", names[static_cast<size_t>(c.value)].c_str())) {
@@ -1222,6 +1238,7 @@ void cheat_value_row(const halberd::CheatInfo& c, int depth) {
     } else if (int v = c.value; ImGui::SliderInt("##value", &v, 0, c.value_max)) {
         halberd::cheat_set_value(c.id, v);
     }
+    ImGui::EndDisabled();
 }
 
 void page_cheats() {
@@ -1250,8 +1267,9 @@ void page_cheats() {
             bool on = c.enabled;
             const char* const tag = c.changes_save ? "Changes Your Save" : c.uses_buttons ? "Uses Buttons" : " ";
             bool changed = false;
+            const bool folds = c.group.empty() && c.needs_value && c.problem.empty();
             if (c.group.empty()) {
-                changed = entry(c.name.c_str(), on, tag, c.problem.empty(), c.changes_code);
+                changed = entry(c.name.c_str(), on, tag, c.problem.empty(), c.changes_code, folds);
             } else {
                 sub_row(c.name.c_str(), on);
                 ImGui::BeginDisabled(!c.problem.empty());
@@ -1264,9 +1282,9 @@ void page_cheats() {
                 if (c.changes_code) restart_tag();
             }
             if (changed) halberd::cheat_set_enabled(c.id, on);
-            const bool shown = on && c.needs_value && (!c.group.empty() || fold("cheat/" + c.id));
+            const bool shown = folds ? fold("cheat/" + c.id) : on && c.needs_value;
             problem_line(c.problem);
-            if (shown) cheat_value_row(c, c.group.empty() ? 1 : 2);
+            if (shown) cheat_value_row(c, on, c.group.empty() ? 1 : 2);
             ImGui::PopID();
         }
     }
