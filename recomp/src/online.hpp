@@ -16,8 +16,9 @@ namespace halberd::online {
 constexpr int kPeople = 4;
 
 // How much everyone shares: one game with one picture (Screen), or a game each
-// (visitors.cpp), all in the host's level or world, or anywhere.
-enum class Share { Screen, Level, World, Nothing };
+// (visitors.cpp): all in one room, in one stage, on the host's planet, or anywhere.
+enum class Share { Screen, Room, Stage, Planet, Nothing };
+constexpr int kShares = 5;
 
 // ---- for the menu
 

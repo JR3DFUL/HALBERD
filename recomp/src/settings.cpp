@@ -326,8 +326,9 @@ const EnumName<Msaa> kMsaaNames[] = {
     {"none", Msaa::None}, {"2x", Msaa::X2}, {"4x", Msaa::X4}, {"8x", Msaa::X8}};
 const EnumName<halberd::Settings::Together> kTogetherNames[] = {
     {"screen", halberd::Settings::Together::Screen},
-    {"level", halberd::Settings::Together::Level},
-    {"world", halberd::Settings::Together::World},
+    {"room", halberd::Settings::Together::Room},
+    {"stage", halberd::Settings::Together::Stage},
+    {"planet", halberd::Settings::Together::Planet},
     {"anywhere", halberd::Settings::Together::Anywhere},
 };
 const EnumName<AspectMode> kAspectNames[] = {

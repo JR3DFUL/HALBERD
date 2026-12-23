@@ -138,7 +138,7 @@ struct Settings {
     // [online]
     std::string online_name;  // what others see
     int online_players = 1;   // on this PC
-    enum class Together { Screen, Level, World, Anywhere } online_together = Together::Screen;  // (online::Share)
+    enum class Together { Screen, Room, Stage, Planet, Anywhere } online_together = Together::Room;  // (online::Share)
 
     // An older file's [enhancements], before they were mods: a mod's switch
     // ("" for the option) or option (mods.cpp, take_old_settings).

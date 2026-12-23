@@ -35,7 +35,7 @@ Next, in this order
 
 6. Online: done, to test over the real internet, through routers, and between Windows, Linux and macOS.
    Later: joining after the start, ROM hacks and players' own mods.
-   A game on each PC (Players Stay In): done in its first form. Still missing there: what a Kirby
+   A game on each PC (Player Bounds): done in its first form. Still missing there: what a Kirby
    holds or makes (abilities, stars), its forms' own models, names over the others, and anything
    shared but the sight of each other (enemies, bosses, progress).
 

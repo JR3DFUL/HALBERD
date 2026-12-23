@@ -128,8 +128,8 @@ only partly tested.
 
 ## Online (experimental)
 
-By default up to four players, on one shared screen and camera as in co-op. Several can play on one PC, for
-example two here and two there. Everyone needs the same version of HALBERD and their own ROM.
+Play over the internet with up to four PCs, each with up to four players (four in all with *Camera*, see
+below). Everyone needs the same version of HALBERD and their own ROM.
 
 1. The host opens Esc > Online, picks **Host a Room** and sends the room code to friends. The code
    contains the host's internet address, so give it only to people you know.
@@ -140,13 +140,18 @@ example two here and two there. Everyone needs the same version of HALBERD and t
   own save stays as it is. Everyone brings their own Kirby color (Kirby Colors).
 - The host can set Friendly Fire and what swallowing another Kirby does in the room; they are Co-Op's options.
 - Only the mods that come with HALBERD work online, and no ROM hacks.
-- While playing, **START** on one more controller joins if there is a free place. Unplugging it
-  leaves, and the place is free again after half a minute.
+- While playing with *Camera*, **START** on one more controller joins if there is a free place. Unplugging
+  it leaves, and the place is free again after half a minute.
 - No other PC can join after the start. The host's **Start Again** brings everyone back into one game.
-- **Players Stay In** (the host's, in the room): *One Screen* is the shared game above. With *One Level*,
-  *One World* or *Free Roam* each PC runs its own game, with up to four players on each (16 in all). You
-  see each other's Kirbys where you meet; enemies and bosses are each PC's own, and nobody can touch
-  another PC's Kirbys. With the first two, everyone is taken to the host's level or world.
+- **Player Bounds** (the host's, in the room) sets how far apart players can be:
+  - *Camera*: one game with one camera, as in co-op on one PC.
+  - *Room* (default): everyone roams the whole room. Going into the next one brings everyone.
+  - *Stage*: everyone roams the whole stage. Finishing it brings everyone.
+  - *Planet*: everyone picks their own stage, on the planet the host is on.
+  - *Free Roam*: everyone goes where they like.
+- With all but *Camera*, each PC runs its own game, with up to four players on each (16 in all), who
+  share that PC's camera. You see each other's Kirbys where you meet; enemies and bosses are each PC's
+  own, and nobody can touch another PC's Kirbys.
 - HALBERD connects straight to the host's PC. If the router does not let others in by itself, forward
   UDP port 26464 to that PC, and allow HALBERD in the firewall.
 

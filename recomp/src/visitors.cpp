@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // halberd-recomp: Online with a game of one's own on each PC. Everyone goes
-// where they like (or where the host is), with up to four Kirbys of their own
-// (Co-Op). Where they meet, in one room of a level, they see each other's.
+// where they like (or stays with the others: go_along), with up to four Kirbys
+// of their own (Co-Op). Where they meet, in one room of a level, they see each other's.
 // Enemies, bosses and what lies about are each game's own, and nobody can
 // touch another PC's Kirbys.
 //
@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <utility>
 
 #include "halberd.hpp"
 #include "kirby_draw.hpp"
@@ -40,7 +41,12 @@ using Clock = std::chrono::steady_clock;
 
 constexpr uint32_t kGameState = 0x800BE4F0, kWorld = 0x800BE500, kLevel = 0x800BE504, kRoom = 0x800BE508;
 constexpr uint32_t kChosenWorld = 0x800D6B98, kChosenLevel = 0x800D6B9C, kChosenBack = 0x800D6B78;
-constexpr uint32_t kLevelResult = 0x800BE4F8;  // 1 while it goes on
+constexpr uint32_t kLevelResult = 0x800BE4F8;  // 1 while it goes on, 2 through a door, 0 left
+constexpr uint32_t kEntrance = 0x800BE50C;
+constexpr uint32_t kRoomKind = 0x801290D8;  // -> +0x16: 3, the goal's game (co-op's goal_room)
+constexpr uint32_t kFinished = 3, kBossBeaten = 4, kGameBeaten = 7;  // (kLevelResult)
+// Where a level goes on: how (2: all of these), world, level, room, entrance.
+constexpr uint32_t kNextHow = 0x800BE4FC, kNextWorld = 0x800BE52C, kNextLevel = 0x800BE530, kNextRoom = 0x800BE534, kNextEntrance = 0x800BE538;
 constexpr uint32_t kFade = 0x800D6B24;         // there is one
 constexpr uint32_t kPlanets = 11, kStages = 12, kInLevel = 15;
 constexpr int kPcs = online::kPeople, kPads = 4;
@@ -50,7 +56,8 @@ uint32_t& word(uint8_t* rdram, uint32_t a) { return *reinterpret_cast<uint32_t*>
 struct Place {
     uint8_t state = 0, world = 0, level = 0;
     uint16_t room = 0;
-    bool operator==(const Place&) const = default;
+    uint8_t entrance = 0;  // the way they came in (the same place all the same)
+    bool operator==(const Place& o) const { return state == o.state && world == o.world && level == o.level && room == o.room; }
 };
 Place place(uint8_t* rdram) {
     Place p;
@@ -58,6 +65,7 @@ Place place(uint8_t* rdram) {
     p.world = static_cast<uint8_t>(word(rdram, p.state == kStages ? kChosenWorld : kWorld));
     p.level = static_cast<uint8_t>(word(rdram, kLevel));
     p.room = static_cast<uint16_t>(word(rdram, kRoom));
+    p.entrance = static_cast<uint8_t>(word(rdram, kEntrance));
     return p;
 }
 
@@ -69,8 +77,16 @@ struct Kirby {
     KirbyLook look;
     bool looks = false;
 };
+// A level somebody finished: the how-many-eth of that PC's, and how.
+struct Finish {
+    uint8_t number = 0, result = 0, world = 0, level = 0;
+};
 struct Pc {
     Place place;
+    bool door = false;  // it came there through a door by itself
+    bool goal = false;  // it is the goal's room
+    Finish finish;
+    Place seen;         // the host: where it was when last looked at (lead_on)
     Clock::time_point heard{};
     std::array<Kirby, kPads> kirbys;
 };
@@ -79,6 +95,16 @@ std::array<Pc, kPcs> g_pcs;
 Place g_own;
 bool g_there = false;  // this PC's Kirbys are in a level
 std::atomic<bool> g_here{false};
+// The room all have to be in. The host says which: where the first of those in it
+// goes next (Share::Room), or the goal's, once somebody is there (Share::Stage).
+Place g_target;
+bool g_target_on = false;
+Finish g_finish;        // this PC's last
+bool g_finishing = false;  // another PC finished this level: it ends here too, at g_finish_at
+Clock::time_point g_finish_at{};
+uint8_t g_finish_as = 0;
+bool g_done_on = false;  // g_done: finished here, but the host is still in it
+Place g_done;
 
 double since(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
 
@@ -179,11 +205,12 @@ Pose between(const Pose& a, const Pose& b, float t) {
     return p;
 }
 
+bool same_level(const Place& a, const Place& b) { return a.world == b.world && a.level == b.level; }
 bool same_room(const Place& a, const Place& b) {
     return a.state == kInLevel && a == b;
 }
 
-// ---------------------------------------------------------------- to where the host is
+// ---------------------------------------------------------------- to where the others are
 
 recomp_func_t* g_rect_colour = nullptr;  // utilSetRectColorFullScreen(r, g, b)
 recomp_func_t* g_spawn_rect = nullptr;   // utilSpawnRect(alpha, rate, end): 2, the scene is over once it is dark
@@ -198,48 +225,129 @@ void end_scene(uint8_t* rdram, const recomp_context* ctx) {
     g_spawn_rect(rdram, &c);
 }
 
-// The host's place, if this PC goes along with it.
-bool host_place(Place& p) {
+// The select screen that is open: its scene runs, not only its state is set
+// (before the first one the game still plays the intro in that state).
+uint32_t g_select = 0;
+bool g_pulled = false;  // this PC's way into the next room is go_along's
+
+bool one_stage() {
     const online::Share share = online::session_share();
-    if (online::session_me() == 0 || (share != online::Share::Level && share != online::Share::World)) return false;
+    return share == online::Share::Room || share == online::Share::Stage;
+}
+
+// Where this PC has to be: the room all are in (exact), or the host's place.
+bool host_place(Place& p, bool& exact) {
+    exact = false;
+    if (!one_stage() && online::session_share() != online::Share::Planet) return false;
+    const bool host = online::session_me() == 0;
     std::lock_guard lock(g_mutex);
-    if (since(g_pcs[0].heard) > 3.0) return false;
+    if (!host && since(g_pcs[0].heard) > 3.0) return false;
+    if (g_done_on && !host) {  // (not back into what is finished)
+        if (g_pcs[0].place.state == kInLevel && same_level(g_pcs[0].place, g_done)) return false;
+        g_done_on = false;
+    }
+    if (one_stage() && g_target_on) {
+        p = g_target;
+        return exact = true;
+    }
+    if (host) return false;
     p = g_pcs[0].place;
     return p.state == kStages || p.state == kInLevel;
 }
 
-void go_along(uint8_t* rdram, const recomp_context* ctx, const Place& own) {
+// The host: which room it is. True if it is another one now.
+bool lead_on(const Place& own, bool own_door, bool own_goal) {
+    static Place before;
+    const bool rooms = online::session_share() == online::Share::Room;
+    std::lock_guard lock(g_mutex);
+    const Place old = g_target;
+    const bool was_on = g_target_on;
+    if (own.state != kInLevel || !one_stage()) {
+        g_target_on = false;
+    } else if (!rooms) {  // the first in the goal's room
+        if (g_target_on && !same_level(own, g_target)) g_target_on = false;
+        if (!g_target_on && own_goal) g_target = own, g_target_on = true;
+        for (int pc = 1; pc < kPcs && !g_target_on; pc++) {
+            const Pc& o = g_pcs[pc];
+            if (o.goal && since(o.heard) < 3.0 && o.place.state == kInLevel && same_level(o.place, own)) g_target = o.place, g_target_on = true;
+        }
+    } else if (!g_target_on || !same_level(own, g_target) || (own_door && !(own == before) && same_room(before, g_target))) {
+        g_target = own;
+        g_target_on = true;
+    }
+    before = own;
+    for (int pc = 1; pc < kPcs; pc++) {
+        Pc& o = g_pcs[pc];
+        if (o.place == o.seen) continue;
+        if (rooms && g_target_on && o.door && same_room(o.seen, g_target) && o.place.state == kInLevel && same_level(o.place, g_target)) g_target = o.place;
+        o.seen = o.place;
+    }
+    return was_on != g_target_on || !(old == g_target);
+}
+
+// Another PC finished the level this one is in (Share::Room, Share::Stage): it
+// ends here too, as finished. Who is at the goal's game may play it out first.
+void finish_along(uint8_t* rdram, const recomp_context* ctx, const Place& own, bool goal) {
+    if (!g_finishing) return;
+    if (own.state != kInLevel) {
+        g_finishing = false;
+        return;
+    }
+    if ((goal && Clock::now() < g_finish_at) || word(rdram, kLevelResult) != 1 || word(rdram, kFade) != 0) return;
+    fprintf(stdout, "[halberd] online: finished with the others\n");
+    fflush(stdout);
+    word(rdram, kLevelResult) = g_finish_as;
+    end_scene(rdram, ctx);
+}
+
+void go_along(uint8_t* rdram, const recomp_context* ctx, const Place& own, bool own_door) {
     static int wait = 0;
     static int away = 0;
     if (wait > 0) wait--;
+    if (own.state != g_select) g_select = 0;
     Place host;
-    if (!host_place(host)) {
+    bool exact;
+    if (!host_place(host, exact) || g_finishing) {
         away = 0;
         return;
     }
-    const bool level = online::session_share() == online::Share::Level;
+    const bool stage = one_stage();
     const bool other_world = own.world != host.world;
-    const bool other = other_world || (level && (host.state != kInLevel || own.level != host.level));
+    const bool other = other_world || (stage && (host.state != kInLevel || own.level != host.level));
     if (own.state == kInLevel) {
-        // (Half a second: the host may only be on the way through.)
-        away = other ? away + 1 : 0;
-        if (away < 30 || wait > 0 || word(rdram, kLevelResult) != 1 || word(rdram, kFade) != 0) return;
-        fprintf(stdout, "[halberd] online: on to where the host is\n");
+        const bool other_room = exact && !other && own.room != host.room;
+        away = other || other_room ? away + 1 : 0;
+        // (Half a second: the host may only be on the way through. Longer for the
+        // one who went ahead: the host has yet to say that all go there.)
+        if (away < (other_room && own_door ? 120 : 30) || wait > 0 || word(rdram, kLevelResult) != 1 || word(rdram, kFade) != 0) return;
+        fprintf(stdout, "[halberd] online: on to where the others are (%d-%d, room %d)\n", host.world + 1, host.level + 1, host.room);
         fflush(stdout);
+        wait = 120;
+        if (other_room) {  // (as a door does)
+            word(rdram, kNextHow) = 2;
+            word(rdram, kNextWorld) = host.world;
+            word(rdram, kNextLevel) = host.level;
+            word(rdram, kNextRoom) = host.room;
+            word(rdram, kNextEntrance) = host.entrance;
+            word(rdram, kLevelResult) = 2;
+            g_pulled = true;
+            return;
+        }
         word(rdram, kLevelResult) = 0;
         end_scene(rdram, ctx);
-        wait = 120;
         return;
     }
     away = 0;
+    if (g_select != own.state) return;
     if (own.state == kStages && other_world) {
         word(rdram, kChosenBack) = 1;
-    } else if (own.state == kStages && level && host.state == kInLevel) {
+    } else if (own.state == kStages && stage && host.state == kInLevel) {
         word(rdram, kChosenBack) = 0;
         word(rdram, kChosenLevel) = host.level;
     } else if (own.state == kPlanets) {
         word(rdram, kChosenBack) = 0;
         word(rdram, kChosenWorld) = host.world;
+        word(rdram, kChosenLevel) = 0;
     } else {
         return;
     }
@@ -257,23 +365,29 @@ void bind(recomp_func_t* rect_colour, recomp_func_t* spawn_rect) {
 }
 
 int pick_world(uint8_t* rdram) {
+    g_select = 0;
     if (halberd_test_warp_world(rdram) != 0) return 1;
+    g_select = kPlanets;
     Place host;
-    if (!host_place(host)) return 0;
+    bool exact;
+    if (online::session_me() == 0 || !host_place(host, exact)) return 0;  // (the host picks)
     word(rdram, kChosenWorld) = host.world;
     word(rdram, kChosenLevel) = 0;
     word(rdram, kChosenBack) = 0;
     return 1;
 }
 int pick_level(uint8_t* rdram) {
+    g_select = 0;
     if (halberd_test_warp_level(rdram) != 0) return 1;
+    g_select = kStages;
     Place host;
-    if (!host_place(host)) return 0;
+    bool exact;
+    if (online::session_me() == 0 || !host_place(host, exact)) return 0;  // (the host picks)
     if (word(rdram, kChosenWorld) != host.world) {
         word(rdram, kChosenBack) = 1;
         return 1;
     }
-    if (online::session_share() != online::Share::Level || host.state != kInLevel) return 0;
+    if (!one_stage() || host.state != kInLevel) return 0;
     word(rdram, kChosenLevel) = host.level;
     word(rdram, kChosenBack) = 0;
     return 1;
@@ -295,9 +409,49 @@ void frame(uint8_t* rdram, recomp_context* ctx) {
         for (int pc = 0; pc < kPcs && in_level; pc++) others = others || (pc != online::session_me() && since(g_pcs[pc].heard) < 2.0 && same_room(own, g_pcs[pc].place));
     }
     g_here = others;
-    if (own != last || updates % 12 == 0) online::visit_send(Out(kWhere, own).data);
+    // How this PC came to where it is.
+    static uint32_t result = 1;
+    static bool door = false;
+    const bool moved = own != last;
+    if (moved) {
+        door = result == 2 && last.state == kInLevel && !std::exchange(g_pulled, false);
+        result = 1;
+    }
+    if (const uint32_t now = word(rdram, kLevelResult); own.state == kInLevel && now != 1) result = now;
+    const uint32_t kind = word(rdram, kRoomKind);
+    const bool goal = in_level && game_ram(kind) && game_ram(kind + 0x17) && *reinterpret_cast<uint16_t*>(rdram + ((kind + 0x16 - 0x80000000u) ^ 2)) == 3;
+    // Finished: told to the others, who are in the same level.
+    static bool ended = false;
+    const uint32_t end = own.state == kInLevel ? word(rdram, kLevelResult) : 1;
+    const bool finished = end == kFinished || end == kBossBeaten || end == kGameBeaten;
+    {
+        std::lock_guard lock(g_mutex);
+        if (finished && !ended) {
+            // (Not told on if it ends with the others': they know, and may be in it anew.)
+            if (!g_finishing) g_finish = {static_cast<uint8_t>(g_finish.number + 1), static_cast<uint8_t>(end), own.world, own.level};
+            g_done = own;
+            g_done_on = one_stage();
+        }
+        ended = finished;
+    }
+    const bool led = online::session_me() == 0 && lead_on(own, door, goal);
+    if (moved || led || updates % 12 == 0) {
+        Out o(kWhere, own);
+        std::unique_lock lock(g_mutex);
+        const Place t = g_target;
+        const bool on = g_target_on && online::session_me() == 0;
+        lock.unlock();
+        o.u8(own.entrance), o.u8((door ? 1 : 0) | (goal ? 2 : 0));
+        o.u8(g_finish.number), o.u8(g_finish.result), o.u8(g_finish.world), o.u8(g_finish.level);
+        o.u8(on ? 1 : 0), o.u8(t.world), o.u8(t.level), o.u16(t.room), o.u8(t.entrance);
+        online::visit_send(o.data);
+    }
     last = own;
-    go_along(rdram, ctx, own);
+    {
+        std::lock_guard lock(g_mutex);
+        finish_along(rdram, ctx, own, goal);
+    }
+    go_along(rdram, ctx, own, door);
     uint32_t slots[kPads] = {0};
     int players[kPads] = {0};
     if (looks != kirby_looks_generation() || updates % 120 == 0) {
@@ -371,6 +525,29 @@ void take(int pc, const uint8_t* data, size_t size) {
     std::lock_guard lock(g_mutex);
     Pc& other = g_pcs[pc];
     if (kind == kWhere) {
+        p.entrance = static_cast<uint8_t>(in.u8());
+        const uint32_t how = in.u8();
+        Finish f;
+        f.number = static_cast<uint8_t>(in.u8()), f.result = static_cast<uint8_t>(in.u8());
+        f.world = static_cast<uint8_t>(in.u8()), f.level = static_cast<uint8_t>(in.u8());
+        const bool on = in.u8() != 0;
+        Place t;
+        t.state = kInLevel;
+        t.world = static_cast<uint8_t>(in.u8()), t.level = static_cast<uint8_t>(in.u8());
+        t.room = static_cast<uint16_t>(in.u16());
+        t.entrance = static_cast<uint8_t>(in.u8());
+        if (!in.ok) return;
+        if (pc == 0) g_target = t, g_target_on = on;
+        other.door = (how & 1) != 0;
+        other.goal = (how & 2) != 0;
+        const bool known = other.heard != Clock::time_point{};
+        if (known && f.number != other.finish.number && one_stage() && g_own.state == kInLevel && !g_finishing && f.world == g_own.world && f.level == g_own.level &&
+            (f.result == kFinished || f.result == kBossBeaten || f.result == kGameBeaten)) {
+            g_finishing = true;
+            g_finish_at = Clock::now() + std::chrono::seconds(20);
+            g_finish_as = f.result;
+        }
+        other.finish = f;
         if (!(p == other.place)) {
             for (Kirby& k : other.kirbys) k.now = k.before = {}, k.number = 0;
         }

@@ -504,7 +504,7 @@ void take_join(Reader& r, const Address& from) {  // (locked) the host
 void take_people(Reader& r) {
     std::array<Person, kPeople> people;
     const uint32_t number = r.u32();
-    const Share share = static_cast<Share>(std::min(r.u8(), 3u));
+    const Share share = static_cast<Share>(std::min(r.u8(), static_cast<uint32_t>(kShares - 1)));
     for (Person& p : people) {
         p.here = r.u8() != 0;
         const std::string name = r.text();
@@ -1167,7 +1167,7 @@ void session_begin() {
     s.me = static_cast<int>(number("me"));
     s.seed = static_cast<uint32_t>(number("seed"));
     s.wide = std::clamp(static_cast<float>(std::atof(s.pack.get("wide").c_str())), 1.0f, 4.0f);
-    s.share = static_cast<Share>(std::min<uint64_t>(number("share"), 3));
+    s.share = static_cast<Share>(std::min<uint64_t>(number("share"), kShares - 1));
     if (s.me != player) return;
     std::lock_guard lock{g.mutex};
     forget();

@@ -2102,7 +2102,15 @@ void people_rows(const halberd::online::View& v) {
     }
 }
 
-constexpr const char* kTogether[] = {"One Screen", "One Level", "One World", "Free Roam"};
+constexpr const char* kTogether[] = {"Camera", "Room", "Stage", "Planet", "Free Roam"};
+constexpr const char* kTogetherMeans[] = {
+    "One game for everyone, as in co-op on one PC. Up to 4 players.",
+    "Everyone roams the room. Going into the next one brings everyone.",
+    "Everyone roams the stage. Finishing it brings everyone.",
+    "Everyone picks their own stage, on the planet the host is on.",
+    "Everyone goes where they like.",
+};
+static_assert(std::size(kTogether) == halberd::online::kShares && std::size(kTogetherMeans) == halberd::online::kShares);
 
 void page_online(halberd::Settings& s) {
     namespace online = halberd::online;
@@ -2166,8 +2174,8 @@ void page_online(halberd::Settings& s) {
     if (v.host && v.place == Place::Room) {
         section("Settings");
         if (Rows rows{"##onlinesettings"}) {
-            row("Players Stay In");
-            if (enum_combo("##together", s.online_together, kTogether, 4)) online::set_share(static_cast<online::Share>(s.online_together));
+            row("Player Bounds");
+            if (enum_combo("##together", s.online_together, kTogether, online::kShares)) online::set_share(static_cast<online::Share>(s.online_together));
             row("Friendly Fire");  // (Co-Op's own option)
             bool fire = halberd::mod_flag("halberd_co_op", "friendly_fire", false);
             if (ImGui::Checkbox("##friendlyfire", &fire)) {
@@ -2189,8 +2197,9 @@ void page_online(halberd::Settings& s) {
         }
     }
     const bool one_game = v.share == online::Share::Screen;
-    if (v.place == Place::Room && !v.host) hint((std::string("Players stay in: ") + kTogether[static_cast<int>(v.share)] + ".").c_str());
-    if (v.place == Place::Room && !one_game) hint("A game on each PC, with up to 4 players there. You see each other where you meet; enemies are your own.");
+    if (v.place == Place::Room && !v.host) hint((std::string("Player bounds: ") + kTogether[static_cast<int>(v.share)] + ".").c_str());
+    if (v.place == Place::Room) hint(kTogetherMeans[static_cast<int>(v.share)]);
+    if (v.place == Place::Room && !one_game) hint("A game on each PC, with up to 4 players there, who share its camera. You see each other where you meet; enemies are your own.");
     if (v.place == Place::Playing && one_game && std::any_of(v.people.begin(), v.people.end(), [](const auto& p) { return !p.here; })) {
         hint("START on one more controller joins.");
     }
