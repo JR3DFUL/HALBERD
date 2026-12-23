@@ -2379,7 +2379,9 @@ void around_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original)
     }
     const bool ring = g.swapped ? g_ring.on : ring_frame(rdram, ctx);  // (in a partner's window: as it was)
     if (!ring) {
-        original(rdram, ctx);
+        // (Its way along the path is read with no check either: not before
+        // the lead stands on it, as a room begins.)
+        if (const uint32_t node = word(rdram, kRailNode); static_cast<int32_t>(node) >= 0 && node_ok(rdram, node)) original(rdram, ctx);
         return;
     }
     const uint32_t node = word(rdram, kRailNode), progress = word(rdram, kRailProgress);
