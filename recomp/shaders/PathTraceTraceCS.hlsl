@@ -10,8 +10,9 @@
 // history follows them: the capture gives each vertex's last position).
 // Writes the G-buffer, the noisy sun visibility and indirect light, and the
 // hit's last position and colour factor.
-// Then a ray toward one of the things that glow (stars, flames), picked by how
-// much it lights the surface.
+// What the things that glow (stars, flames) give a surface is worked out, all
+// of them; a ray toward one, picked by how much it lights the surface, tells
+// how much of that something is in the way of.
 // The rays go through one traversal call in a loop (one copy of the
 // traversal code in the shader: fewer registers, more threads in flight).
 
@@ -57,7 +58,8 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     const uint idx = pixelIndex(id);
     const uint cur = gParams.counts.w;
     const float3 sunDir = gParams.sunDir.xyz;
-    Rng rng = makeRng(id, gParams.size.z, 0u);
+    const Spread each = makeSpread(id, gParams.size.z);          // (the sun, what glows: every time)
+    const Spread other = makeSpread(id, gParams.size.z >> 1u);   // (the sky: every other time)
 
     float3 origin, dir;
     primaryRay(gParams, float2(id) + 0.5f, origin, dir);
@@ -85,7 +87,10 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     float3 bounceAlbedo = 0.0f;
     float bounceLight = 0.0f;  // n.l at the bounce
     bool halved = false;       // not this time
-    float3 glow = 0.0f;        // what the glow picked gives, unless something is in the way
+    float3 glow = 0.0f;        // what the glows give, with nothing in the way
+    float glowVis = 1.0f;      // whether the one picked is seen
+    float3 glowWay = 0.0f;
+    float glowAway = 0.0f;
 
     // What is further off than this shades less and less, and then not at all.
     const float sunReach = gParams.picture.w;
@@ -125,12 +130,37 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             const float offset = max(gParams.skyColor.w, h.t * 2e-4f);
             p = pos + ng * offset;
             origin0 = pos;
+            {
+                const uint count = uint(gParams.colour.y);
+                float pick = each.one(0x5BD1E995u);
+                float sum = 0.0f;
+                [loop]
+                for (uint i = 0u; i < count; i++) {
+                    float3 l;
+                    float d;
+                    const float3 c = glowAt(i, p, s.normal, s.twoSided, l, d);
+                    const float w = c.r + c.g + c.b;
+                    if (w <= 1e-3f) {
+                        continue;
+                    }
+                    sum += w;
+                    glow += c;
+                    // (One number for them all: what is left of it after each is as even.)
+                    const float at = pick * sum;
+                    pick = saturate((at < w) ? at / w : (at - w) / max(sum - w, 1e-6f));
+                    if (at < w) {
+                        glowWay = l;
+                        glowAway = d;
+                    }
+                }
+            }
             // Next: a point of the sun's disc, if the sun is in front (of
             // either face, for a two-sided surface).
             float3 t, b;
             basis(sunDir, t, b);
-            const float r = sqrt(rng.next()) * gParams.sunDir.w;
-            const float phi = 6.28318530718f * rng.next();
+            const float2 disc = each.pair(uint2(0u, 0u));
+            const float r = sqrt(disc.x) * gParams.sunDir.w;
+            const float phi = 6.28318530718f * disc.y;
             const float3 l = normalize(sunDir + (t * cos(phi) + b * sin(phi)) * r);
             const float3 sunSide = (s.twoSided && (dot(ng, sunDir) < 0.0f)) ? -ng : ng;
             origin = pos + sunSide * offset + l * gTris[h.tri * 3 + 2].w;  // (a sprite's shadow is not on itself)
@@ -181,39 +211,18 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             }
         }
         else {  // STAGE_GLOW
-            indirect += hit ? 0.0f : glow;
+            glowVis = hit ? 0.0f : 1.0f;
             break;
         }
 
         if (stage >= STAGE_SKY) {
-            // Last: one of the glows, the likelier the more it lights this.
-            const uint count = uint(gParams.colour.y);
-            float sum = 0.0f, mine = 0.0f, away = 0.0f;
-            float3 to = 0.0f;
-            [loop]
-            for (uint i = 0u; i < count; i++) {
-                float3 l;
-                float d;
-                const float3 c = glowAt(i, p, s.normal, s.twoSided, l, d);
-                const float w = c.r + c.g + c.b;
-                if (w <= 1e-3f) {
-                    continue;
-                }
-                sum += w;
-                if (rng.next() * sum < w) {
-                    glow = c;
-                    mine = w;
-                    to = l;
-                    away = d;
-                }
-            }
-            if (sum <= 0.0f) {
+            // Last: one of the glows.
+            if (glowAway <= 0.0f) {
                 break;
             }
-            glow *= sum / mine;
-            origin = (dot(ng, to) < 0.0f) ? p - ng * (2.0f * dot(p - origin0, ng)) : p;
-            dir = to;
-            tmax = away;
+            origin = (dot(ng, glowWay) < 0.0f) ? p - ng * (2.0f * dot(p - origin0, ng)) : p;
+            dir = glowWay;
+            tmax = glowAway;
             kind = PT_RAY_SHADOW;
             stage = STAGE_GLOW;
             continue;
@@ -225,7 +234,8 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             halved = true;
             break;
         }
-        float3 d = cosineSample(s.normal, rng.next(), rng.next());
+        const float2 side = other.pair(uint2(0x9E3779B9u, 0x3C6EF372u));
+        float3 d = cosineSample(s.normal, side.x, side.y);
         const float dg = dot(d, ng);
         d = (dg <= 0.0f) ? normalize(d - ng * (2.0f * dg)) : d;
         origin = p;
@@ -237,8 +247,8 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
 
     gGBuffer[cur * pixelCount() + idx] = packSurface(s);
     gNoisy[idx] = s.hit ? float4(sunVis, halved ? -1.0f : indirect) : float4(1.0f, gParams.skyColor.rgb);
-    gAux[idx] = float4(prevPos, 0.0f);
-    gAux[pixelCount() + idx] = float4(0.0f, factor);
+    gAux[idx] = float4(prevPos, packTwo(halved ? -1.0f : glowVis, glow.r));
+    gAux[pixelCount() + idx] = float4(packTwo(glow.g, glow.b), factor);
     gOutput[pixelCount() + idx] = float4(origin0, asfloat(packNormal(ng)));
     gOutput[pixelCount() * 2u + idx] = float4(way, curved ? 1.0f : 0.0f);
 }

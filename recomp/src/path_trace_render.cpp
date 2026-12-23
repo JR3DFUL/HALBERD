@@ -1912,7 +1912,7 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
     p.tuning[0] = g.factor_floor;
     p.tuning[1] = g.exposure;
     p.tuning[2] = alpha(0.2f);
-    p.tuning[3] = alpha(1.0f / 12.0f);
+    p.tuning[3] = alpha(1.0f / 24.0f);
     p.tuning2[0] = front_winding(p.world_from_clip);
     p.tuning2[1] = 0.02f;
     p.tuning2[2] = 16.0f;
@@ -1926,6 +1926,7 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
                    : settings.texture_filter == halberd::TextureFilter::N64 ? 4u : 0u);
     p.counts[3] = g.parity;
     p.debug[0] = g.debug_view == 9 ? 0u : g.debug_view;
+    p.debug[1] = uint32_t(alpha(1.0f / 5.0f) * 65536.0f);
     p.colour[0] = g.bounce_hue * look.bounce_color;
     p.colour[1] = float(glows.size());
     p.colour[2] = g.glow;

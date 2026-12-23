@@ -48,7 +48,7 @@ struct Params {
     float4 tuning2;               // front-face sign, depth tolerance, normal power, sky history alpha of moving surfaces
     uint4 size;                   // internal width, height, frame index, history valid
     uint4 counts;                 // nodes, triangles, 1 bounce shadow rays + how the picture's textures are filtered (2 nearest, 4 as the N64), parity (current half of the ping-pong buffers)
-    uint4 debug;                  // x: debug view
+    uint4 debug;                  // x: debug view; y: how much a new sample counts among the latest ones (of 65536)
     float4 compose;               // light curve (exponent), how much less light comes from all around where the sun shines, -, largest factor
     float4 colour;                // how much of its hue bounced light keeps (1: all, more: deeper), how many glows, how strong they are, light a glowing surface has of its own
 };
@@ -57,24 +57,40 @@ float4 mulCols(float4 m[4], float4 v) {
     return m[0] * v.x + m[1] * v.y + m[2] * v.z + m[3] * v.w;
 }
 
-uint pcgHash(uint v) {
-    uint state = v * 747796405u + 2891336453u;
-    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
+// Where a pixel is along a curve that fills a 64 x 64 tile (Hilbert's): close
+// on the curve is close in the picture.
+uint alongCurve(uint2 p) {
+    uint d = 0u;
+    p &= 63u;
+    [unroll]
+    for (uint s = 32u; s > 0u; s >>= 1u) {
+        const uint2 q = uint2((p.x & s) != 0u ? 1u : 0u, (p.y & s) != 0u ? 1u : 0u);
+        d += s * s * ((3u * q.x) ^ q.y);
+        if (q.y == 0u) {
+            p = (q.x == 1u) ? uint2(63u, 63u) - p.yx : p.yx;
+        }
+    }
+    return d;
 }
 
-struct Rng {
-    uint state;
-    float next() {
-        state = pcgHash(state);
-        return float(state >> 8) * (1.0f / 16777216.0f);
+// Numbers for a pixel's nth sample that are spread out evenly, over the pixels
+// around it and over its own samples (Roberts' R2 sequence along that curve):
+// what they leave to smooth out is fine grain, where chance alone leaves
+// patches.
+struct Spread {
+    uint index;
+    float2 pair(uint2 start) {
+        return float2((uint2(3242174889u, 2447445414u) * index + start) >> 8u) * (1.0f / 16777216.0f);
+    }
+    float one(uint start) {
+        return float((2654435769u * index + start) >> 8u) * (1.0f / 16777216.0f);
     }
 };
 
-Rng makeRng(uint2 pixel, uint frame, uint salt) {
-    Rng r;
-    r.state = pcgHash(pixel.x + pcgHash(pixel.y + pcgHash(frame * 9781u + salt)));
-    return r;
+Spread makeSpread(uint2 pixel, uint n) {
+    Spread s;
+    s.index = alongCurve(pixel) + 288u * n;
+    return s;
 }
 
 float4 unpackColor(uint c) {  // 0xAABBGGRR
@@ -112,6 +128,17 @@ uint packNormal(float3 n) {
 float3 unpackNormal(uint v) {
     float2 p = float2(v & 0xFFFF, v >> 16) * (1.0f / 65535.0f);
     return octDecode(p * 2.0f - 1.0f);
+}
+
+// Two numbers in one, the first above -1 (one that is never tiny, as a tiny
+// float may be taken for zero).
+float packTwo(float a, float b) {
+    return asfloat((f32tof16(a + 2.0f) << 16) | f32tof16(b));
+}
+
+float2 unpackTwo(float v) {
+    const uint u = asuint(v);
+    return float2(f16tof32(u >> 16) - 2.0f, f16tof32(u & 0xFFFFu));
 }
 
 float luminance(float3 c) {
@@ -194,11 +221,11 @@ StructuredBuffer<uint4> gTexInfo : register(t7);    // texel offset, width | hei
 StructuredBuffer<uint> gTexels : register(t8);
 StructuredBuffer<float4> gGlows : register(t15);     // 2 per glow: place + the size of the thing itself, colour + reach
 RWStructuredBuffer<uint4> gGBuffer : register(u9);   // 2 halves x pixels
-RWStructuredBuffer<float4> gNoisy : register(u10);   // pixels: sun visibility, sky + bounce
-RWStructuredBuffer<float4> gHistory : register(u11); // 2 halves x pixels x (sun visibility + sky, history lengths)
-RWStructuredBuffer<float4> gFilter : register(u12);  // 2 halves x pixels
+RWStructuredBuffer<float4> gNoisy : register(u10);   // pixels: sun visibility, sky + bounce (-1: not this time)
+RWStructuredBuffer<float4> gHistory : register(u11); // 2 halves x pixels x (visibility of the sun and the glows + sky, history lengths + the latest brightness)
+RWStructuredBuffer<float4> gFilter : register(u12);  // 2 halves x pixels: visibility of the sun and the glows, sky + bounce
 RWStructuredBuffer<float4> gOutput : register(u13);  // 5 x pixels: the light there (or the debug view), -1 nothing there, 0 still, 1 moving; the primary hit's place, which way it faces; how far it goes in one of the game's frames, 1 on a round thing; its colour over the game's shading of it; the light that comes off what is around it (and the sky), how much of all its light that is
-RWStructuredBuffer<float4> gAux : register(u14);     // 2 x pixels: the primary hit's place the frame before; colour factor
+RWStructuredBuffer<float4> gAux : register(u14);     // 2 x pixels: the primary hit's place the frame before, visibility of the glows (-1: not this time) and their light's red; its green and blue, colour factor
 
 
 int wrapCoord(int x, int n, uint mode) {
