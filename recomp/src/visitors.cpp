@@ -290,8 +290,21 @@ bool one_stage() {
     return share == online::Share::Room || share == online::Share::Stage;
 }
 
+// Whether the game has such a place (D_800D1F98: by world and level the level's
+// rooms, 0x24 bytes each, the last one's first word 0). It came from another PC.
+bool place_there(uint8_t* rdram, const Place& p) {
+    constexpr uint32_t kLevels = 0x800D1F98, kLevelsOfWorld = 12, kRoomBytes = 0x24;
+    if (p.world > 6 || p.level >= kLevelsOfWorld) return false;
+    const uint32_t rooms = word(rdram, kLevels + 4 * (p.world * kLevelsOfWorld + (p.state == kInLevel ? p.level : 0u)));
+    if (!game_ram(rooms)) return false;
+    for (uint32_t i = 0; p.state == kInLevel && i <= p.room; i++) {
+        if (!game_ram(rooms + kRoomBytes * i) || word(rdram, rooms + kRoomBytes * i) == 0) return false;
+    }
+    return true;
+}
+
 // Where this PC has to be: the room all are in (exact), or the host's place.
-bool host_place(Place& p, bool& exact) {
+bool host_place(uint8_t* rdram, Place& p, bool& exact) {
     exact = false;
     if (!one_stage() && online::session_share() != online::Share::Planet) return false;
     const bool host = online::session_me() == 0;
@@ -303,11 +316,12 @@ bool host_place(Place& p, bool& exact) {
     }
     if (one_stage() && g_target_on) {
         p = g_target;
-        return exact = true;
+        exact = true;
+        return place_there(rdram, p);
     }
     if (host) return false;
     p = g_pcs[0].place;
-    return p.state == kStages || p.state == kInLevel;
+    return (p.state == kStages || p.state == kInLevel) && place_there(rdram, p);
 }
 
 // The host: which room it is. True if it is another one now.
@@ -364,7 +378,7 @@ void go_along(uint8_t* rdram, const recomp_context* ctx, const Place& own, bool 
     if (own.state != g_select) g_select = 0;
     Place host;
     bool exact;
-    if (!host_place(host, exact) || g_finishing) {
+    if (!host_place(rdram, host, exact) || g_finishing) {
         away = 0;
         return;
     }
@@ -429,7 +443,7 @@ int pick_world(uint8_t* rdram) {
     g_select = kPlanets;
     Place host;
     bool exact;
-    if (online::session_me() == 0 || !host_place(host, exact)) return 0;  // (the host picks)
+    if (online::session_me() == 0 || !host_place(rdram, host, exact)) return 0;  // (the host picks)
     word(rdram, kChosenWorld) = host.world;
     word(rdram, kChosenLevel) = 0;
     word(rdram, kChosenBack) = 0;
@@ -441,7 +455,7 @@ int pick_level(uint8_t* rdram) {
     g_select = kStages;
     Place host;
     bool exact;
-    if (online::session_me() == 0 || !host_place(host, exact)) return 0;  // (the host picks)
+    if (online::session_me() == 0 || !host_place(rdram, host, exact)) return 0;  // (the host picks)
     if (word(rdram, kChosenWorld) != host.world) {
         word(rdram, kChosenBack) = 1;
         return 1;

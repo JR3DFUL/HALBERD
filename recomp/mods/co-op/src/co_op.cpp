@@ -392,6 +392,7 @@ const halberd::AddNativeMod g_mod{{
         {"func_800A9088", around_model_set},
         {"func_800AF9B8", around_model_drawn},
         {"omGDeleteObj", around_object_gone},
+        {"func_800F8078", around_entrance},
         {"func_800A8D64", around_model_let_go},
         {"func_800A9F98", around_set_anim},
         {"func_800AA0C4", around_set_anim},

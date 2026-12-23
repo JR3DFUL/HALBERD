@@ -15,7 +15,7 @@
 constexpr uint32_t kShotJob = 0x14, kEffectJob = 0x15;
 constexpr uint32_t kShowFirst = 0x3C, kShowLast = 0x50;  // the slots of effects
 constexpr uint32_t kPlainKirby = 0x20007;                // a level's Kirby (visitors.cpp shows his pose)
-constexpr uint32_t kDraws = 48;                        // gDrawFuncList's functions
+constexpr uint32_t kDraws = 48, kLinks = 0x20;           // gDrawFuncList's functions, the object manager's drawing lists
 constexpr size_t kShowMost = 12;                         // stand-ins here
 constexpr int kShowFree = 6;                             // slots left for the game's own effects
 
@@ -214,6 +214,15 @@ bool stand_there(uint8_t* rdram, const Stand& st) {
            word(rdram, kParentOf + 4 * st.slot) == 0xFFFFFFFF && word(rdram, kUpdateOf + 4 * st.slot) == 0 && (word(rdram, kObjFlags + 4 * st.slot) & (kNoUpdate | kNoMove)) == (kNoUpdate | kNoMove);
 }
 
+// func_800F8078: Kirby comes in at one of the room's pieces of path
+// (D_800BE50C), which another PC may have said ("online: on to where...").
+void around_entrance(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    constexpr uint32_t kPaths = 0x80129114, kEntranceNow = 0x800BE50C;  // D_80129114: their count, then they
+    const uint32_t paths = word(rdram, kPaths);
+    if (halberd::online::own_games() && halberd::game_ram(paths) && word(rdram, kEntranceNow) >= word(rdram, paths)) word(rdram, kEntranceNow) = 0;
+    original(rdram, ctx);
+}
+
 // Whether the game has such a file (a number from another PC): rom_files.hpp's tables.
 bool file_there(uint8_t* rdram, uint32_t id, halberd::rom_files::Kind kind) {
     const uint32_t bank = id >> 16, number = id & 0xFFFF, step = kind == halberd::rom_files::kModels ? 8 : 4;
@@ -265,7 +274,7 @@ void show_stands(uint8_t* rdram, const recomp_context* ctx) {
             for (uint32_t s = kShowFirst; s < kShowLast; s++) unused += word(rdram, kJobKind + 4 * s) == 0xFFFFFFFF;
             const auto made = std::count_if(g_stands.begin(), g_stands.end(), [](const Stand& o) { return o.slot != 0; });
             if (unused <= kShowFree || made >= static_cast<std::ptrdiff_t>(kShowMost) || word(rdram, kGObjOf) == 0 || g_assign_process == nullptr || g_set_model == nullptr ||
-                g_model_set == nullptr || g_anim_set == nullptr || m.draw >= kDraws || !file_there(rdram, m.model, halberd::rom_files::kModels) || !pools_have_room(rdram)) continue;
+                g_model_set == nullptr || g_anim_set == nullptr || m.draw >= kDraws || m.link >= kLinks || !file_there(rdram, m.model, halberd::rom_files::kModels) || !pools_have_room(rdram)) continue;
             const uint32_t saved = word(rdram, kOmCurrentObj);
             word(rdram, kOmCurrentObj) = word(rdram, kGObjOf);
             const int32_t slot = call(rdram, ctx, g_request_track_general, kEffectJob, kShowFirst, kShowLast);
