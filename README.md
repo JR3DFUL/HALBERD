@@ -28,7 +28,7 @@
   </tr>
 </table>
 
-<p align="center">One player and four-player co-op, with path tracing, bloom, depth of field and motion blur.</p>
+<p align="center">Up to 4 Player Co-Op, with path tracing, bloom, depth of field and motion blur.</p>
 
 > [!IMPORTANT]
 > HALBERD does not include the game. You need a legal dump of **Kirby 64: The Crystal Shards
