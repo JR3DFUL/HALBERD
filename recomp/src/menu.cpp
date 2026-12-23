@@ -2525,6 +2525,7 @@ void halberd::menu_hold_game() {
     }
     while (g_open.load() && settings().menu_pauses_game && !quit_requested() && !changed()) {
         g_holding.store(true);
+        visitors::still_here();
         std::this_thread::sleep_for(std::chrono::milliseconds(4));
     }
     g_holding.store(false);

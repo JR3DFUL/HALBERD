@@ -1856,7 +1856,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
     halberd::sound_packs::bind(only_func_at(0x8002CF00));  // alCSPSetVol
     halberd::japanese_bind(only_func_at(0x800BD208));
-    halberd::visitors::bind(only_func_at(0x800A5744), only_func_at(0x800A5A14));
+    halberd::visitors::bind(only_func_at(0x800A5744), only_func_at(0x800A5A14), only_func_at(0x800B9C50));
     for (const halberd::NativeMod& m : halberd::native_mods()) {
         if (m.bind != nullptr) m.bind(only_func_at);
     }

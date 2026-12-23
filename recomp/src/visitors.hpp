@@ -17,7 +17,8 @@ namespace halberd::visitors {
 // ---- on the game's threads
 
 void frame(uint8_t* rdram, recomp_context* ctx);  // each game update
-void bind(recomp_func_t* rect_colour, recomp_func_t* spawn_rect);
+void still_here();  // while the menu holds the game (menu_pauses_game)
+void bind(recomp_func_t* rect_colour, recomp_func_t* spawn_rect, recomp_func_t* save_file);
 bool here();                                      // someone else's Kirby is where this PC's are
 void draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* kirby_draw);
 
@@ -43,7 +44,8 @@ void set_info(InfoOf* info, void (*before_draw)(uint8_t* rdram));  // (before_dr
 // room, may be lost. tell(): to everyone, arrives, and in order.
 struct Message {
     int from = 0;
-    bool here = false;  // sent from this PC's room
+    bool here = false;  // sent from the room this PC is in now
+    int world = 0, level = 0;  // sent from there
     std::vector<uint8_t> data;
 };
 void post(const std::vector<uint8_t>& data);

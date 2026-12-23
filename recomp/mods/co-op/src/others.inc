@@ -284,6 +284,7 @@ void update_far_held(uint8_t* rdram, recomp_context* ctx) {
 struct FarGulp {
     bool on = false;
     int pc = 0, pad = 0;
+    uint8_t number = 0;  // which catch
     bool answered = false;
     bool up = false;
     float hp = 0.0f;  // the health it would give
@@ -291,6 +292,13 @@ struct FarGulp {
 };
 FarGulp g_far_gulps[kPlayers];  // by the holder's place
 bool holding_far(int i) { return i >= 0 && i < kPlayers && g_far_gulps[i].on; }
+
+// The lead and partner i changed places (swap_roles): so do whom another PC's holds, and whom they hold.
+void far_traded(int i) {
+    std::swap(g_far_held[0], g_far_held[i]);
+    std::swap(g_far_gulps[0], g_far_gulps[i]);
+    g_far_gulps[0].u.holder = 0, g_far_gulps[i].u.holder = i;
+}
 
 void far_say_out(uint8_t* rdram, int h, bool there, bool hurt, bool swallowed) {
     FarGulp& f = g_far_gulps[h];
@@ -480,11 +488,13 @@ void far_catches(uint8_t* rdram, const std::vector<Other>& all) {
             f = {};
             f.on = true;
             f.pc = o.pc, f.pad = o.pad;
+            static uint8_t catches = 0;
+            f.number = ++catches;
             f.u.phase = Gulp::kPull;
             f.u.holder = h;
             for (int k = 0; k < 3; k++) f.u.from[k] = f.u.at[k] = o.pos[k];
             ks_set(rdram, h, kNumberInhaling, 2, ks_get(rdram, h, kNumberInhaling, 2) + 1);
-            halberd::visitors::tell(Bytes{}.u8(kSayCatch).u8(o.pc).u8(o.pad).u8(g.k[h].person).data);
+            halberd::visitors::tell(Bytes{}.u8(kSayCatch).u8(o.pc).u8(o.pad).u8(g.k[h].person).u8(f.number).data);
             inhaled_for[h] = 0;
             fprintf(stdout, "[halberd] co-op: player %d inhales PC %d's player %d\n", g.k[h].person + 1, o.pc + 1, o.pad + 1);
             fflush(stdout);
@@ -513,15 +523,16 @@ void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, i
         const bool can = (touch_info(rdram, kSlotOf[i]) & kInfoCatch) != 0 && word(rdram, kLevelEndKindAt) == 1;
         if (can) far_catch(rdram, i, pc, theirs);
         const FarHeld& f = g_far_held[i];
-        halberd::visitors::tell(Bytes{}.u8(kSayCaught).u8(pc).u8(theirs).u8(pad).u8(can ? 1 : 0).u8(can ? f.power : 0).real(can ? f.damage : 0.0f).data);
+        halberd::visitors::tell(Bytes{}.u8(kSayCaught).u8(pc).u8(theirs).u8(pad).u8(in.u8()).u8(can ? 1 : 0).u8(can ? f.power : 0).real(can ? f.damage : 0.0f).data);
         return;
     }
     if (what == kSayCaught) {
         FarGulp& f = g_far_gulps[i];
+        const uint8_t number = static_cast<uint8_t>(in.u8());
         const bool can = in.u8() != 0;
         const uint32_t power = in.u8();
         const float damage = std::clamp(in.real(), 0.0f, 6.0f);
-        if (!in.ok || !f.on || f.pc != pc || f.pad != theirs || f.u.phase != Gulp::kPull) return;
+        if (!in.ok || !f.on || f.pc != pc || f.pad != theirs || f.number != number || f.u.phase != Gulp::kPull) return;
         if (!can) {
             gulp_pull_undo(rdram, i);
             halberd::visitors::hide(f.pc, f.pad, false);
@@ -544,6 +555,12 @@ void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, i
     for (uint32_t& v : rail) v = in.u32();
     const float facing = in.real();
     if (!in.ok) return;
+    for (const uint32_t v : {rail[2], rail[3]}) {
+        float along;
+        std::memcpy(&along, &v, 4);
+        if (!(along >= -0.01f && along <= 1.01f)) rail[0] = ~0u;  // (not on the path: far_out)
+    }
+    if (!node_ok(rdram, rail[1])) rail[1] = rail[0];
     for (int k = 0; k < 3; k++) f.at[k] = at[k];
     std::copy(std::begin(rail), std::end(rail), f.rail);
     f.facing = facing;

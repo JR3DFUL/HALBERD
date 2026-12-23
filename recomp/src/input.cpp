@@ -378,6 +378,7 @@ void halberd::input_init() {
     const char* log = std::getenv("HALBERD_LOG_INPUT");
     g_log_input = log != nullptr && log[0] != '\0' && log[0] != '0';
     const char* pads = std::getenv("HALBERD_TEST_PADS");
+    if (const char* p = std::getenv("HALBERD_TEST_PADS_ONLINE"); p != nullptr && online::in_session()) pads = p;  // (once the game with the others has begun)
     if (pads != nullptr && pads[0] != '\0') {
         if (!test_pads_init(pads)) {
             request_quit(2, "HALBERD_TEST_PADS could not be parsed");

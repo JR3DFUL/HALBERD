@@ -905,6 +905,7 @@ void trade_pips(uint8_t* rdram, int i) {
 
 // Slot 0 and partner i trade places for good: the partner carries on as
 // the game's player, with its controller.
+void far_traded(int i);  // ("others")
 void swap_roles(uint8_t* rdram, int i) {
     trade_pips(rdram, i);
     if (dedede_swap(rdram, i)) return;  // on King Dedede: who plays which ("dedede")
@@ -956,6 +957,7 @@ void swap_roles(uint8_t* rdram, int i) {
         }
     }
     slots_traded(0, slot);
+    far_traded(i);
     std::swap(g.k[0].person, g.k[i].person);
     std::swap(g.k[0].down, g.k[i].down);
     std::swap(g.k[0].ret, g.k[i].ret);  // (its flight goes on in its new place)

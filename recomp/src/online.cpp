@@ -258,6 +258,7 @@ struct Link {  // a PC this one talks to: the host's three guests, a guest's hos
     int ping = 0;
     Clock::time_point heard = Clock::now(), pinged{}, sent{};
     bool known = false;  // the address is
+    bool met = false;    // it was heard from (not yet: its HALBERD may still be starting)
     size_t need = 0;     // parts it has
     bool full = false;   // all of them
     std::array<uint32_t, kPeople> has{};   // how many inputs of each it has
@@ -683,11 +684,11 @@ void take(const Address& from, const Bytes& data) {
     if (sender < 0 || sender >= kSeats || (sender == 0) == g.host || (g.host && (!g.people[who].here || g.people[who].pc != who))) return;
     Link& l = g.links[who];
     l.address = from;
-    l.known = true;
+    l.known = l.met = true;
     l.heard = Clock::now();
     switch (type) {
         case Type::Room:
-            if (!g.host) take_people(r);
+            if (!g.host && !g.alone) take_people(r);
             break;
         case Type::Ping: {
             Writer w(Type::Pong, g.token, g.me);
@@ -774,7 +775,7 @@ void take(const Address& from, const Bytes& data) {
         }
         case Type::Visit: {
             const int pc = static_cast<int>(r.u8());
-            if (!own_games() || !playing() || !r.ok || pc >= kSeats || pc == g.me || (g.host && pc != who)) break;
+            if (!own_games() || !playing() || g.alone || !r.ok || pc >= kSeats || pc == g.me || (g.host && pc != who)) break;
             const uint8_t* body = data.data() + r.at;
             const size_t size = data.size() - r.at;
             visitors::take(pc, body, size);
@@ -964,10 +965,10 @@ void turn() {  // (locked) every few milliseconds
     if (g.place == Place::Joining) return join_again();
     if (g.place != Place::Room && g.place != Place::Starting && !playing()) return;
     // Silence: long at first, while the others' HALBERDs start.
-    const double silence = playing() ? (g.step < 60 ? 90000.0 : 10000.0) : 10000.0;  // (visit_send counts them with a game each)
+    const auto silence = [&](const Link& l) { return playing() && !l.met ? 90000.0 : 10000.0; };
     if (g.host) {
         for (int p = 1; p < kSeats; p++) {
-            if (g.people[p].here && g.people[p].pc == p && ms_since(g.links[p].heard) > silence) drop(p, "is gone");
+            if (g.people[p].here && g.people[p].pc == p && ms_since(g.links[p].heard) > silence(g.links[p])) drop(p, "is gone");
         }
         static Clock::time_point last{};
         if (std::exchange(g.tell, false) || ms_since(last) > 500) {
@@ -979,7 +980,7 @@ void turn() {  // (locked) every few milliseconds
                 g_socket->send(l.address, w.data);
             });
         }
-    } else if (!g.alone && ms_since(g.links[0].heard) > silence) {
+    } else if (!g.alone && ms_since(g.links[0].heard) > silence(g.links[0])) {
         lost_host("The host is gone.");
         if (!playing()) return;
     }
@@ -1451,7 +1452,7 @@ void visit_send(const std::vector<uint8_t>& data) {
     if (!playing() || g.alone || g_socket == nullptr) return;
     g.step++;
     for_links([&](int p, Link& l) {
-        if (!l.known || !visitors::wanted(p, data.data(), data.size())) return;
+        if (!l.known || (g.host && !visitors::wanted(p, data.data(), data.size()))) return;  // (a guest's go to the host, for all)
         Writer w(Type::Visit, g.token, g.me);
         w.u8(static_cast<uint32_t>(g.me));
         w.data.insert(w.data.end(), data.begin(), data.end());

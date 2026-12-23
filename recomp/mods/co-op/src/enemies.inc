@@ -734,11 +734,13 @@ struct BossJoin {
     bool count = false;     // Adeleine (1-2): her bar counts her five paintings first, no health
 };
 BossJoin g_boss_join;
+uint8_t g_boss_bars = 0;  // how many started in this room
 
 void boss_bar_started(uint8_t* rdram, uint32_t gobj, int players) {
     const uint32_t slot = gobj != 0 ? word(rdram, gobj + kGObjObjId) : kSlots;
     constexpr uint32_t kOwnHp = 0x800EA6E0;  // (her slot's; a painting's bar is started by the painting)
     g_boss_join = {};
+    g_boss_bars++;
     if (slot < kSlots && !g.swapped) g_boss_join = {gobj, slot, players};
     g_boss_join.count = slot < kSlots && word(rdram, 0x800BE500) == 0 && word(rdram, 0x800BE504) == 1 && word_float(rdram, kOwnHp + 4 * slot) == 5.0f;
     uint32_t trees[3];
@@ -791,6 +793,7 @@ struct BossShared {
     float own = 0.0f;                // taken off here
     float coming = 0.0f;             // on its way through a hit (piece_hit), not this PC's
     int down_for = 0;
+    uint8_t bars = 0;                // g_boss_bars then (the same boss may start another)
 };
 BossShared g_boss_shared;
 std::array<float, halberd::online::kSeats> g_boss_theirs{}, g_boss_applied{};  // by PC, as it says; as taken off here
@@ -858,10 +861,11 @@ void update_boss_shared(uint8_t* rdram) {
         g_boss_applied = {};
         return;
     }
-    if (s.gobj != g_boss_join.gobj || s.most != most) {  // (a new one, or it grew)
-        const bool grew = s.gobj == g_boss_join.gobj;
+    if (s.gobj != g_boss_join.gobj || s.bars != g_boss_bars || s.most != most) {  // (a new one, or it grew)
+        const bool grew = s.gobj == g_boss_join.gobj && s.bars == g_boss_bars;
+        s.bars = g_boss_bars;
         s.gobj = g_boss_join.gobj, s.most = most, s.last = hp;
-        if (!grew) s.own = s.coming = 0.0f, g_boss_applied = {};
+        if (!grew) s.own = s.coming = 0.0f, s.down_for = 0, g_boss_applied = {};
     }
     if (hp < s.last) {
         const float lost = s.last - hp, theirs = std::min(lost, s.coming);
