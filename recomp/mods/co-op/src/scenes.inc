@@ -658,7 +658,8 @@ struct Start {
     bool pending = false;         // a level's run started: the players join (start_frame)
     uint32_t last_end = 0;        // D_800BE4F8 after the last run
     bool out[kPlayers] = {};      // by person: dropped out by hand
-    bool lost[kPlayers] = {};     // by person: went down in this run of the Boss Battles (one life each: out until it ends)
+    bool lost[kPlayers] = {};     // by person: went down in this run of the Boss Battles (out until it ends, or the next boss)
+    bool any_lost = false;        // in all of the run
     bool hurt[kPlayers] = {};     // by person: in it, and without full health when last seen
     uint16_t raw[kPlayers] = {};  // by port: its buttons last frame, counted by the game or not
 } g_start;
@@ -794,10 +795,13 @@ void start_frame(uint8_t* rdram, recomp_context* ctx) {
 }
 
 void start_down(uint8_t* rdram, int person) {
-    if (person >= 0 && person < kPlayers && word(rdram, kGameState) == kStateBossBattles) g_start.lost[person] = true;
+    if (person >= 0 && person < kPlayers && word(rdram, kGameState) == kStateBossBattles) g_start.lost[person] = g_start.any_lost = true;
 }
 bool start_lost(uint8_t* rdram, int person) {
     return word(rdram, kGameState) == kStateBossBattles && person >= 0 && person < kPlayers && g_start.lost[person];
+}
+bool start_any_lost(uint8_t* rdram) {
+    return word(rdram, kGameState) == kStateBossBattles && std::any_of(std::begin(g_start.lost), std::end(g_start.lost), [](bool l) { return l; });
 }
 void start_out(int person, bool out) {
     if (person >= 0 && person < kPlayers) g_start.out[person] = out;
@@ -903,7 +907,7 @@ void around_battles(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original
     original(rdram, ctx);
     if (!g_options.on || word(rdram, kResult) != kPerfect) return;
     for (int p = 0; p < kPlayers; p++) {
-        if (g_start.lost[p] || g_start.hurt[p]) word(rdram, kResult) = kWon;
+        if (g_start.any_lost || g_start.hurt[p]) word(rdram, kResult) = kWon;
     }
 }
 
@@ -916,7 +920,7 @@ void around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origin
     constexpr uint32_t kRunWorld = 0x800D6B98, kRunStage = 0x800D6B9C, kBattles = 0x800D6B6C;  // (1: given up)
     const bool battles = word(rdram, kGameState) == kStateBossBattles;
     const bool play = static_cast<int32_t>(ctx->r4) == 0 || battles;  // (else the title's demo, left as it is)
-    bool last_boss_of_all = false;
+    bool last_boss_of_all = false, revived = false;
     if (battles) {
         const auto at = [&](uint32_t n) { return word(rdram, kRunWorld) == word(rdram, kBossList + 12 * n) && word(rdram, kRunStage) == word(rdram, kBossList + 12 * n + 4); };
         uint32_t n = 0;
@@ -924,8 +928,13 @@ void around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origin
         if (n == 0) {
             std::fill(std::begin(g_start.lost), std::end(g_start.lost), false);
             std::fill(std::begin(g_start.hurt), std::end(g_start.hurt), false);
+            g_start.any_lost = false;
             g_start.last_end = 0;
             g_carry = {};  // (no powers there)
+        }
+        if (n != 0 && g_options.boss_battles == Options::kRevive && start_any_lost(rdram)) {
+            std::fill(std::begin(g_start.lost), std::end(g_start.lost), false);
+            revived = true;  // (start_frame has them join)
         }
         last_boss_of_all = word(rdram, kBossList + 12 * (n + 1)) == 0xFFFFFFFF;
         forget_footing();
@@ -936,7 +945,7 @@ void around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origin
             fflush(stdout);
         }
     }
-    g_start.pending = play && g_options.on && g_start.last_end != kLevelEndNextArea;
+    g_start.pending = play && g_options.on && (g_start.last_end != kLevelEndNextArea || revived);
     original(rdram, ctx);
     g_start.pending = false;
     if (!play) return;

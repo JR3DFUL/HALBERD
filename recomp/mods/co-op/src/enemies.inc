@@ -466,6 +466,27 @@ bool in_play(uint8_t* rdram, int i) {
     return i == 0 ? word(rdram, kJobKind) == kKirbyJob && !going_down(0) && !g.k[0].ret.active : playing(rdram, i) && !g.k[i].ret.active && !held(i);
 }
 
+// Out of health, as an enemy's last hit leaves it (func_801105E8).
+void knock_out(uint8_t* rdram, int i) {
+    if (i != 0) enter(rdram, i);
+    word(rdram, kKirbyHp) = word(rdram, kHpOfSlot) = 0;
+    word(rdram, kHudHpTarget) = 0;
+    byte_at(rdram, kKsPrevAction) = byte_at(rdram, kKirbyAction);
+    word(rdram, kKsActionChange) = 0x16;
+    byte_at(rdram, kKirbyAction) = 0x17;
+    word(rdram, kKsHurt) |= 1u;
+    word(rdram, kKnockDir) = 1u;
+    if (i != 0) leave(rdram);
+}
+
+// Players Die Together, in the Boss Battles: with one down, the others.
+void die_together(uint8_t* rdram) {
+    if (g_options.boss_battles != Options::kTogether || !start_any_lost(rdram)) return;
+    for (int i = 0; i < kPlayers; i++) {
+        if (in_play(rdram, i) && health(rdram, i) > 0.0f && !g.pose) knock_out(rdram, i);
+    }
+}
+
 // The Kirby in slot `ts`, flying (thrown, or spat: "gulp"), meets Kirby d
 // (a place) and hurts it, if it can be hurt. Whether it did.
 bool flying_kirby_hits(uint8_t* rdram, recomp_context* ctx, uint32_t ts, int d) {
@@ -1225,7 +1246,8 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
         if (in) continue;
         if (start_lost(rdram, person)) {
             if ((who.pad.pressed & 0x1000) != 0) {
-                fprintf(stdout, "[halberd] co-op: START: player %d went down in this run of the Boss Battles: out until it ends\n", person + 1);
+                fprintf(stdout, "[halberd] co-op: START: player %d went down in this run of the Boss Battles: out until %s\n", person + 1,
+                        g_options.boss_battles == Options::kRevive ? "the next boss" : "it ends");
                 fflush(stdout);
             }
             continue;
@@ -1315,6 +1337,7 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
         }
     });
     if (!any_active()) return;
+    die_together(rdram);
     friendly_fire(rdram, ctx);
     update_smooch(rdram, ctx);
     if (!any_gulp()) update_share(rdram, ctx);
@@ -1322,21 +1345,13 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
     draw_split_hud(rdram, ctx);
     g.frames++;
     // Test aid: HALBERD_COOP_TEST_KO=<frame>[:<place>][,...]: that Kirby is
-    // out of health then, as an enemy's last hit leaves it (func_801105E8).
+    // out of health then.
     for (const char* p = std::getenv("HALBERD_COOP_TEST_KO"); p != nullptr && *p != '\0';) {
         char* end = nullptr;
         const long at = std::strtol(p, &end, 10);
         const int i = *end == ':' ? std::clamp(std::atoi(end + 1), 0, kPlayers - 1) : 0;
         if (at == g.frames && (i == 0 || playing(rdram, i))) {
-            if (i != 0) enter(rdram, i);
-            word(rdram, kKirbyHp) = word(rdram, kHpOfSlot) = 0;
-            word(rdram, kHudHpTarget) = 0;
-            byte_at(rdram, kKsPrevAction) = byte_at(rdram, kKirbyAction);
-            word(rdram, kKsActionChange) = 0x16;
-            byte_at(rdram, kKirbyAction) = 0x17;
-            word(rdram, kKsHurt) |= 1u;
-            word(rdram, kKnockDir) = 1u;
-            if (i != 0) leave(rdram);
+            knock_out(rdram, i);
         }
         p = std::strchr(end, ',');
         if (p != nullptr) p++;

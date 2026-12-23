@@ -235,6 +235,8 @@ Coop g;
 struct Options {
     bool on = false;
     bool deaths_use_lives = true;   // a Kirby going down costs a life (none left: back with half the health)
+    enum Battles : uint32_t { kPermadeath, kTogether, kRevive };
+    uint32_t boss_battles = kPermadeath;  // one who goes down there: out until the run ends, takes the others along, or is back at the next boss
     bool leave_on_unplug = false;   // a player whose controller is unplugged leaves
     bool friendly_fire = false;     // a Kirby's ability attacks hurt the other Kirbys
     int boss_health = 100;          // % of a boss's own health added per extra player
@@ -321,6 +323,7 @@ bool scene_shows(uint8_t* rdram, int person);  // stands beside Kirby in the cut
 void start_out(int person, bool out);
 void start_down(uint8_t* rdram, int person);  // the player went down
 bool start_lost(uint8_t* rdram, int person);  // and stays out (the Boss Battles)
+bool start_any_lost(uint8_t* rdram);
 bool perfect_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj);  // ("results")
 void start_refused(int person, int cooldown);
 bool start_shows(uint8_t* rdram, int person);

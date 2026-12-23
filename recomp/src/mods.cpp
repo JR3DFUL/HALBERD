@@ -755,6 +755,12 @@ double halberd::mod_number(const std::string& id, const char* option, double oth
     return d != nullptr && std::isfinite(*d) ? *d : otherwise;
 }
 
+uint32_t halberd::mod_choice(const std::string& id, const char* option, uint32_t otherwise) {
+    const auto v = rm::get_mod_config_value(id, option);
+    const uint32_t* u = std::get_if<uint32_t>(&v);
+    return u != nullptr ? *u : otherwise;
+}
+
 bool halberd::mod_flag(const std::string& id, const char* option, bool otherwise) {
     const auto v = rm::get_mod_config_value(id, option);
     const bool* b = std::get_if<bool>(&v);

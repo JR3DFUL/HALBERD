@@ -20,6 +20,18 @@
                 "default": true
             },
             {
+                "id": "boss_battles",
+                "name": "Boss Battles",
+                "description": "What becomes of a Kirby that goes down in the Boss Battles.",
+                "type": "Enum",
+                "options": [
+                    "Permadeath",
+                    "Players Die Together",
+                    "Revive At Next Boss"
+                ],
+                "default": "Permadeath"
+            },
+            {
                 "id": "leave_on_unplug",
                 "name": "Leave When Unplugged",
                 "description": "A player whose controller is unplugged leaves the game.",

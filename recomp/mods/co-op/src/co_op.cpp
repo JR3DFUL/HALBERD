@@ -248,6 +248,7 @@ void read_options(uint8_t*) {
     };
     g_options.on = halberd::included_mod_on(kId);
     g_options.deaths_use_lives = halberd::mod_flag(kId, "deaths_use_lives", d.deaths_use_lives);
+    g_options.boss_battles = halberd::mod_choice(kId, "boss_battles", d.boss_battles);
     g_options.leave_on_unplug = halberd::mod_flag(kId, "leave_on_unplug", d.leave_on_unplug);
     g_options.friendly_fire = halberd::mod_flag(kId, "friendly_fire", d.friendly_fire);
     g_options.boss_health = percent("boss_health", d.boss_health);

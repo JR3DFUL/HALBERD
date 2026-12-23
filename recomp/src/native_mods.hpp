@@ -46,5 +46,6 @@ struct AddNativeMod {  // at namespace scope, in one of its files
 uint32_t mods_changes();
 bool mod_flag(const std::string& id, const char* option, bool otherwise);
 double mod_number(const std::string& id, const char* option, double otherwise);
+uint32_t mod_choice(const std::string& id, const char* option, uint32_t otherwise);  // by its place in the list
 
 } // namespace halberd
