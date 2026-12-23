@@ -303,6 +303,12 @@ void around_planet_move(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
     g_planet_middle = ctx->r5 == 0 && on;
     original(rdram, ctx);
 }
+// Rumble for a player's controller, by port: -1 for one that is not there (the
+// minigames ask for all four players), and the game then writes before its
+// lists of the four ports. The next request for the last port ran for ever.
+void around_rumble(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (static_cast<uint32_t>(ctx->r4) < 4) original(rdram, ctx);
+}
 // (Kirby's colours are kirby_draw.cpp's; mods in C++ bring their own.)
 constexpr Wrap kWraps[] = {
     {"func_800BDE0C", nullptr, halberd::japanese_around_hud},  // the HUD (japanese.cpp)
@@ -315,6 +321,9 @@ constexpr Wrap kWraps[] = {
     {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
     {"func_8009E8F4", nullptr, around_particles},   // the 2D effects (widescreen)
     {"func_800BB98C", nullptr, around_wipe},        // the star wipe (widescreen)
+    {"func_800BB364", nullptr, around_rumble},      // rumble starts
+    {"func_800BB394", nullptr, around_rumble},      // and ends: all of it,
+    {"func_800BB3C0", nullptr, around_rumble},      // or one kind
     {"contSetPlayerPads", nullptr, halberd::online::around_pads},  // the game takes the controllers (online_sync.cpp)
     {"func_80159828_ovl4", nullptr, around_planets},  // the planet select starts
     {"func_80158E98_ovl4", nullptr, around_planet_move},  // the planet select: on to another planet
