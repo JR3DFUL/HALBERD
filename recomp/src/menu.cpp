@@ -589,6 +589,14 @@ void rich_label(std::string_view t, const ImVec4& color) {
               ImGui::GetColorU32(color));
 }
 
+// (With an edge: one that is not ticked has the page's color.)
+bool tick_box(const char* label, bool* on) {
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, std::max(1.0f, std::round(ImGui::GetFontSize() / 12.0f)));
+    const bool changed = ImGui::Checkbox(label, on);
+    ImGui::PopStyleVar();
+    return changed;
+}
+
 void hint(const char* text) {
     ImGui::PushStyleColor(ImGuiCol_Text, kMuted);
     ImGui::TextWrapped("%s", text);
@@ -639,7 +647,7 @@ void screen_rows(halberd::Settings& s) {
     const bool fullscreen = w != nullptr && (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0;
     bool fs = fullscreen;
     row("Fullscreen");
-    if (ImGui::Checkbox("##fullscreen", &fs)) {
+    if (tick_box("##fullscreen", &fs)) {
         s.fullscreen = fs;
         g_fullscreen_request.store(fs ? 1 : 0);
     }
@@ -669,11 +677,11 @@ void screen_rows(halberd::Settings& s) {
 
     aspect_row(s);
     row("Remove Black Border");
-    if (ImGui::Checkbox("##border", &s.remove_black_border)) {
+    if (tick_box("##border", &s.remove_black_border)) {
         mark(halberd::kMenuChangeGraphics);  // RT64's border option and the margins' repaint
     }
     row("Show FPS");
-    ImGui::Checkbox("##showfps", &s.show_fps);
+    tick_box("##showfps", &s.show_fps);
 }
 
 void quality_rows(halberd::Settings& s) {
@@ -730,7 +738,7 @@ void quality_rows(halberd::Settings& s) {
         mark(halberd::kMenuChangeGraphics);
     }
     row("Vertical Sync");
-    if (ImGui::Checkbox("##vsync", &s.vsync)) {
+    if (tick_box("##vsync", &s.vsync)) {
         mark(halberd::kMenuChangeVsync);
     }
 }
@@ -847,7 +855,7 @@ void texture_rows(halberd::Settings& s) {
     row("2D Image Smoothing");
     enum_combo("##tex2d", s.texture_filter_2d, kFilter2d, 3);
     row("Sharp Distant Textures");
-    if (ImGui::Checkbox("##lod", &s.sharp_distant_textures)) {
+    if (tick_box("##lod", &s.sharp_distant_textures)) {
         mark(halberd::kMenuChangeGraphics);
     }
     texture_filter_rows(s);
@@ -862,13 +870,13 @@ void sub_row(const char* label, bool on = true, int depth = 1);
 
 void effect_rows(halberd::Settings& s) {
     row("All Effects");
-    ImGui::Checkbox("##effects", &s.effects);
+    tick_box("##effects", &s.effects);
     ImGui::BeginDisabled(!s.effects);
     // Its switch, then how strong it is.
     const auto effect = [&](const char* name, halberd::Effect& e) {
         sub_row(name, s.effects && e.on);
         ImGui::PushID(name);
-        ImGui::Checkbox("##on", &e.on);
+        tick_box("##on", &e.on);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::BeginDisabled(!e.on);
@@ -885,7 +893,7 @@ void effect_rows(halberd::Settings& s) {
     effect("Depth of Field", s.depth_of_field);
     effect("Motion Blur", s.motion_blur);
     sub_row("Path Tracing (Experimental)", s.effects && s.path_tracing);
-    ImGui::Checkbox("##rt", &s.path_tracing);
+    tick_box("##rt", &s.path_tracing);
     ImGui::EndDisabled();
 }
 
@@ -975,7 +983,7 @@ bool entry(const char* name, bool& on, const char* tag = nullptr, bool usable = 
     }
     ImGui::BeginDisabled(!usable);
     ImGui::PushStyleColor(ImGuiCol_Text, on ? kCream : kOff);
-    const bool changed = ImGui::Checkbox(folds ? "##on" : name, &on);
+    const bool changed = tick_box(folds ? "##on" : name, &on);
     if (folds) {
         ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
         ImGui::TextUnformatted(name);
@@ -1140,7 +1148,7 @@ void mod_option_rows(const std::string& id, bool on) {
         } else if (const auto* b = std::get_if<rc::ConfigOptionBool>(&o.variant)) {
             const bool* now = std::get_if<bool>(&value);
             bool v = now != nullptr ? *now : b->default_value;
-            if (ImGui::Checkbox("##bool", &v)) changed = v;
+            if (tick_box("##bool", &v)) changed = v;
         } else if (const auto* e = std::get_if<rc::ConfigOptionEnum>(&o.variant)) {
             const uint32_t* now = std::get_if<uint32_t>(&value);
             const uint32_t v = now != nullptr ? *now : e->default_value;
@@ -1317,7 +1325,7 @@ void page_cheats() {
             } else {
                 sub_row(c.name.c_str(), on);
                 ImGui::BeginDisabled(!c.problem.empty());
-                changed = ImGui::Checkbox("##on", &on);
+                changed = tick_box("##on", &on);
                 ImGui::EndDisabled();
                 ImGui::SameLine();
                 ImGui::PushStyleColor(ImGuiCol_Text, on ? kMuted : kOff);
@@ -1358,7 +1366,7 @@ void japanese_entry() {
         sub_row(name, on);
         ImGui::PushID(name);
         ImGui::BeginDisabled(!ready);
-        ImGui::Checkbox("##on", part);
+        tick_box("##on", part);
         ImGui::EndDisabled();
         if (part == &s.japanese_items && ready) restart_tag("Next Level");
         ImGui::PopID();
@@ -1913,11 +1921,11 @@ void device_switches(halberd::PlayerInput& player) {
         g_focus_now = true;
     }
     const float half = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x * 0.5f;
-    bool changed = ImGui::Checkbox("Keyboard", &keyboard);
+    bool changed = tick_box("Keyboard", &keyboard);
     focus_if_first();
     ImGui::SameLine();
     ImGui::SetCursorPosX(half);
-    changed = ImGui::Checkbox("Controller", &controller) || changed;
+    changed = tick_box("Controller", &controller) || changed;
     if (!changed) return;
     stop_rebinding();
     player.device = keyboard && controller ? Device::Both : keyboard ? Device::Keyboard : controller ? Device::Controller : Device::Off;
@@ -2261,7 +2269,7 @@ void page_online(halberd::Settings& s) {
             bounds_line(own ? static_cast<int>(s.online_bounds) : -1, own);
             row("Friendly Fire");  // (Co-Op's own option)
             bool fire = halberd::mod_flag("halberd_co_op", "friendly_fire", false);
-            if (ImGui::Checkbox("##friendlyfire", &fire)) {
+            if (tick_box("##friendlyfire", &fire)) {
                 halberd::change_option("halberd_co_op", "friendly_fire", fire);
             }
             const auto choice = [](const char* name, const char* id, uint32_t otherwise, const char* const* items, int count) {
@@ -2329,7 +2337,7 @@ void page_general(halberd::Settings& s) {
         row("Menu Opacity");
         ImGui::SliderInt("##menuopacity", &s.menu_opacity, 25, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
         row("Menu Pauses Game");
-        ImGui::Checkbox("##menupauses", &s.menu_pauses_game);
+        tick_box("##menupauses", &s.menu_pauses_game);
         // (Once it is let go: the slider would move under the mouse.)
         const auto size = [](const char* id, int& value, int& held) {
             if (held == 0) held = value;
@@ -2355,7 +2363,7 @@ void page_general(halberd::Settings& s) {
         bool portable = halberd::portable_wanted();
         row("Portable Mode", true);
         ImGui::BeginDisabled(!can);
-        if (ImGui::Checkbox("##portable", &portable)) {
+        if (tick_box("##portable", &portable)) {
             g_portable_problem.clear();
             halberd::portable_request(portable, g_portable_problem);
         }
