@@ -31,6 +31,11 @@ on:
       - ".github/workflows/recomp-host.yml"
   workflow_dispatch:
   workflow_call:
+    inputs:
+      # with: everything; without: no macOS; add: only macOS (see release.yml)
+      macos:
+        type: string
+        default: with
 
 permissions:
   contents: read
@@ -42,6 +47,7 @@ concurrency:
 jobs:
   linux:
     name: Linux (lavapipe)
+    if: inputs.macos != 'add'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -102,6 +108,7 @@ jobs:
   # builds, runs and packages there.
   linux-2204:
     name: Linux on Ubuntu 22.04 (portable baseline)
+    if: inputs.macos != 'add'
     runs-on: ubuntu-24.04
     container: ubuntu:22.04
     timeout-minutes: 120
@@ -160,6 +167,7 @@ jobs:
 
   windows:
     name: Windows x64 (clang-cl)
+    if: inputs.macos != 'add'
     runs-on: windows-2022
     timeout-minutes: 120
     defaults:
@@ -276,6 +284,7 @@ jobs:
 
   macos:
     name: macOS arm64 (Metal)
+    if: inputs.macos != 'without'
     runs-on: macos-15
     timeout-minutes: 120
     env:

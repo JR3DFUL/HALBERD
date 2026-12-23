@@ -197,8 +197,11 @@ recomp/build/halberd-recomp --renderer-test=4
 3. Commit both and push.
 4. On GitHub, open Actions > release > Run workflow, and enter the tag, for example `v0.3.0`.
 
-GitHub builds the Windows, Linux and macOS downloads and publishes the release. A tag like
-`v0.4.0-beta1` makes a pre-release. To make one download by hand, run
+GitHub builds the Windows, Linux and macOS downloads and publishes the release. If it has no Mac
+free, choose macOS "without" to publish without that download. To add it later, run the workflow from
+the release's tag with macOS "add".
+
+A tag like `v0.4.0-beta1` makes a pre-release. To make one download by hand, run
 `recomp/tools/package.py --build-dir recomp/build`.
 
 ## Source files

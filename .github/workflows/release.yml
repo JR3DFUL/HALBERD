@@ -13,6 +13,11 @@
 #    release for the tag; a tag with a "-" (v0.3.0-beta1) makes a
 #    pre-release, which RecompLauncher offers as a beta.
 #
+# When GitHub has no Mac runner free, start it with macOS "without": the
+# release then has no macOS file, and its notes say that it comes later.
+# To add it, run the workflow from that tag ("Use workflow from" > Tags) with
+# macOS "add": only the macOS build runs, and its file joins the release.
+#
 # Nothing here involves the ROM or anything derived from it. See
 # recomp/README.md, "Making a release".
 
@@ -28,6 +33,11 @@ on:
         description: "Tag to release, e.g. v0.2.1 (made on this commit if it doesn't exist)"
         required: true
         type: string
+      macos:
+        description: "macOS: with, without (added later), or add it to a release that's out"
+        type: choice
+        options: [with, without, add]
+        default: with
 
 permissions:
   contents: read
@@ -48,16 +58,34 @@ jobs:
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
 
+      - name: The release is out, and this is its commit
+        if: inputs.macos == 'add'
+        run: |
+          gh release view "$TAG" --json assets --jq '.assets[].name'
+          sha=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          if [ "$sha" != "$GITHUB_SHA" ]; then
+            echo "::error::run this from the tag $TAG ($sha), not from $GITHUB_SHA"
+            exit 1
+          fi
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
   build:
     name: Build
     needs: check
     uses: ./.github/workflows/recomp-host.yml
+    with:
+      macos: ${{ inputs.macos || 'with' }}
     permissions:
       contents: read
 
   publish:
     name: Publish the release
     needs: [check, build]
+    # Builds left out on purpose count as skipped, which would skip this too.
+    if: ${{ !failure() && !cancelled() && needs.check.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -80,12 +108,16 @@ jobs:
       - name: Make and check the release files
         run: |
           find artifacts -maxdepth 2 | sort
-          python3 recomp/tools/release.py files "$TAG" artifacts release
+          python3 recomp/tools/release.py files "$TAG" artifacts release "$MACOS"
+          cp "docs/releases/$TAG.md" notes.md
+          if [ "$MACOS" = without ]; then python3 recomp/tools/release.py notes "$TAG" notes.md without; fi
           ls -la release
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
+          MACOS: ${{ inputs.macos || 'with' }}
 
       - name: Create the release
+        if: inputs.macos != 'add'
         run: |
           pre=()
           case "$TAG" in
@@ -98,8 +130,21 @@ jobs:
             where=(--target "$GITHUB_SHA")
           fi
           gh release create "$TAG" release/* --title "HALBERD $TAG" \
-            --notes-file "docs/releases/$TAG.md" "${where[@]}" "${pre[@]}"
+            --notes-file notes.md "${where[@]}" "${pre[@]}"
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+      # The notes are the ones on the release, with only their macOS line set.
+      - name: Add the macOS file to the release
+        if: inputs.macos == 'add'
+        run: |
+          gh release upload "$TAG" release/*
+          gh release view "$TAG" --json body --jq .body > notes.md
+          python3 recomp/tools/release.py notes "$TAG" notes.md with
+          gh release edit "$TAG" --notes-file notes.md
+        env:
+          TAG: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
