@@ -19,6 +19,34 @@ void frame(uint8_t* rdram, recomp_context* ctx);  // each game update
 void bind(recomp_func_t* rect_colour, recomp_func_t* spawn_rect);
 bool here();                                      // someone else's Kirby is where this PC's are
 void draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* kirby_draw);
+
+// Another PC's Kirby in this PC's room.
+struct Other {
+    int pc = 0, pad = 0;
+    float pos[3] = {};
+    float angle = 0.0f;  // its model's turn
+    uint32_t info = 0;   // what its PC says of it (co-op's others.inc)
+};
+std::vector<Other> others();
+bool in_my_room(int pc);
+bool goes_there(int pc);       // it is in the room this PC's game is going into, or in
+int room_owner();  // the first PC of those in this one's room (this one, alone)
+void hide(int pc, int pad, bool hidden);                    // not drawn
+void place_at(int pc, int pad, const float* pos);           // drawn there, not where it says (nullptr: where it says)
+using InfoOf = uint32_t(uint8_t* rdram, uint32_t slot, int player);
+void set_info(InfoOf* info);
+
+// Messages among the PCs, for the game's code. post(): to those in this one's
+// room, may be lost. tell(): to everyone, arrives, and in order.
+struct Message {
+    int from = 0;
+    bool here = false;  // sent from this PC's room
+    std::vector<uint8_t> data;
+};
+void post(const std::vector<uint8_t>& data);
+void tell(const std::vector<uint8_t>& data);
+bool hear(Message& message);
+
 // As the planet select and a planet's stages open: 1, chosen already.
 int pick_world(uint8_t* rdram);
 int pick_level(uint8_t* rdram);

@@ -72,7 +72,7 @@ inline void wr16(uint8_t* rdram, uint32_t a, uint16_t v) {
 // ring (0x00F00000); RT64 has read everything by the time send_dl returns,
 // so each task starts the area over.
 constexpr uint32_t kCopyBase = 0x00B00000;
-constexpr uint32_t kCopyEnd = 0x00E80000;
+constexpr uint32_t kCopyEnd = 0x00E68000;
 constexpr uint32_t kLimit = 0x01000000;  // lists and structures past this are not followed
 constexpr uint32_t kDepth = 0x00A00000;   // 320 x 240 x 16-bit depth buffer, physical
 

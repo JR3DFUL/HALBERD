@@ -11,6 +11,9 @@
 // are there too, thirty times a second the pose of each of its Kirbys
 // (kirby_draw.cpp: read_pose, draw_visitor). Their colours go along now and then.
 // A packet that is lost is only a pose less.
+//
+// What must arrive (a hit, a thing taken: tell) has a number and is sent again
+// until every PC that is there said it has it (`got`, with where it is).
 
 #include "visitors.hpp"
 
@@ -22,6 +25,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <mutex>
 #include <utility>
 
@@ -49,7 +53,7 @@ constexpr uint32_t kFinished = 3, kBossBeaten = 4, kGameBeaten = 7;  // (kLevelR
 constexpr uint32_t kNextHow = 0x800BE4FC, kNextWorld = 0x800BE52C, kNextLevel = 0x800BE530, kNextRoom = 0x800BE534, kNextEntrance = 0x800BE538;
 constexpr uint32_t kFade = 0x800D6B24;         // there is one
 constexpr uint32_t kPlanets = 11, kStages = 12, kInLevel = 15;
-constexpr int kPcs = online::kPeople, kPads = 4;
+constexpr int kPcs = online::kSeats, kPads = online::kPeople;
 
 uint32_t& word(uint8_t* rdram, uint32_t a) { return *reinterpret_cast<uint32_t*>(rdram + (a - 0x80000000u)); }
 
@@ -76,6 +80,9 @@ struct Kirby {
     uint32_t number = 0;
     KirbyLook look;
     bool looks = false;
+    uint32_t info = 0;
+    bool hidden = false, moved = false;  // (hide, place_at)
+    float to[3] = {};
 };
 // A level somebody finished: the how-many-eth of that PC's, and how.
 struct Finish {
@@ -89,6 +96,8 @@ struct Pc {
     Place seen;         // the host: where it was when last looked at (lead_on)
     Clock::time_point heard{};
     std::array<Kirby, kPads> kirbys;
+    uint32_t next = 0;  // the number of its next message (0: none came yet)
+    uint32_t got = 0;   // it has this PC's up to there
 };
 std::mutex g_mutex;
 std::array<Pc, kPcs> g_pcs;
@@ -106,11 +115,27 @@ uint8_t g_finish_as = 0;
 bool g_done_on = false;  // g_done: finished here, but the host is still in it
 Place g_done;
 
+// What this PC tells (each with its number), and what came.
+struct Told {
+    uint32_t number;
+    std::vector<uint8_t> data;
+};
+std::deque<Told> g_told;
+uint32_t g_told_number = 1;
+std::deque<Message> g_heard;
+InfoOf* g_info = nullptr;
+// Which visitor (its model and colors) another PC's Kirby is: pc * kPads + pad, -1 free.
+std::array<int, kKirbyVisitors> g_visitors = [] {
+    std::array<int, kKirbyVisitors> a;
+    a.fill(-1);
+    return a;
+}();
+
 double since(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
 
 // ---------------------------------------------------------------- packets: what it is, where, and more
 
-enum Kind : uint8_t { kWhere, kPose, kLook };
+enum Kind : uint8_t { kWhere, kPose, kLook, kPost, kTell };
 constexpr size_t kPlaceBytes = 6;  // with the kind
 
 struct Out {
@@ -161,9 +186,10 @@ void write_pose(Out& o, const Pose& p) {
         const Pose::Part& q = p.part[i];
         for (const float v : q.pos) i == 0 ? o.real(v) : o.fixed(v, kPosBy);  // (the first: in the level)
         for (const float v : q.angle) o.fixed(std::remainder(v, 2.0f * kPi), kAngleBy);
-        for (const float v : q.scale) o.fixed(v, kScaleBy);
-        o.u16(q.list);
-        o.u8(q.flags);
+        const bool scaled = q.scale[0] != 1.0f || q.scale[1] != 1.0f || q.scale[2] != 1.0f;
+        o.u16(q.list == kirby_draw::kSameList ? 1u : q.list);  // (lists are at multiples of 8)
+        o.u8((q.flags & 0x7Fu) | (scaled ? 0x80u : 0u));
+        for (int k = 0; scaled && k < 3; k++) o.fixed(q.scale[k], kScaleBy);
     }
 }
 bool read(In& in, Pose& p) {
@@ -177,9 +203,11 @@ bool read(In& in, Pose& p) {
         Pose::Part& q = p.part[i];
         for (float& v : q.pos) v = i == 0 ? in.real() : in.fixed(kPosBy);
         for (float& v : q.angle) v = in.fixed(kAngleBy);
-        for (float& v : q.scale) v = in.fixed(kScaleBy);
         q.list = static_cast<uint16_t>(in.u16());
-        q.flags = static_cast<uint8_t>(in.u8());
+        if (q.list == 1) q.list = kirby_draw::kSameList;
+        const uint32_t flags = in.u8();
+        q.flags = static_cast<uint8_t>(flags & 0x7F);
+        for (float& v : q.scale) v = (flags & 0x80) != 0 ? in.fixed(kScaleBy) : 1.0f;
         // (Drawn as it is: only what a model of this size can have.)
         if (q.list != kirby_draw::kSameList && ((q.list & 7) != 0 || q.list >= kirby_draw::kVisitorModelBytes)) return false;
     }
@@ -393,6 +421,35 @@ int pick_level(uint8_t* rdram) {
     return 1;
 }
 
+// The messages not everyone has yet, again until they do.
+void send_told(const Place& own, uint32_t updates) {
+    static uint32_t sent = 0, at = 0;
+    Out o(kTell, own);
+    {
+        std::lock_guard lock(g_mutex);
+        uint32_t all = g_told_number;
+        for (int pc = 0; pc < kPcs; pc++) {
+            if (pc != online::session_me() && since(g_pcs[pc].heard) < 3.0) all = std::min(all, std::max(g_pcs[pc].got, 1u));
+        }
+        while (!g_told.empty() && (g_told.front().number < all || g_told.size() > 400)) g_told.pop_front();
+        if (g_told.empty() || (sent == g_told_number && updates - at < 6)) return;
+        sent = g_told_number;
+        at = updates;
+        o.u32(g_told.front().number);
+        const size_t count_at = o.data.size();
+        uint32_t n = 0;
+        o.u8(0);
+        for (const Told& t : g_told) {
+            if (o.data.size() + t.data.size() > 1150 || n == 255) break;
+            o.u8(static_cast<uint32_t>(t.data.size()));
+            o.data.insert(o.data.end(), t.data.begin(), t.data.end());
+            n++;
+        }
+        o.data[count_at] = static_cast<uint8_t>(n);
+    }
+    online::visit_send(o.data);
+}
+
 void frame(uint8_t* rdram, recomp_context* ctx) {
     if (!online::own_games()) return;
     static uint32_t updates = 0, number = 0;
@@ -444,8 +501,15 @@ void frame(uint8_t* rdram, recomp_context* ctx) {
         o.u8(own.entrance), o.u8((door ? 1 : 0) | (goal ? 2 : 0));
         o.u8(g_finish.number), o.u8(g_finish.result), o.u8(g_finish.world), o.u8(g_finish.level);
         o.u8(on ? 1 : 0), o.u8(t.world), o.u8(t.level), o.u16(t.room), o.u8(t.entrance);
+        lock.lock();
+        o.u8(static_cast<uint32_t>(std::count_if(g_pcs.begin(), g_pcs.end(), [](const Pc& p) { return p.next != 0; })));
+        for (int pc = 0; pc < kPcs; pc++) {
+            if (g_pcs[pc].next != 0) o.u8(static_cast<uint32_t>(pc)), o.u32(g_pcs[pc].next);
+        }
+        lock.unlock();
         online::visit_send(o.data);
     }
+    send_told(own, updates);
     last = own;
     {
         std::lock_guard lock(g_mutex);
@@ -465,7 +529,20 @@ void frame(uint8_t* rdram, recomp_context* ctx) {
             online::visit_send(o.data);
         }
     }
-    if (!others || updates % 2 != 0) return;
+    // Who plays here: once in a level those whose Kirbys are there.
+    if (own.state == kInLevel && updates % 30 == 0) {
+        uint32_t pads = 0;
+        const int n = kirby_draw::kirbys(rdram, slots, players);
+        for (int i = 0; i < n; i++) pads |= players[i] >= 0 && players[i] < kPads ? 1u << players[i] : 0u;
+        if (in_level && pads != 0) online::local_players(pads);
+    }
+    // (The more there are, the fewer poses of each a second.)
+    int there = 0;
+    if (others) {
+        std::lock_guard lock(g_mutex);
+        for (int pc = 0; pc < kPcs; pc++) there += pc != online::session_me() && same_room(own, g_pcs[pc].place);
+    }
+    if (!others || updates % (there <= 4 ? 2 : there <= 8 ? 3 : 4) != 0) return;
     number++;
     const int n = kirby_draw::kirbys(rdram, slots, players);
     for (int i = 0; i < n; i++) {
@@ -474,9 +551,98 @@ void frame(uint8_t* rdram, recomp_context* ctx) {
         Out o(kPose, own);
         o.u8(static_cast<uint32_t>(players[i]));
         o.u32(number);
+        o.u32(g_info != nullptr ? g_info(rdram, slots[i], players[i]) : 0);
         write_pose(o, pose);
         online::visit_send(o.data);
     }
+}
+
+// The visitor another PC's Kirby is drawn as: its own as long as it is about. (locked)
+int visitor_of(int pc, int pad) {
+    const int who = pc * kPads + pad;
+    int free = -1;
+    for (int i = 0; i < kKirbyVisitors; i++) {
+        if (g_visitors[i] == who) return i;
+        const bool gone = g_visitors[i] < 0 || since(g_pcs[g_visitors[i] / kPads].kirbys[g_visitors[i] % kPads].at) > 5.0;
+        if (gone && free < 0) free = i;
+    }
+    if (free >= 0) g_visitors[free] = who;
+    return free;
+}
+
+std::vector<Other> others() {
+    std::vector<Other> all;
+    std::lock_guard lock(g_mutex);
+    const int me = online::session_me();
+    for (int pc = 0; pc < kPcs; pc++) {
+        if (pc == me || !g_there || !same_room(g_own, g_pcs[pc].place)) continue;
+        for (int pad = 0; pad < kPads; pad++) {
+            const Kirby& k = g_pcs[pc].kirbys[pad];
+            const double age = since(k.at);
+            if (k.now.count == 0 || age > 0.7) continue;
+            const Pose p = between(k.before, k.now, std::clamp(static_cast<float>(age) / k.every, 0.0f, 1.0f));
+            Other o;
+            o.pc = pc, o.pad = pad;
+            for (int i = 0; i < 3; i++) o.pos[i] = p.part[0].pos[i];
+            o.angle = p.part[0].angle[1];
+            o.info = k.info;
+            all.push_back(o);
+        }
+    }
+    return all;
+}
+bool in_my_room(int pc) {
+    std::lock_guard lock(g_mutex);
+    return pc >= 0 && pc < kPcs && g_there && since(g_pcs[pc].heard) < 3.0 && same_room(g_own, g_pcs[pc].place);
+}
+bool goes_there(int pc) {
+    std::lock_guard lock(g_mutex);
+    return pc != online::session_me() && pc >= 0 && pc < kPcs && since(g_pcs[pc].heard) < 3.0 && same_room(g_own, g_pcs[pc].place);
+}
+int room_owner() {
+    std::lock_guard lock(g_mutex);
+    const int me = online::session_me();
+    for (int pc = 0; pc < me; pc++) {
+        if (since(g_pcs[pc].heard) < 3.0 && same_room(g_own, g_pcs[pc].place)) return pc;
+    }
+    return me;
+}
+void hide(int pc, int pad, bool hidden) {
+    std::lock_guard lock(g_mutex);
+    if (pc >= 0 && pc < kPcs && pad >= 0 && pad < kPads) g_pcs[pc].kirbys[pad].hidden = hidden;
+}
+void place_at(int pc, int pad, const float* pos) {
+    std::lock_guard lock(g_mutex);
+    if (pc < 0 || pc >= kPcs || pad < 0 || pad >= kPads) return;
+    Kirby& k = g_pcs[pc].kirbys[pad];
+    k.moved = pos != nullptr;
+    for (int i = 0; i < 3 && pos != nullptr; i++) k.to[i] = pos[i];
+}
+void set_info(InfoOf* info) { g_info = info; }
+
+void post(const std::vector<uint8_t>& data) {
+    if (!online::own_games()) return;
+    std::unique_lock lock(g_mutex);
+    Out o(kPost, g_own);
+    lock.unlock();
+    o.data.insert(o.data.end(), data.begin(), data.end());
+    online::visit_send(o.data);
+}
+void tell(const std::vector<uint8_t>& data) {
+    if (!online::own_games() || data.size() > 250) return;
+    std::lock_guard lock(g_mutex);
+    Told t{g_told_number++, {}};
+    Out o(kTell, g_own);  // (where it was as it was said)
+    t.data.assign(o.data.begin() + 1, o.data.end());
+    t.data.insert(t.data.end(), data.begin(), data.end());
+    if (t.data.size() <= 255) g_told.push_back(std::move(t));
+}
+bool hear(Message& message) {
+    std::lock_guard lock(g_mutex);
+    if (g_heard.empty()) return false;
+    message = std::move(g_heard.front());
+    g_heard.pop_front();
+    return true;
 }
 
 bool here() {
@@ -498,10 +664,12 @@ void draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* kirby_draw_func) {
             for (int pad = 0; pad < kPads; pad++) {
                 Kirby& k = g_pcs[pc].kirbys[pad];
                 const double age = since(k.at);
-                if (k.now.count == 0 || age > 0.7) continue;
-                const int visitor = (pc < me ? pc : pc - 1) * kPads + pad;
+                if (k.now.count == 0 || age > 0.7 || k.hidden) continue;
+                const int visitor = visitor_of(pc, pad);
+                if (visitor < 0) continue;
                 if (k.looks) kirby_visitor_look(visitor, k.look);
                 all.push_back({visitor, between(k.before, k.now, std::clamp(static_cast<float>(age) / k.every, 0.0f, 1.0f))});
+                for (int i = 0; i < 3 && k.moved; i++) all.back().pose.part[0].pos[i] = k.to[i];
             }
         }
     }
@@ -536,7 +704,13 @@ void take(int pc, const uint8_t* data, size_t size) {
         t.world = static_cast<uint8_t>(in.u8()), t.level = static_cast<uint8_t>(in.u8());
         t.room = static_cast<uint16_t>(in.u16());
         t.entrance = static_cast<uint8_t>(in.u8());
+        uint32_t got = 0;
+        for (uint32_t n = in.u8(); n > 0 && in.ok; n--) {
+            const uint32_t whose = in.u8(), next = in.u32();
+            if (static_cast<int>(whose) == online::session_me()) got = next;
+        }
         if (!in.ok) return;
+        other.got = std::max(other.got, got);
         if (pc == 0) g_target = t, g_target_on = on;
         other.door = (how & 1) != 0;
         other.goal = (how & 2) != 0;
@@ -555,17 +729,40 @@ void take(int pc, const uint8_t* data, size_t size) {
         other.heard = Clock::now();
         return;
     }
+    if (kind == kPost || kind == kTell) {
+        if (other.heard == Clock::time_point{}) return;  // (first of all where it is)
+        const auto keep = [&](const Place& at, const uint8_t* from, size_t n) {
+            if (g_heard.size() < 2000) g_heard.push_back({pc, same_room(at, g_own), {from, from + n}});
+        };
+        if (kind == kPost) return keep(p, in.at, in.left);
+        uint32_t number = in.u32();
+        if (other.next < number) other.next = number;  // (the first ones, or some were given up)
+        for (uint32_t n = in.u8(); n > 0 && in.ok; n--, number++) {
+            const size_t size = in.u8();
+            if (!in.ok || size > in.left || size < kPlaceBytes - 1) return;
+            In one{in.at, size};
+            in.at += size, in.left -= size;
+            if (number != other.next) continue;
+            other.next++;
+            Place at;
+            at.state = static_cast<uint8_t>(one.u8()), at.world = static_cast<uint8_t>(one.u8()), at.level = static_cast<uint8_t>(one.u8());
+            at.room = static_cast<uint16_t>(one.u16());
+            keep(at, one.at, one.left);
+        }
+        return;
+    }
     const uint32_t pad = in.u8();
     if (!in.ok || pad >= kPads) return;
     Kirby& k = other.kirbys[pad];
     if (kind == kPose) {
-        const uint32_t number = in.u32();
+        const uint32_t number = in.u32(), info = in.u32();
         Pose pose;
         if (!read(in, pose) || !(p == other.place) || (number <= k.number && k.number - number < 1000)) return;
         const float gap = static_cast<float>(since(k.at));
         if (k.now.count == 0 || gap > 0.3f) k.before = pose, k.every = 1.0f / 30.0f;
         else k.before = k.now, k.every += (std::clamp(gap, 0.01f, 0.15f) - k.every) * 0.2f;
         k.now = pose;
+        k.info = info;
         k.number = number;
         k.at = Clock::now();
     } else if (kind == kLook) {
@@ -577,7 +774,7 @@ void take(int pc, const uint8_t* data, size_t size) {
 }
 
 bool wanted(int pc, const uint8_t* data, size_t size) {
-    if (pc < 0 || pc >= kPcs || size < kPlaceBytes || data[0] != kPose) return true;
+    if (pc < 0 || pc >= kPcs || size < kPlaceBytes || (data[0] != kPose && data[0] != kPost)) return true;
     std::lock_guard lock(g_mutex);
     const Place& p = g_pcs[pc].place;
     return p.state == data[1] && p.world == data[2] && p.level == data[3] && p.room == (data[4] << 8 | data[5]);

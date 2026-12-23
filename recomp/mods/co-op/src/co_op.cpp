@@ -75,6 +75,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <random>
@@ -90,6 +91,7 @@
 #include "online_sync.hpp"
 #include "settings.hpp"
 #include "sound_packs.hpp"
+#include "visitors.hpp"
 
 namespace {
 
@@ -228,6 +230,8 @@ constexpr uint32_t kModelOf = 0x800DF4D0;  // gSegment4StartArray: per slot, its
 #include "return.inc"
 #include "together.inc"
 #include "enemies.inc"
+#include "things.inc"
+#include "others.inc"
 #include "goal.inc"
 #include "scenes.inc"
 #include "spots.inc"
@@ -298,8 +302,10 @@ void bind(const std::function<recomp_func_t*(uint32_t vram)>& game_function) {
         {g_seqp_vol, 0x8002CF00},
         {g_seqp_priority, 0x800232B0},
         {g_voice_vol, 0x8002D250},
+        {g_spawn_thing, 0x800FC9C0},
     };
     for (const auto& [f, vram] : functions) f = game_function(vram);
+    halberd::visitors::set_info(other_info);
     set_party({[] { return g_options.on; }, any_active, [](uint8_t* rdram, uint32_t* slots, int* players) {
                    int n = 0;
                    slots[n] = 0, players[n++] = lead_person();
@@ -383,6 +389,8 @@ const halberd::AddNativeMod g_mod{{
         {"func_80110FD4", around_contact},
         {"func_800AFBB4", around_show},  // an object shown or hidden (never the gulp's stand-in star)
         {"request_job", around_request_job},
+        {"func_800B3234", around_off_screen},  // what runs now is out of the picture (Online: "things")
+        {"func_800F7578", around_things_come},  // what comes from the room's list
         {"func_8015170C_ovl6", around_scene_draw},  // a cutscene actor's draws
         {"func_8015198C_ovl6", around_scene_draw},
         {"func_801524C8_ovl6", around_scene_draw},

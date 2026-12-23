@@ -83,12 +83,12 @@ struct Pose {
     float palette = 0.0f;
 };
 bool read_pose(uint8_t* rdram, uint32_t slot, Pose& pose);
-// As visitor 0-11, in kirby_visitor_look's colours; after the Kirby in slot 0
+// As visitor 0-14, in kirby_visitor_look's colours; after the Kirby in slot 0
 // was drawn (it lends the model).
 void draw_visitor(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, int visitor, const Pose& pose);
 bool drawing_visitor();  // Kirby's draw runs for one: not a Kirby of this game
 // The memory they are in, up to the faces (kirby_draw.cpp).
-constexpr uint32_t kVisitorModels = 0x80E80000, kVisitorModelBytes = 0x5000;
+constexpr uint32_t kVisitorModels = 0x80E68000, kVisitorModelBytes = 0x5000;
 constexpr uint32_t kVisitorTrees = kVisitorModels + kVisitorModelBytes * uint32_t(kKirbyVisitors), kVisitorTreeBytes = 0x1A00;
 
 const std::vector<GameWrap>& wraps();  // what player 1's Kirby alone needs

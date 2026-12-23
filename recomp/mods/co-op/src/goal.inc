@@ -610,7 +610,19 @@ void around_hold_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* ori
 // against the players' bodies, shots and effects. In an enemy's call run
 // as a partner's ("targets") they run with everything traded back; a hit
 // leaves it so for the rest of the call. A power star's: see "power stars".
+void contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 void around_contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (!things_on(rdram)) return contact(rdram, ctx, original);
+    if (thing_hit(rdram, ctx)) {  // ("things")
+        if (g_view.on) view_leave(rdram);
+        return;
+    }
+    const uint32_t slot = current_slot(rdram), out = static_cast<uint32_t>(ctx->r4);
+    const float hp = slot < kSlots ? word_float(rdram, kHpOfSlot + 4 * slot) : 0.0f;
+    contact(rdram, ctx, original);
+    if (static_cast<uint32_t>(ctx->r2) != 0) thing_was_hit(rdram, out, hp);
+}
+void contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (!g_view.on) {
         if (!star_hit_test(rdram, ctx, original)) original(rdram, ctx);  // ("power stars")
         return;

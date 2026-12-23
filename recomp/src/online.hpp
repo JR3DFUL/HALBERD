@@ -13,7 +13,8 @@
 
 namespace halberd::online {
 
-constexpr int kPeople = 4;
+constexpr int kPeople = 4;  // on one PC, and in a game that is everyone's (Share::Screen)
+constexpr int kSeats = 16;  // in a room, with a game each
 
 // How much everyone shares: one game with one picture (Screen), or a game each
 // (visitors.cpp): all in one room, in one stage, on the host's planet, or anywhere.
@@ -34,7 +35,7 @@ struct Person {
     std::string name;  // "" nobody
     int ping = 0;      // ms to the host and back
     bool here = false;
-    int pc = 0;        // the first player on their PC
+    int pc = 0;        // their PC: the seat of the first player there
     int pad = 0;       // which of the players there (0 the first)
     uint32_t from = 0; // the step their input starts at (who joined while playing)
     int color = 0;     // Kirby Colors' pick: 0 Default, 1-4 the game's own, 5 a line of colors.txt
@@ -48,7 +49,7 @@ struct View {
     std::string code;     // the room's, the host has it
     std::string problem;  // why there is no room, or not any more
     std::string note;     // about the one there is
-    std::array<Person, kPeople> people;
+    std::array<Person, kSeats> people;  // by seat
     int pcs = 0;          // how many are in
     std::string waiting_for;  // the game waits for them (a name)
 };
@@ -56,6 +57,7 @@ View view();
 void host_room(const std::string& name, int players, Share share);  // (players: on this PC)
 void join_room(const std::string& code, const std::string& name, int players);
 void set_share(Share share);  // the host's, in the room
+bool may_share(Share share);  // everyone in the room has a place with it
 void set_colors();  // this PC's players' Kirby Colors, as they are now
 void start();  // the host's, for everyone: HALBERD starts again, in the same game
 void leave();
@@ -71,6 +73,8 @@ Share session_share();
 bool shared_game();  // in one, and it is everyone's (online_sync.cpp)
 bool own_games();    // in one, each PC with its own
 void visit_send(const std::vector<uint8_t>& data);  // to the others (visitors.cpp)
+void local_players(uint32_t pads);  // who plays here (a bit each), for the room's list
+bool seat_free(int pad);            // whether this one of this PC's players may join
 // What the game reads and writes (save, mods, their options, cheats): the
 // player's own, or while a guest what the host sent.
 std::filesystem::path state_dir();

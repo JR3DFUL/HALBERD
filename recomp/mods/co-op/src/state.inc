@@ -469,19 +469,22 @@ bool playing(uint8_t* rdram, int i) {
 }
 
 // Partner i is held in another Kirby's mouth (or rides its star): see "gulp".
+bool held_far(int i);     // in one on another PC's ("others")
+bool holding_far(int i);  // it holds one of another PC's
+bool far_holds(uint32_t gobj);
 bool held(int i) {
-    return i > 0 && g.k[i].gulp.phase != Gulp::kNone;
+    return (i > 0 && g.k[i].gulp.phase != Gulp::kNone) || held_far(i);
 }
 // Kirby i holds a partner; or takes part in a gulp either way.
 bool holding(int i) {
     for (int v = 1; v < kPlayers; v++) {
-        if (held(v) && g.k[v].gulp.holder == i) return true;
+        if (g.k[v].gulp.phase != Gulp::kNone && g.k[v].gulp.holder == i) return true;
     }
-    return false;
+    return holding_far(i);
 }
 bool any_gulp() {
     for (int v = 1; v < kPlayers; v++) {
-        if (held(v)) return true;
+        if (g.k[v].gulp.phase != Gulp::kNone) return true;
     }
     return false;
 }

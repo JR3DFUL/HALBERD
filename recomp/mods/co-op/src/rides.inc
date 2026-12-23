@@ -1583,6 +1583,7 @@ void around_boarding(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origina
 
 // A level frame, before its objects update.
 void around_level_frame(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    others_frame(rdram, ctx);
     level_frame(rdram, ctx);
     original(rdram, ctx);
 }

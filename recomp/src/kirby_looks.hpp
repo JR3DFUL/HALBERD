@@ -11,7 +11,7 @@
 namespace halberd {
 
 constexpr int kKirbyPlayers = 4;
-constexpr int kKirbyVisitors = 12;  // other PCs' (visitors.cpp), after the players
+constexpr int kKirbyVisitors = 15;  // other PCs' (visitors.cpp), after the players
 
 struct KirbyLook {
     std::array<uint16_t, 16> body{};    // the body's palette, RGBA5551

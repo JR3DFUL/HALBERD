@@ -1252,7 +1252,7 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
             }
             continue;
         }
-        if ((who.pad.pressed & 0x1000) != 0 && who.cooldown == 0) {
+        if ((who.pad.pressed & 0x1000) != 0 && who.cooldown == 0 && halberd::online::seat_free(person)) {
             join(rdram, ctx, person, true);
             start_out(person, false);
             who.start_held = 0;
@@ -1371,7 +1371,7 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
 // with; a call left out returns it.
 void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj, uint32_t next) {
     auto skip = [&] { ctx->r2 = static_cast<gpr>(static_cast<int32_t>(next)); };
-    if (g.stutter > 0 || smooch_holds(gobj)) {  // the moment's freeze when a Kirby goes down; a kiss (smooch)
+    if (g.stutter > 0 || smooch_holds(gobj) || far_holds(gobj)) {  // the moment's freeze when a Kirby goes down; a kiss (smooch)
         skip();
         return;
     }

@@ -324,12 +324,12 @@ const EnumName<ResolutionMode> kResolutionNames[] = {
     {"window", ResolutionMode::Window}, {"original", ResolutionMode::Original}, {"manual", ResolutionMode::Manual}};
 const EnumName<Msaa> kMsaaNames[] = {
     {"none", Msaa::None}, {"2x", Msaa::X2}, {"4x", Msaa::X4}, {"8x", Msaa::X8}};
-const EnumName<halberd::Settings::Together> kTogetherNames[] = {
-    {"screen", halberd::Settings::Together::Screen},
-    {"room", halberd::Settings::Together::Room},
-    {"stage", halberd::Settings::Together::Stage},
-    {"planet", halberd::Settings::Together::Planet},
-    {"anywhere", halberd::Settings::Together::Anywhere},
+const EnumName<halberd::Settings::Hud> kHudNames[] = {{"own", halberd::Settings::Hud::Own}, {"shared", halberd::Settings::Hud::Shared}};
+const EnumName<halberd::Settings::Bounds> kBoundsNames[] = {
+    {"room", halberd::Settings::Bounds::Room},
+    {"stage", halberd::Settings::Bounds::Stage},
+    {"planet", halberd::Settings::Bounds::Planet},
+    {"anywhere", halberd::Settings::Bounds::Anywhere},
 };
 const EnumName<AspectMode> kAspectNames[] = {
     {"original", AspectMode::Original}, {"expand", AspectMode::Expand}, {"manual", AspectMode::Manual}};
@@ -808,7 +808,8 @@ private:
         get_double("audio", "volume", s_.volume, 0.0, 100.0);
         get_string("online", "name", s_.online_name);
         get_int("online", "players", s_.online_players, 1, 3);
-        get_enum("online", "together", s_.online_together, kTogetherNames);
+        get_enum("online", "hud", s_.online_hud, kHudNames);
+        get_enum("online", "bounds", s_.online_bounds, kBoundsNames);
     }
 
     void enhancements() {
@@ -1311,7 +1312,8 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
     add(a.online_name != b.online_name, "online", "name", toml_string(b.online_name));
     add(a.online_players != b.online_players, "online", "players", std::to_string(b.online_players));
-    add(a.online_together != b.online_together, "online", "together", quoted(enum_name(kTogetherNames, b.online_together)));
+    add(a.online_hud != b.online_hud, "online", "hud", quoted(enum_name(kHudNames, b.online_hud)));
+    add(a.online_bounds != b.online_bounds, "online", "bounds", quoted(enum_name(kBoundsNames, b.online_bounds)));
     add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
         boolean(b.remove_black_border));
     add(a.japanese_hud != b.japanese_hud, "japanese", "hud", boolean(b.japanese_hud));

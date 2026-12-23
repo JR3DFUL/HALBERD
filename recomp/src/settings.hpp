@@ -138,7 +138,8 @@ struct Settings {
     // [online]
     std::string online_name;  // what others see
     int online_players = 1;   // on this PC
-    enum class Together { Screen, Room, Stage, Planet, Anywhere } online_together = Together::Room;  // (online::Share)
+    enum class Hud { Own, Shared } online_hud = Hud::Own;  // a game on each PC, or one for all
+    enum class Bounds { Room, Stage, Planet, Anywhere } online_bounds = Bounds::Room;  // (Hud::Own)
 
     // An older file's [enhancements], before they were mods: a mod's switch
     // ("" for the option) or option (mods.cpp, take_old_settings).

@@ -2075,24 +2075,34 @@ void reset_settings(halberd::Settings& s) {
     if (s.fullscreen != now.fullscreen) g_fullscreen_request.store(s.fullscreen ? 1 : 0);
 }
 
-// Who is in the room.
+// Who is in the room, each PC's players together.
 void people_rows(const halberd::online::View& v) {
+    using halberd::online::Person;
+    const bool own = v.share != halberd::online::Share::Screen;
+    const int most = own ? halberd::online::kSeats : halberd::online::kPeople;
+    std::vector<int> seats;
+    for (int pc = 0; pc < static_cast<int>(v.people.size()); pc++) {
+        for (int pad = 0; pad < halberd::online::kPeople; pad++) {
+            for (int p = 0; p < static_cast<int>(v.people.size()); p++) {
+                if (v.people[p].here && v.people[p].pc == pc && v.people[p].pad == pad) seats.push_back(p);
+            }
+        }
+    }
+    section(("Players (" + std::to_string(seats.size()) + " / " + std::to_string(most) + ")").c_str());
     if (Rows rows{"##people"}) {
-        for (int p = 0; p < halberd::online::kPeople; p++) {
-            const halberd::online::Person& who = v.people[p];
-            row(("Player " + std::to_string(p + 1)).c_str());
+        for (size_t i = 0; i < seats.size(); i++) {
+            const Person& who = v.people[seats[i]];
+            row(("Player " + std::to_string(i + 1)).c_str());
             ImGui::AlignTextToFramePadding();
-            if (!who.here) {
-                ImGui::TextDisabled("%s", who.name.empty() ? "-" : (who.name + " (Left)").c_str());
-                continue;
-            }
             std::string text = who.name;
-            if (v.place == halberd::online::Place::Playing && v.share != halberd::online::Share::Screen) {
-                if (const std::string where = halberd::visitors::where(p); !where.empty()) text += "   " + where;
+            if (who.pad == 0) {
+                if (who.pc == v.me) text += " (You)";
+                else if (who.pc == 0) text += " (Host)";
+                if (v.place == halberd::online::Place::Playing && own) {
+                    if (const std::string where = halberd::visitors::where(who.pc); !where.empty()) text += "   " + where;
+                }
+                if (who.pc != 0) text += "   " + std::to_string(who.ping) + " ms";
             }
-            if (who.pc == v.me) text += " (You)";
-            else if (p == 0) text += " (Host)";
-            if (who.pc != 0) text += "   " + std::to_string(who.ping) + " ms";
             ImGui::TextUnformatted(text.c_str());
             if (!who.color_name.empty()) {
                 ImGui::SameLine();
@@ -2102,15 +2112,56 @@ void people_rows(const halberd::online::View& v) {
     }
 }
 
-constexpr const char* kTogether[] = {"Camera", "Room", "Stage", "Planet", "Free Roam"};
-constexpr const char* kTogetherMeans[] = {
-    "One game for everyone, as in co-op on one PC. Up to 4 players.",
-    "Everyone roams the room. Going into the next one brings everyone.",
-    "Everyone roams the stage. Finishing it brings everyone.",
-    "Everyone picks their own stage, on the planet the host is on.",
-    "Everyone goes where they like.",
+constexpr const char* kHud[] = {"Own (Up to 16 Players)", "Shared (Up to 4 Players)"};
+constexpr const char* kBounds[] = {"Room", "Stage", "Planet", "Free Roam"};
+constexpr const char* kBoundsMeans[] = {
+    "Everyone can roam the room. Entering the next one brings everyone.",
+    "Everyone can roam the stage. Finishing it brings everyone.",
+    "Everyone can roam to any stage on the planet the host is on.",
+    "Everyone can go anywhere.",
 };
-static_assert(std::size(kTogether) == halberd::online::kShares && std::size(kTogetherMeans) == halberd::online::kShares);
+static_assert(std::size(kBounds) + 1 == halberd::online::kShares && std::size(kBounds) == std::size(kBoundsMeans));
+
+constexpr const char* kCamera = "Camera";  // (a shared HUD's)
+constexpr const char* kCameraMeans = "Everyone stays in the host's camera bounds, as in local co-op.";
+
+void bounds_line(int bounds, bool on) {  // under Player Bounds: what the pick does
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(1);
+    ImGui::PushStyleColor(ImGuiCol_Text, on ? kMuted : kOff);
+    ImGui::TextWrapped("%s", bounds < 0 ? kCameraMeans : kBoundsMeans[bounds]);
+    ImGui::PopStyleColor();
+}
+
+halberd::online::Share share_of(const halberd::Settings& s) {
+    if (s.online_hud == halberd::Settings::Hud::Shared) return halberd::online::Share::Screen;
+    return static_cast<halberd::online::Share>(static_cast<int>(s.online_bounds) + 1);
+}
+
+// The room code is hidden (it holds the host's address) until the eye is pressed.
+bool g_code_shown = false;
+bool eye_button(const char* id) {
+    const float size = ImGui::GetFrameHeight();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const bool pressed = ImGui::InvisibleButton(id, ImVec2(size, size), ImGuiButtonFlags_EnableNav);
+    if (pressed) g_code_shown = !g_code_shown;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 mid(p.x + size * 0.5f, p.y + size * 0.5f);
+    const ImU32 color = ImGui::GetColorU32(ImGui::IsItemHovered() || ImGui::IsItemFocused() ? kPinkLight : kPink);
+    const float w = size * 0.42f, h = size * 0.30f, thick = std::max(1.5f, size * 0.075f);
+    dl->PathLineTo({mid.x - w, mid.y});
+    dl->PathBezierQuadraticCurveTo({mid.x, mid.y - h * 2.0f}, {mid.x + w, mid.y});
+    dl->PathBezierQuadraticCurveTo({mid.x, mid.y + h * 2.0f}, {mid.x - w, mid.y});
+    dl->PathStroke(color, ImDrawFlags_Closed, thick);
+    dl->AddCircleFilled(mid, size * 0.13f, color);
+    if (!g_code_shown) {  // (crossed out: hidden)
+        const ImVec2 a(mid.x - w * 0.8f, mid.y + w * 0.8f), b(mid.x + w * 0.8f, mid.y - w * 0.8f);
+        dl->AddLine(a, b, ImGui::GetColorU32(kPlum), thick * 3.0f);
+        dl->AddLine(a, b, color, thick);
+    }
+    ImGui::SetItemTooltip("%s", g_code_shown ? "Hide" : "Show");
+    return pressed;
+}
 
 void page_online(halberd::Settings& s) {
     namespace online = halberd::online;
@@ -2132,17 +2183,19 @@ void page_online(halberd::Settings& s) {
             snprintf(name, sizeof(name), "%s", s.online_name.c_str());
             if (ImGui::InputTextWithHint("##name", "Kirby", name, sizeof(name))) s.online_name = name;
             row("Players on This PC");
-            ImGui::SliderInt("##players", &s.online_players, 1, 3, "%d", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderInt("##players", &s.online_players, 1, 4, "%d", ImGuiSliderFlags_AlwaysClamp);
             row("Room Code");
-            const float paste = ImGui::CalcTextSize("Paste").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x;
+            const float paste = ImGui::CalcTextSize("Paste").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x * 2.0f + ImGui::GetFrameHeight();
             ImGui::SetNextItemWidth(-paste);
-            ImGui::InputTextWithHint("##code", "XXXX-XXXX-XXXX", code, sizeof(code), ImGuiInputTextFlags_CharsUppercase);
+            ImGui::InputTextWithHint("##code", "XXXX-XXXX-XXXX", code, sizeof(code), ImGuiInputTextFlags_CharsUppercase | (g_code_shown ? 0 : ImGuiInputTextFlags_Password));
+            ImGui::SameLine();
+            eye_button("##showcode");
             ImGui::SameLine();
             if (ImGui::Button("Paste")) g_clipboard_wanted.store(true);
             problem_line(v.problem);
         }
         ImGui::Spacing();
-        if (ImGui::Button("Host a Room")) online::host_room(s.online_name, s.online_players, static_cast<online::Share>(s.online_together));
+        if (ImGui::Button("Host a Room")) online::host_room(s.online_name, s.online_players, share_of(s));
         ImGui::SameLine();
         ImGui::BeginDisabled(code[0] == '\0');
         if (ImGui::Button("Join")) online::join_room(code, s.online_name, s.online_players);
@@ -2161,21 +2214,33 @@ void page_online(halberd::Settings& s) {
         if (Rows rows{"##room"}) {
             row("Room Code");
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(v.code.c_str());
+            std::string shown = v.code;
+            if (!g_code_shown) std::replace_if(shown.begin(), shown.end(), [](char c) { return c != '-'; }, '*');
+            ImGui::TextUnformatted(shown.c_str());
+            ImGui::SameLine();
+            eye_button("##showcode");
             ImGui::SameLine();
             if (ImGui::Button("Copy")) {
                 std::lock_guard lock{g_clipboard_mutex};
                 g_to_clipboard = v.code;
             }
         }
-        hint("It holds your address on the internet: give it to friends only.");
     }
     people_rows(v);
     if (v.host && v.place == Place::Room) {
         section("Settings");
         if (Rows rows{"##onlinesettings"}) {
-            row("Player Bounds");
-            if (enum_combo("##together", s.online_together, kTogether, online::kShares)) online::set_share(static_cast<online::Share>(s.online_together));
+            row("HUD");
+            ImGui::BeginDisabled(!online::may_share(online::Share::Screen));  // (more are in than it has places)
+            if (enum_combo("##hud", s.online_hud, kHud, 2)) online::set_share(share_of(s));
+            ImGui::EndDisabled();
+            const bool own = s.online_hud == halberd::Settings::Hud::Own;
+            sub_row("Player Bounds", own);
+            ImGui::BeginDisabled(!own);
+            if (int camera = 0; !own) enum_combo("##camera", camera, &kCamera, 1);
+            else if (enum_combo("##bounds", s.online_bounds, kBounds, 4)) online::set_share(share_of(s));
+            ImGui::EndDisabled();
+            bounds_line(own ? static_cast<int>(s.online_bounds) : -1, own);
             row("Friendly Fire");  // (Co-Op's own option)
             bool fire = halberd::mod_flag("halberd_co_op", "friendly_fire", false);
             if (ImGui::Checkbox("##friendlyfire", &fire)) {
@@ -2197,16 +2262,20 @@ void page_online(halberd::Settings& s) {
         }
     }
     const bool one_game = v.share == online::Share::Screen;
-    if (v.place == Place::Room && !v.host) hint((std::string("Player bounds: ") + kTogether[static_cast<int>(v.share)] + ".").c_str());
-    if (v.place == Place::Room) hint(kTogetherMeans[static_cast<int>(v.share)]);
-    if (v.place == Place::Room && !one_game) hint("A game on each PC, with up to 4 players there, who share its camera. You see each other where you meet; enemies are your own.");
-    if (v.place == Place::Playing && one_game && std::any_of(v.people.begin(), v.people.end(), [](const auto& p) { return !p.here; })) {
-        hint("START on one more controller joins.");
+    if (v.place == Place::Room && !v.host) {
+        section("Settings");  // (the host's)
+        if (Rows rows{"##hostsettings"}) {
+            row("HUD");
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(one_game ? "Shared" : "Own");
+            const int bounds = static_cast<int>(v.share) - 1;  // (-1: the camera)
+            sub_row("Player Bounds");
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(bounds < 0 ? kCamera : kBounds[bounds]);
+            bounds_line(bounds, true);
+        }
     }
     if (!v.note.empty()) hint(v.note.c_str());
-    if (v.place == Place::Room) {
-        hint(v.host ? "HALBERD starts again for everyone, with your save, mods and cheats. Everyone brings their own Kirby color." : "The game starts when the host starts it. Your own save stays as it is.");
-    }
     ImGui::Spacing();
     ImGui::BeginDisabled(v.place == Place::Starting);
     if (v.host) {
