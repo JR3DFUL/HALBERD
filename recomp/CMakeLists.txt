@@ -572,7 +572,7 @@ set(HALBERD_THIRD_PARTY_LICENSES
     "hlslpp.txt|${RT64_DIR}/src/contrib/hlslpp/LICENSE"
     "ddspp.txt|${RT64_DIR}/src/contrib/ddspp/LICENSE"
     "stb.txt|${RT64_DIR}/src/contrib/stb/LICENSE"
-    "DynaPuff.txt|${CMAKE_CURRENT_SOURCE_DIR}/dist/licenses/DynaPuff.txt"   # the menu's title font
+    "LuckiestGuy.txt|${CMAKE_CURRENT_SOURCE_DIR}/dist/licenses/LuckiestGuy.txt"   # the menu's title font
     "XeluControllerPrompts.txt|${CMAKE_CURRENT_SOURCE_DIR}/dist/licenses/XeluControllerPrompts.txt"   # the menu's keys and buttons
     "xBRZ.txt|${XBRZ_DIR}/xbrz.h"   # GPL-3.0 notice at its top (as HALBERD's COPYING)
     "RecompAchievements.txt|${RECOMPACHIEVEMENTS_DIR}/LICENSE"

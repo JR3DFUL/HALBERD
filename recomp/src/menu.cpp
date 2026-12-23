@@ -1647,6 +1647,27 @@ bool binding_cell(const char* id, const std::vector<Shown>& what, float height, 
     return pressed;
 }
 
+// The N64 controller's button, and what the picture leaves open.
+void control_label(int control, float height) {
+    struct Label {
+        const char* icon;
+        const char* text;
+    };
+    static constexpr Label kLabels[halberd::kControlCount] = {
+        {"n64_a", "Jump"}, {"n64_b", "Inhale"}, {"n64_z", ""}, {"n64_start", "Start"}, {"n64_l", ""}, {"n64_r", ""},
+        {"n64_dup", ""}, {"n64_ddown", ""}, {"n64_dleft", ""}, {"n64_dright", ""},
+        {"n64_cup", ""}, {"n64_cdown", ""}, {"n64_cleft", ""}, {"n64_cright", ""},
+        {"n64_stick", "\x01"}, {"n64_stick", "\x02"}, {"n64_stick", "\x03"}, {"n64_stick", "\x04"},
+    };
+    const Label& l = kLabels[control];
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float middle = p.y + height * 0.5f, size = height * 1.08f;
+    ImGui::Dummy(ImVec2(size, height));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    halberd::icons::draw(dl, halberd::icons::find(l.icon), ImVec2(p.x, middle), size);
+    rich_text(dl, ImVec2(p.x + size + ImGui::GetStyle().FramePadding.x * 0.7f, middle - ImGui::GetFontSize() * 0.5f), l.text, ImGui::GetColorU32(kCream));
+}
+
 // The player's keys or controller buttons, in two columns.
 void buttons_table(halberd::PlayerInput& player, bool pad) {
     bool cell_hovered = false;
@@ -1666,8 +1687,7 @@ void buttons_table(halberd::PlayerInput& player, bool pad) {
             if ((i & 1) == 0) ImGui::TableNextRow();
             ImGui::PushID(c);
             ImGui::TableSetColumnIndex((i & 1) * 2);
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (height - ImGui::GetFrameHeight()) * 0.5f);
-            rich_label(kControlLabels[c], kCream);
+            control_label(c, height);
             ImGui::TableSetColumnIndex((i & 1) * 2 + 1);
             const bool waiting = g_rebind.control == c && g_rebind.pad == pad;
             std::vector<Shown> what;
