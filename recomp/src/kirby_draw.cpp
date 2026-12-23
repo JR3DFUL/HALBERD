@@ -94,7 +94,8 @@ struct State {
     std::array<uint32_t, kSlots> actor_model{};  // a cutscene's
     bool title = false, results = false;  // the title screen, the Boss Battles' results are shown
     uint32_t select_root = 0;             // the stage select's Kirby's model
-    ModelCopy visitor_models[halberd::kKirbyVisitors];
+    ModelCopy visitor_models[halberd::kKirbyVisitors][kVisitorModelSets];
+    uint32_t visitor_drawn[halberd::kKirbyVisitors][kVisitorModelSets] = {};  // (as model_drawn)
     // The Kirby they are drawn as, from the last time slot 0's was one: his
     // model, which room, and how many parts.
     uint32_t visitor_id = kLevelKirby, visitor_src = 0, visitor_room = 0, visitor_gobj = 0;
@@ -240,10 +241,16 @@ bool is_face(uint8_t* rdram, uint32_t src, uint32_t colours) {
     return same >= 10;
 }
 
+// Where a level's files are: the game's memory, and what co-op adds to their pools (shows.inc).
+bool file_ram(uint32_t a, uint32_t size) {
+    a &= 0x00FFFFFF;
+    return a + size <= 0x00800000 || (a >= 0x00DE8000 && a + size <= 0x00E68000);
+}
+
 uint32_t palette_copy(uint8_t* rdram, uint32_t src, int player, uint32_t colours) {
     src &= 0x00FFFFFF;
     const uint32_t slots = colours > 16 ? 2 : 1;
-    if (colours > 32 || src + 2 * colours > 0x00800000 || (src & 1) != 0) return 0;
+    if (colours > 32 || !file_ram(src, 2 * colours) || (src & 1) != 0) return 0;
     const uint32_t key = slots > 1 ? src | 0x80000000u : src;
     const uint32_t sum = palette_sum(rdram, src, colours);
     uint32_t slot = kPaletteSlots;
@@ -314,7 +321,7 @@ uint32_t face_copy(uint8_t* rdram, uint32_t at_command, uint32_t src, int player
     const bool whole = halberd::kirby_look(player).whole_eyes;
     const uint32_t size = static_cast<uint32_t>(side * side / 2);
     src &= 0x00FFFFFF;
-    if (side == 0 || src == 0 || (src & 3) != 0 || src + size > 0x00800000) return 0;
+    if (side == 0 || src == 0 || (src & 3) != 0 || !file_ram(src, size)) return 0;
     uint32_t sum = 0;
     for (uint32_t i = 0; i < size; i += 4) sum = sum * 31 + word(rdram, 0x80000000u | (src + i));
     tick++;
@@ -738,7 +745,9 @@ void halberd::kirby_draw::slots_traded(uint32_t a, uint32_t b) {
 void halberd::kirby_draw::models_gone(bool palettes_too) {
     std::fill(std::begin(g.palette_src), std::end(g.palette_src), 0u);
     for (auto& m : g.models) m = {};
-    for (auto& m : g.visitor_models) m = {};
+    for (auto& sets : g.visitor_models) {
+        for (auto& m : sets) m = {};
+    }
     if (palettes_too) g.body_palettes.fill(0);
 }
 
@@ -941,16 +950,33 @@ void halberd::kirby_draw::draw_visitor(uint8_t* rdram, recomp_context* ctx, reco
         return;  // (he has another form, and was not seen here as himself)
     }
     if (g.visitor_src == 0 || g.visitor_parts == 0) return;
-    State::ModelCopy& copy = g.visitor_models[visitor];
-    const uint32_t model = kVisitorModels + kVisitorModelBytes * static_cast<uint32_t>(visitor);
-    const uint32_t sum = model_sum(rdram, g.visitor_src);
-    if (copy.src != g.visitor_src || copy.sum != sum) {
+    // His copy of the model, or a new one: never where one is that this frame
+    // or the last two draw from (model_place's reason).
+    const uint32_t sum = model_sum(rdram, g.visitor_src), frame = frames_drawn(rdram);
+    State::ModelCopy* const copies = g.visitor_models[visitor];
+    uint32_t* const drawn = g.visitor_drawn[visitor];
+    uint32_t set = kVisitorModelSets;
+    for (uint32_t i = 0; i < kVisitorModelSets && set == kVisitorModelSets; i++) {
+        if (copies[i].src == g.visitor_src && copies[i].sum == sum) set = i;
+    }
+    const auto place = [&](uint32_t i) {
+        return i == 0 ? kVisitorModels + kVisitorModelBytes * static_cast<uint32_t>(visitor)
+                      : kVisitorMoreModels + kVisitorModelBytes * (halberd::kKirbyVisitors * (i - 1) + static_cast<uint32_t>(visitor));
+    };
+    if (set == kVisitorModelSets) {
+        for (uint32_t i = 0; i < kVisitorModelSets; i++) {
+            if (drawn[i] != 0 && frame - drawn[i] < 3) continue;
+            if (set == kVisitorModelSets || drawn[i] < drawn[set]) set = i;
+        }
+        if (set == kVisitorModelSets) return;
         palette_room();
         const auto body = g.body_palettes;  // (they stay the Kirbys' here)
-        recolour_model(rdram, g.visitor_src, model, kVisitorModelBytes, true, player);
+        recolour_model(rdram, g.visitor_src, place(set), kVisitorModelBytes, true, player);
         g.body_palettes = body;
-        copy = {g.visitor_src, sum, 0, player};
+        copies[set] = {g.visitor_src, sum, 0, player};
     }
+    drawn[set] = frame;
+    const uint32_t model = place(set);
     // The pose; of a form that has another model only where it is.
     const bool same = pose.model == g.visitor_id && pose.count == g.visitor_parts;
     for (int i = 0; i < (same ? pose.count : 1); i++) {

@@ -714,6 +714,7 @@ void report_crash(const char* what, const void* context = nullptr) {
     (void)context;
     snprintf(line, sizeof(line), "[halberd] crash: %s\n", what);
     (void)!write(g_log_fd, line, strlen(line));
+    halberd::write_memory(nullptr);  // (a test's HALBERD_LIST_DUMP only)
     if (halberd::dialogs_allowed() && !write_and_open_crash_report(what)) {
         char text[1400];
         snprintf(text, sizeof(text), "%s\n\n%s", g_crash_text, what);

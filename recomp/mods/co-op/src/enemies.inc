@@ -934,6 +934,7 @@ void boss_loses(uint8_t* rdram, float by) {
         g_boss_shared.last = now;
         return;
     }
+    g_boss_shared.owed += by;  // (his health and his bar are apart for now: once they are not)
 }
 
 // Miracle Matter's seven elements each have hits of their own, his health is
@@ -1110,9 +1111,9 @@ void update_boss_shared(uint8_t* rdram) {
     // often, as if a Kirby here did it.
     static const int often = std::getenv("HALBERD_COOP_TEST_BOSS_HIT") != nullptr ? std::atoi(std::getenv("HALBERD_COOP_TEST_BOSS_HIT")) : 0;
     if (static int n = 0; often > 0 && ++n % often == 0) {
-        const float before = s.coming;
+        const float before = s.coming, owed = s.owed;
         boss_loses(rdram, 3.0f);
-        s.coming = before;
+        s.coming = before, s.owed = owed;
         if (word_float(rdram, kBossHp) < hp) s.last = hp;
     }
     float by = 0.0f;

@@ -89,6 +89,7 @@ void draw_visitor(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, int 
 bool drawing_visitor();  // Kirby's draw runs for one: not a Kirby of this game
 // The memory they are in, up to the faces (kirby_draw.cpp).
 constexpr uint32_t kVisitorModels = 0x80E68000, kVisitorModelBytes = 0x5000;
+constexpr uint32_t kVisitorMoreModels = 0x80D48000, kVisitorModelSets = 3;  // two more of each (after border_zoom.cpp's copies)
 constexpr uint32_t kVisitorTrees = kVisitorModels + kVisitorModelBytes * uint32_t(kKirbyVisitors), kVisitorTreeBytes = 0x1A00;
 
 const std::vector<GameWrap>& wraps();  // what player 1's Kirby alone needs

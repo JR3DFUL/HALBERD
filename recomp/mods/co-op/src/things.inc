@@ -231,6 +231,8 @@ void hit_outcome(uint8_t* rdram, recomp_context* ctx, uint32_t slot, const Thing
     ctx->r2 = 1;
 }
 
+bool g_touching = false;  // a check against Kirbys' bodies (func_80110150)
+
 // Zero-Two. func_801E073C_ovl17, once an update, asks for hits twice: first
 // against his body, which means something only once he is beaten, and then,
 // while he is open (D_800EA1A0, 5 and more), against where he can be hurt. He
@@ -267,6 +269,8 @@ bool thing_hit(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t slot = current_slot(rdram);
     if (std::exchange(g_zero_body, false)) return false;
     const bool boss = slot > 0 && slot < kSlots && g_boss_join.gobj != 0 && slot == g_boss_join.slot;
+    // (Whom he touches: a boss grabs him then, whoever a hit is said to be of.)
+    if (boss && g_touching) return false;
     if (boss && !boss_check_now(slot)) return false;
     if (slot > 0 && slot < kSlots && !g_piece_hits[slot].empty()) {
         ThingHit h = g_piece_hits[slot].front();
@@ -297,7 +301,6 @@ bool thing_hit(uint8_t* rdram, recomp_context* ctx) {
     return true;
 }
 // After it: one by a Kirby here.
-bool g_touching = false;  // a check against Kirbys' bodies (func_80110150)
 void thing_was_hit(uint8_t* rdram, uint32_t out, float hp_before) {
     const uint32_t slot = current_slot(rdram), i = thing_of(rdram, slot);
     if (i >= kThings || g_things[i].slot != slot || !halberd::game_ram(out)) return;
@@ -616,4 +619,23 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
         b.u16(word(rdram, kRailNode + 4 * t.slot)).real(word_float(rdram, kRailProgress + 4 * t.slot)).real(word_float(rdram, kThingAngle + 4 * t.slot));
     }
     halberd::visitors::post(b.data);
+}
+
+// func_801133C8: the level's moving pieces (platforms, pillars), each a record
+// (D_8012D948) with its shape. One whose shape is no more makes the game write
+// over all its memory; then there are none until the room is made anew.
+void around_moving_pieces(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    constexpr uint32_t kCount = 0x8012D940, kRecords = 0x8012D948, kRecordBytes = 0xB8, kShape = 4, kSeen = 0x10, kVertices = 0x10, kMostVertices = 4000;
+    const uint32_t n = word(rdram, kCount);
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t r = kRecords + kRecordBytes * i, shape = word(rdram, r + kShape), seen = word(rdram, r + kSeen);
+        if (n < 64 && halberd::game_ram(shape) && word(rdram, shape + kVertices) <= kMostVertices && halberd::game_ram(seen)) continue;
+        fprintf(stderr, "[halberd] co-op: a moving piece without a shape (%u of %u, slot %u, shape %08X:", i, n, byte_at(rdram, r + 1), shape);
+        for (uint32_t k = 0; k < 8 && halberd::game_ram(shape); k++) fprintf(stderr, " %08X", word(rdram, shape + 4 * k));
+        fprintf(stderr, "), seen %08X\n", seen);
+        halberd::write_memory(rdram);
+        word(rdram, kCount) = 0;
+        break;
+    }
+    original(rdram, ctx);
 }

@@ -221,6 +221,7 @@ namespace halberd {
 
     // list_guard.cpp: whether a list leads back into itself (RT64 would follow it until memory is out).
     bool list_never_ends(const uint8_t* rdram, uint32_t dl_address);
+    void write_memory(const uint8_t* rdram);  // (HALBERD_LIST_DUMP: the game's memory to a file, once)
 
     // interp_guard.cpp: while a cutscene plays, a list that sends `dl`
     // without RT64's in-between frames (0: send `dl` as it is).
