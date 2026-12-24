@@ -1,285 +1,191 @@
-# halberd-recomp coverage
+# Coverage
 
-Which parts of Kirby 64 have been run in `halberd-recomp`, how far, and with
-what result. Every row below was produced by the harness in
-`recomp/tools/coverage/` on one build and looked at by a person (contact
-sheets and per-target stills); nothing here is extrapolated.
+This page lists which parts of the game run in HALBERD v0.3.3 and what is not tested.
 
-Runs recorded here (2026-12-14, Xvfb 1280x1024 + Mesa lavapipe 20.1 on a
-4-core machine shared with three other workloads, SDL audio driver `disk`,
-default `settings.toml`, i.e. RT64 at 2x internal resolution):
+## Test run
 
-| run | build | targets | result |
-|---|---|---|---|
-| main | lane/coverage at 73d3a3b (main 4a07579 merged: app, gfx and audio lanes) | the 61 targets of `coverage.py all` | 60 ok, 1 exit-hang after a complete run |
-| final | lane/coverage at bceb21f (main 6450576 merged; that merge only adds the Windows/macOS host build and the generate.sh fix, nothing that changes the Linux binary's behaviour) | the areas group (144 targets) plus 8 targets of the main run repeated | 152 ok (152 runs) |
+| Field | Value |
+| --- | --- |
+| Date | December 24, 2026 |
+| Version | v0.3.3, the released Linux x64 download |
+| Settings | Default |
+| Players | 1 |
+| Graphics | Mesa lavapipe, which draws on the processor. No graphics card is used. |
+| Parts tested | 205 |
+| Passed | 205 |
+| Crashes, freezes | None |
+| Longest pause in the picture | 6 seconds, in theater entry 14 |
 
-Totals: every one of the 29 stages (30 targets with the final boss), every
-one of their 174 areas, the six bosses and the final boss, the three
-minigames, all 17 theater entries plus "watch all", both endings with the
-credits, enemy info, sound test, settings, boss battles, the planet select
-and planet maps, game over, erase, and the attract mode were reached and
-run. No crash, no in-game hang. The longest graphics-task stall seen in any
-run was 4 s (lavapipe compiling pipelines).
+A part passes if the script reaches it, plays it for its full time, and HALBERD then closes normally. The pictures of all
+205 parts were also checked for visible faults. None were found.
 
-## How the targets are reached
+## Stages and bosses
 
-- **Save.** Each run starts from a fresh data directory whose EEPROM image
-  `recomp/tools/make_save.py` writes: file 1 complete, i.e. exactly what the
-  game's own debug completion `saveForceCompleteFile` leaves (world 8, every
-  cutscene watched, 66 shards, all planet flags, enemy cards, 100%),
-  generated from the save format in the decomp, not copied from anywhere.
-  The game accepts it ("Level 7, 100%" on the file select) and its
-  load-time `saveVerify` pass leaves file 1 byte-identical.
-- **Navigation.** `KIRBY_INPUT_SCRIPT` steps that wait on game variables
-  (decomp symbols resolved from the ELF): tap START until `gGameState` is 10
-  (file select), tap A until it is 11, move menu cursors until
-  `D_8015C6D4_ovl4`/`D_8015C6E0_ovl4`/... hold the wanted item, and so on.
-  No fixed-frame timelines, so CPU load does not break them.
-- **Stages** use the test aid `HALBERD_WARP=<world>-<stage>[@<area>]`: the
-  first planet select and planet map return at once with that choice (the
-  same three variables the menus write when a player confirms), and the
-  game loads the stage itself. `@<area>` enters an area the way a door does
-  (`D_800BE4FC = 1`, `D_800BE534 = area`, as `func_800F6C40` does).
-- **Endings** use `HALBERD_WARP=state:<n>`: the first planet-select dispatch
-  in `game_tick` becomes state 18 (ending after Miracle Matter) or 19
-  (ending after the final boss, with the credits). Beating the bosses with a
-  scripted pad is not realistic; everything from the state on is the game's
-  own code.
-- **Playing.** In stages the script walks right, jumps, floats, inhales and
-  spits in a 4-second cycle and tops the health bar up every cycle (a test
-  aid, `=gKirbyHp=6.0`) so the run stays in the stage; pits still kill.
-  Menus are driven through their items; minigames are mashed; cutscenes are
-  watched to the end without input.
-- **Verdicts.** `ok` = exit 0 after the script's QUIT; `crash` = a signal or
-  unexpected exit code; `hang` = the graphics-task counter
-  (`HALBERD_STATS=60`) flat for 30 s of game time, or no output for 120 s
-  (backtraces of all threads are then saved with gdb); `nav-timeout` = a
-  wait step gave up (exit 4), i.e. the target was not reached. "s in target"
-  is game time from the target mark until the game state left the target's
-  states (or the cutscene ended).
+Each stage is played from its start.
 
-## How to reproduce
+| Stage | Seconds played | Longest pause (s) | Notes |
+| --- | --- | --- | --- |
+| Pop Star 1 (1-1) | 62 | 2 |  |
+| Pop Star 2 (1-2) | 62 | 3 |  |
+| Pop Star 3 (1-3) | 62 | 3 |  |
+| Pop Star 4 (1-4) | 62 | 0 | Boss: Whispy Woods |
+| Rock Star 1 (2-1) | 62 | 1 |  |
+| Rock Star 2 (2-2) | 62 | 1 |  |
+| Rock Star 3 (2-3) | 62 | 1 |  |
+| Rock Star 4 (2-4) | 62 | 1 |  |
+| Rock Star 5 (2-5) | 62 | 1 | Boss: Pix |
+| Aqua Star 1 (3-1) | 62 | 1 |  |
+| Aqua Star 2 (3-2) | 62 | 1 |  |
+| Aqua Star 3 (3-3) | 62 | 2 |  |
+| Aqua Star 4 (3-4) | 62 | 1 |  |
+| Aqua Star 5 (3-5) | 62 | 1 | Boss: Acro |
+| Neo Star 1 (4-1) | 62 | 1 |  |
+| Neo Star 2 (4-2) | 62 | 0 |  |
+| Neo Star 3 (4-3) | 62 | 1 |  |
+| Neo Star 4 (4-4) | 62 | 1 |  |
+| Neo Star 5 (4-5) | 62 | 0 | Boss: Magman |
+| Shiver Star 1 (5-1) | 62 | 0 |  |
+| Shiver Star 2 (5-2) | 62 | 1 |  |
+| Shiver Star 3 (5-3) | 62 | 1 |  |
+| Shiver Star 4 (5-4) | 62 | 1 |  |
+| Shiver Star 5 (5-5) | 62 | 1 | Boss: HR-H |
+| Ripple Star 1 (6-1) | 62 | 1 |  |
+| Ripple Star 2 (6-2) | 62 | 1 |  |
+| Ripple Star 3 (6-3) | 62 | 1 |  |
+| Ripple Star 4 (6-4) | 62 | 1 | Boss: Miracle Matter |
+| Dark Star 1 (7-1) | 30 | 1 | Kirby falls until the game is over. The script does not fly over the gaps. |
+| Dark Star, final room | 90 | 1 | Boss: Zero-Two |
 
-    # build as in recomp/README.md, then:
-    export COVERAGE_OUT=/tmp/halberd-coverage      # results, videos, sheets
-    recomp/tools/coverage/coverage.py list         # all targets
-    recomp/tools/coverage/coverage.py all          # everything but the areas group
-    recomp/tools/coverage/coverage.py run --group areas
-    recomp/tools/coverage/coverage.py run stage-6-4 theater-16
-    recomp/tools/coverage/coverage.py overview --group stages   # stills, 12 targets per image
-    recomp/tools/coverage/coverage.py report       # the table below
+## Rooms
 
-It starts Xvfb on `:91` unless one runs there (`COVERAGE_DISPLAY`), uses
-Mesa lavapipe, records the window with ffmpeg (2 fps), and needs the ROM
-(`baserom.us.z64` in the HALBERD folder, or `KIRBY_ROM`); symbol names come
-from `recomp/symbols/`. (The runs below predate that and read the same
-names from the decomp's ELF.) One target takes about 70 s (stages)
-to 5 min (endings); `all` about 80 minutes, `--group areas` about 75 minutes
-on a 4-core machine. Per target: `run.log`, `video.mp4`, `sheet.png`
-(a still every 2-4 s), `result.json`, and `cmd.txt` with the exact command
-and script, to rerun one by hand.
+Every other room of each stage is entered at its door and played for 22 seconds. The last room of a stage is its goal: the
+stage counts as cleared, and the game returns to the level select after 10 seconds.
 
-SDL's audio driver is `disk` (output to a file that is deleted afterwards).
-The runs predate the fix for finding 1, when `dummy` still crashed.
+| Stage | Rooms entered | Passed | Longest pause (s) | Notes |
+| --- | --- | --- | --- | --- |
+| Pop Star 1 (1-1) | 2 to 5 | 4 of 4 | 1 | Room 4 leads into the goal. |
+| Pop Star 2 (1-2) | 2 to 7 | 6 of 6 | 2 | Room 6 leads into the goal. |
+| Pop Star 3 (1-3) | 2 to 10 | 9 of 9 | 2 |  |
+| Rock Star 1 (2-1) | 2 to 6 | 5 of 5 | 2 | Room 4 has quicksand. The script stays in it until the game is over. |
+| Rock Star 2 (2-2) | 2 to 7 | 6 of 6 | 1 |  |
+| Rock Star 3 (2-3) | 2 to 9 | 8 of 8 | 1 |  |
+| Rock Star 4 (2-4) | 2 to 9 | 8 of 8 | 1 |  |
+| Aqua Star 1 (3-1) | 2 to 7 | 6 of 6 | 5 |  |
+| Aqua Star 2 (3-2) | 2 to 7 | 6 of 6 | 1 |  |
+| Aqua Star 3 (3-3) | 2 to 8 | 7 of 7 | 1 |  |
+| Aqua Star 4 (3-4) | 2 to 7 | 6 of 6 | 1 |  |
+| Neo Star 1 (4-1) | 2 to 7 | 6 of 6 | 2 |  |
+| Neo Star 2 (4-2) | 2 to 8 | 7 of 7 | 1 |  |
+| Neo Star 3 (4-3) | 2 to 6 | 5 of 5 | 1 |  |
+| Neo Star 4 (4-4) | 2 to 8 | 7 of 7 | 1 |  |
+| Shiver Star 1 (5-1) | 2 to 7 | 6 of 6 | 1 | Room 3 shows only Kirby on a gray background. The original game does the same in an emulator. |
+| Shiver Star 2 (5-2) | 2 to 7 | 6 of 6 | 1 |  |
+| Shiver Star 3 (5-3) | 2 to 9 | 8 of 8 | 1 |  |
+| Shiver Star 4 (5-4) | 2 to 8 | 7 of 7 | 1 |  |
+| Ripple Star 1 (6-1) | 2 to 4 | 3 of 3 | 1 |  |
+| Ripple Star 2 (6-2) | 2 to 7 | 6 of 6 | 1 | Room 6 leads into the goal. |
+| Ripple Star 3 (6-3) | 2 to 12 | 11 of 11 | 1 |  |
+| Dark Star 1 (7-1) | 2 to 2 | 1 of 1 | 1 | The third room is the final boss, listed above. |
 
-## Results
+Rooms are counted from 1, as in `HALBERD_WARP=1-1@1` for the second room of stage 1-1.
 
-### Stages and bosses
+## Menus and other modes
 
-| target | what | reached | s in target | verdict | longest gfx stall (s) | notes |
-|---|---|---|---|---|---|---|
-| stage-1-1 | Pop Star stage 1 | yes | 62.0 | ok | 0 | walked to the river with the enemies of the stage start |
-| stage-1-2 | Pop Star stage 2 | yes | 62.0 | ok | 0 |  |
-| stage-1-3 | Pop Star stage 3 | yes | 62.0 | ok | 0 | castle exterior |
-| stage-1-4 | Pop Star stage 4 (boss: Whispy Woods) | yes | 62.0 | ok | 0 | Whispy Woods fight, apples falling |
-| stage-2-1 | Rock Star stage 1 | yes | 62.0 | ok | 0 |  |
-| stage-2-2 | Rock Star stage 2 | yes | 62.0 | ok | 0 |  |
-| stage-2-3 | Rock Star stage 3 | yes | 62.0 | ok | 0 | passed into the next area |
-| stage-2-4 | Rock Star stage 4 | yes | 62.0 | ok | 0 | a large dark rock floats overhead; its unlit underside fills the top-right corner black in some frames. It is the same object seen rotating (with its ground shadow) seconds earlier, so judged correct, not a glitch |
-| stage-2-5 | Rock Star stage 5 (boss: Pix) | yes | 62.0 | ok | 0 | Pix fight; arena rises into the sky |
-| stage-3-1 | Aqua Star stage 1 | yes | 62.0 | ok | 0 |  |
-| stage-3-2 | Aqua Star stage 2 | yes | 62.0 | ok | 0 |  |
-| stage-3-3 | Aqua Star stage 3 | yes | 62.0 | ok | 0 |  |
-| stage-3-4 | Aqua Star stage 4 | yes | 62.0 | ok | 0 | underwater; scripted Kirby makes little progress |
-| stage-3-5 | Aqua Star stage 5 (boss: Acro) | yes | 62.0 | ok | 0 | Acro fight |
-| stage-4-1 | Neo Star stage 1 | yes | 62.0 | ok | 0 | scripted Kirby stuck near the start |
-| stage-4-2 | Neo Star stage 2 | yes | 62.0 | ok | 0 | mine-cart ride |
-| stage-4-3 | Neo Star stage 3 | yes | 62.0 | ok | 0 |  |
-| stage-4-4 | Neo Star stage 4 | yes | 62.0 | ok | 0 |  |
-| stage-4-5 | Neo Star stage 5 (boss: Magman) | yes | 62.0 | ok | 0 | Magman fight |
-| stage-5-1 | Shiver Star stage 1 | yes | 62.0 | ok | 0 |  |
-| stage-5-2 | Shiver Star stage 2 | yes | 62.0 | ok | 0 | Kirby fell twice (lives 2 to 0) and stayed in the stage |
-| stage-5-3 | Shiver Star stage 3 | yes | 62.0 | ok | 0 | went through two doors |
-| stage-5-4 | Shiver Star stage 4 | yes | 62.0 | ok | 1.0 | went into the factory interior |
-| stage-5-5 | Shiver Star stage 5 (boss: HR-H) | yes | 62.0 | ok | 0 | HR-H fight |
-| stage-6-1 | Ripple Star stage 1 | yes | 62.0 | ok | 0 |  |
-| stage-6-2 | Ripple Star stage 2 | yes | 62.0 | ok | 0 | went into the next area |
-| stage-6-3 | Ripple Star stage 3 | yes | 62.0 | ok | 0 | reached a closed arena room |
-| stage-6-4 | Ripple Star stage 4 (boss: Miracle Matter) | yes | 62.0 | ok | 0 | Miracle Matter fight (several forms) |
-| stage-7-1 | Dark Star (final stage, start) | yes | 22.0 | ok | 0 | Kirby fell twice: game over after 22 s (the game's behaviour, lives 2). The rest of Dark Star is in area-7-1-1 and stage-7-1-final |
-| stage-7-1-final | Dark Star area 2 (final boss, 0-2) | yes | 90.0 | ok | 0 | Zero-Two (0²) fight with Ribbon's crystal gun, 90 s |
+| Part | What the script does | Seconds | Longest pause (s) |
+| --- | --- | --- | --- |
+| Title screen without input | Waits through the demos and the opening | 180 | 1 |
+| Planet select and level select | Visits every planet and opens two level selects | 45.3 | 1 |
+| Game over | Loses the last life, then returns to the file select | 44 | 1 |
+| Delete a file | Deletes file 1 and starts a new game in it | 24.8 | 1 |
+| Settings | Changes sound and display | 11.3 | 1 |
+| Enemy Info | Turns the pages and opens cards | 64.3 | 1 |
+| Sound Check | Plays songs 1 to 7 and sound effects 1 to 7 | 83 | 1 |
+| Boss Battles | Fights Whispy Woods | 80 | 1 |
+| 100-Yard Hop | Plays against three computer players | 54 | 1 |
+| Bumper Crop Bump | Plays against three computer players | 54 | 1 |
+| Checkerboard Chase | Plays against three computer players | 54 | 1 |
 
-### Boot, menus, maps, file select
+## Cutscenes and endings
 
-| target | what | reached | s in target | verdict | longest gfx stall (s) | notes |
-|---|---|---|---|---|---|---|
-| attract | title left alone: attract-mode demo stages and the opening (states 2-9) | yes | 180.0 | ok | 0 | logos, the opening storybook cutscene (its border draws correctly on this build), title, three demo stages, title, copy-ability tutorial demo |
-| worldmap | planet select and planet maps without the warp: visit every planet, enter maps, walk the cursor | yes | 45.2 | exit-hang | 0 | all seven planets on the planet select, Rock Star and Neo Star maps, cursor moved. In this run the process then did not exit after QUIT (exit hang, see Findings); rerun on the final build: ok |
-| gameover | 1-1 with one life and 1 HP, run into enemies: death, game over screen, continue | yes | 44.0 | ok | 0 | death at 1 HP, GAME OVER screen for about 55 s, then the logos, title and file select |
-| erase | file select Delete on file 1 (the 3-2-1 countdown, not cancelled), then start a new file there | yes | 24.8 | ok | 0 | 3-2-1 countdown, file 1 erased (`gSaveBuffer1` files[0] stage word 0x99999999), A on the empty book started a new file (world 1 stage 1) and the copy-ability prompt |
-| options-screen | Options > Settings (state 22): sound stereo/mono and display, then back | yes | 11.3 | ok | 0 | Settings: Stereo/Mono and Display 1-5 changed, back to the file select |
-| enemy-info | Options > Enemy Info (state 24): page through the cards | yes | 64.3 | ok | 0 | card pages 1-9 turned, card pictures opened |
-| sound-test | Options > Sound Test (state 25): play music tracks and sound effects | yes | 83.0 | ok | 0 | music 1-7 and sound effects 1-7 played (audio produced, not listened to) |
-| boss-battles | Options > Boss Battles (state 26 menu, then the boss rush, state 33) | yes | 80.0 | ok | 0 | boss rush started at Whispy Woods (lives 00), 80 s |
+| Part | Seconds | Longest pause (s) |
+| --- | --- | --- |
+| Theater entry 0 | 45.9 | 1 |
+| Theater entry 1 | 40.9 | 1 |
+| Theater entry 2 | 28.9 | 1 |
+| Theater entry 3 | 17.8 | 1 |
+| Theater entry 4 | 32.5 | 1 |
+| Theater entry 5 | 24.9 | 1 |
+| Theater entry 6 | 27.8 | 2 |
+| Theater entry 7 | 19.8 | 1 |
+| Theater entry 8 | 22.3 | 1 |
+| Theater entry 9 | 52.2 | 1 |
+| Theater entry 10 | 39.6 | 1 |
+| Theater entry 11 | 30.7 | 1 |
+| Theater entry 12 | 33.2 | 1 |
+| Theater entry 13 | 47.1 | 1 |
+| Theater entry 14 | 53.3 | 6 |
+| Theater entry 15 | 41.1 | 1 |
+| Theater entry 16 | 110.8 | 1 |
+| Theater, all entries in a row (first 4 minutes) | 240 | 1 |
+| Ending after Miracle Matter, with credits | 158 | 1 |
+| Ending after Zero-Two, with credits | 151.7 | 1 |
 
-### Minigames
+## Not tested in this run
 
-| target | what | reached | s in target | verdict | longest gfx stall (s) | notes |
-|---|---|---|---|---|---|---|
-| minigame-hop | 100-Yard Hop (1 player) | yes | 54.0 | ok | 0 | 1 player and 3 COM, 54 s |
-| minigame-bump | Bumper Crop Bump (1 player) | yes | 54.0 | ok | 0 | 1 player and 3 COM, 54 s |
-| minigame-chase | Checkerboard Chase (1 player) | yes | 54.0 | ok | 0 | 1 player and 3 COM, 54 s |
+- Playing a stage from its start to its goal. The script does not get far, so most of each room is not visited.
+- Collecting crystal shards and combining abilities
+- Winning against a boss. The endings are started directly.
+- Co-op, online play, and minigames with more than one player
+- Mods, cheats, asset packs, ROM hacks and the Japanese version
+- Effects, path tracing, filters, widescreen and higher frame rates
+- Windows, macOS and real graphics cards
+- How the sound is heard. The script only checks that sound is made.
 
-### Theater
+[Status](../docs/status.md) lists the known issues.
 
-| target | what | reached | s in target | verdict | longest gfx stall (s) | notes |
-|---|---|---|---|---|---|---|
-| theater-00 | Theater entry 0 (cutscene 0), watched to the end | yes | 45.5 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-01 | Theater entry 1 (cutscene 1), watched to the end | yes | 40.6 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-02 | Theater entry 2 (cutscene 2), watched to the end | yes | 28.9 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-03 | Theater entry 3 (cutscene 3), watched to the end | yes | 17.6 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-04 | Theater entry 4 (cutscene 4), watched to the end | yes | 32.4 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-05 | Theater entry 5 (cutscene 5), watched to the end | yes | 24.7 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-06 | Theater entry 6 (cutscene 6), watched to the end | yes | 27.7 | ok | 1.0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-07 | Theater entry 7 (cutscene 7), watched to the end | yes | 19.6 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-08 | Theater entry 8 (cutscene 8), watched to the end | yes | 22.2 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-09 | Theater entry 9 (cutscene 9), watched to the end | yes | 51.9 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-10 | Theater entry 10 (cutscene 10), watched to the end | yes | 39.3 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-11 | Theater entry 11 (cutscene 11), watched to the end | yes | 30.5 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-12 | Theater entry 12 (cutscene 12), watched to the end | yes | 33.0 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-13 | Theater entry 13 (cutscene 17), watched to the end | yes | 46.7 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-14 | Theater entry 14 (cutscene 13), watched to the end | yes | 53.1 | ok | 4.0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-15 | Theater entry 15 (cutscene 18), watched to the end | yes | 40.9 | ok | 0 | red-curtain theater frame; back to the Theater menu at the end |
-| theater-16 | Theater entry 16 (cutscene 19), watched to the end | yes | 109.8 | ok | 0 | the sketch-style staff credits |
-| theater-all | Theater 'watch all' (state 34): the first cutscenes back to back (4 minutes) | yes | 240.0 | ok | 0 | first cutscenes back to back; ran for the 240 s the target allows |
+## Method
 
-### Endings
+The game starts with a save made by `recomp/tools/make_save.py`, in which file 1 is complete. A script presses the buttons
+and reads the game's variables to know where it is. Stages and rooms are entered with `HALBERD_WARP`. In stages, the
+script walks, jumps, floats and inhales, and fills Kirby's health every 4 seconds.
 
-| target | what | reached | s in target | verdict | longest gfx stall (s) | notes |
-|---|---|---|---|---|---|---|
-| ending-miracle | ending after Miracle Matter (game state 18, via HALBERD_WARP=state:18) | yes | 156.7 | ok | 0 | storybook ending, full staff credits, back to the logos |
-| ending-final | ending after the final boss with the credits (game state 19, via HALBERD_WARP=state:19) | yes | 151.1 | ok | 1.0 | storybook ending, full staff credits, back to the logos |
+| Result | Meaning |
+| --- | --- |
+| `ok` | HALBERD closes normally after the script. |
+| `crash` | HALBERD ends unexpectedly. |
+| `hang` | The picture stops for 30 seconds, or there is no output for 120 seconds. |
+| `exit-hang` | HALBERD does not close after the script. |
+| `nav-timeout` | The script does not reach the part. |
 
+## Run it
 
-### Every area of every stage (final build)
+Requirements: Linux, Python 3, Xvfb, ffmpeg, gdb and Mesa's lavapipe.
 
-Each area after a stage's first, entered with `HALBERD_WARP=<w>-<s>@<area>` and played for 20 s (`area-<w>-<s>-<area>` targets). A stage's first area is its `stage-` target above; Dark Star's area 2 is `stage-7-1-final`. Every stage's last area is its goal: Kirby lands in the picnic scene, the stage counts as cleared, and the game goes back to the planet map after about 10 s, which is why those areas show "planet map".
+1. [Build HALBERD](README.md#building).
+2. Set the path of your ROM and the folder for the results:
 
-| stage | areas entered | verdicts | reached | s in area (min-max) | left the stage early (area: why) | longest gfx stall (s) | notes |
-|---|---|---|---|---|---|---|---|
-| Pop Star 1 (1-1) | 1, 2, 3, 4 | 4 ok | 4/4 | 10.0-22.0 | 3: planet map; 4: planet map | 0.0 |  |
-| Pop Star 2 (1-2) | 1, 2, 3, 4, 5, 6 | 6 ok | 6/6 | 10.0-22.0 | 5: planet map; 6: planet map | 0.0 |  |
-| Pop Star 3 (1-3) | 1, 2, 3, 4, 5, 6, 7, 8, 9 | 9 ok | 9/9 | 10.0-22.0 | 9: planet map | 1.0 |  |
-| Rock Star 1 (2-1) | 1, 2, 3, 4, 5 | 5 ok | 5/5 | 10.0-22.0 | 3: game over; 5: planet map | 1.0 | area 3 is a quicksand room: Kirby, left standing at its entrance, sinks three times and the game ends (game behaviour) |
-| Rock Star 2 (2-2) | 1, 2, 3, 4, 5, 6 | 6 ok | 6/6 | 10.0-22.0 | 6: planet map | 0.0 |  |
-| Rock Star 3 (2-3) | 1, 2, 3, 4, 5, 6, 7, 8 | 8 ok | 8/8 | 10.0-22.0 | 8: planet map | 1.0 |  |
-| Rock Star 4 (2-4) | 1, 2, 3, 4, 5, 6, 7, 8 | 8 ok | 8/8 | 10.0-22.0 | 8: planet map | 1.0 | the dark floating rock of stage-2-4 again (judged correct) |
-| Aqua Star 1 (3-1) | 1, 2, 3, 4, 5, 6 | 6 ok | 6/6 | 10.0-22.0 | 6: planet map | 3.0 |  |
-| Aqua Star 2 (3-2) | 1, 2, 3, 4, 5, 6 | 6 ok | 6/6 | 10.0-22.0 | 6: planet map | 1.0 |  |
-| Aqua Star 3 (3-3) | 1, 2, 3, 4, 5, 6, 7 | 7 ok | 7/7 | 10.0-22.0 | 7: planet map | 1.0 |  |
-| Aqua Star 4 (3-4) | 1, 2, 3, 4, 5, 6 | 6 ok | 6/6 | 10.0-22.0 | 6: planet map | 1.0 |  |
-| Neo Star 1 (4-1) | 1, 2, 3, 4, 5, 6 | 6 ok | 6/6 | 10.0-22.0 | 6: planet map | 1.0 |  |
-| Neo Star 2 (4-2) | 1, 2, 3, 4, 5, 6, 7 | 7 ok | 7/7 | 10.0-22.0 | 7: planet map | 1.0 |  |
-| Neo Star 3 (4-3) | 1, 2, 3, 4, 5 | 5 ok | 5/5 | 10.0-22.0 | 5: planet map | 0.0 |  |
-| Neo Star 4 (4-4) | 1, 2, 3, 4, 5, 6, 7 | 7 ok | 7/7 | 10.0-22.0 | 7: planet map | 1.0 |  |
-| Shiver Star 1 (5-1) | 1, 2, 3, 4, 5, 6 | 6 ok | 6/6 | 10.0-22.0 | 6: planet map | 0.0 | area 2 shows only Kirby on a flat grey-blue screen, with no ground or scenery. mupen64plus (Glide64mk2, HLE RSP), sent into the same area by a GameShark-style RAM cheat, shows the same picture, so this is how the game draws that area, not a recompilation fault |
-| Shiver Star 2 (5-2) | 1, 2, 3, 4, 5, 6 | 6 ok | 6/6 | 10.0-22.0 | 6: planet map | 0.0 |  |
-| Shiver Star 3 (5-3) | 1, 2, 3, 4, 5, 6, 7, 8 | 8 ok | 8/8 | 10.0-22.0 | 8: planet map | 0.0 |  |
-| Shiver Star 4 (5-4) | 1, 2, 3, 4, 5, 6, 7 | 7 ok | 7/7 | 10.0-22.0 | 7: planet map | 0.0 |  |
-| Ripple Star 1 (6-1) | 1, 2, 3 | 3 ok | 3/3 | 10.0-22.0 | 3: planet map | 0.0 |  |
-| Ripple Star 2 (6-2) | 1, 2, 3, 4, 5, 6 | 6 ok | 6/6 | 10.0-22.0 | 5: planet map; 6: planet map | 0.0 |  |
-| Ripple Star 3 (6-3) | 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 | 11 ok | 11/11 | 10.0-22.0 | 11: planet map | 1.0 | area 10: a dark night sky shows above the walls when the camera tilts |
-| Dark Star 1 (7-1) | 1 | 1 ok | 1/1 | 22.0-22.0 | - | 0.0 | area 1 only; area 2 is stage-7-1-final |
+   ```sh
+   export KIRBY_ROM=/path/to/your/kirby64.z64
+   export COVERAGE_OUT=/tmp/halberd-coverage
+   ```
 
-### Main-run targets repeated on the final build
+3. Run the parts:
 
-| target | reached | s in target | verdict | longest gfx stall (s) |
-|---|---|---|---|---|
-| stage-1-1 | yes | 62.0 | ok | 0 |
-| stage-7-1-final | yes | 90.0 | ok | 0 |
-| attract | yes | 180.0 | ok | 0 |
-| worldmap | yes | 45.3 | ok | 0 |
-| theater-16 | yes | 109.8 | ok | 0 |
-| ending-final | yes | 151.0 | ok | 0 |
-| minigame-chase | yes | 54.0 | ok | 2.0 |
-| sound-test | yes | 83.0 | ok | 1.0 |
+   ```sh
+   recomp/tools/coverage/coverage.py list                 # names of all parts
+   recomp/tools/coverage/coverage.py run stage-6-4        # some parts
+   recomp/tools/coverage/coverage.py all                  # all parts except the rooms
+   recomp/tools/coverage/coverage.py run --group areas    # the rooms
+   ```
 
-## Findings
+One part takes 40 seconds to 5 minutes. All 205 take about 2.5 hours, or 50 minutes if you run three at a time with a
+different `COVERAGE_DISPLAY` for each.
 
-1. **Fixed since: `SDL_AUDIODRIVER=dummy` corrupted the heap (`src/audio.cpp`).**
-   The device is now opened without `SDL_AUDIO_ALLOW_SAMPLES_CHANGE`, so
-   SDL sizes its buffer for the period it actually uses; the CI renderer
-   test runs with `dummy` again. As found:
-   On the merged build every start with the dummy driver aborted before the
-   game ran (`Fatal glibc error: malloc.c:4376 ... assertion failed`, in
-   `check_stored_rom`; 3 of 3 runs). valgrind: SDL 2.30's audio thread
-   (`SDLAudioP2`) memsets 4096 bytes into a 3840-byte block allocated by
-   `SDL_OpenAudioDevice` from `halberd::audio_init`, i.e. a 512-frame period
-   into a 480-frame buffer (`want.samples = 480` with
-   `SDL_AUDIO_ALLOW_SAMPLES_CHANGE`; the dummy driver reports 512 frames).
-   The audio lane's own build has the same invalid writes under valgrind;
-   it just does not crash there. With the `disk` driver the period stays at
-   480 frames and valgrind shows no invalid write, so the harness uses
-   `disk`. Users with a real device are probably unaffected (not checked on
-   real hardware). The headless instructions (README "Testing") use `dummy`, so
-   anyone running them hits this. Fix in `audio.cpp` (e.g. ask for a
-   power-of-two period, or no `SDL_AUDIO_ALLOW_SAMPLES_CHANGE`).
-2. **Bounded since: the process could hang on exit (RT64 shutdown race).**
-   `arm_teardown_guard()` in `src/main.cpp` now ends the process with the
-   requested exit code if teardown is still running 10 s after the quit,
-   printing `[halberd] runtime teardown timed out`; the harness still
-   reports such a run as `exit-hang`. As found: 1 of the 61 main-run targets (worldmap) ran its whole
-   script, requested the quit, and never exited. gdb: the main thread waits in
-   `ultramodern::join_event_threads`, the gfx thread in
-   `RT64::Application::end` → `~RasterShaderCache` → `~CompilationThread`
-   joining an "RT64 Shader" thread blocked in `descQueueChanged.wait`.
-   `CompilationThread::~CompilationThread` clears `threadRunning` without
-   holding `descQueueMutex` before `notify_all`, so a thread that has just
-   evaluated the wait predicate misses the wakeup and waits forever. RT64 is
-   used unmodified, so the host has to bound the teardown: for example arm
-   `alarm()` in `arm_teardown_guard()` so `exit_after_teardown_failure` runs
-   after a few seconds. In the final-build run the same target exited cleanly;
-   none of the 152 final-build runs hung on exit. The harness reports this case as `exit-hang`.
-3. Not defects, but easy to mistake for one:
-   - The planet select has no way back to the file select
-     (`src/ovl4/ovl4_4.c` handles only the D-pad and A/START).
-   - Each time the file select loads the save, `saveVerify` also runs on
-     erased files whose checksum is valid and rewrites a few of their bytes
-     (percentage, clamped records, planet flags). The file still reads as
-     empty because its stage word stays 0x99999999. This is the game's own
-     code (`func_800B87E0`), not the recompilation.
-   - Several area targets end early, which is game behaviour: entering a
-     stage's last area plays the stage-clear dance and returns to the planet
-     map; Rock Star 1 area 3 is quicksand, and Kirby left standing there sinks
-     three times, so the game ends.
-   - Kirby 64 has no file copy. The file select offers Start, Options and
-     Delete (`src/ovl4/ovl4_3.c`).
-4. The storybook cutscene border, a known gfx issue before the merge,
-   draws correctly on the merged build: the opening, the endings and the
-   attract mode show the checkered frame.
+| Variable | Default | Value |
+| --- | --- | --- |
+| `KIRBY_ROM` | `baserom.us.z64` in the main folder | Path of the ROM |
+| `HALBERD_BIN` | `recomp/build/halberd-recomp` | Program to test |
+| `COVERAGE_OUT` | `/tmp/halberd-coverage` | Folder for logs, videos and pictures |
+| `COVERAGE_DISPLAY` | `:91` | Display for Xvfb |
 
-## Not covered
-
-- Clearing stages, collecting shards, ability combos, the true progression
-  from a new file: scripted play does not get far into a stage, so most of
-  each area beyond its entrance is unvisited. The areas group enters every
-  area of every stage at its entrance instead.
-- The final-boss fight is run for 90 s, not won; the endings are entered via
-  the state test aid rather than by winning.
-- Two- to four-player minigames (the menu was offered one player).
-- Pictures are checked against expectation, not against hardware or a
-  reference emulator (except where noted). Audio was produced but not
-  listened to. Only Mesa lavapipe was used, no hardware GPU.
-- Kirby 64 has no file copy: the file select offers Start, Options and
-  Delete only (`src/ovl4/ovl4_3.c`); Delete is covered.
+The results contain pictures of the game. Do not add them to the repository.
