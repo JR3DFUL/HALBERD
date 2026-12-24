@@ -67,7 +67,7 @@ uint32_t now_ms() { return static_cast<uint32_t>(std::chrono::duration_cast<std:
 
 // ---------------------------------------------------------------- packets
 
-enum class Type : uint8_t { Join = 1, Welcome, Refuse, Room, Ping, Pong, Part, Need, Go, Input, Bye, Colors, Want, Give, Visit, Players, Wait };
+enum class Type : uint8_t { Join = 1, Welcome, Refuse, Room, Ping, Pong, Part, Need, Go, Input, Bye, Colors, Want, Give, Visit, Players, Wait, Knock };
 
 struct Writer {
     Bytes data;
@@ -285,7 +285,7 @@ struct State {
     std::mutex mutex;
     std::vector<Knock> knocks;
     uint64_t seen_by = 0;  // the host, when its router did not open the port (stay_seen)
-    bool opened = false;   // it did, and is told when the room closes
+    bool opened = false;   // it did (a guest's too), and is told when this PC leaves
     std::vector<Waiting> waiting_room;
     Bytes late_pack;            // the game for who joins now
     Clock::time_point late_since{};
@@ -767,6 +767,8 @@ void take(const Address& from, const Bytes& data) {
             take_people(r);
             g.place = Place::Room;
             say("in the room");
+        } else if (type == Type::Knock && r.u16() == g.key && r.ok) {
+            g.links[0].address = from;  // (the host's router may have another port for each it sends to)
         }
         return;
     }
@@ -988,10 +990,10 @@ void go_there(Pack pack) {  // (locked)
             if (l.known) pack.set("at" + std::to_string(p), std::to_string(uint64_t(l.address.ip) << 16 | l.address.port));
         });
         pack.set("seen_by", std::to_string(g.seen_by));
-        pack.set("opened", g.opened ? "1" : "0");
     } else {
         pack.set("own_port", std::to_string(g_socket->port()));
     }
+    pack.set("opened", g.opened ? "1" : "0");
     for (int i = 0; i < kPeople; i++) {  // (for those who join later)
         const std::string number = std::to_string(i);
         pack.set("own_color" + number, std::to_string(g.colors[i].color));
@@ -1101,7 +1103,11 @@ void turn() {  // (locked) every few milliseconds
             for_links([&](int, Link& l) { in = in || (l.known && l.address == k.address); });
             return in || Clock::now() > k.until;
         });
-        for (const Knock& k : g.knocks) g_socket->send(k.address, {0});  // (what it says does not matter)
+        for (const Knock& k : g.knocks) {
+            Writer w(Type::Knock, g.token, g.me);
+            w.u16(g.key);
+            g_socket->send(k.address, w.data);
+        }
     }
     if (static Clock::time_point last{}; g.host && g.seen_by != 0 && ms_since(last) > 15000) {
         last = Clock::now();
@@ -1257,18 +1263,19 @@ void run(bool open) {
                 if (g.late_pack.size() > kPartSize * kMostParts) g.late_pack.clear();
             }
         }
-        // A host that does not answer: this PC's own code, for it to let this one in.
+        // A host that does not answer: this PC's own code, for it to let this one in
+        // (or for it to get through to this one, if this one's router opens the port).
         bool ask = false;
         {
             std::lock_guard lock{g.mutex};
             ask = g.place == Place::Joining && !g.waits && !asked && ms_since(g.since) > 4000;
         }
-        if (Address own; ask) {
+        if (ask) {
             asked = true;
-            if (seen_as(*g_socket, own) && public_ip(own.ip)) {
-                std::lock_guard lock{g.mutex};
-                if (g.place == Place::Joining && !g.waits) g.own_code = make_code(own, g.key);
-            }
+            const Way way = open_way(*g_socket);
+            std::lock_guard lock{g.mutex};
+            g.opened = way.opened;
+            if (public_ip(way.address.ip) && g.place == Place::Joining && !g.waits) g.own_code = make_code(way.address, g.key);
         }
         std::lock_guard lock{g.mutex};
         turn();
@@ -1295,7 +1302,7 @@ void stop(bool say_bye) {
             for_links([&](int, Link& l) { if (l.known) g_socket->send(l.address, Writer(Type::Bye, g.token, g.me).data); });
         }
     }
-    const uint16_t open = say_bye && g.host && g.opened ? g_socket->port() : 0;
+    const uint16_t open = say_bye && g.opened ? g_socket->port() : 0;
     g_socket.reset();
     lock.unlock();
     if (open != 0) close_way(open);  // (asks the router: may take seconds)
@@ -1609,9 +1616,9 @@ void session_begin() {
         g.colors[i].color_line = clean_color(s.pack.get("own_color_line" + n), 100);
     }
     const uint16_t port = static_cast<uint16_t>(number("port"));
+    g.opened = number("opened") != 0;
     if (s.host) {
         g.seen_by = number("seen_by");
-        g.opened = number("opened") != 0;
         for (int p = 1; p < kSeats; p++) {
             const uint64_t at = number(("at" + std::to_string(p)).c_str());
             if (at != 0) g.knocks.push_back({{static_cast<uint32_t>(at >> 16), static_cast<uint16_t>(at)}, Clock::now() + std::chrono::minutes(5)});
