@@ -3,7 +3,7 @@
 //
 // halberd-recomp: what path tracing cannot tell from what the game draws
 // (which textures give off light, which are water, how a level looks), from
-// lighting.toml files (lighting.cpp, docs/lighting.md).
+// lighting.toml files (lighting.cpp, docs/modder/lighting.md).
 
 #pragma once
 

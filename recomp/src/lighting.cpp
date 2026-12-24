@@ -1,7 +1,7 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: lighting.toml files (docs/lighting.md): what path tracing
+// halberd-recomp: lighting.toml files (docs/modder/lighting.md): what path tracing
 // is told about textures, models and levels. HALBERD's own (recomp/
 // lighting.toml, built into the program) comes first. Over it go the mods'
 // that are on, a ROM hack's first, then the asset packs', each from the
