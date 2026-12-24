@@ -358,13 +358,59 @@ uint32_t file_size(uint8_t* rdram, uint32_t id, halberd::rom_files::Kind kind) {
 }
 bool file_there(uint8_t* rdram, uint32_t id, halberd::rom_files::Kind kind) { return file_size(rdram, id, kind) != 0; }
 
+// Whether an animation (a number from another PC) is one for this model. The
+// file: where its list is, 1: of materials, how many words of it are addresses,
+// and which. The list has one for each part of the model or 0, of materials that
+// of a list with one for each of the part's. The game reads on whatever is there.
+bool anim_fits(uint8_t* rdram, uint32_t gobj, uint32_t anim) {
+    const std::span<const uint8_t> rom = recomp::get_rom();
+    const uint32_t size = file_size(rdram, anim, halberd::rom_files::kAnimations), header = word(rdram, halberd::rom_files::kTable + 4 * (anim >> 16));
+    if (size < 12) return false;
+    const uint32_t from = word(rdram, word(rdram, header + 8 * halberd::rom_files::kAnimations) + 4 * (anim & 0xFFFF)) + word(rdram, header + 8 * halberd::rom_files::kAnimations + 4);
+    if (from >= rom.size() || size > rom.size() - from) return false;
+    const auto at = [&](uint32_t o) { return o <= size - 4 ? halberd::rom_files::be32(rom, from + o) : ~0u; };
+    const uint32_t list = at(0), addresses = at(8);
+    const bool of_materials = at(4) != 0;
+    if (addresses > size / 4 || list > size) return false;
+    const auto good = [&](uint32_t o) {
+        if (o > size - 4) return false;
+        if (at(o) == 0) return true;
+        for (uint32_t k = 0; k < addresses; k++) {
+            if (at(12 + 4 * k) == o) return at(o) < size;
+        }
+        return false;
+    };
+    constexpr uint32_t kMaterials = 0x80;
+    std::vector<uint32_t> parts{word(rdram, gobj + kGObjDObj)};
+    for (uint32_t i = 0; !parts.empty(); ) {
+        const uint32_t d = parts.back();
+        parts.pop_back();
+        if (d == 0 || !halberd::game_ram(d)) continue;
+        if (i >= 256 || !good(list + 4 * i)) return false;
+        if (const uint32_t inner = at(list + 4 * i); of_materials && inner != 0) {
+            uint32_t j = 0;
+            for (uint32_t m = word(rdram, d + kMaterials); m != 0 && halberd::game_ram(m); m = word(rdram, m), j++) {
+                if (j >= 64 || !good(inner + 4 * j)) return false;
+            }
+        }
+        i++;
+        parts.push_back(word(rdram, d + kDObjNext));
+        parts.push_back(word(rdram, d + kDObjFirstChild));
+    }
+    return true;
+}
 void stand_anims(uint8_t* rdram, const recomp_context* ctx, const Stand& st) {
     constexpr uint32_t kLeft = 0x4000;  // for the game's own
     for (uint32_t k = 0; k < st.is.of.anim_count; k++) {
         const auto [anim, time] = st.is.of.anims[k];
         if (const float from = std::bit_cast<float>(time); !(from >= 0.0f && from < 10000.0f)) continue;  // (the game reads on until it is there)
         const uint32_t size = file_size(rdram, anim, halberd::rom_files::kAnimations);
-        if (size != 0 && pool_room(rdram, 2) >= size + 0x20 + kLeft) call(rdram, ctx, g_anim_set, anim, time);
+        if (size == 0 || pool_room(rdram, 2) < size + 0x20 + kLeft) continue;
+        if (!anim_fits(rdram, word(rdram, kOmCurrentObj), anim)) {
+            if (g_trace) fprintf(stdout, "[halberd] co-op trace: shows: %X is no animation of %X\n", anim, st.is.of.model), fflush(stdout);
+            continue;
+        }
+        call(rdram, ctx, g_anim_set, anim, time);
     }
 }
 
