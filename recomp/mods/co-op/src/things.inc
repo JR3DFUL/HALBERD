@@ -19,8 +19,8 @@
 //   - items: gone for everyone. Stars and crystals count for everyone, food
 //     and lives for who took them.
 // What a large guarder's room sends in beside it (helper_of) counts as entries
-// after the list's. Not what else enemies and bosses throw and call: that is
-// each PC's own.
+// after the list's. What else enemies and bosses throw and call is each PC's own,
+// and the same because they are in step ("steps").
 
 constexpr uint32_t kListed = 64;                    // entries of a room the game keeps flags for
 constexpr uint32_t kThings = kListed + 8;           // and a guarder's helpers, by row
@@ -92,7 +92,7 @@ int g_things_wait = 0;  // a room others are in: nothing comes until they said w
 bool g_things_come = false;  // the wait is over: next time the game looks (not while it is paused), all of it is new in the picture
 bool g_fight_waits = false;  // and nobody to fight until those on their way are here: else he is ahead for as long as he lives
 
-enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut, kSayKiss, kSayBack, kSayPower, kSayTakeStar, kSayOpens, kSayShow, kSayPuffs, kSayBreak, kSayBroken };
+enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut, kSayKiss, kSayBack, kSayPower, kSayTakeStar, kSayOpens, kSayShow, kSayPuffs, kSayBreak, kSayBroken, kSaySteps, kSayKept };
 
 struct Bytes {  // a message
     std::vector<uint8_t> data;
@@ -158,8 +158,14 @@ constexpr uint32_t kSoftSeed = 0x8003E320;    // mathDetRNGSeed, u16: where in i
 struct Seed {
     uint32_t gobj = 0, now = 0, made = 0;
     uint16_t soft = 0;
+    operator Luck::Numbers() const { return {now, soft}; }
+    void take(const Luck::Numbers& n) {
+        if (now != 0 && n.hard != 0) now = n.hard, soft = n.soft & 0x3FF;
+    }
 };
 std::array<Seed, kSlots> g_seeds;
+Seed& luck_of(uint32_t slot) { return g_seeds[slot < kSlots ? slot : 0]; }
+int step_leader(uint32_t i);  // ("in step")
 
 uint32_t mix(uint32_t a, uint32_t b) {
     uint32_t h = (a ^ b * 0x9E3779B1u) * 0x85EBCA6Bu;
@@ -214,6 +220,7 @@ void things_say(const char* what, uint32_t i, const char* more = "") {
 void around_off_screen(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     original(rdram, ctx);
     if (!things_on(rdram)) return;
+    if (g_step_round) return void(ctx->r2 = 0);
     const uint32_t slot = current_slot(rdram), i = thing_of(rdram, slot);
     if (i >= kThings || g_things[i].slot != slot) return;
     Thing& t = g_things[i];
@@ -409,7 +416,9 @@ void things_hear(uint8_t* rdram, const recomp_context* ctx, uint8_t what, Reads&
     const uint8_t bits = static_cast<uint8_t>(in.u8());
     const bool down = (bits & 1) != 0;
     // (A fight may have several bars. One that is further on there is beaten there.)
-    const int8_t ahead = static_cast<int8_t>(in.u8() - g_boss_bars);
+    const uint8_t bars = static_cast<uint8_t>(in.u8());
+    const int8_t ahead = static_cast<int8_t>(bars - g_boss_bars);
+    if (in.ok) g_bars_of[pc] = bars;
     if (const uint16_t fight = static_cast<uint16_t>(in.u16()); in.ok && fight != g_fight_of[pc]) {
         g_fight_of[pc] = fight;
         g_boss_applied[pc] = 0.0f, g_elements_applied[pc] = {};
@@ -452,8 +461,9 @@ void things_hear(uint8_t* rdram, const recomp_context* ctx, uint8_t what, Reads&
         if (i < kListed) of.here |= uint64_t(1) << i;
         Thing& t = g_things[i];
         const bool pulls = (how & 1) != 0;
-        // (Who pulls it in leads, else the first PC that has it.)
-        if (t.fresh > 0 && t.leader != pc && t.leader >= 0 && (t.leader_pulls || (!pulls && t.leader < pc))) continue;
+        // (Who pulls it in leads, else the PC that has it longest ("in step"), of what is no enemy the first.)
+        const int first = step_leader(i);
+        if (t.fresh > 0 && t.leader != pc && t.leader >= 0 && (t.leader_pulls || (!pulls && (first >= 0 ? first != pc : t.leader < pc)))) continue;
         t.leader = pc, t.leader_pulls = pulls, t.fresh = 20;
         for (int k = 0; k < 3; k++) t.pos[k] = pos[k];
         t.node = node, t.along = along, t.facing = facing, t.angle = angle;
@@ -615,7 +625,8 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
             }
             continue;
         }
-        const bool led = any && t.leader >= 0 && t.fresh > 0 && !t.dead && (t.leader_pulls || t.leader < me);
+        const bool enemy = t.slot != 0 && enemy_job(word(rdram, kJobKind + 4 * t.slot));
+        const bool led = any && t.leader >= 0 && t.fresh > 0 && !t.dead && (t.leader_pulls || (enemy ? step_leader(i) == t.leader : t.leader < me));
         if (!led || t.pulled || t.old) continue;
         if (t.slot != 0) {
             const uint32_t job = word(rdram, kJobKind + 4 * t.slot);

@@ -219,6 +219,9 @@ namespace halberd {
     // out to the widened sides (in the game's list, as fix_bg_copy).
     void menu_widescreen(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
 
+    // game_code.cpp: whether a function of the game begins there in what is loaded now.
+    bool game_function_here(const uint8_t* rdram, uint32_t vram);
+
     // list_guard.cpp: whether a list leads back into itself (RT64 would follow it until memory is out).
     bool list_never_ends(const uint8_t* rdram, uint32_t dl_address);
     void write_memory(const uint8_t* rdram);  // (HALBERD_LIST_DUMP: the game's memory to a file, once)

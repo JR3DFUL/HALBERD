@@ -87,7 +87,7 @@ Esc > Controls has a page for each of the four players: keyboard or controller, 
   [make a pack](recomp/README.md#asset-packs) from.
 - **Cheats:** infinite health, lives and flight, any power, all stages and more; or paste
   GameShark codes for the USA version in Esc > Add-Ons.
-- **Online (experimental):** Co-Op over the internet with a room code. See [below](#online-experimental).
+- **Online (highly experimental):** Co-Op over the internet with a room code. See [below](#online-highly-experimental).
 - **Audio and controls:** volume; keyboard and controller switched on for each player, button remapping
   with pictures of the keys and of Xbox, PlayStation and Switch buttons, stick deadzone, rumble.
 - **General:** portable mode, and an option to pause the game while the menu is open.
@@ -126,7 +126,11 @@ Enable it in Esc > Add-Ons > Mods.
 Known issues: little testing with more than two controllers, and some boss and helper scenes were
 only partly tested.
 
-## Online (experimental)
+## Online (highly experimental)
+
+> [!WARNING]
+> Online is highly experimental, and has had little testing outside one PC. Expect bugs, players out of
+> step and lost connections. To report one, include the level, what happened, and `halberd.log` of every PC.
 
 Play over the internet, with players on one PC and on others in any mix. Everyone needs the same
 version of HALBERD and their own ROM.
@@ -148,8 +152,8 @@ version of HALBERD and their own ROM.
   - *Free Roam*: everyone can go anywhere.
 - Players in the same room share its enemies, items, bosses, breakable blocks and moving platforms, and
   can hit, inhale and ride each other.
-  With *Own*, each PC moves bosses by itself: they do the same on every PC, but can be a moment apart,
-  and further for someone who joins in the middle of a fight.
+  With *Own*, enemies and bosses do the same on every PC, and go for players on any of them. They can
+  be a moment apart.
 - Boss Battles work with both. With *Own*, everyone starts them on their own PC and fights the same boss
   together. The bonus games for four are for *Shared*.
 - The host can change Player Bounds, mods, their options and cheats while playing; they change for everyone.

@@ -35,7 +35,7 @@ constexpr int kRepickFrames = 240, kRepickSpread = 180;  // a boss chooses again
 constexpr int kLookFrames = 15;       // how often another enemy looks who is nearest
 constexpr float kMuchNearer = 0.65f;  // of how far off the one it goes for is
 constexpr uint32_t kCaught = 0x800E8760; // D_800E8760, per slot: caught by an enemy (until func_8016BD24_ovl3)
-constexpr uint32_t kNoSlot = 0xFFFFFFFF;
+constexpr uint32_t kNoSlot = 0xFFFFFFFF, kElsewhere = 0xFFFFFFFE;
 constexpr int kPartnersMost = kPlayers - 1;
 // (for the trace) D_800E7730 (u8) and D_800E77A0 (u16): an entity's bank and
 // kind; D_800E6A10: which way along its path it faces; gEntitiesAngleYArray.
@@ -65,7 +65,8 @@ const int g_target_test = [] {
 // An enemy's call running as a partner's.
 struct View {
     bool on = false;
-    uint32_t partner = 0;
+    uint32_t partner = 0;      // kElsewhere: a Kirby of another PC, at `there` ("in step")
+    std::array<uint32_t, 11> there{}, saved{};
     uint32_t lead_gobj = 0, partner_gobj = 0;
     std::thread::id thread;  // the game thread that took it (thread_ended)
 } g_view;
@@ -173,6 +174,11 @@ uint32_t nearest_kirby(uint8_t* rdram, uint32_t slot) {
 
 // The Kirby an enemy goes for (slot 0 or a partner's), chosen on its first run.
 bool holds_kirby(uint8_t* rdram, uint32_t slot);  // ("caught")
+const halberd::visitors::Other* step_aim(uint8_t* rdram, uint32_t slot, int& place);  // ("in step")
+bool step_waits(uint8_t* rdram, uint32_t gobj);
+void step_anew(uint32_t slot);
+extern bool g_step_round, g_step_quiet;
+extern recomp_func_t *g_run_update, *g_run_process;
 uint32_t enemy_target(uint8_t* rdram, uint32_t slot, uint32_t gobj, int depth) {
     Target& t = g_targets[slot];
     if (t.gobj == gobj && holds_kirby(rdram, slot)) return t.holds;  // the one it holds
@@ -198,6 +204,16 @@ uint32_t enemy_target(uint8_t* rdram, uint32_t slot, uint32_t gobj, int depth) {
     if (takes_anyone(rdram, slot)) {
         t.kirby = nearest_kirby(rdram, slot);
         return t.kirby;
+    }
+    if (int place = -1; step_aim(rdram, slot, place) == nullptr && place >= 0) {  // (the same on every PC)
+        uint32_t partners[kPartnersMost];
+        const int n = target_partners(rdram, partners);
+        const uint32_t to = kSlotOf[place];
+        if (place == 0 || std::find(partners, partners + n, to) != partners + n) {
+            t.chosen = true;
+            if (std::exchange(t.kirby, to) != to) trace_target(rdram, slot, "goes, as on every PC, for");
+            return to;
+        }
     }
     if (t.maker != kNoSlot) {
         if (depth < 4 && word(rdram, kGObjOf + 4 * t.maker) == t.maker_gobj) {
@@ -245,8 +261,16 @@ uint32_t runs_as(uint8_t* rdram, uint32_t gobj) {
 
 // Slot 0 and a partner trade places (the per-object arrays, the player
 // globals, the two GObjs' objIds), and back.
+// (One of another PC: only where he is, on the path as well, is in slot 0 meanwhile.)
+constexpr uint32_t kThereAt[] = {kPosX, kPosY, kPosZ, kCurPosX, kCurPosY, kCurPosZ, kRailNode, 0x800E6150, kRailProgress, 0x800E6D90, kFacing};
 void view_enter(uint8_t* rdram, uint32_t partner) {
     g_view.partner = partner;
+    if (partner == kElsewhere) {
+        for (size_t k = 0; k < g_view.saved.size(); k++) g_view.saved[k] = std::exchange(word(rdram, kThereAt[k]), g_view.there[k]);
+        g_view.on = true;
+        g_view.thread = std::this_thread::get_id();
+        return;
+    }
     g_view.lead_gobj = word(rdram, kGObjOf);
     g_view.partner_gobj = word(rdram, kGObjOf + 4 * partner);
     swap_slots(rdram, 0, partner);
@@ -258,6 +282,11 @@ void view_enter(uint8_t* rdram, uint32_t partner) {
 }
 
 void view_leave(uint8_t* rdram) {
+    if (g_view.partner == kElsewhere) {
+        for (size_t k = 0; k < g_view.saved.size(); k++) word(rdram, kThereAt[k]) = g_view.saved[k];
+        g_view.on = false;
+        return;
+    }
     swap_globals(rdram, g.k[partner_of_slot(g_view.partner)]);
     swap_slots(rdram, 0, g_view.partner);
     word(rdram, g_view.partner_gobj + kGObjObjId) = g_view.partner;
@@ -265,8 +294,31 @@ void view_leave(uint8_t* rdram) {
     g_view.on = false;
 }
 
+// Whether it goes for a Kirby of another PC (then g_view.there is where).
+bool aims_elsewhere(uint8_t* rdram, uint32_t gobj) {
+    if (g.swapped || g_view.on || gobj == 0 || !halberd::online::own_games()) return false;
+    const uint32_t slot = word(rdram, gobj + kGObjObjId);
+    if (slot == 0 || slot >= kSlots || word(rdram, kGObjOf + 4 * slot) != gobj || !enemy_job(word(rdram, kJobKind + 4 * slot))) return false;
+    int place = -1;
+    const halberd::visitors::Other* o = step_aim(rdram, slot, place);
+    if (o == nullptr || kirbys(rdram, slot) || takes_anyone(rdram, slot) || holds_kirby(rdram, slot)) return false;
+    if (word(rdram, kJobKind + 4 * slot) != kEnemyJobFirst && boss_room(rdram) && !boss_fight(rdram)) return false;
+    for (int k = 0; k < 3; k++) g_view.there[k] = g_view.there[3 + k] = float_bits(o->pos[k]);
+    const bool walks = node_ok(rdram, o->info[1]);
+    g_view.there[6] = g_view.there[7] = walks ? o->info[1] : word(rdram, kRailNode);
+    g_view.there[8] = g_view.there[9] = walks ? o->info[2] : word(rdram, kRailProgress);
+    g_view.there[10] = float_bits((o->info[0] & 16) != 0 ? -1.0f : 1.0f);  // (kInfoLeft)
+    return true;
+}
+
 // An object's update or process: an enemy going for a partner as above.
 void run_enemy(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj) {
+    if (aims_elsewhere(rdram, gobj)) {
+        view_enter(rdram, kElsewhere);
+        original(rdram, ctx);
+        if (g_view.on) view_leave(rdram);
+        return;
+    }
     const uint32_t partner = runs_as(rdram, gobj);
     if (partner == 0 || word(rdram, kGObjOf) == 0 || word(rdram, kGObjOf + 4 * partner) == 0) {
         original(rdram, ctx);
@@ -816,6 +868,7 @@ struct BossShared {
 BossShared g_boss_shared;
 std::array<float, halberd::online::kSeats> g_boss_theirs{}, g_boss_applied{};  // by PC, as it says; as taken off here
 std::array<bool, halberd::online::kSeats> g_boss_down{};
+std::array<uint8_t, halberd::online::kSeats> g_bars_of{};  // (their g_boss_bars)
 // Which fight what a PC says is of: another number each time its count begins
 // anew. As long as it is the same, nothing of it is taken off twice, also not
 // after it was not heard of for a while, or if an older message comes late.
@@ -1757,6 +1810,10 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
 // returns (the next object or process in its list), which it walks on
 // with; a call left out returns it.
 struct Luck {  // the same random numbers for it on every PC ("things")
+    struct Numbers {
+        uint32_t hard = 0;
+        uint16_t soft = 0;
+    };
     Luck(uint8_t* mem, uint32_t gobj);
     ~Luck();
     uint8_t* rdram;
@@ -1766,7 +1823,7 @@ struct Luck {  // the same random numbers for it on every PC ("things")
 void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj, uint32_t next) {
     const Luck luck(rdram, gobj);
     auto skip = [&] { ctx->r2 = static_cast<gpr>(static_cast<int32_t>(next)); };
-    if (g.stutter > 0 || smooch_holds(gobj) || far_holds(gobj)) {  // the moment's freeze when a Kirby goes down; a kiss (smooch)
+    if (g.stutter > 0 || smooch_holds(gobj) || far_holds(gobj) || step_waits(rdram, gobj)) {  // (step_waits: "in step") the moment's freeze when a Kirby goes down; a kiss (smooch)
         skip();
         return;
     }
@@ -1841,7 +1898,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
             colour_slot(rdram, slot, false, lead);
         }
     };
-    if (g.swapped || gobj == 0 || (!any_active() && lead == 0)) {
+    if (g.swapped || gobj == 0 || (!any_active() && lead == 0 && !halberd::online::own_games())) {
         original(rdram, ctx);
         if (g.swapped || gobj == 0) return;
         if (const uint32_t slot = word(rdram, gobj + kGObjObjId); slot < kSlots) lead_colours(slot);
@@ -1867,12 +1924,14 @@ bool moving_piece(uint8_t* rdram, uint32_t gobj, uint32_t& slot);  // ("moving p
 void piece_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj, uint32_t slot, uint32_t proc);
 
 void around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    g_run_update = original;
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     if (uint32_t slot = 0; moving_piece(rdram, gobj, slot)) return piece_run(rdram, ctx, original, gobj, slot, 0);
     run_object(rdram, ctx, original, gobj, gobj != 0 ? word(rdram, gobj + 4) : 0);  // GObj.next
 }
 
 void around_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    g_run_process = original;
     const uint32_t proc = static_cast<uint32_t>(ctx->r4);
     const uint32_t gobj = proc != 0 ? word(rdram, proc + kProcGObj) : 0;
     if (ride_process(rdram, ctx, proc, gobj)) {  // a rider in the Dedede ride's pose ("ride")

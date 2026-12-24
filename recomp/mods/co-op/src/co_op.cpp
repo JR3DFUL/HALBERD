@@ -235,6 +235,7 @@ constexpr uint32_t kModelSpecOf = 0x800E02D0;  // D_800E02D0, per slot: the mode
 #include "enemies.inc"
 #include "things.inc"
 #include "others.inc"
+#include "steps.inc"
 #include "goal.inc"
 #include "scenes.inc"
 #include "spots.inc"
@@ -441,6 +442,10 @@ const halberd::AddNativeMod g_mod{{
         {"alCSPSetVol", around_seq_volume},
         {"curObjSleepForever", around_sleep_forever},
         {"func_800B1E08", around_hold_process},  // an object's process held or let go (by its slot)
+        {"assign_new_process_entry", around_new_process},  // what an object does starts over (Online: "in step")
+        {"utilFuncTableJump", around_table_jump},
+        {"func_801A0D50_ovl7", around_loop_told},
+        {"play_sound", around_sound},
         {"func_80110150", around_touch},  // an object's checks against the players' hit lists (enemies, power stars)
         {"func_80110B00", around_contact},
         {"func_80110FD4", around_contact},

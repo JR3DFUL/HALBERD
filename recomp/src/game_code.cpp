@@ -332,6 +332,10 @@ constexpr Wrap kWraps[] = {
     {"func_80158E98_ovl4", nullptr, around_planet_move},  // the planet select: on to another planet
 };
 
+// Where the game's functions are, by address: in the ROM, how many words (several
+// overlays may be loaded at one address).
+std::unordered_map<uint32_t, std::vector<std::pair<uint32_t, uint32_t>>> g_function_starts;
+
 // Game functions the hook functions call, resolved when the code is built.
 recomp_func_t* g_func_80020EB4 = nullptr;  // audio busy query
 recomp_func_t* g_func_80020BB8 = nullptr;  // BGM playing query
@@ -1910,6 +1914,9 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
         return it != context.functions_by_vram.end() && it->second.size() == 1 ? code->functions[it->second[0]]
                                                                                 : nullptr;
     };
+    for (const N64Recomp::Function& f : context.functions) {
+        if (f.rom != 0 && !f.words.empty()) g_function_starts[f.vram].emplace_back(f.rom, static_cast<uint32_t>(f.words.size()));
+    }
     g_func_80020EB4 = only_func_at(0x80020EB4);
     g_func_80020BB8 = only_func_at(0x80020BB8);
     g_func_800A2C80 = only_func_at(0x800A2C80);
@@ -2149,4 +2156,21 @@ recomp_func_t* halberd::game_code_entrypoint() {
 
 int32_t halberd::game_code_entrypoint_address() {
     return g_built.entrypoint_address;
+}
+
+// Whether a function of the game begins at `vram` in what is loaded now (an
+// address from another PC, before the game calls it).
+bool halberd::game_function_here(const uint8_t* rdram, uint32_t vram) {
+    const auto it = g_function_starts.find(vram);
+    if (it == g_function_starts.end()) return false;
+    const std::span<const uint8_t> rom = recomp::get_rom();
+    return std::any_of(it->second.begin(), it->second.end(), [&](const auto& at) {
+        const auto [from, words] = at;
+        const uint32_t bytes = 4 * std::min(words, 8u);
+        if (from + bytes > rom.size() || (vram & 0x00FFFFFF) + bytes > 0x00800000) return false;
+        for (uint32_t k = 0; k < bytes; k++) {
+            if (rdram[((vram & 0x00FFFFFF) + k) ^ 3] != rom[from + k]) return false;
+        }
+        return true;
+    });
 }

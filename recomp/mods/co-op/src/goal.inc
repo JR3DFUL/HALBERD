@@ -613,6 +613,10 @@ void around_hold_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* ori
 void contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 void around_contact(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (!things_on(rdram)) return contact(rdram, ctx, original);
+    if (g_step_round) {  // (a run more: nothing touches anybody)
+        for (uint32_t k = 0, o = static_cast<uint32_t>(ctx->r4); k < 0x1C && halberd::game_ram(o); k += 4) word(rdram, o + k) = 0;
+        return void(ctx->r2 = 0);
+    }
     if (thing_hit(rdram, ctx)) {  // ("things")
         if (g_view.on) view_leave(rdram);
         return;
