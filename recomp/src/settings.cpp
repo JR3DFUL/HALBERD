@@ -189,7 +189,7 @@ packs = []
 [cheats]
 # Cheats from the "cheats" folder next to this file: one .toml file per
 # cheat, listed here by file name: on (true) or off (false). The format is
-# in README.md, "Cheats"; the menu's Add-Ons page adds them.
+# in docs/modding.md, "Cheats"; the menu's Add-Ons page adds them.
 
 [cheat_values]
 # The value picked for a cheat that has one to pick.

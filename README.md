@@ -41,6 +41,9 @@
 
 Or download it from the [Releases page](https://github.com/JR3DFUL/HALBERD/releases/latest).
 
+The [player guide](docs/guide.md) covers installing, settings and problems, and the [modding
+guide](docs/modding.md) covers making asset packs, cheats, ROM hacks and mods.
+
 ## Getting started
 
 Start HALBERD and select your ROM. Only the USA version is supported, as a `.z64`, `.v64` or `.n64`
@@ -80,11 +83,11 @@ Esc > Controls has a page for each of the four players: keyboard or controller, 
 - **Japanese version:** its title, text, HUD and rice ball in the USA game, from your own
   Japanese ROM (Esc > Add-Ons > Asset Packs).
 - **Mods:** Back to Main Menu, Boss Battles Mode Extended, Co-Op, Crystal Tracker, Kirby Colors and
-  Kirby Tweaks are included; add others to the `mods` folder ([making one](docs/mod-template)).
+  Kirby Tweaks are included; add others to the `mods` folder ([making one](docs/modding.md#mods-with-code)).
 - **ROM hacks:** put a `.bps` patch for the USA version in the `romhacks` folder. Each has its own save.
 - **Asset packs:** textures, pictures, models, music, sounds, and lighting for path tracing; switch
   them on and put them in order in Esc > Add-Ons. **Dump Assets** there saves the game's own, to
-  [make a pack](recomp/README.md#asset-packs) from.
+  [make a pack](docs/modding.md#asset-packs) from.
 - **Cheats:** infinite health, lives and flight, any power, all stages and more; or paste
   GameShark codes for the USA version in Esc > Add-Ons.
 - **Online (highly experimental):** Co-Op over the internet with a room code. See [below](#online-highly-experimental).
