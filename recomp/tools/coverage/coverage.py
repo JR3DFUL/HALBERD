@@ -183,7 +183,7 @@ def run_target(name, out_root, binary, rom, display, keep_video=True):
     env.update({
         "DISPLAY": display,
         # SDL's "disk" driver: it exercises the real 480-frame callback path
-        # (dummy once crashed here, COVERAGE.md finding 1, since fixed). The
+        # (dummy once crashed here, since fixed). The
         # disk file is deleted after the run unless COVERAGE_KEEP_AUDIO is set.
         "SDL_AUDIODRIVER": env.get("SDL_AUDIODRIVER", "disk"),
         "SDL_DISKAUDIOFILE": env.get("SDL_DISKAUDIOFILE", os.path.join(out, "audio-f32le-48k.raw")),
