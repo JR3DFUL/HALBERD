@@ -848,6 +848,13 @@ bool goes_there(int pc) {
     std::lock_guard lock(g_mutex);
     return pc != online::session_me() && pc >= 0 && pc < kPcs && since(g_pcs[pc].heard) < 3.0 && same_room(g_own, g_pcs[pc].place);
 }
+bool comes_along(int pc) {
+    if (online::session_share() != online::Share::Room) return false;
+    std::lock_guard lock(g_mutex);
+    if (pc == online::session_me() || pc < 0 || pc >= kPcs || since(g_pcs[pc].heard) >= 3.0) return false;
+    const Place& there = g_pcs[pc].place;
+    return !same_room(g_own, there) && (there.state == kInLevel || there.state == kStages || there.state == kPlanets);
+}
 int room_owner() {
     std::lock_guard lock(g_mutex);
     const int me = online::session_me();

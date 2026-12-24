@@ -88,6 +88,7 @@ void piece_hit(uint32_t slot, uint8_t result, float damage) {
 size_t pieces_waiting(uint32_t slot) { return slot < kSlots ? g_piece_hits[slot].size() : 0; }
 uint32_t g_things_room = ~0u;
 int g_things_wait = 0;  // a room others are in: nothing comes until they said what is there
+bool g_fight_waits = false;  // and nobody to fight until those on their way are here: else he is ahead for as long as he lives
 
 enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut, kSayKiss, kSayBack, kSayPower, kSayTakeStar, kSayOpens, kSayShow, kSayPuffs, kSayBreak, kSayBroken };
 
@@ -490,6 +491,24 @@ void thing_moves_over(uint8_t* rdram, Thing& t) {
     }
 }
 
+// A boss's room, or one of guarders (its own object is in the list: kind 8).
+// Not Pix's (2-5): he goes up with the room's lift, which is on its way at once.
+bool fight_room(uint8_t* rdram) {
+    if (word(rdram, 0x800BE500) == 1 && word(rdram, 0x800BE504) == 4) return false;
+    if (boss_room(rdram)) return true;
+    for (uint32_t i = 0, n = thing_count(rdram); i < n; i++) {
+        if (byte_at(rdram, thing_entry(rdram, i) + 1) == 8) return true;
+    }
+    return false;
+}
+constexpr int kFightWaits = 240;  // updates at most (one may be paused)
+bool others_come() {
+    for (int pc = 0; pc < halberd::online::kSeats; pc++) {
+        if (halberd::visitors::comes_along(pc)) return true;
+    }
+    return false;
+}
+
 // Once an update, before the level's.
 void things_frame(uint8_t* rdram, recomp_context* ctx) {
     const bool on = things_on(rdram) && word(rdram, kLevelEndKindAt) == 1 && word(rdram, kJobKind) == kKirbyJob;
@@ -512,6 +531,8 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
         bool others = false;
         for (int pc = 0; pc < halberd::online::kSeats && on; pc++) others = others || halberd::visitors::goes_there(pc);
         g_things_wait = others ? 60 : 0;
+        g_fight_waits = on && fight_room(rdram) && others_come();
+        if (g_fight_waits) g_things_wait = kFightWaits;
     }
     if (!on) return;
     const uint32_t n = thing_count(rdram);
@@ -536,7 +557,10 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
         for (const ThingsOf& o : g_things_of) most = o.fresh > 0 ? std::max(most, o.ran) : most;
         pieces_pace(rdram, ctx, g_room_ran, g_room_updates++, most);
     }
-    if (g_things_wait > 0) g_things_wait = any && all ? std::min(g_things_wait - 1, 1) : g_things_wait - 1;
+    const bool ready = g_fight_waits ? !others_come() && all : any && all;
+    if (g_things_wait > 0) g_things_wait = ready ? std::min(g_things_wait - 1, 1) : g_things_wait - 1;
+    if (g_trace && g_fight_waits && g_things_wait <= 1) fprintf(stdout, "[halberd] co-op trace: the fight begins (%s)\n", ready ? "all are here" : "not all came");
+    if (g_things_wait <= 1) g_fight_waits = false;
     uint32_t slots[kThings] = {};
     for (uint32_t s = 1; s < kSlots; s++) {
         if (const uint32_t i = thing_of(rdram, s); i < kThings && (slots[i] == 0 || s == g_things[i].slot)) slots[i] = s;
@@ -607,7 +631,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
             if (slot == 0 || word(rdram, kJobKind + 4 * slot) != kBossJob) continue;
             const uint32_t now = mix(mix(word(rdram, 0x800DDC50 + 4 * slot), word(rdram, kModelSpecOf + 4 * slot)), word(rdram, 0x800DDE10 + 4 * slot));
             if (std::exchange(was[i], now) != now || since_came % 50 == 0) {
-                fprintf(stdout, "[halberd] boss: %u: %u %X %X %X at %.0f %.0f\n", since_came, i, word(rdram, 0x800DDC50 + 4 * slot), word(rdram, 0x800DDE10 + 4 * slot), word(rdram, kModelSpecOf + 4 * slot),
+                fprintf(stdout, "[halberd] boss: %lld %u: %u %X %X %X at %.0f %.0f\n", static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count()), since_came, i, word(rdram, 0x800DDC50 + 4 * slot), word(rdram, 0x800DDE10 + 4 * slot), word(rdram, kModelSpecOf + 4 * slot),
                         word_float(rdram, kPosX + 4 * slot), word_float(rdram, kPosY + 4 * slot));
             }
         }
