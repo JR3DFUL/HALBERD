@@ -957,9 +957,14 @@ void join_again() {  // (locked) a guest, until the room answers
     w.u8(static_cast<uint32_t>(g.count));
     const uint16_t port = g.links[0].address.port;
     g_socket->send(g.links[0].address, w.data);
-    // The same house: a router may not send its own address back in.
-    g_socket->send({0xFFFFFFFF, port}, w.data);
-    g_socket->send({0x7F000001, port}, w.data);
+    // The same house: a router may not send its own address back in, and may
+    // show another port to the internet than the room has.
+    const auto near_by = [&](uint16_t at) {
+        g_socket->send({0xFFFFFFFF, at}, w.data);
+        g_socket->send({0x7F000001, at}, w.data);
+    };
+    if (port < kPort || port >= kPort + kPorts) near_by(port);
+    for (uint16_t at = kPort; at < kPort + kPorts; at++) near_by(at);
     if (ms_since(g.since) > (g.own_code.empty() ? 12000 : 300000)) {
         g.own_code.clear();
         g.place = Place::None;
@@ -1356,7 +1361,7 @@ void host_room(const std::string& name, int players, Share share) {
     stop(true);
     std::unique_lock lock{g.mutex};
     forget();
-    for (uint16_t port = kPort; port < kPort + 10 && g_socket == nullptr; port++) g_socket = Socket::open(port);
+    for (uint16_t port = kPort; port < kPort + kPorts && g_socket == nullptr; port++) g_socket = Socket::open(port);
     if (g_socket == nullptr) {
         g.problem = "No network.";
         return;

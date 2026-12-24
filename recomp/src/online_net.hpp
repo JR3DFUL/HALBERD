@@ -21,7 +21,7 @@ struct Address {
     uint16_t port = 0;
     bool operator==(const Address&) const = default;
 };
-constexpr uint16_t kPort = 26464;  // the first a room tries
+constexpr uint16_t kPort = 26464, kPorts = 10;  // the first a room tries, and how many
 
 class Socket {
 public:
