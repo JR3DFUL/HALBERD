@@ -499,8 +499,57 @@ void scan_dir(const fs::path& root, bool user, std::map<std::string, hf::Preset>
         std::string text;
         read_text(p, text);
         preset.hash = fnv1a(text.data(), text.size(), fnv1a(preset.id.data(), preset.id.size()));
+        if (const auto same = found.find(preset.id); same != found.end() && same->second.hash == preset.hash) {
+            same->second.path = p;  // (HALBERD's, as put_shipped put it there; its shaders may be the player's by now)
+            continue;
+        }
         found[preset.id] = std::move(preset);  // the player's own replaces a shipped one
     }
+}
+
+// The shipped filters go into the data folder too, so that "Filters Folder"
+// shows what the lists do. What the player changed there stays as it is
+// (shipped.txt has what was put there); a file that is missing comes back, and
+// an update replaces those nobody changed.
+void put_shipped() {
+    std::error_code ec;
+    const fs::path to = user_dir(), list = to / "shipped.txt";
+    fs::path from;
+    for (const fs::path& d : shipped_dirs()) {
+        if (from.empty() && fs::is_directory(d / kind_folder(hf::Kind::Screen), ec)) from = d;
+    }
+    if (from.empty() || fs::equivalent(from, to, ec)) return;
+    std::map<std::string, std::string> put;  // path: hash
+    if (std::ifstream f(list, std::ios::binary); f) {
+        for (std::string line; std::getline(f, line);) {
+            if (const size_t gap = line.find(' '); gap != std::string::npos) put[line.substr(gap + 1)] = line.substr(0, gap);
+        }
+    }
+    const auto hash = [](const std::string& text) { return std::to_string(fnv1a(text.data(), text.size())); };
+    std::string now;
+    int files = 0;
+    for (fs::recursive_directory_iterator it(from, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code no;
+        std::string text, there;
+        const std::string name = it->path().lexically_relative(from).generic_string();
+        if (!it->is_regular_file(no) || !read_text(it->path(), text)) continue;
+        const fs::path at = to / it->path().lexically_relative(from);
+        const bool has = read_text(at, there);
+        if (has && there != text) {
+            const auto was = put.find(name);
+            if (was == put.end() || was->second != hash(there)) continue;  // the player's
+        }
+        if (!has || there != text) {
+            fs::create_directories(at.parent_path(), no);
+            std::ofstream f(at, std::ios::binary | std::ios::trunc);
+            if (!f.write(text.data(), static_cast<std::streamsize>(text.size())).flush()) continue;
+            files++;
+        }
+        now += hash(text) + " " + name + "\n";
+    }
+    if (files == 0 && !put.empty()) return;
+    std::ofstream(list, std::ios::binary | std::ios::trunc) << now;
+    log_line(std::to_string(files) + " files put into " + to.string());
 }
 
 std::vector<hf::Preset> scan_kind(hf::Kind kind) {
@@ -1116,6 +1165,7 @@ std::string hf::guard_note(Kind kind) {
 void hf::load() {
     guard_check();
     user_folder();
+    put_shipped();
     {
         std::lock_guard lock(g_catalogue.mutex);
         scan_locked();

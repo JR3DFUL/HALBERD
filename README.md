@@ -72,8 +72,8 @@ Esc > Controls has a page for each of the four players: keyboard or controller, 
 
 - **Graphics:** resolution scaling, supersampling, MSAA, widescreen, frame rates above 30
   (interpolated), texture filtering, FPS counter, 2D texture filters (xBRZ, ScaleFX) and
-  screen filters (CRT, LCD, ScaleFX, xBRZ) from RetroArch slang presets; add your own in
-  the data folder's `filters/texture` and `filters/screen`.
+  screen filters (CRT, LCD, ScaleFX, xBRZ) from RetroArch slang presets. **Filters Folder**
+  in Esc > Graphics opens them; add your own to its `texture` and `screen` folders.
 - **Effects:** ambient occlusion, bloom, depth of field, and motion blur.
 - **Path tracing (experimental):** sun and sky shadows, bounced light, light from stars, flames, lava and
   lamps, and reflections on water, ice and crystals, on any GPU.
