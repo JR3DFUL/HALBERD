@@ -1237,7 +1237,7 @@ void run(bool open) {
             g.code = make_code(way.address, g.key);
             g.place = Place::Room;
             if (!public_ip(way.address.ip)) g.note = "Only players in your own network can join: your address on the internet could not be found.";
-            g.opened = way.opened;
+            g.opened = way.asked;
             g.seen_by = way.opened ? 0 : seen_by();
             say("room open" + std::string(way.opened ? ", the router lets others in" : ", the router did not open UDP port " + std::to_string(g_socket->port())));
         }
@@ -1272,10 +1272,13 @@ void run(bool open) {
         }
         if (ask) {
             asked = true;
+            const Clock::time_point before = Clock::now();
             const Way way = open_way(*g_socket);
             std::lock_guard lock{g.mutex};
-            g.opened = way.opened;
+            g.opened = way.asked;
+            g.since += Clock::now() - before;  // (it did not listen meanwhile)
             if (public_ip(way.address.ip) && g.place == Place::Joining && !g.waits) g.own_code = make_code(way.address, g.key);
+            continue;
         }
         std::lock_guard lock{g.mutex};
         turn();
@@ -1635,7 +1638,7 @@ void session_begin() {
             g_socket = Socket::open(own);
             if (g_socket == nullptr) std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
-        if (g_socket == nullptr) g_socket = Socket::open(0);
+        if (g_socket == nullptr) g_socket = Socket::open(0), g.opened = false;
         g.links[0].address = {static_cast<uint32_t>(number("ip")), port};
         g.links[0].known = true;
         for (const auto& [key, value] : s.pack.all) {

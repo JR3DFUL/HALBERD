@@ -422,6 +422,7 @@ Way open_way(Socket& socket) {
         way.opened = worked(soap(r, "AddPortMapping", head + rest + "<NewLeaseDuration>86400</NewLeaseDuration>")) ||
                      worked(soap(r, "AddPortMapping", head + rest + "<NewLeaseDuration>0</NewLeaseDuration>"));
         const uint32_t ip = from_dotted(between(soap(r, "GetExternalIPAddress", ""), "<NewExternalIPAddress>", "</NewExternalIPAddress>"));
+        way.asked = way.opened;
         if (way.opened) {
             std::lock_guard lock{g_router_mutex};
             g_router = r;

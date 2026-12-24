@@ -68,6 +68,7 @@ struct ThingsOf {  // a PC's
     int fresh = 0;
     uint16_t number = 0;  // its last kSayThings
     uint32_t ran = 0;     // updates its room's moving pieces have run
+    bool goes = false;    // it waits for nobody (any more)
 };
 void blocks_forget();  // ("blocks")
 void pieces_forget();  // ("moving pieces")
@@ -88,6 +89,7 @@ void piece_hit(uint32_t slot, uint8_t result, float damage) {
 size_t pieces_waiting(uint32_t slot) { return slot < kSlots ? g_piece_hits[slot].size() : 0; }
 uint32_t g_things_room = ~0u;
 int g_things_wait = 0;  // a room others are in: nothing comes until they said what is there
+bool g_things_come = false;  // the wait is over: next time the game looks (not while it is paused), all of it is new in the picture
 bool g_fight_waits = false;  // and nobody to fight until those on their way are here: else he is ahead for as long as he lives
 
 enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut, kSayKiss, kSayBack, kSayPower, kSayTakeStar, kSayOpens, kSayShow, kSayPuffs, kSayBreak, kSayBroken };
@@ -227,11 +229,11 @@ void around_things_come(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
         for (const ThingsOf& o : g_things_of) seen |= o.fresh > 0 ? o.seen : 0;
         for (uint32_t i = 0, n = thing_count(rdram); i < n; i++) {
             uint8_t& active = byte_at(rdram, kThingActive + i);
-            if ((active & 1) == 0 && (g_things_wait > 0 || (g_things[i].dead && (seen >> i & 1) != 0))) active |= 0x80;
+            if ((active & 1) == 0 && (g_things_wait > 0 || g_things_come || (g_things[i].dead && (seen >> i & 1) != 0))) active |= 0x80;
         }
     }
     original(rdram, ctx);
-    if (g_things_wait == 1 && things_on(rdram)) {  // (from now on: as if just come into the picture)
+    if (things_on(rdram) && g_things_room != ~0u && std::exchange(g_things_come, false)) {  // (from now on: as if just come into the picture)
         for (uint32_t i = 0, n = thing_count(rdram); i < n; i++) {
             uint8_t& active = byte_at(rdram, kThingActive + i);
             if ((active & 1) == 0 && !g_things[i].dead) active &= 0x7F;
@@ -404,7 +406,8 @@ void things_hear(uint8_t* rdram, const recomp_context* ctx, uint8_t what, Reads&
         of.number = number;
     }
     const float off = std::max(0.0f, in.real());
-    const bool down = in.u8() != 0;
+    const uint8_t bits = static_cast<uint8_t>(in.u8());
+    const bool down = (bits & 1) != 0;
     // (A fight may have several bars. One that is further on there is beaten there.)
     const int8_t ahead = static_cast<int8_t>(in.u8() - g_boss_bars);
     if (const uint16_t fight = static_cast<uint16_t>(in.u16()); in.ok && fight != g_fight_of[pc]) {
@@ -423,6 +426,7 @@ void things_hear(uint8_t* rdram, const recomp_context* ctx, uint8_t what, Reads&
     const uint32_t seen_high = in.u32(), seen_low = in.u32();
     of.seen = uint64_t(seen_high) << 32 | seen_low;
     of.fresh = 40;
+    of.goes = (bits & 2) != 0;
     of.here = 0;
     for (uint32_t n = in.u8(); n > 0 && in.ok; n--) {
         const uint32_t i = in.u8();
@@ -531,7 +535,8 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
         bool others = false;
         for (int pc = 0; pc < halberd::online::kSeats && on; pc++) others = others || halberd::visitors::goes_there(pc);
         g_things_wait = others ? 60 : 0;
-        g_fight_waits = on && fight_room(rdram) && others_come();
+        g_things_come = false;
+        g_fight_waits = on && fight_room(rdram) && (others || others_come());  // (one there may still watch the scene before it)
         if (g_fight_waits) g_things_wait = kFightWaits;
     }
     if (!on) return;
@@ -557,8 +562,12 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
         for (const ThingsOf& o : g_things_of) most = o.fresh > 0 ? std::max(most, o.ran) : most;
         pieces_pace(rdram, ctx, g_room_ran, g_room_updates++, most);
     }
-    const bool ready = g_fight_waits ? !others_come() && all : any && all;
-    if (g_things_wait > 0) g_things_wait = ready ? std::min(g_things_wait - 1, 1) : g_things_wait - 1;
+    const bool goes = std::any_of(std::begin(g_things_of), std::end(g_things_of), [](const ThingsOf& o) { return o.fresh > 0 && o.goes; });
+    const bool ready = g_fight_waits ? goes || (!others_come() && all) : any && all;
+    if (g_things_wait > 0) {
+        g_things_wait = ready ? std::min(g_things_wait - 1, 1) : g_things_wait - 1;
+        if (g_things_wait <= 1) g_things_come = true;
+    }
     if (g_trace && g_fight_waits && g_things_wait <= 1) fprintf(stdout, "[halberd] co-op trace: the fight begins (%s)\n", ready ? "all are here" : "not all came");
     if (g_things_wait <= 1) g_fight_waits = false;
     uint32_t slots[kThings] = {};
@@ -661,7 +670,7 @@ void things_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     bool down = false;
     const float taken_off = boss_own(rdram, down);
-    b.u8(kSayThings).real(taken_off).u8(down ? 1 : 0).u8(g_boss_bars).u16(g_fight).u16(++g_says);
+    b.u8(kSayThings).real(taken_off).u8((down ? 1 : 0) | (g_things_wait == 0 ? 2 : 0)).u8(g_boss_bars).u16(g_fight).u16(++g_says);
     b.u8(g_elements.gobj != 0 ? kElements : 0);
     for (uint32_t e = 0; e < kElements && g_elements.gobj != 0; e++) b.u8(std::min(g_elements.own[e], 255));
     b.u32(static_cast<uint32_t>(seen >> 32)).u32(static_cast<uint32_t>(seen)).u8(told);

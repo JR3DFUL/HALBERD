@@ -56,6 +56,7 @@ void stay_seen(Socket& socket, uint64_t server);
 struct Way {
     Address address;     // where to
     bool opened = false;  // the router was asked to let them in, and does
+    bool asked = false;   // it has the port open (close_way), whether or not that is all it takes
 };
 Way open_way(Socket& socket);
 void hurry(bool on);  // open_way and seen_as end at once: nobody waits for what they find
