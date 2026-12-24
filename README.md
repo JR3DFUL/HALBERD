@@ -148,7 +148,8 @@ version of HALBERD and their own ROM.
   - *Free Roam*: everyone can go anywhere.
 - Players in the same room share its enemies, items, bosses, breakable blocks and moving platforms, and
   can hit, inhale and ride each other.
-  With *Own*, each PC moves bosses by itself: they do the same on every PC, but can be a moment apart.
+  With *Own*, each PC moves bosses by itself: they do the same on every PC, but can be a moment apart,
+  and further for someone who joins in the middle of a fight.
 - Boss Battles work with both. With *Own*, everyone starts them on their own PC and fights the same boss
   together. The bonus games for four are for *Shared*.
 - The host can change Player Bounds, mods, their options and cheats while playing; they change for everyone.
