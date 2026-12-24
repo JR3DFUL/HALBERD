@@ -24,7 +24,7 @@ struct LightCB {
     float4 room;                // the colour of a dark place that is all of one, and how much it is one
 };
 ConstantBuffer<LightCB> gLight : register(b1);
-StructuredBuffer<float4> gFirst : register(t2);   // 5 x pixels: the light + what is there (-1 nothing, 0 still, 1 moving); place + which way it faces; how far it goes in one of the game's frames + 1 on a round thing; its colour over the game's shading of it; the light that comes off what is around it + how much of all its light that is
+StructuredBuffer<float4> gFirst : register(t2);   // 5 x pixels: the light + what is there (-1 nothing, 0 still, 1 moving); place + which way it faces; how far it goes in one of the game's frames + 1 on a round thing; its colour over the game's shading of it + 1 where it gives off light; the light that comes off what is around it + how much of all its light that is
 StructuredBuffer<float4> gSecond : register(t3);
 #ifdef PT_SAMPLES
 Texture2DMS<float> gDepth : register(t4);
@@ -95,7 +95,7 @@ float4 traced(uint which, uint i) {
 // added up. `way`: how the likeliest moving one goes, `near`: how near.
 struct Found {
     float3 sum;
-    float3 undo;
+    float4 undo;
     float weight;
     float4 around;
     float3 way;
@@ -132,7 +132,7 @@ void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, fl
     const float fit = curved ? exp(-out1 * out1) * same * same : exp(-out1 * out1 * 4.0f) * pow(same, 12.0f);
     const float w = share * fit + share * 1e-7f / (1.0f + out1 * out1);
     r.sum += light.rgb * w;
-    r.undo += traced(which, count * 3u + i).rgb * w;
+    r.undo += traced(which, count * 3u + i) * w;
     r.weight += w;
     r.around += traced(which, count * 4u + i) * w;
     if (fit * share > r.best) {
@@ -145,7 +145,8 @@ void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, fl
 // The light, what takes the game's own shading off the surface, and what of
 // the light comes off the things around it (`w`: how much).
 struct Light {
-    float3 all, undo;
+    float3 all;
+    float4 undo;
     float4 around;
 };
 
@@ -189,7 +190,7 @@ Light lightOf(uint which, float3 p, float3 n) {
     }
     Light l;
     l.all = (r.weight > 0.0f) ? r.sum / r.weight : 1.0f;
-    l.undo = (r.weight > 0.0f) ? r.undo / r.weight : 1.0f;
+    l.undo = (r.weight > 0.0f) ? r.undo / r.weight : float4(1.0f, 1.0f, 1.0f, 0.0f);
     l.around = (r.weight > 0.0f) ? r.around / r.weight : 0.0f;
     return l;
 }
@@ -230,11 +231,16 @@ float3 toned(float3 colour, float3 factor, float4 around) {
 
 // In a dark place all of one colour (Dark Star, Miracle Matter's), things are
 // lit by that: what is white there is not, and what is turned away is dark.
-float3 roomed(float3 lit, float3 colour, float3 factor) {
+float3 roomed(float3 lit, float3 colour, float3 factor, float share) {
     const float light = dot(factor, float3(0.299f, 0.587f, 0.114f));
-    const float3 there = colour * gLight.room.rgb * lerp(0.3f, 1.05f, smoothstep(0.2f, 1.1f, light));
+    // (A strong colour of its own does not go under in another.)
+    const float high = max(colour.r, max(colour.g, colour.b));
+    const float strong = saturate((high - min(colour.r, min(colour.g, colour.b))) / max(high, 1e-3f) * 1.6f - 0.6f);
+    const float met = dot(colour, gLight.room.rgb) / max(dot(colour, float3(1.0f, 1.0f, 1.0f)), 1e-3f);
+    const float3 tint = lerp(gLight.room.rgb, 0.95f, 0.85f * strong * saturate(1.6f - met * 1.6f));
+    const float3 there = colour * tint * lerp(0.5f, 1.15f, smoothstep(0.1f, 1.0f, light));
     // (Its brightest side keeps a little of its own colour.)
-    return lerp(lit, lerp(there, lit, 0.18f + 0.2f * smoothstep(0.95f, 1.5f, light)), gLight.room.w);
+    return lerp(lit, lerp(there, lit, 0.18f + 0.2f * smoothstep(0.95f, 1.5f, light)), gLight.room.w * share);
 }
 
 float4 PSMain(in float4 pos : SV_Position
@@ -288,6 +294,6 @@ float4 PSMain(in float4 pos : SV_Position
 #else
     const float3 colour = gPicture.Load(int3(c, 0)).rgb;
 #endif
-    const float3 plain = min(colour * lerp(1.0f, found.undo, gLight.times.w), 1.0f), by = lerp(1.0f, max(factor, 0.0f), gLight.times.w);
-    return float4(roomed(toned(plain, by, found.around), plain, by), 1.0f);
+    const float3 plain = min(colour * lerp(1.0f, found.undo.rgb, gLight.times.w), 1.0f), by = lerp(1.0f, max(factor, 0.0f), gLight.times.w);
+    return float4(roomed(toned(plain, by, found.around), plain, by, 1.0f - saturate(found.undo.w)), 1.0f);
 }

@@ -188,6 +188,45 @@ light = 3.0
 name = "Sparks of another enemy"
 effect_light = 1.5
 
+# (Miracle Matter's forms that glow, and what they throw.)
+[model.10081]
+name = "Miracle Matter, electric"
+light = 3.0
+color = "#ffff90"
+
+[model.100e9]
+name = "Its sparks"
+light = 1.5
+color = "#ffff90"
+
+[model.100b7]
+name = "Its bolts"
+light = 1.5
+color = "#ffff90"
+
+[model.10078]
+name = "Miracle Matter, fire"
+light = 3.5
+
+[model.100b2]
+name = "Its flames"
+light = 2.0
+
+[model.10080]
+name = "Miracle Matter, ice"
+light = 0.4
+color = "#a0d8ff"
+
+[model.100b5]
+name = "Its ice"
+light = 0.5
+color = "#a0d8ff"
+
+[model.100b6]
+name = "Its ice"
+light = 0.5
+color = "#a0d8ff"
+
 [model.3000b]
 name = "Pop Star (planet select)"
 light = 1.0
