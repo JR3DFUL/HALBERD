@@ -22,5 +22,7 @@ uint32_t step_chance();
 
 // contSetPlayerPads: the game takes the controllers, once per update.
 void around_pads(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+// gtlMain: a scene's updates and pictures, until it is over.
+void around_scene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
 
 } // namespace halberd::online

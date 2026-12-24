@@ -166,6 +166,17 @@ uint32_t step_chance() {
     return mix(session_seed() + g_step * 64 + n++);
 }
 
+// The game leaves a picture out when the last ones are not done yet. Outside its
+// levels some things go by the pictures, as the fade that ends a cutscene (its
+// GObj.onDraw, func_80153CBC_ovl6): it was over at another update on each PC.
+// FuncTable.flags, bit 0: every picture is made, and waited for.
+void around_scene(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const uint32_t state = word(rdram, kGameState);
+    const bool level = (state == 14 || state == 15 || (state >= 27 && state <= 33)) && !cutscene_playing();
+    if (in_step() && !level) half(rdram, static_cast<uint32_t>(ctx->r4)) |= 1;
+    original(rdram, ctx);
+}
+
 void around_pads(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     original(rdram, ctx);
     add_ons_test();

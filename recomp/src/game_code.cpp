@@ -324,6 +324,7 @@ constexpr Wrap kWraps[] = {
     {"func_800BB364", nullptr, around_rumble},      // rumble starts
     {"func_800BB394", nullptr, around_rumble},      // and ends: all of it,
     {"func_800BB3C0", nullptr, around_rumble},      // or one kind
+    {"gtlMain", nullptr, halberd::online::around_scene},  // a scene runs (online_sync.cpp)
     {"contSetPlayerPads", nullptr, halberd::online::around_pads},  // the game takes the controllers (online_sync.cpp)
     {"func_80159828_ovl4", nullptr, around_planets},  // the planet select starts
     {"func_80158E98_ovl4", nullptr, around_planet_move},  // the planet select: on to another planet
