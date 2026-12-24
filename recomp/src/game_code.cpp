@@ -1914,6 +1914,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
         return it != context.functions_by_vram.end() && it->second.size() == 1 ? code->functions[it->second[0]]
                                                                                 : nullptr;
     };
+    g_function_starts.clear();
     for (const N64Recomp::Function& f : context.functions) {
         if (f.rom != 0 && !f.words.empty()) g_function_starts[f.vram].emplace_back(f.rom, static_cast<uint32_t>(f.words.size()));
     }

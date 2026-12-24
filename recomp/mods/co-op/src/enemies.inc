@@ -176,7 +176,6 @@ uint32_t nearest_kirby(uint8_t* rdram, uint32_t slot) {
 bool holds_kirby(uint8_t* rdram, uint32_t slot);  // ("caught")
 const halberd::visitors::Other* step_aim(uint8_t* rdram, uint32_t slot, int& place);  // ("in step")
 bool step_waits(uint8_t* rdram, uint32_t gobj);
-void step_anew(uint32_t slot);
 extern bool g_step_round, g_step_quiet;
 extern recomp_func_t *g_run_update, *g_run_process;
 uint32_t enemy_target(uint8_t* rdram, uint32_t slot, uint32_t gobj, int depth) {
@@ -304,7 +303,8 @@ bool aims_elsewhere(uint8_t* rdram, uint32_t gobj) {
     if (o == nullptr || kirbys(rdram, slot) || takes_anyone(rdram, slot) || holds_kirby(rdram, slot)) return false;
     if (word(rdram, kJobKind + 4 * slot) != kEnemyJobFirst && boss_room(rdram) && !boss_fight(rdram)) return false;
     for (int k = 0; k < 3; k++) g_view.there[k] = g_view.there[3 + k] = float_bits(o->pos[k]);
-    const bool walks = node_ok(rdram, o->info[1]);
+    const float along = std::bit_cast<float>(o->info[2]);
+    const bool walks = node_ok(rdram, o->info[1]) && along >= 0.0f && along <= 1.0f;
     g_view.there[6] = g_view.there[7] = walks ? o->info[1] : word(rdram, kRailNode);
     g_view.there[8] = g_view.there[9] = walks ? o->info[2] : word(rdram, kRailProgress);
     g_view.there[10] = float_bits((o->info[0] & 16) != 0 ? -1.0f : 1.0f);  // (kInfoLeft)

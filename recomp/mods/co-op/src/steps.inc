@@ -383,6 +383,12 @@ bool step_senior(int had, int pc, int than, int than_pc) {
 
 void step_place(uint8_t* rdram, Step& s, float by) {  // (where a boss is; an enemy: "things")
     if (!std::exchange(s.placed, false)) return;
+    float d2 = 0.0f;
+    for (int k = 0; k < 3; k++) {
+        const float d = s.pos[k] - word_float(rdram, kPosOf[k] + 4 * s.slot);
+        d2 += d * d;
+    }
+    if (std::isfinite(d2)) by = std::max(by, std::min(std::sqrt(d2) / 50.0f, 0.8f));  // (one that hurries after somebody is not caught up with by a little each time)
     const auto to = [&](uint32_t at, float v) {
         const float now = word_float(rdram, at + 4 * s.slot);
         if (std::isfinite(now)) v = now + (v - now) * by;
