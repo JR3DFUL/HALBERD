@@ -726,6 +726,22 @@ bool scale_whispy(uint8_t* rdram, uint32_t slot, float factor) {
 int others_here();  // ("others")
 int boss_players(uint8_t* rdram) { return 1 + playing_count(rdram) + others_here(); }  // (of all PCs in the room)
 
+// Pix (2-5, ovl12): his bar is that of his three crystals together
+// (D_800D70D8.unk4), each with its own health (D_800E7B20) as he and all of them
+// are one kind of enemy.
+constexpr uint32_t kPixHp = 0x800D70DC;
+bool pix(uint8_t* rdram, uint32_t slot) { return slot < kSlots && byte_at(rdram, kEntityBank + slot) == 2 && half(rdram, kEntityKind + 2 * slot) == 1; }
+float scale_pix(uint8_t* rdram, uint32_t slot, float factor) {
+    float sum = 0.0f;
+    for (uint32_t i = 1; i < kSlots; i++) {
+        const float hp = word_float(rdram, kHpArray + 4 * i);
+        if (i == slot || !pix(rdram, i) || word(rdram, kGObjOf + 4 * i) == 0 || !(hp > 0.0f)) continue;
+        word(rdram, kHpArray + 4 * i) = float_bits(std::round(hp * factor));
+        sum += std::round(hp * factor);
+    }
+    return sum;
+}
+
 struct BossJoin {
     uint32_t gobj = 0, slot = 0;
     int players = 0;  // its health is for this many
@@ -760,14 +776,15 @@ void update_boss_join(uint8_t* rdram) {
     // where the boss keeps the health the bar shows (as around_boss_health finds it)
     constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
     const uint32_t link = word(rdram, kEntityLink + 4 * b.slot);
-    const uint32_t sources[4] = {kEntityHp + 4 * b.slot, kEntityHp2 + 4 * b.slot,
+    const bool his = pix(rdram, b.slot);
+    const uint32_t sources[4] = {his ? kPixHp : kEntityHp + 4 * b.slot, kEntityHp2 + 4 * b.slot,
                                  link < kSlots ? kEntityHp2 + 4 * link : kEntityHp + 4 * b.slot, kWhispyHp};
     const float shown = word_float(rdram, kBossHp);
     const float ratio = boss_health_factor(players) / boss_health_factor(b.players);
     for (uint32_t a : sources) {
         const float f = word_float(rdram, a);
         if (!(f > 0.0f) || std::fabs(f - shown) >= 0.5f || (a != kWhispyHp && whispy(rdram))) continue;
-        const float now = b.elements ? scale_elements(rdram, ratio)
+        const float now = b.elements ? scale_elements(rdram, ratio) : a == kPixHp ? scale_pix(rdram, b.slot, ratio)
                           : b.trees ? (scale_whispy(rdram, b.slot, ratio) ? word_float(rdram, a) : 0.0f) : std::round(f * ratio);
         if (!(now > 0.0f)) return;  // (a tree is falling: once it is down)
         const float grown = f > 0.0f ? now / f : ratio;
@@ -2557,14 +2574,14 @@ void around_boss_health(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
         const uint32_t slot = word(rdram, cur + kGObjObjId);
         if (slot < kSlots) {
             const uint32_t link = word(rdram, kEntityLink + 4 * slot);
-            const uint32_t sources[4] = {kEntityHp + 4 * slot, kEntityHp2 + 4 * slot,
+            const uint32_t sources[4] = {pix(rdram, slot) ? kPixHp : kEntityHp + 4 * slot, kEntityHp2 + 4 * slot,
                                          link < kSlots ? kEntityHp2 + 4 * link : kEntityHp + 4 * slot, kWhispyHp};
             for (uint32_t a : sources) {
                 const float f = word_float(rdram, a);
                 if (!(f > 0.0f) || static_cast<int32_t>(f) != hp || (a != kWhispyHp && whispy(rdram))) continue;
                 if (!(cur == g.boss_gobj && word(rdram, a) == g.boss_hp_bits)) {  // not this boss's made-more health again
                     if (!g_boss_join.trees || !scale_whispy(rdram, slot, factor)) {
-                        word(rdram, a) = float_bits(g_boss_join.elements ? scale_elements(rdram, factor) : std::round(f * factor));
+                        word(rdram, a) = float_bits(g_boss_join.elements ? scale_elements(rdram, factor) : a == kPixHp ? scale_pix(rdram, slot, factor) : std::round(f * factor));
                     }
                     g.boss_gobj = cur;
                     g.boss_hp_bits = word(rdram, a);
