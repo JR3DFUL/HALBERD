@@ -69,13 +69,17 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     const uint dst = gPass.pass.z;
     const bool last = gPass.pass.w != 0u;
     const Surface s = unpackSurface(gGBuffer[cur * n + idx]);
-    const float4 center = gFilter[src * n + idx];
+    float4 center = gFilter[src * n + idx];
+    const float2 seen = unpackTwo(center.x);  // (of the sun, of the glows)
+    center.x = seen.x;
     float4 result = center;
+    float glow = seen.y;
     if (s.hit) {
         const float kernel[3] = { 0.25f, 0.5f, 0.25f };
         const float depthTol = gParams.tuning2.y * s.depth * float(step);
         float sunSum = center.x * 0.25f, sunWeight = 0.25f;
         float3 skySum = center.yzw * 0.25f;
+        float glowSum = glow * 0.25f;
         float skyWeight = 0.25f;
         [unroll]
         for (int dy = -1; dy <= 1; dy++) {
@@ -93,7 +97,9 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
                 if (!ns.hit) {
                     continue;
                 }
-                const float4 v = gFilter[src * n + nidx];
+                float4 v = gFilter[src * n + nidx];
+                const float2 other = unpackTwo(v.x);
+                v.x = other.x;
                 float w = kernel[dx + 1] * kernel[dy + 1];
                 w *= exp(-abs(ns.depth - s.depth) / max(depthTol, 1e-6f));
                 w *= pow(saturate(dot(ns.normal, s.normal)), gParams.tuning2.z);
@@ -102,14 +108,20 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
                 sunSum += v.x * ws;
                 sunWeight += ws;
                 skySum += v.yzw * w;
+                glowSum += other.y * w;
                 skyWeight += w;
             }
         }
         result = float4(sunSum / sunWeight, skySum / skyWeight);
+        glow = glowSum / skyWeight;
     }
-    gFilter[dst * n + idx] = result;
+    gFilter[dst * n + idx] = float4(packTwo(result.x, glow), result.yzw);
     if (!last) {
         return;
+    }
+
+    if (s.hit) {
+        result.yzw += float3(unpackTwo(gAux[idx].w).y, unpackTwo(gAux[n + idx].x)) * glow;
     }
 
     // Apart from each other: a thing the game lights from below (over lava) is

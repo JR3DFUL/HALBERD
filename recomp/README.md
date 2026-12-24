@@ -58,7 +58,7 @@ Xcode 26 also needs `xcodebuild -downloadComponent MetalToolchain`.
 | Option | |
 |---|---|
 | `--rom ROM` | The ROM to use. Without it, HALBERD uses the one it kept, or asks. |
-| `--japanese-rom ROM` | The Japanese game's ROM, for Esc > General > Japanese Version. |
+| `--japanese-rom ROM` | The Japanese game's ROM, for Esc > Add-Ons > Asset Packs > Japanese Version. |
 | `--data-dir DIR` | Where saves, settings, mods and logs go. |
 | `--settings FILE` | Use another settings file. |
 | `--fullscreen`, `--windowed` | Override the setting for this run. |
@@ -78,7 +78,7 @@ A mod is a folder with a `mod.json`, or an `.nrm` file, in the data folder's `mo
 [`docs/mod-template`](../docs/mod-template) is a small example with a build script. Mods can hook or
 replace game functions by the names in `symbols/`. Turning on a mod with code needs a restart.
 
-A ROM hack made as a `.bps` patch for the USA version works too: put the `.bps` file in `mods`, start
+A ROM hack made as a `.bps` patch for the USA version works too: put the `.bps` file in `romhacks`, start
 HALBERD, turn it on and restart. Your ROM isn't changed. One can be on at a time, and each has its own
 save.
 
@@ -95,7 +95,7 @@ Co-Op is written in C++ instead: its `src` is compiled into the program when HAL
 ## Asset packs
 
 An asset pack changes textures, pictures, models, music, sounds and the lighting of path tracing. It is a folder, or a `.zip` or
-`.rtz` file, in the data folder's `asset_packs`. Esc > Assets turns packs on and off and sets their order:
+`.rtz` file, in the data folder's `asset_packs`. Esc > Add-Ons turns packs on and off and sets their order:
 where two change the same thing, the upper one is used.
 
 **Dump Assets** on that page saves everything there is to change in `asset_dump`, in a few seconds and
@@ -213,7 +213,10 @@ Each file in `src/` starts with a comment that explains how it works.
 | `main.cpp` | Startup, command line, window, crash reports |
 | `game_code.cpp` | Recompiles the game and connects HALBERD's hooks |
 | `rt64_context.cpp` | Drawing, through RT64 |
-| `mods.cpp`, `cheats.cpp` | The Mods and Cheats pages |
+| `mods.cpp`, `cheats.cpp` | Mods, ROM hacks and cheats |
+| `add_ons.cpp` | Changes to mods and cheats from the menu, online the host's for everyone |
+| `online.cpp`, `online_net.cpp`, `online_sync.cpp` | Online: the room, the connection, the game in step |
+| `visitors.cpp` | Online with a game on each PC: the others' Kirbys, going along with the host |
 | `mod_exports.cpp`, `native_mods.cpp` | What mods can use of HALBERD |
 | `kirby_looks.cpp`, `kirby_draw.cpp` | Kirby in other colors |
 | `menu.cpp`, `settings.cpp` | The menu and `settings.toml` |

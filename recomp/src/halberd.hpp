@@ -18,6 +18,7 @@
 #include "ultramodern/ultramodern.hpp"
 #include "ultramodern/renderer_context.hpp"
 #include "ultramodern/input.hpp"
+#include "librecomp/config.hpp"
 #include "librecomp/game.hpp"
 #include "librecomp/rsp.hpp"
 
@@ -28,8 +29,13 @@ namespace RT64 {
 struct Application;
 }
 
+namespace halberd::online {
+struct StepInput;
+}
+
 namespace halberd {
-    inline constexpr const char* kVersion = "0.3.2";
+    inline constexpr const char* kVersion = "0.3.3";
+    extern const char* const kBuild;  // which source (cmake/build_id.cmake)
     inline constexpr const char* kModGameId = "kirby64";  // a mod.json's game_id
     inline constexpr const char* kExpectedRomSha1 = "6cea2d46b929a3bb347b060a77fccc83526fb855";
     inline constexpr const char8_t* kGameId = u8"kirby64.n64.us.1.0";
@@ -155,6 +161,7 @@ namespace halberd {
     struct FilterUndo {
         uint32_t address;
         uint32_t word;
+        uint32_t ours;  // put there instead
     };
     constexpr uint32_t kBodyCombine[2] = {0xFCFFFFFF, 0xFFFDF2F9};  // such a body's colours: one colour, the picture's alpha
     bool texture_filter_active();
@@ -211,6 +218,13 @@ namespace halberd {
     // Before RT64 reads a task: the menus' 2D backdrops at 4:3, continued
     // out to the widened sides (in the game's list, as fix_bg_copy).
     void menu_widescreen(uint8_t* rdram, uint32_t dl_address, uint32_t ucode_data_address);
+
+    // game_code.cpp: whether a function of the game begins there in what is loaded now.
+    bool game_function_here(const uint8_t* rdram, uint32_t vram);
+
+    // list_guard.cpp: whether a list leads back into itself (RT64 would follow it until memory is out).
+    bool list_never_ends(const uint8_t* rdram, uint32_t dl_address);
+    void write_memory(const uint8_t* rdram);  // (HALBERD_LIST_DUMP: the game's memory to a file, once)
 
     // interp_guard.cpp: while a cutscene plays, a list that sends `dl`
     // without RT64's in-between frames (0: send `dl` as it is).
@@ -280,6 +294,10 @@ namespace halberd {
     bool japanese_can_choose();
     void japanese_choose();
     std::string japanese_problem();
+    // Where in the USA game's ROM what is at `rom` is from (itself, if it is there).
+    uint32_t japanese_origin(uint32_t rom);
+    void japanese_around_hud(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+    void japanese_bind(recomp_func_t* boss_health);
 
     // ------------------------------------------------------------ rt64_context.cpp
     std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(
@@ -322,6 +340,11 @@ namespace halberd {
     bool input_player_plugged(int player);
     // A port's buttons whether or not the game counts it (co-op's log).
     uint16_t input_port_buttons(int port);
+    // Online: this PC's player as of now, and what a controller of the game's
+    // has in the step it is in (online_sync.cpp).
+    online::StepInput input_own(int local);
+    bool input_own_plugged(int local);  // as input_player_plugged, of this PC's own
+    online::StepInput input_of_step(int controller_num);
     // VIs counted by input_on_vi (the clock of the scripted inputs).
     uint64_t input_game_frames();
 
@@ -397,6 +420,7 @@ namespace halberd {
         bool on_at_start = false;
         bool patch = false;       // a ROM patch (patch.bps)
         bool only_patch = false;  // and nothing else
+        std::filesystem::path hack_folder;  // one in the ROM hacks' folder (librecomp does not have it)
     };
     void mods_prepare();       // before the runtime starts
     void mods_patch_rom(std::vector<uint8_t>& image);  // before the game code is made
@@ -408,17 +432,31 @@ namespace halberd {
     void mods_game_starts();   // game thread, the game's entry point
     // The menu's: a mod's options are librecomp's (get_mod_config).
     std::vector<ModInfo> mods_list();
+    std::filesystem::path rom_hacks_folder();
+    double mod_options_changed_ago();  // seconds (librecomp writes them one after the last change)
     // The mods that are on and where they are: a ROM hack first, then from the bottom of the menu's order to the top.
     std::vector<std::pair<std::string, std::filesystem::path>> mods_on();
     bool mods_rom_patched();   // a ROM hack is on
     bool mod_enabled(const std::string& id);
-    std::string mod_option_line(const std::string& id, const std::string& option);  // (mods.cpp, "options_from")
+    // An Enum option's, and its name (`own`: as this PC has it, also while playing online).
+    uint32_t mod_option_pick(const std::string& id, const std::string& option, std::string* name = nullptr, bool own = false);
+    std::string mod_option_line(const std::string& id, const std::string& option, bool own = false);  // (mods.cpp, "options_from")
     void mod_option_unread(const std::string& id, const std::string& option);
     bool included_mod_on(const std::string& id);  // for the game's thread
     void mod_set_enabled(const std::string& id, bool on);
     void mod_options_changed();
     std::vector<std::string> mods_load_order();
     void mod_move(const std::string& id, int by);
+
+    // ------------------------------------------------------------ add_ons.cpp
+    // The menu's changes to mods and cheats: online the host's, for everyone.
+    void change_mod(const std::string& id, bool on);
+    void change_option(const std::string& id, const std::string& option, const recomp::config::ConfigValueVariant& value);
+    void change_cheat(const std::string& id, bool on);
+    void change_cheat_value(const std::string& id, int value);
+    void add_on_apply(const std::string& line);  // one that is to count now
+    bool mod_switches_online(const std::string& id);  // its switch may change while playing online
+    void add_ons_test();  // each game update (HALBERD_TEST_CHANGES)
 
     // ------------------------------------------------------------ mod_exports.cpp
     void register_mod_exports();  // what mods can call of HALBERD's (mod-api/halberd_mod.h), before they load
@@ -439,7 +477,7 @@ namespace halberd {
     // 8 MB, or what is added to its frames and pools (kirby_draw.cpp, Co-Op).
     inline bool game_ram(uint32_t a) {
         a &= 0x00FFFFFF;
-        return a < 0x00800000 || (a >= 0x00810000 && a < 0x00A00000);
+        return a < 0x00800000 || (a >= 0x00810000 && a < 0x00A00000) || (a >= 0x00DE8000 && a < 0x00E68000);
     }
 
     // Names a code address inside the recompiled code ("func+0x1C"), for

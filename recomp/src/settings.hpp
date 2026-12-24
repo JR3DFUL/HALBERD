@@ -85,7 +85,7 @@ struct PlayerInput {
     StickSource stick = StickSource::Left;
     double deadzone = 0.12;
     double rumble = 100.0;      // percent
-    bool stick_as_dpad = true;  // the stick also presses the D-pad (Kirby walks on the D-pad bits)
+    bool stick_as_dpad = false;  // (an older file's: load_settings puts the stick on the D-pad's controls instead)
     bool operator==(const PlayerInput&) const = default;
     bool keyboard() const { return device == Device::Keyboard || device == Device::Both; }
     bool controller() const { return device == Device::Controller || device == Device::Both; }
@@ -135,6 +135,12 @@ struct Settings {
     // [audio]
     double volume = 100.0;  // percent
 
+    // [online]
+    std::string online_name;  // what others see
+    int online_players = 1;   // on this PC
+    enum class Hud { Own, Shared } online_hud = Hud::Own;  // a game on each PC, or one for all
+    enum class Bounds { Room, Stage, Planet, Anywhere } online_bounds = Bounds::Room;  // (Hud::Own)
+
     // An older file's [enhancements], before they were mods: a mod's switch
     // ("" for the option) or option (mods.cpp, take_old_settings).
     struct OldModSetting {
@@ -171,6 +177,7 @@ struct Settings {
     std::vector<Hotkey> hotkey_fullscreen;
     std::vector<Hotkey> hotkey_quit;
     std::vector<Hotkey> hotkey_menu;
+    std::vector<PadInput> menu_pad;  // a controller's for the same, any player's
 
     bool operator==(const Settings&) const = default;
 };

@@ -291,7 +291,7 @@ void spot_make_room(uint8_t* rdram, const recomp_context* ctx) {
     const float progress = word_float(rdram, kRailProgress);
     if (still != 4 || !path_point(rdram, ctx, node, progress, base)) return;
     const auto from_him = [&](int i) {
-        return std::hypot(word_float(rdram, kPosX + 4 * kSlotOf[i]) - base[0], word_float(rdram, kPosZ + 4 * kSlotOf[i]) - base[2]);
+        return halberd::same::hypot(word_float(rdram, kPosX + 4 * kSlotOf[i]) - base[0], word_float(rdram, kPosZ + 4 * kSlotOf[i]) - base[2]);
     };
     static constexpr float kPlaces[] = {-kHisRoom, kHisRoom, -kHisRoom - kSceneWidth, kHisRoom + kSceneWidth, kHisRoom + 2.0f * kSceneWidth};
     bool taken[std::size(kPlaces)] = {};
@@ -492,6 +492,13 @@ struct Meet {
 // By the thing in flight a held star took in: the power left over, knocked out of its thrower next
 // frame (pass_powers; made by the held star, it burst the new one).
 Meet g_leftover[kSlots];
+struct FarMeet {  // a star held up here that one thrown on another PC met, by its slot
+    Meet meet;
+    int updates = 0;  // it still counts
+    int pc = 0, pad = 0;  // whose star it was
+    uint32_t power = 0;
+} g_far_meet[kSlots];
+void power_back(int pc, int pad, int to, uint32_t power);  // ("shows")
 
 bool power_star(uint8_t* rdram, uint32_t slot) {
     if (slot == 0 || slot >= kSlots || word(rdram, kJobKind + 4 * slot) != kStarJob || byte_at(rdram, kItemKind + slot) != 6) {
@@ -562,6 +569,15 @@ bool takes_power(uint8_t* rdram, int i) {
     if (i != 0 && (!playing(rdram, i) || g.k[i].ret.active || held(i))) return false;
     if (going_down(i) || g.pose || g.k[i].ret.active) return false;
     return health(rdram, i) > 0.0f && ks_get(rdram, i, kKsMouth, 1) == 0 && ks_get(rdram, i, kAbilityInUse, 4) == 0;
+}
+
+// The star with a power Kirby i holds up, 0: none.
+uint32_t carried_power(uint8_t* rdram, uint32_t slot);
+uint32_t held_up(uint8_t* rdram, int i) {
+    for (uint32_t s = 1; s < kSlots; s++) {
+        if (power_star(rdram, s) && word(rdram, kUpdateOf + 4 * s) == kHeldUpdate && word(rdram, kParentOf + 4 * s) == kSlotOf[i] && word(rdram, kHitEvent + 4 * s) == 0 && carried_power(rdram, s) != 0) return s;
+    }
+    return 0;
 }
 
 // Kirby i gets a power, as swallowing one does (func_8011E190: its ability,
@@ -648,7 +664,7 @@ constexpr uint32_t kFlybackDraw = 0x2B, kFlybackDrawArg = 0x10;  // (func_800AF9
 constexpr float kFlybackScale = 0.8f;        // as spat (held up, 1.0: D_801C7EA4_ovl7)
 constexpr float kFlybackSpin = 0.3f;         // radians a frame in the picture (flyback_star_face)
 constexpr uint32_t kNoProcess = 0x800B1878;  // objSleepForever: sleeps for good
-constexpr uint32_t kModelSpecOf = 0x800E02D0;  // D_800E02D0, per slot: the model func_800A9864 set
+
 constexpr uint32_t kObjFlags = 0x800DD8D0;   // D_800DD8D0, per slot
 constexpr uint32_t kNoUpdate = 8, kNoMove = 4;
 constexpr uint32_t kTurnY = 0x800E41D0, kTurnX = 0x800E4010, kTurnZ = 0x800E4390;  // gEntitiesAngle*Array
@@ -813,13 +829,13 @@ void flyback_star_face(uint8_t* rdram, uint32_t star, const float at[3], float s
     }
     for (float& c : u) c /= std::sqrt(u2);
     const float w[3] = {d[1] * u[2] - d[2] * u[1], d[2] * u[0] - d[0] * u[2], d[0] * u[1] - d[1] * u[0]};  // d x u
-    const float cs = std::cos(spin), sn = std::sin(spin);
+    const float cs = halberd::same::cos(spin), sn = halberd::same::sin(spin);
     const float y[3] = {u[0] * cs + w[0] * sn, u[1] * cs + w[1] * sn, u[2] * cs + w[2] * sn};
-    const float p = std::atan2(-d[2], std::sqrt(d[0] * d[0] + d[1] * d[1]));
-    const float h = d[0] * d[0] + d[1] * d[1] > 1e-8f ? std::atan2(d[1], d[0]) : 0.0f;
-    const float cp = std::cos(p), sp = std::sin(p), ch = std::cos(h), sh = std::sin(h);
+    const float p = halberd::same::atan2(-d[2], std::sqrt(d[0] * d[0] + d[1] * d[1]));
+    const float h = d[0] * d[0] + d[1] * d[1] > 1e-8f ? halberd::same::atan2(d[1], d[0]) : 0.0f;
+    const float cp = halberd::same::cos(p), sp = halberd::same::sin(p), ch = halberd::same::cos(h), sh = halberd::same::sin(h);
     const float q[3] = {ch * y[0] + sh * y[1], -sh * y[0] + ch * y[1], y[2]};  // Rz(h)^T y
-    const float r = std::atan2(sp * q[0] + cp * q[2], q[1]);                   // (Ry(p)^T q).z, .y
+    const float r = halberd::same::atan2(sp * q[0] + cp * q[2], q[1]);                   // (Ry(p)^T q).z, .y
     word(rdram, kTurnX + 4 * star) = float_bits(r);
     word(rdram, kTurnY + 4 * star) = float_bits(p);
     word(rdram, kTurnZ + 4 * star) = float_bits(h);
@@ -1001,6 +1017,7 @@ bool trade(uint8_t* rdram, const recomp_context* ctx, uint32_t mine, uint32_t th
 // place `owner` (only a Kirby's newest star lives). Its slot, or 0.
 uint32_t loose_star(uint8_t* rdram, const recomp_context* ctx, uint32_t at, int owner, uint32_t power) {
     if (power == 0 || power > kLastPower || g_dump_star == nullptr || g_mix_star == nullptr || at >= kSlots) return 0;
+    if (!halberd::game_ram(word(rdram, kGObjOf + 4 * at)) || word(rdram, kGObjOf + 4 * at) == 0) return 0;  // (a partner as a room begins)
     const uint32_t saved = word(rdram, kOmCurrentObj), catch_arg = word(rdram, kCatchArg + 4 * at);
     const uint32_t newest = word(rdram, kTheStar);
     word(rdram, kOmCurrentObj) = word(rdram, kGObjOf + 4 * at);
@@ -1239,12 +1256,13 @@ void around_star_combine(uint8_t* rdram, recomp_context* ctx, recomp_func_t* ori
 // (func_801C02D0_ovl7's).
 void around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t self = running_slot(rdram);
-    if (g_options.on && self < kSlots && g_meets[self] != 0) {
-        const uint32_t star = g_meets[self] - 1;
+    const bool elsewhere = self < kSlots && std::exchange(g_far_meet[self].updates, 0) > 0;
+    if (g_options.on && self < kSlots && (elsewhere || g_meets[self] != 0)) {
+        const uint32_t star = elsewhere ? self : g_meets[self] - 1;
         g_meets[self] = 0;
         const uint32_t mine = power_star(rdram, self) && word(rdram, kHitEvent + 4 * self) == 0 ? carried_power(rdram, self) : 0;
-        const uint32_t theirs = in_flight(rdram, star) ? carried_power(rdram, star) : 0;
-        const Meet meet = g_meet[self];
+        const Meet meet = elsewhere ? g_far_meet[self].meet : g_meet[self];
+        const uint32_t theirs = elsewhere ? meet.now : in_flight(rdram, star) ? carried_power(rdram, star) : 0;
         const uint32_t now = mine != 0 && theirs != 0 ? meet.now : 0;
         int32_t made = -1;
         if (now != mine && now != 0 && now <= kLastPower && g_dump_star != nullptr && g_assign_process != nullptr) {
@@ -1257,12 +1275,14 @@ void around_held(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
         if (made != -1) {
             word(rdram, kCatchArg + 4 * made) = 1;
             call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * made), kInMouth);
-            g_leftover[star] = meet;  // (with a combined one: the power left over, next frame, out of the thrower)
-            word(rdram, kHitEvent + 4 * star) = kStarMixed;
+            if (elsewhere) power_back(g_far_meet[self].pc, g_far_meet[self].pad, g.swapped ? g.k[g.in].person : lead_person(), meet.left);
+            else g_leftover[star] = meet;  // (with a combined one: the power left over, next frame, out of the thrower)
+            if (!elsewhere) word(rdram, kHitEvent + 4 * star) = kStarMixed;
             word(rdram, kUpdateOf + 4 * self) = 0;
             call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * self), kGoneQuietly);
             if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kCombineSound);
         }
+        if (made == -1 && elsewhere) power_back(g_far_meet[self].pc, g_far_meet[self].pad, g.swapped ? g.k[g.in].person : lead_person(), g_far_meet[self].power);
         if (g_trace && mine != 0 && theirs != 0) {
             fprintf(stdout, "[halberd] co-op trace: held star %u (power %u, in place %d) and %u in flight (power %u): held star %d (power %u), frame %d\n",
                     self, mine, g.swapped ? g.in : 0, star, theirs, made, now, g.frames);

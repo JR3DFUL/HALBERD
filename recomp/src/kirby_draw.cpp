@@ -23,13 +23,14 @@
 #include "halberd.hpp"
 #include "kirby_draw.hpp"
 #include "kirby_face.h"
+#include "visitors.hpp"
 
 namespace {
 
 using namespace halberd::kirby_draw;
 using halberd::game_ram;
 
-constexpr int kPlayers = halberd::kKirbyPlayers;
+constexpr int kPlayers = halberd::kKirbyPlayers + halberd::kKirbyVisitors;  // (colours for all of them)
 constexpr uint32_t kSlots = 0x70;
 
 constexpr uint32_t kGameState = 0x800BE4F0;
@@ -56,6 +57,7 @@ constexpr uint32_t kDisplayListHead = 0x8004A3D0;  // gDisplayListHeads[0]
 
 // Kirby's models by where they are drawn (kModelIdOf).
 constexpr uint32_t kLevelKirby = 0x20007;     // a level's; the title's and the Boss Battles' results' too
+constexpr uint32_t kLevelKirbyToo = 0x20009;  // in some rooms this one (D_80196D48_ovl3)
 constexpr uint32_t kSelectKirby = 0x300B8;    // the stage select's
 constexpr uint32_t kPerfectKirby = 0x30009;   // a perfect run's result
 constexpr uint32_t kGameOverCast = 0x300B7;   // the game over screen's, everyone in one
@@ -64,12 +66,13 @@ constexpr uint32_t kHelperJob = 0x13;         // a helper (ovl19)
 
 // The copies, above the game's 8 MB: the models (kModels), their palettes,
 // 32 bytes each (a cutscene's Kirby models hold up to six skin palettes each,
-// their faces, for three players), then his faces with whole eyes
-// (kirby_face.h), up to 64 x 64 4-bit pixels. border_zoom's area is after them.
+// their faces, for three players). His faces (kirby_face.h), up to 64 x 64
+// 4-bit pixels, are after border_zoom's area.
 constexpr uint32_t kPaletteSlots = 128;
-constexpr uint32_t kFaces = kPalettes + 32 * kPaletteSlots, kFaceBytes = 0x800, kFaceSlots = 14;
+constexpr uint32_t kFaces = 0x80ED0000, kFaceBytes = 0x800, kFaceSlots = 64;
 static_assert(kPalettes >= kModelsEnd);
-static_assert(kFaces + kFaceBytes * kFaceSlots <= 0x80B00000);
+static_assert(kVisitorTrees + kVisitorTreeBytes * uint32_t(halberd::kKirbyVisitors) <= kFaces);
+static_assert(kPalettes + 32 * kPaletteSlots <= 0x80B00000 && kFaces + kFaceBytes * kFaceSlots <= 0x80EF0000);
 
 struct State {
     Party party;
@@ -83,11 +86,20 @@ struct State {
         int player = 0;
     } models[kModelCopies];
     uint32_t model_tick = 0;
+    // When each copy was last put in a frame's list (frames_drawn), also of
+    // those forgotten since: RT64 may still be at that frame.
+    uint32_t model_drawn[kModelCopies] = {};
     std::array<uint32_t, kSlots> slot_model{};  // the source behind a slot's copy
     std::array<uint32_t, kPaletteSlots> body_palettes{};  // in the Kirbys' own models
     std::array<uint32_t, kSlots> actor_model{};  // a cutscene's
     bool title = false, results = false;  // the title screen, the Boss Battles' results are shown
     uint32_t select_root = 0;             // the stage select's Kirby's model
+    ModelCopy visitor_models[halberd::kKirbyVisitors][kVisitorModelSets];
+    uint32_t visitor_drawn[halberd::kKirbyVisitors][kVisitorModelSets] = {};  // (as model_drawn)
+    // The Kirby they are drawn as, from the last time slot 0's was one: his
+    // model, which room, and how many parts.
+    uint32_t visitor_id = kLevelKirby, visitor_src = 0, visitor_room = 0, visitor_gobj = 0;
+    int visitor_parts = 0;
 } g;
 
 // ---------------------------------------------------------------- RDRAM
@@ -229,10 +241,16 @@ bool is_face(uint8_t* rdram, uint32_t src, uint32_t colours) {
     return same >= 10;
 }
 
+// Where a level's files are: the game's memory, and what co-op adds to their pools (shows.inc).
+bool file_ram(uint32_t a, uint32_t size) {
+    a &= 0x00FFFFFF;
+    return a + size <= 0x00800000 || (a >= 0x00DE8000 && a + size <= 0x00E68000);
+}
+
 uint32_t palette_copy(uint8_t* rdram, uint32_t src, int player, uint32_t colours) {
     src &= 0x00FFFFFF;
     const uint32_t slots = colours > 16 ? 2 : 1;
-    if (colours > 32 || src + 2 * colours > 0x00800000 || (src & 1) != 0) return 0;
+    if (colours > 32 || !file_ram(src, 2 * colours) || (src & 1) != 0) return 0;
     const uint32_t key = slots > 1 ? src | 0x80000000u : src;
     const uint32_t sum = palette_sum(rdram, src, colours);
     uint32_t slot = kPaletteSlots;
@@ -264,37 +282,71 @@ uint32_t palette_copy(uint8_t* rdram, uint32_t src, int player, uint32_t colours
     return dst;
 }
 
-// A player's copy of a 4-bit picture, if it is one of Kirby's faces and its
-// player's eyes are whole; 0 if not. Kept by source and what it holds.
-uint32_t face_copy(uint8_t* rdram, uint32_t src, int player) {
+// The 4-bit picture's side that a G_SETTIMG at `at` sets, by its G_LOADBLOCK
+// a few commands on, or by the tile set with it where a frame's list only has
+// that; 0 if it is not a face's (32 in levels, 64 in cutscenes), -1 if the list
+// ends with it (the stage select's: the load is in another one).
+int picture_side(uint8_t* rdram, uint32_t at) {
+    int tile = 0;
+    for (uint32_t k = 1; k <= 6; k++) {
+        const uint32_t w0 = word(rdram, at + 8 * k), w1 = word(rdram, at + 8 * k + 4);
+        if ((w0 >> 24) == 0xF3) {
+            const uint32_t texels = ((w1 >> 12) & 0xFFF) + 1;  // of 16 bits
+            return texels == 256 ? 32 : texels == 1024 ? 64 : 0;
+        }
+        if ((w0 >> 24) == 0xF2) {  // G_SETTILESIZE: 10.2 corners
+            const uint32_t wide = ((w1 >> 12) & 0xFFF) - ((w0 >> 12) & 0xFFF), high = (w1 & 0xFFF) - (w0 & 0xFFF);
+            tile = wide != high ? 0 : wide == 31 << 2 ? 32 : wide == 63 << 2 ? 64 : 0;
+        }
+        if ((w0 >> 24) == 0xDF && k == 1) return -1;
+        if ((w0 >> 24) == 0xDF || (w0 >> 24) == 0xFD) break;
+    }
+    return tile;
+}
+
+// A player's copy of a 4-bit picture (a G_SETTIMG at `at`), if it is one of
+// Kirby's faces and has to change for the player's colours; 0 if not. Kept by
+// what it holds.
+uint32_t face_copy(uint8_t* rdram, uint32_t at_command, uint32_t src, int player) {
     struct Face {
-        uint32_t src = 0, sum = 0, tick = 0;
+        uint32_t sum = 0, tick = 0;
+        int side = 0;
+        bool whole = false;
     };
     static std::array<Face, kFaceSlots> faces;
     static std::array<Face, 32> others;  // seen, and no such face
     static uint32_t tick = 0;
-    if (!recoloured(player) || !halberd::kirby_look(player).whole_eyes) return 0;
+    if (!recoloured(player)) return 0;
+    const int told = picture_side(rdram, at_command), side = told < 0 ? 32 : told;
+    const bool whole = halberd::kirby_look(player).whole_eyes;
+    const uint32_t size = static_cast<uint32_t>(side * side / 2);
     src &= 0x00FFFFFF;
-    if (src == 0 || (src & 3) != 0 || src + kFaceBytes > 0x00800000) return 0;
+    if (side == 0 || src == 0 || (src & 3) != 0 || !file_ram(src, size)) return 0;
     uint32_t sum = 0;
-    for (uint32_t i = 0; i < kFaceBytes; i += 4) sum = sum * 31 + word(rdram, 0x80000000u | (src + i));
+    for (uint32_t i = 0; i < size; i += 4) sum = sum * 31 + word(rdram, 0x80000000u | (src + i));
     tick++;
     for (Face& f : others) {
-        if (f.src == src && f.sum == sum) return f.tick = tick, 0;
+        if (f.sum == sum && f.side == side && f.whole == whole) return f.tick = tick, 0;
     }
     auto oldest = [](auto& list) { return std::min_element(list.begin(), list.end(), [](const Face& a, const Face& b) { return a.tick < b.tick; }); };
-    auto at = std::find_if(faces.begin(), faces.end(), [&](const Face& f) { return f.src == src && f.sum == sum; });
+    auto at = std::find_if(faces.begin(), faces.end(), [&](const Face& f) { return f.sum == sum && f.side == side && f.whole == whole; });
     if (at == faces.end()) {
         uint8_t bytes[kFaceBytes];
-        for (uint32_t i = 0; i < kFaceBytes; i++) bytes[i] = byte_at(rdram, 0x80000000u | (src + i));
-        if (kirby_whole_eyes(bytes, 32) == 0 && kirby_whole_eyes(bytes, 64) == 0) {  // (levels, cutscenes)
-            *oldest(others) = {src, sum, tick};
+        for (uint32_t i = 0; i < size; i++) bytes[i] = byte_at(rdram, 0x80000000u | (src + i));
+        // (Not told, it is one if it has skin all along the top and the bottom.)
+        bool face = true;
+        for (int x = 0; x < side && told < 0; x++) {
+            for (const int px : {kirby_face_px(bytes, x), kirby_face_px(bytes, side * (side - 1) + x)}) face = face && (px == 0 || px == 5);
+        }
+        const bool eyes = face && whole && kirby_whole_eyes(bytes, side) != 0;
+        if (!face || (kirby_face_edges(bytes, side) == 0 && !eyes)) {
+            *oldest(others) = {sum, tick, side, whole};
             return 0;
         }
         at = oldest(faces);
-        *at = {src, sum, tick};
+        *at = {sum, tick, side, whole};
         const uint32_t dst = kFaces + kFaceBytes * static_cast<uint32_t>(at - faces.begin());
-        for (uint32_t i = 0; i < kFaceBytes; i++) byte_at(rdram, dst + i) = bytes[i];
+        for (uint32_t i = 0; i < size; i++) byte_at(rdram, dst + i) = bytes[i];
     }
     at->tick = tick;
     return kFaces + kFaceBytes * static_cast<uint32_t>(at - faces.begin());
@@ -387,35 +439,10 @@ void colour_ribbon(uint8_t* rdram, uint32_t model, int player) {
     }
 }
 
-// A player's copy of a model (whatever is drawn through segment 4): body
-// palette loads (G_SETTIMG of a 16-colour TLUT holding skin colours)
-// pointed at recoloured palettes, skin coloured primitive and environment
-// colours (the arms; the goal room's Kirby, greyscale textures tinted by
-// them) recoloured. Copies are kept by source and player, and reused.
-uint32_t model_copy(uint8_t* rdram, uint32_t src, bool own, int player) {
-    const uint32_t sum = model_sum(rdram, src);
-    for (uint32_t i = 0; i < kModelCopies; i++) {
-        State::ModelCopy& m = g.models[i];
-        if (m.src == src && m.sum == sum && m.player == player) {
-            m.used = ++g.model_tick;
-            return kModels + kModelBytes * i;
-        }
-    }
-    // Not a Kirby's own model: only if it shares a Kirby's body palette
-    // (an attack drawn as Kirby), never an enemy's.
-    bool body = own;
-    for (uint32_t o = 0; !own && o + 8 <= kModelBytes; o += 8) {
-        if (word(rdram, src + o) == 0xFD100000 && is_body_palette(word(rdram, src + o + 4))) body = true;
-    }
-    if (!body) return 0;
-    palette_room();
-    uint32_t slot = 0;
-    for (uint32_t i = 1; i < kModelCopies; i++) {
-        if (g.models[i].used < g.models[slot].used) slot = i;
-    }
-    const uint32_t dst = kModels + kModelBytes * slot;
-    std::memcpy(rdram + (dst & 0x00FFFFFF), rdram + (src & 0x00FFFFFF), kModelBytes);
-    for (uint32_t o = 0; o + 8 <= kModelBytes; o += 8) {
+// `src`'s model copied to `dst`, in a player's colours.
+void recolour_model(uint8_t* rdram, uint32_t src, uint32_t dst, uint32_t bytes, bool own, int player) {
+    std::memcpy(rdram + (dst & 0x00FFFFFF), rdram + (src & 0x00FFFFFF), bytes);
+    for (uint32_t o = 0; o + 8 <= bytes; o += 8) {
         const uint32_t w0 = word(rdram, dst + o), w1 = word(rdram, dst + o + 4);
         if (w0 == 0xFD100000) {  // G_SETTIMG RGBA 16-bit, width 1: a TLUT load
             const uint32_t pal = palette_copy(rdram, w1, player, tlut_colours(rdram, dst + o));
@@ -431,7 +458,7 @@ uint32_t model_copy(uint8_t* rdram, uint32_t src, bool own, int player) {
                 }
             }
         } else if (w0 == 0xFD500000) {  // G_SETTIMG CI 16-bit: a 4-bit picture's load
-            if (const uint32_t face = face_copy(rdram, w1, player); face != 0) word(rdram, dst + o + 4) = (w1 & 0xFF000000) == 0x80000000 ? face : (face & 0x00FFFFFF);
+            if (const uint32_t face = face_copy(rdram, dst + o, w1, player); face != 0) word(rdram, dst + o + 4) = (w1 & 0xFF000000) == 0x80000000 ? face : (face & 0x00FFFFFF);
         } else if ((w0 >> 24) == 0xDE && (w1 >> 24) == 0x80 && in_model(w1, src)) {
             // G_DL to an absolute address in the model (the goal room's
             // model is linked so): into the copy instead.
@@ -440,15 +467,69 @@ uint32_t model_copy(uint8_t* rdram, uint32_t src, bool own, int player) {
             word(rdram, dst + o + 4) = recolour_rgba8(w1, player);
         }
     }
-    if (own && party_on()) colour_ribbon(rdram, dst, player);  // (whose she carries)
-    g.models[slot] = {src, sum, ++g.model_tick, player};
-    // Slots drawn from what this copy held go back to their own models.
+}
+
+// The frames drawn so far (the game's own count starts again with each scene).
+uint32_t frames_drawn(uint8_t* rdram) {
+    static uint32_t seen = 0, frames = 1;
+    if (const uint32_t now = word(rdram, kDrawnFrame); now != seen) seen = now, frames++;
+    return frames;
+}
+
+// A place for a copy: the one not drawn for longest, never one that this frame
+// or the last two draw from (with another model there, RT64 would read any
+// bytes of it as commands). None: kModelCopies, and the one used least gets
+// free: what is drawn from it goes back to its own model.
+uint32_t model_place(uint8_t* rdram, uint32_t frame) {
     for (uint32_t i = 0; i < kSlots; i++) {
-        if (word(rdram, kModelOf + 4 * i) == dst && g.slot_model[i] != src) {
-            word(rdram, kModelOf + 4 * i) = g.slot_model[i];
-            g.slot_model[i] = 0;
+        const uint32_t model = word(rdram, kModelOf + 4 * i);
+        if (is_copy(model) && word(rdram, kGObjOf + 4 * i) != 0) g.model_drawn[(model - kModels) / kModelBytes] = frame;
+    }
+    uint32_t slot = kModelCopies, least = 0;
+    for (uint32_t i = 0; i < kModelCopies; i++) {
+        if (g.models[i].used < g.models[least].used) least = i;
+        if (g.model_drawn[i] != 0 && frame - g.model_drawn[i] < 3) continue;
+        if (slot == kModelCopies || g.models[i].used < g.models[slot].used) slot = i;
+    }
+    const uint32_t gone = kModels + kModelBytes * (slot != kModelCopies ? slot : least);
+    for (uint32_t i = 0; i < kSlots; i++) {
+        if (word(rdram, kModelOf + 4 * i) != gone || g.slot_model[i] == 0) continue;
+        word(rdram, kModelOf + 4 * i) = g.slot_model[i];
+        g.slot_model[i] = 0;
+    }
+    return slot;
+}
+
+// A player's copy of a model (whatever is drawn through segment 4): body
+// palette loads (G_SETTIMG of a 16-colour TLUT holding skin colours)
+// pointed at recoloured palettes, skin coloured primitive and environment
+// colours (the arms; the goal room's Kirby, greyscale textures tinted by
+// them) recoloured. Copies are kept by source and player, and reused.
+uint32_t model_copy(uint8_t* rdram, uint32_t src, bool own, int player) {
+    const uint32_t sum = model_sum(rdram, src), frame = frames_drawn(rdram);
+    for (uint32_t i = 0; i < kModelCopies; i++) {
+        State::ModelCopy& m = g.models[i];
+        if (m.src == src && m.sum == sum && m.player == player) {
+            m.used = ++g.model_tick;
+            g.model_drawn[i] = frame;
+            return kModels + kModelBytes * i;
         }
     }
+    // Not a Kirby's own model: only if it shares a Kirby's body palette
+    // (an attack drawn as Kirby), never an enemy's.
+    bool body = own;
+    for (uint32_t o = 0; !own && o + 8 <= kModelBytes; o += 8) {
+        if (word(rdram, src + o) == 0xFD100000 && is_body_palette(word(rdram, src + o + 4))) body = true;
+    }
+    if (!body) return 0;
+    palette_room();
+    const uint32_t slot = model_place(rdram, frame);
+    if (slot == kModelCopies) return 0;
+    g.model_drawn[slot] = frame;
+    const uint32_t dst = kModels + kModelBytes * slot;
+    recolour_model(rdram, src, dst, kModelBytes, own, player);
+    if (own && party_on()) colour_ribbon(rdram, dst, player);  // (whose she carries)
+    g.models[slot] = {src, sum, ++g.model_tick, player};
     return dst;
 }
 
@@ -479,7 +560,7 @@ void colour_drawn(uint8_t* rdram, uint32_t from, uint32_t to, int depth, int pla
         } else if (w0 == 0xFA000000 || w0 == 0xFB000000) {
             word(rdram, a + 4) = recolour_rgba8(w1, player);
         } else if (w0 == 0xFD500000) {
-            if (const uint32_t face = face_copy(rdram, w1, player); face != 0) word(rdram, a + 4) = (w1 & 0xFF000000) == 0x80000000 ? face : (face & 0x00FFFFFF);
+            if (const uint32_t face = face_copy(rdram, a, w1, player); face != 0) word(rdram, a + 4) = (w1 & 0xFF000000) == 0x80000000 ? face : (face & 0x00FFFFFF);
         } else if ((op == 0xDE || w0 == 0xDB060038) && (w1 >> 24) == 0x80 && !is_copy(w1)) {
             // a list built for this draw (G_DL, or segment 0xE's): up to its end
             uint32_t end = w1;
@@ -562,9 +643,15 @@ void halberd::kirby_draw::set_party(const Party& party) {
     g.party = party;
 }
 
+int halberd::kirby_draw::kirbys(uint8_t* rdram, uint32_t (&slots)[4], int (&players)[4]) {
+    if (party_on() && g.party.kirbys != nullptr) return g.party.kirbys(rdram, slots, players);
+    slots[0] = 0, players[0] = 0;
+    return 1;
+}
+
 // Without more players there is player 1's.
 bool halberd::kirby_draw::recoloured(int player) {
-    return (player == 0 || party_on()) && player >= 0 && player < kPlayers && g_colours.differs[player];
+    return (player == 0 || player >= kKirbyPlayers || party_on()) && player >= 0 && player < kPlayers && g_colours.differs[player];
 }
 
 Rgb halberd::kirby_draw::hud_colour(int player) {
@@ -577,6 +664,7 @@ Rgb halberd::kirby_draw::hud_colour(int player) {
 void halberd::kirby_draw_frame(uint8_t* rdram) {
     const uint32_t generation = kirby_looks_generation();
     const bool party = party_on();
+    frames_drawn(rdram);
     // A new room (or Kirby) with player 1 alone: what the copies are of may
     // be other models now. (With partners, their joining sees to it.)
     static uint32_t room[2] = {};
@@ -628,8 +716,12 @@ void halberd::kirby_draw::colour_slot(uint8_t* rdram, uint32_t slot, bool own, i
     const uint32_t cur = word(rdram, kModelOf + 4 * slot);
     if (cur == 0) return;
     if (is_copy(cur)) {
-        const State::ModelCopy& m = g.models[(cur - kModels) / kModelBytes];
-        if ((m.player == player && recoloured(player)) || g.slot_model[slot] == 0) return;
+        State::ModelCopy& m = g.models[(cur - kModels) / kModelBytes];
+        if ((m.player == player && recoloured(player)) || g.slot_model[slot] == 0) {
+            m.used = ++g.model_tick;
+            g.model_drawn[(cur - kModels) / kModelBytes] = frames_drawn(rdram);
+            return;
+        }
         word(rdram, kModelOf + 4 * slot) = g.slot_model[slot];  // another player's copy: from its source again
     }
     if (!recoloured(player)) return;
@@ -653,6 +745,9 @@ void halberd::kirby_draw::slots_traded(uint32_t a, uint32_t b) {
 void halberd::kirby_draw::models_gone(bool palettes_too) {
     std::fill(std::begin(g.palette_src), std::end(g.palette_src), 0u);
     for (auto& m : g.models) m = {};
+    for (auto& sets : g.visitor_models) {
+        for (auto& m : sets) m = {};
+    }
     if (palettes_too) g.body_palettes.fill(0);
 }
 
@@ -707,6 +802,294 @@ void halberd::kirby_draw::draw_first(uint8_t* rdram, recomp_context* ctx, recomp
     } else {
         draw(rdram, ctx);
     }
+}
+
+// ---------------------------------------------------------------- other PCs' Kirbys
+//
+// A level's Kirby is sixteen parts (DObj), each with a place, a turn and a
+// size, one matrix made of them, and what is drawn there; the face has a
+// material (MObj) with its pictures. A visitor has parts, matrices and a model
+// of its own, made from those of the Kirby here, and takes the pose it was sent.
+
+namespace {
+constexpr uint32_t kDObjBytes = 0x88, kGObjBytes = 0x50, kMtxBytes = 0x48, kMObjBytes = 0xA8;
+constexpr uint32_t kDObjPos = 0x1C, kDObjAngle = 0x30, kDObjScale = 0x40, kDObjFlags = 0x54, kDObjMaterial = 0x80;
+constexpr uint32_t kMObjPictures = 0x80, kMObjPalette = 0x88;  // u16[2], f32
+constexpr uint32_t kHiddenOf = 0x800DD8D0;  // per slot, bit 0x40: not drawn
+bool g_visitor_drawn = false;
+
+// A model's parts from its root on, parents first; 0 if there are too many.
+int parts_of(uint8_t* rdram, uint32_t root, uint32_t (&parts)[kPoseParts]) {
+    uint32_t stack[kPoseParts + 1];
+    int depth = 0, n = 0;
+    if (root != 0) stack[depth++] = root;
+    while (depth > 0) {
+        const uint32_t d = stack[--depth];
+        if (n == kPoseParts || !game_ram(d)) return 0;
+        parts[n++] = d;
+        const uint32_t child = word(rdram, d + kDObjFirstChild), next = d == root ? 0 : word(rdram, d + kDObjNext);
+        if (next != 0 && depth <= kPoseParts) stack[depth++] = next;
+        if (child != 0 && depth <= kPoseParts) stack[depth++] = child;
+    }
+    return n;
+}
+
+void copy_words(uint8_t* rdram, uint32_t from, uint32_t to, uint32_t bytes) {
+    std::memcpy(rdram + (to & 0x00FFFFFF), rdram + (from & 0x00FFFFFF), bytes);
+}
+
+// Whether a drawing list is at `offset` in the model at `model`. The offsets of
+// another PC's Kirby are those of the model there: with an asset pack that has
+// another Kirby, one can be in the middle of anything here.
+bool list_in(uint8_t* rdram, uint32_t model, uint32_t bytes, uint32_t offset, int depth = 0) {
+    for (uint32_t o = offset; o + 8 <= bytes && depth < 4; o += 8) {
+        const uint32_t w0 = word(rdram, model + o), w1 = word(rdram, model + o + 4), op = w0 >> 24;
+        if (op == 0xDF) return w0 == 0xDF000000 && w1 == 0;  // G_ENDDL
+        const bool drawing = op <= 0x07 || (op >= 0xD7 && op <= 0xDE) || (op >= 0xE1 && op <= 0xE3) || (op >= 0xE6 && op <= 0xE8) || op == 0xF0 || (op >= 0xF2 && op <= 0xF5) || (op >= 0xF7 && op <= 0xFD);
+        if (!drawing || (op == 0 && w0 != 0)) return false;
+        if (op != 0xDE) continue;  // G_DL
+        if ((w1 >> 24) == 0x04 && ((w1 & 7) != 0 || !list_in(rdram, model, bytes, w1 & 0x00FFFFFF, depth + 1))) return false;
+        if ((w0 >> 16 & 0xFF) != 0) return true;
+    }
+    return false;
+}
+
+// The parts, matrices and material of the Kirby in slot 0, once more at `to`:
+// the object, its parts at to + kGObjBytes, the rest after them.
+int copy_tree(uint8_t* rdram, uint32_t gobj, uint32_t to) {
+    uint32_t parts[kPoseParts];
+    const int n = parts_of(rdram, word(rdram, gobj + kGObjDObj), parts);
+    if (n == 0) return 0;
+    const auto part = [&](uint32_t d) {
+        for (int i = 0; i < n; i++) {
+            if (parts[i] == d) return to + kGObjBytes + kDObjBytes * static_cast<uint32_t>(i);
+        }
+        return 0u;
+    };
+    uint32_t free = to + kGObjBytes + kDObjBytes * static_cast<uint32_t>(n);
+    const uint32_t end = to + kVisitorTreeBytes;
+    copy_words(rdram, gobj, to, kGObjBytes);
+    word(rdram, to + kGObjDObj) = part(parts[0]);
+    for (int i = 0; i < n; i++) {
+        const uint32_t d = part(parts[i]);
+        copy_words(rdram, parts[i], d, kDObjBytes);
+        word(rdram, d + 0x04) = to;
+        for (const uint32_t link : {0x00u, 0x08u, 0x0Cu, 0x10u, 0x14u}) {
+            // (The root's parent is 1, which has its matrix taken off again.)
+            if (const uint32_t to_part = word(rdram, d + link); to_part >= 0x80000000u) word(rdram, d + link) = part(to_part);
+        }
+        for (const uint32_t none : {0x4Cu, 0x6Cu, 0x70u}) word(rdram, d + none) = 0;  // (what animates it)
+        // Its matrices, also pointed at from its place, turn and size.
+        const uint32_t count = std::min<uint32_t>(byte_at(rdram, d + kDObjMatrixCount), 5);
+        for (uint32_t m = 0; m < count; m++) {
+            const uint32_t from = word(rdram, d + kDObjMatrices + 4 * m);
+            if (from == 0 || !game_ram(from) || free + kMtxBytes > end) return 0;
+            copy_words(rdram, from, free, kMtxBytes);
+            // (Made anew for each picture, in its own memory, as FreshMatrices
+            // has it. In here the next copy of these parts would be over it
+            // before RT64 draws it: the visitor would be where the Kirby here is.)
+            byte_at(rdram, free + kMtxKeep) = 3;
+            word(rdram, d + kDObjMatrices + 4 * m) = free;
+            for (const uint32_t at : {0x18u, 0x28u, 0x3Cu}) {
+                if (word(rdram, d + at) == from) word(rdram, d + at) = free;
+            }
+            free += kMtxBytes;
+        }
+        for (uint32_t at = d + kDObjMaterial, from = word(rdram, at); from != 0; from = word(rdram, at)) {
+            if (!game_ram(from) || free + kMObjBytes > end) return 0;
+            copy_words(rdram, from, free, kMObjBytes);
+            word(rdram, at) = free;
+            for (const uint32_t none : {0x90u, 0x94u}) word(rdram, free + none) = 0;
+            at = free;
+            free += kMObjBytes;
+        }
+    }
+    return n;
+}
+} // namespace
+
+// The same parts for the model at another place (loaded anew in another room):
+// what points into it there.
+static void move_tree(uint8_t* rdram, uint32_t tree, uint32_t from, uint32_t to, uint32_t bytes) {
+    for (uint32_t a = tree; a < tree + kVisitorTreeBytes; a += 4) {
+        if (const uint32_t v = word(rdram, a); v >= from && v < from + bytes) word(rdram, a) = v - from + to;
+    }
+}
+
+bool halberd::kirby_draw::drawing_visitor() {
+    return g_visitor_drawn;
+}
+
+constexpr uint32_t kLight = 0x800D7010;  // D_800D7010, Kirby's: a colour, the same again, another, it again, its way
+constexpr uint32_t kLightColours[2] = {kLight, kLight + 8};
+std::array<std::array<uint8_t, 6>, kSlots> g_lights{};  // note_light
+std::array<uint8_t, 6> light_now(uint8_t* rdram) {
+    std::array<uint8_t, 6> l;
+    for (uint32_t i = 0; i < 6; i++) l[i] = byte_at(rdram, kLightColours[i / 3] + i % 3);
+    return l;
+}
+void light_with(uint8_t* rdram, const std::array<uint8_t, 6>& l) {
+    for (uint32_t i = 0; i < 6; i++) byte_at(rdram, kLightColours[i / 3] + i % 3) = byte_at(rdram, kLightColours[i / 3] + 4 + i % 3) = l[i];
+}
+void halberd::kirby_draw::note_light(uint8_t* rdram, uint32_t slot) {
+    if (slot < kSlots) g_lights[slot] = light_now(rdram);
+}
+
+bool halberd::kirby_draw::read_pose(uint8_t* rdram, uint32_t slot, Pose& pose) {
+    const uint32_t gobj = slot < kSlots ? word(rdram, kGObjOf + 4 * slot) : 0;
+    if (gobj == 0 || !game_ram(gobj)) return false;
+    uint32_t parts[kPoseParts];
+    pose = {};
+    const uint32_t root = word(rdram, gobj + kGObjDObj);
+    pose.count = parts_of(rdram, root, parts);
+    if (pose.count == 0) {  // (another model, with more parts: where it is and how it is turned)
+        if (root == 0 || !game_ram(root)) return false;
+        parts[0] = root;
+        pose.count = 1;
+    }
+    pose.model = word(rdram, kModelIdOf + 4 * slot);
+    pose.shown = (word(rdram, kHiddenOf + 4 * slot) & 0x40) == 0;
+    pose.light = slot == 0 ? light_now(rdram) : g_lights[slot];
+    for (int i = 0; i < pose.count; i++) {
+        Pose::Part& p = pose.part[i];
+        for (uint32_t k = 0; k < 3; k++) {
+            p.pos[k] = word_float(rdram, parts[i] + kDObjPos + 4 * k);
+            p.angle[k] = word_float(rdram, parts[i] + kDObjAngle + 4 * k);
+            p.scale[k] = word_float(rdram, parts[i] + kDObjScale + 4 * k);
+            if (!std::isfinite(p.pos[k] + p.angle[k] + p.scale[k])) return false;
+        }
+        const uint32_t list = word(rdram, parts[i] + kDObjDisplayList);
+        p.list = list == 0 ? kNoList : (list >> 16) == 0x0400 ? static_cast<uint16_t>(list) : kSameList;
+        p.flags = byte_at(rdram, parts[i] + kDObjFlags);
+        if (const uint32_t m = word(rdram, parts[i] + kDObjMaterial); m != 0 && game_ram(m)) {
+            pose.face[0] = half(rdram, m + kMObjPictures);
+            pose.face[1] = half(rdram, m + kMObjPictures + 2);
+            pose.palette = word_float(rdram, m + kMObjPalette);
+        }
+    }
+    return true;
+}
+
+void halberd::kirby_draw::draw_visitor(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, int visitor, const Pose& pose) {
+    if (visitor < 0 || visitor >= halberd::kKirbyVisitors || pose.count == 0 || !pose.shown) return;
+    const int player = halberd::kKirbyPlayers + visitor;
+    const uint32_t tree = kVisitorTrees + kVisitorTreeBytes * static_cast<uint32_t>(visitor);
+    const uint32_t gobj = word(rdram, kGObjOf), room = word(rdram, kRoom), current = word(rdram, kModelOf);
+    if (gobj == 0 || !game_ram(gobj)) return;
+    const uint32_t src = is_copy(current) ? g.slot_model[0] : current;
+    // Where the game has a model, 0: it has not (D_800D00C4, by bank). One of
+    // before may be gone, and another at the same place.
+    const auto loaded = [&](uint32_t id) {
+        constexpr uint32_t kModelsLoaded = 0x800D00C4;
+        const uint32_t bank = word(rdram, kModelsLoaded + 4 * (id >> 16));
+        return bank != 0 && game_ram(bank) ? word(rdram, bank + 4 * (id & 0xFFFF)) : 0u;
+    };
+    // The others stand about as Kirby does with nothing in his mouth (their
+    // other forms are objects of their own, in_form): with a full one here, or
+    // a power's form, their parts stay the ones he had last. Only one never
+    // seen so lends them his full body.
+    const uint32_t id = word(rdram, kModelIdOf), plain = loaded(kLevelKirby);
+    const bool kept = g.visitor_src != 0 && g.visitor_id == kLevelKirby && plain != 0 && game_ram(plain) && word(rdram, tree + kGObjDObj) == tree + kGObjBytes;
+    if ((id == kLevelKirby || (id == kLevelKirbyToo && !kept)) && src != 0 && game_ram(src) && loaded(id) == src) {
+        // (Everyone's parts are of the model noted here, also those of who is
+        // not to be seen now and is again while he has another form.)
+        if (g.visitor_id != id || g.visitor_src != src || g.visitor_room != room || g.visitor_gobj != gobj) {
+            for (uint32_t v = 0; v < uint32_t(halberd::kKirbyVisitors); v++) copy_tree(rdram, gobj, kVisitorTrees + kVisitorTreeBytes * v);
+        }
+        g.visitor_id = id;
+        g.visitor_src = src;
+        g.visitor_room = room;
+        g.visitor_gobj = gobj;
+        g.visitor_parts = copy_tree(rdram, gobj, tree);
+    } else if (kept) {
+        if (plain != g.visitor_src) {
+            for (uint32_t v = 0; v < uint32_t(halberd::kKirbyVisitors); v++) move_tree(rdram, kVisitorTrees + kVisitorTreeBytes * v, g.visitor_src, plain, word(rdram, plain - 8));
+            g.visitor_src = plain;
+        }
+    } else {
+        return;  // (he has another form, and was not seen as himself)
+    }
+    if (g.visitor_src == 0 || g.visitor_parts == 0) return;
+    // His copy of the model, or a new one: never where one is that this frame
+    // or the last two draw from (model_place's reason).
+    const uint32_t sum = model_sum(rdram, g.visitor_src), frame = frames_drawn(rdram);
+    State::ModelCopy* const copies = g.visitor_models[visitor];
+    uint32_t* const drawn = g.visitor_drawn[visitor];
+    uint32_t set = kVisitorModelSets;
+    for (uint32_t i = 0; i < kVisitorModelSets && set == kVisitorModelSets; i++) {
+        if (copies[i].src == g.visitor_src && copies[i].sum == sum) set = i;
+    }
+    const auto place = [&](uint32_t i) {
+        return i == 0 ? kVisitorModels + kVisitorModelBytes * static_cast<uint32_t>(visitor)
+                      : kVisitorMoreModels + kVisitorModelBytes * (halberd::kKirbyVisitors * (i - 1) + static_cast<uint32_t>(visitor));
+    };
+    // (An asset pack's Kirby can be larger than there is room for: then as he is.)
+    const uint32_t bytes = word(rdram, g.visitor_src - 8);
+    const bool fits = bytes <= kVisitorModelBytes;
+    if (fits && set == kVisitorModelSets) {
+        for (uint32_t i = 0; i < kVisitorModelSets; i++) {
+            if (drawn[i] != 0 && frame - drawn[i] < 3) continue;
+            if (set == kVisitorModelSets || drawn[i] < drawn[set]) set = i;
+        }
+        if (set == kVisitorModelSets) return;
+        palette_room();
+        const auto body = g.body_palettes;  // (they stay the Kirbys' here)
+        recolour_model(rdram, g.visitor_src, place(set), kVisitorModelBytes, true, player);
+        g.body_palettes = body;
+        copies[set] = {g.visitor_src, sum, 0, player};
+    }
+    if (fits) drawn[set] = frame;
+    const uint32_t model = fits ? place(set) : g.visitor_src;
+    // The pose; of a form that has another model only where it is.
+    const bool same = pose.model == g.visitor_id && pose.count == g.visitor_parts;
+    for (int i = 0; i < (same ? pose.count : 1); i++) {
+        const Pose::Part& p = pose.part[i];
+        const uint32_t d = tree + kGObjBytes + kDObjBytes * static_cast<uint32_t>(i);
+        for (uint32_t k = 0; k < 3; k++) {
+            word(rdram, d + kDObjPos + 4 * k) = float_bits(p.pos[k]);
+            word(rdram, d + kDObjAngle + 4 * k) = float_bits(p.angle[k]);
+            word(rdram, d + kDObjScale + 4 * k) = float_bits(p.scale[k]);
+        }
+        if (!same) break;
+        if (p.list == kNoList) {
+            word(rdram, d + kDObjDisplayList) = 0;
+        } else if (p.list != kSameList) {
+            if (list_in(rdram, model, bytes, p.list)) word(rdram, d + kDObjDisplayList) = 0x04000000u | p.list;
+            else if (static int told = 0; told++ < 5) fprintf(stderr, "[halberd] visitors: no drawing list at %X of the Kirby here\n", p.list);
+        }
+        byte_at(rdram, d + kDObjFlags) = p.flags;
+        if (const uint32_t m = word(rdram, d + kDObjMaterial); m != 0) {
+            half(rdram, m + kMObjPictures) = pose.face[0];
+            half(rdram, m + kMObjPictures + 2) = pose.face[1];
+            word(rdram, m + kMObjPalette) = float_bits(pose.palette);
+        }
+    }
+    // A little away from the camera, each a little further, as partners are:
+    // where Kirbys stand in one place one shows, instead of both by turns.
+    constexpr uint32_t kViewProjection = 0x800D6ED0;  // f32[4][4]
+    const float wx = word_float(rdram, kViewProjection + 4 * 3), wz = word_float(rdram, kViewProjection + 4 * 11), len = std::sqrt(wx * wx + wz * wz);
+    if (len > 1e-6f && std::isfinite(len)) {
+        const uint32_t root = tree + kGObjBytes;
+        const float away = 3.0f + 2.0f * static_cast<float>(visitor);
+        word(rdram, root + kDObjPos) = float_bits(word_float(rdram, root + kDObjPos) + away * wx / len);
+        word(rdram, root + kDObjPos + 8) = float_bits(word_float(rdram, root + kDObjPos + 8) + away * wz / len);
+    }
+    const uint32_t hidden = word(rdram, kHiddenOf);
+    word(rdram, kHiddenOf) = hidden & ~0x40u;
+    word(rdram, kModelOf) = model;
+    const uint32_t from = word(rdram, kDisplayListHead);
+    recomp_context c = *ctx;
+    c.r4 = static_cast<gpr>(static_cast<int32_t>(tree));
+    byte_at(rdram, tree + kGObjLastDrawn) = static_cast<uint8_t>(word(rdram, kDrawnFrame));
+    const std::array<uint8_t, 6> light = light_now(rdram);
+    if (pose.light != std::array<uint8_t, 6>{}) light_with(rdram, pose.light);  // (none: not known yet)
+    g_visitor_drawn = true;
+    draw(rdram, &c);
+    g_visitor_drawn = false;
+    light_with(rdram, light);
+    if (recoloured(player)) colour_drawn(rdram, from, word(rdram, kDisplayListHead), 0, player);
+    word(rdram, kModelOf) = current;
+    word(rdram, kHiddenOf) = hidden;
 }
 
 // ---------------------------------------------------------------- the game over screen
@@ -870,7 +1253,7 @@ void around_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original
 
 // Kirby's draw in a level: his own, or that of the one a helper has with it
 // (hopping onto Dedede, riding a vehicle).
-void around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+void draw_kirby(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     if (gobj != 0 && first_alone()) {
         if (gobj == word(rdram, kGObjOf)) {
@@ -885,6 +1268,16 @@ void around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
         }
     }
     original(rdram, ctx);
+}
+
+void around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const recomp_context saved = *ctx;
+    const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
+    draw_kirby(rdram, ctx, original);
+    if (gobj != 0 && gobj == word(rdram, kGObjOf) && !g_visitor_drawn && halberd::visitors::here()) {
+        recomp_context c = saved;
+        halberd::visitors::draw(rdram, &c, original);
+    }
 }
 
 // An enemy's or a boss's draw.
@@ -966,7 +1359,7 @@ void around_model_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origi
 
 void around_heap_reset(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     original(rdram, ctx);
-    if (recoloured(0)) larger_frame_memory(rdram);  // (the game over screen's)
+    if (recoloured(0) || halberd::visitors::here()) larger_frame_memory(rdram);  // (the game over screen's; more Kirbys than the game has)
 }
 
 // Whether a slot's model is one the game asks about: of a copy, the model it is of.
@@ -996,7 +1389,7 @@ const std::vector<halberd::GameWrap>& halberd::kirby_draw::wraps() {
         {"omGUpdateObj", around_update},
         {"omGDispatchProc", around_process},
         {"func_80123354", around_draw},
-        {"func_801F2964_ovl10", around_draw},  // (the goal room's game's)
+        {"func_801F2964_ovl10", draw_kirby},  // (the goal room's game's)
         {"func_8019E128_ovl7", around_actor_draw},
         {"func_80154D60_ovl6", around_cutscene},
         {"func_80152DB8_ovl6", around_actor_model},

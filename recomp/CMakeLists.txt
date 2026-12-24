@@ -162,19 +162,21 @@ add_subdirectory(${N64MODERNRUNTIME_DIR} ${CMAKE_BINARY_DIR}/N64ModernRuntime EX
 # ---------------------------------------------------------------- game code
 
 # What the game is recompiled with, compiled into the program: N64Recomp's
-# configuration and the symbol file (names, addresses and sizes; no code).
+# configuration and the symbol file (names, addresses and sizes; no code), and
+# the pictures of keys and buttons.
 set(HALBERD_EMBEDDED_CPP "${CMAKE_BINARY_DIR}/embedded/gamecode_inputs.cpp")
 add_custom_command(
     OUTPUT "${HALBERD_EMBEDDED_CPP}"
     COMMAND "${CMAKE_COMMAND}"
             "-DOUT=${HALBERD_EMBEDDED_CPP}"
-            "-DNAMES=halberd_embedded_config|halberd_embedded_symbols"
-            "-DFILES=${CMAKE_CURRENT_SOURCE_DIR}/kirby64.toml|${CMAKE_CURRENT_SOURCE_DIR}/symbols/kirby.us.syms.toml"
+            "-DNAMES=halberd_embedded_config|halberd_embedded_symbols|halberd_button_icons"
+            "-DFILES=${CMAKE_CURRENT_SOURCE_DIR}/kirby64.toml|${CMAKE_CURRENT_SOURCE_DIR}/symbols/kirby.us.syms.toml|${CMAKE_CURRENT_SOURCE_DIR}/src/button_icons.png"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/kirby64.toml"
             "${CMAKE_CURRENT_SOURCE_DIR}/symbols/kirby.us.syms.toml"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/button_icons.png"
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
-    COMMENT "Embedding kirby64.toml and the symbol file"
+    COMMENT "Embedding kirby64.toml, the symbol file and the button pictures"
     VERBATIM)
 
 # ---------------------------------------------------------------- app
@@ -239,7 +241,16 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/lighting_defaults.hpp"
      CONTENT "constexpr char kDefaults[] = R\"lighting(@HALBERD_LIGHTING@)lighting\";\n" @ONLY)
 file(GLOB HALBERD_MOD_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/mods/*/src/*.cpp")
 
+# Which source this is, for Online (cmake/build_id.cmake): looked at in every build.
+set(HALBERD_BUILD_ID_CPP "${CMAKE_CURRENT_BINARY_DIR}/build_id.cpp")
+add_custom_target(halberd-build-id
+    COMMAND ${CMAKE_COMMAND} "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}" "-DOUTPUT=${HALBERD_BUILD_ID_CPP}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/build_id.cmake"
+    BYPRODUCTS "${HALBERD_BUILD_ID_CPP}"
+    VERBATIM)
+
 add_executable(halberd-recomp
+    "${HALBERD_BUILD_ID_CPP}"
     src/main.cpp
     src/app_state.cpp
     src/app_icon.cpp
@@ -264,6 +275,7 @@ add_executable(halberd-recomp
     src/achievements.cpp
     src/border_zoom.cpp
     src/interp_guard.cpp
+    src/list_guard.cpp
     src/texture_upscale.cpp
     src/cheats.cpp
     src/mods.cpp
@@ -273,12 +285,18 @@ add_executable(halberd-recomp
     src/menu_widescreen.cpp
     src/path_trace_capture.cpp
     src/input.cpp
+    src/add_ons.cpp
+    src/online.cpp
+    src/online_net.cpp
+    src/online_sync.cpp
+    src/visitors.cpp
     src/input_script.cpp
     src/test_aids.cpp
     src/rom_picker.cpp
     src/menu.cpp
     src/menu_render.cpp
     src/path_trace_render.cpp
+    src/button_icons.cpp
     src/picture_effects.cpp
     src/picture_tap.cpp
     src/shader_filters.cpp
@@ -296,6 +314,8 @@ add_executable(halberd-recomp
     # library leaves to the command-line tools (unmodified source).
     "${N64MODERNRUNTIME_DIR}/N64Recomp/src/config.cpp"
 )
+
+add_dependencies(halberd-recomp halberd-build-id)
 
 # ---------------------------------------------------------------- shaders
 # Path tracing's shaders (shaders/, src/path_trace_render.cpp), compiled as
@@ -392,7 +412,7 @@ target_include_directories(halberd-recomp PRIVATE
 )
 
 if (NOT (MSVC AND NOT HALBERD_CLANG_CL))
-    target_compile_options(halberd-recomp PRIVATE -fno-strict-aliasing)
+    target_compile_options(halberd-recomp PRIVATE -fno-strict-aliasing -ffp-contract=off)  # (same_math.hpp)
 endif()
 
 # librecomp's RSP vector unit (rsp_vu_impl.hpp, used by the recompiled
@@ -449,6 +469,7 @@ if (WIN32)
     # package's lib/x64 on the library path (SDL2main is never pulled in:
     # SDL_MAIN_HANDLED, console main()).
     target_link_directories(halberd-recomp PRIVATE "${HALBERD_RT64_SDL2_WIN}/lib/x64")
+    target_link_libraries(halberd-recomp PRIVATE ws2_32)  # (Online)
     # The DLLs the executable loads at start: SDL2 and RT64's shader
     # compiler (dxcompiler.dll, which loads dxil.dll), next to the .exe.
     set(HALBERD_WIN_RUNTIME_DLLS
@@ -565,7 +586,8 @@ set(HALBERD_THIRD_PARTY_LICENSES
     "hlslpp.txt|${RT64_DIR}/src/contrib/hlslpp/LICENSE"
     "ddspp.txt|${RT64_DIR}/src/contrib/ddspp/LICENSE"
     "stb.txt|${RT64_DIR}/src/contrib/stb/LICENSE"
-    "DynaPuff.txt|${CMAKE_CURRENT_SOURCE_DIR}/dist/licenses/DynaPuff.txt"   # the menu's title font
+    "LuckiestGuy.txt|${CMAKE_CURRENT_SOURCE_DIR}/dist/licenses/LuckiestGuy.txt"   # the menu's title font
+    "XeluControllerPrompts.txt|${CMAKE_CURRENT_SOURCE_DIR}/dist/licenses/XeluControllerPrompts.txt"   # the menu's keys and buttons
     "xBRZ.txt|${XBRZ_DIR}/xbrz.h"   # GPL-3.0 notice at its top (as HALBERD's COPYING)
     "RecompAchievements.txt|${RECOMPACHIEVEMENTS_DIR}/LICENSE"
     "rcheevos.txt|${RECOMPACHIEVEMENTS_DIR}/sdk/third_party/rcheevos/LICENSE"

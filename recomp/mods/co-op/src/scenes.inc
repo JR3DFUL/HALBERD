@@ -196,7 +196,18 @@ void scene_frame(uint8_t* rdram) {
     });
     bool any_hidden = false;
     for_partners([&](int i) { any_hidden = any_hidden || g_scene.hidden[i]; });
-    if (!any_hidden) g_ladder_scene = false;
+    if (!any_hidden) {
+        g_ladder_scene = false;
+        return;
+    }
+    // On a ladder one after another behind the lead's climb. (Worked out here, not as they are
+    // drawn: a slow PC leaves draws out, and where they come off it goes by this.)
+    g_ladder_scene = g_ladder_scene || (word(rdram, kFuncOf) == kMapIn && byte_at(rdram, kMapInKind) == kMapInLadder);
+    int rank = 0;
+    for_partners([&](int i) {
+        if (!g_scene.hidden[i] || dedede_aboard(i)) return;
+        g_scene_dy[i] = g_ladder_scene ? (g_ladder_up ? -kLadderGap : kLadderGap) * static_cast<float>(++rank) : 0.0f;
+    });
 }
 
 // Partner i put on the lead's spot (as it joins, a room starts, a boss's
@@ -263,7 +274,7 @@ void step_out(uint8_t* rdram) {
         // (it coasts on about 38 once its stick lets go), or behind if that
         // one was taken.
         const float th = word_float(rdram, kHeading);  // the lead's facing on the ground
-        const float fx = std::sin(th), fz = std::cos(th);
+        const float fx = halberd::same::sin(th), fz = halberd::same::cos(th);
         const uint32_t slot = kSlotOf[i];
         const float px = word_float(rdram, kPosX + 4 * slot), pz = word_float(rdram, kPosZ + 4 * slot);
         const float along = (px - word_float(rdram, kPosX)) * fx + (pz - word_float(rdram, kPosZ)) * fz;
@@ -312,7 +323,7 @@ void step_out(uint8_t* rdram) {
             }
             return;
         }
-        const float ahead = std::sin(th) * right[0] + std::cos(th) * right[1];  // the lead's facing, on screen
+        const float ahead = halberd::same::sin(th) * right[0] + halberd::same::cos(th) * right[1];  // the lead's facing, on screen
         who.step = (ahead >= 0.0f ? 1.0f : -1.0f) * (k.step_back ? -0.45f : 0.45f);  // ahead of it (or behind)
     });
 }
@@ -336,15 +347,9 @@ void scene_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
     bool any = false;
     for_partners([&](int i) { any = any || g_scene.hidden[i]; });
     if (!any || !unit(right[0], right[1]) || !unit(away[0], away[1])) return;
-    // (kept to the scene's end: the lead's last frame of it is drawn after its action changed)
-    g_ladder_scene = g_ladder_scene || (word(rdram, kFuncOf) == kMapIn && byte_at(rdram, kMapInKind) == kMapInLadder);
-    const bool ladder = g_ladder_scene;
-    int rank = 0;
     for_partners([&](int i) {
         if (!g_scene.hidden[i] || dedede_aboard(i)) return;
-        g_scene_dy[i] = 0.0f;
-        if (ladder) {  // on the ladder, one after another behind the lead's climb
-            g_scene_dy[i] = (g_ladder_up ? -kLadderGap : kLadderGap) * static_cast<float>(++rank);
+        if (g_ladder_scene) {  // (kept to the scene's end: the lead's last frame of it is drawn after its action changed)
             draw_copy(rdram, ctx, original, gobj, 0, std::max(0, g.k[i].person), 0.0f, 0.0f, g_scene_dy[i]);
             return;
         }
@@ -599,7 +604,7 @@ void around_title_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origi
         if (lag) pose_write(rdram, parts, n, g_title.poses[then].data());
         float dx = kTitlePlaces[k].dx, dz = kTitlePlaces[k].dz;
         if (g_title.results) {  // (the cast turns)
-            const float yaw = word_float(rdram, root + kDObjAngleY), c = std::cos(yaw), sn = std::sin(yaw);
+            const float yaw = word_float(rdram, root + kDObjAngleY), c = halberd::same::cos(yaw), sn = halberd::same::sin(yaw);
             dx = kResultsPlaces[k].dx * c + kResultsPlaces[k].dz * sn;
             dz = kResultsPlaces[k].dz * c - kResultsPlaces[k].dx * sn;
         }
@@ -658,7 +663,8 @@ struct Start {
     bool pending = false;         // a level's run started: the players join (start_frame)
     uint32_t last_end = 0;        // D_800BE4F8 after the last run
     bool out[kPlayers] = {};      // by person: dropped out by hand
-    bool lost[kPlayers] = {};     // by person: went down in this run of the Boss Battles (one life each: out until it ends)
+    bool lost[kPlayers] = {};     // by person: went down in this run of the Boss Battles (out until it ends, or the next boss)
+    bool any_lost = false;        // in all of the run
     bool hurt[kPlayers] = {};     // by person: in it, and without full health when last seen
     uint16_t raw[kPlayers] = {};  // by port: its buttons last frame, counted by the game or not
 } g_start;
@@ -794,10 +800,13 @@ void start_frame(uint8_t* rdram, recomp_context* ctx) {
 }
 
 void start_down(uint8_t* rdram, int person) {
-    if (person >= 0 && person < kPlayers && word(rdram, kGameState) == kStateBossBattles) g_start.lost[person] = true;
+    if (person >= 0 && person < kPlayers && word(rdram, kGameState) == kStateBossBattles) g_start.lost[person] = g_start.any_lost = true;
 }
 bool start_lost(uint8_t* rdram, int person) {
     return word(rdram, kGameState) == kStateBossBattles && person >= 0 && person < kPlayers && g_start.lost[person];
+}
+bool start_any_lost(uint8_t* rdram) {
+    return word(rdram, kGameState) == kStateBossBattles && std::any_of(std::begin(g_start.lost), std::end(g_start.lost), [](bool l) { return l; });
 }
 void start_out(int person, bool out) {
     if (person >= 0 && person < kPlayers) g_start.out[person] = out;
@@ -903,7 +912,7 @@ void around_battles(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original
     original(rdram, ctx);
     if (!g_options.on || word(rdram, kResult) != kPerfect) return;
     for (int p = 0; p < kPlayers; p++) {
-        if (g_start.lost[p] || g_start.hurt[p]) word(rdram, kResult) = kWon;
+        if (g_start.any_lost || g_start.hurt[p]) word(rdram, kResult) = kWon;
     }
 }
 
@@ -916,7 +925,7 @@ void around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origin
     constexpr uint32_t kRunWorld = 0x800D6B98, kRunStage = 0x800D6B9C, kBattles = 0x800D6B6C;  // (1: given up)
     const bool battles = word(rdram, kGameState) == kStateBossBattles;
     const bool play = static_cast<int32_t>(ctx->r4) == 0 || battles;  // (else the title's demo, left as it is)
-    bool last_boss_of_all = false;
+    bool last_boss_of_all = false, revived = false;
     if (battles) {
         const auto at = [&](uint32_t n) { return word(rdram, kRunWorld) == word(rdram, kBossList + 12 * n) && word(rdram, kRunStage) == word(rdram, kBossList + 12 * n + 4); };
         uint32_t n = 0;
@@ -924,8 +933,13 @@ void around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origin
         if (n == 0) {
             std::fill(std::begin(g_start.lost), std::end(g_start.lost), false);
             std::fill(std::begin(g_start.hurt), std::end(g_start.hurt), false);
+            g_start.any_lost = false;
             g_start.last_end = 0;
             g_carry = {};  // (no powers there)
+        }
+        if (n != 0 && g_options.boss_battles == Options::kRevive && start_any_lost(rdram)) {
+            std::fill(std::begin(g_start.lost), std::end(g_start.lost), false);
+            revived = true;  // (start_frame has them join)
         }
         last_boss_of_all = word(rdram, kBossList + 12 * (n + 1)) == 0xFFFFFFFF;
         forget_footing();
@@ -936,7 +950,7 @@ void around_level_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origin
             fflush(stdout);
         }
     }
-    g_start.pending = play && g_options.on && g_start.last_end != kLevelEndNextArea;
+    g_start.pending = play && g_options.on && (g_start.last_end != kLevelEndNextArea || revived);
     original(rdram, ctx);
     g_start.pending = false;
     if (!play) return;

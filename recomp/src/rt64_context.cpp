@@ -564,6 +564,7 @@ public:
             fflush(stdout);
         }
         halberd::stats().last_ucode.store(task->t.ucode, std::memory_order_relaxed);
+        if (halberd::list_never_ends(rdram_, task->t.data_ptr & 0x3FFFFFF)) return;
         halberd::menu_widescreen(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);
         halberd::pictures::find_pictures(rdram_);
         halberd::fix_bg_copy(rdram_, task->t.data_ptr & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF);  // (also in menu_widescreen's lists)
@@ -633,7 +634,8 @@ public:
             start = kRateListAddr;
         }
         rates_.tasks++;
-        app_->processDisplayLists(app_->core.RDRAM, start, 0, true);
+        // (What was made of it above, too.)
+        if (drawn == dl || !halberd::list_never_ends(rdram_, drawn)) app_->processDisplayLists(app_->core.RDRAM, start, 0, true);
         halberd::texture_filter_restore(rdram_, bodies_undo_);
         halberd::bg_blocks_restore(rdram_);
         halberd::texture_filter_restore(rdram_, filter_undo_);  // RT64 has read the list (texture_filter.cpp)

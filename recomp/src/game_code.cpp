@@ -74,6 +74,7 @@
 #include "recomp.h"
 #include "librecomp/game.hpp"
 #include "librecomp/overlays.hpp"
+#include "librecomp/mods.hpp"
 #include "librecomp/sections.h"
 #include "ultramodern/ultramodern.hpp"
 
@@ -81,9 +82,11 @@
 
 #include "halberd.hpp"
 #include "kirby_draw.hpp"
+#include "visitors.hpp"
 #include "menu.hpp"
 #include "model_packs.hpp"
 #include "native_mods.hpp"
+#include "online_sync.hpp"
 #include "path_trace.hpp"
 #include "picture_packs.hpp"
 #include "settings.hpp"
@@ -215,6 +218,20 @@ void hook_fatal_printf(uint8_t* rdram, recomp_context* ctx) {
     fflush(stdout);
 }
 
+// pop_spobj: a sprite from the free ones. Those done with wait for two pictures
+// before they are free again (func_800AC610). With a picture that takes long the
+// game goes on without drawing, and a minigame that makes its health bars and
+// clock anew runs out: "Can't get spobj in mglib", for good. Then the waiting
+// ones are free at once, the older ones first.
+void hook_pop_sprite(uint8_t* rdram, recomp_context*) {
+    constexpr int32_t kFree = static_cast<int32_t>(0x800DD6E0), kNew = kFree + 4, kOld = kFree + 12;  // (each: first, last)
+    for (const int32_t waiting : {kOld, kNew}) {
+        if (MEM_W(0, kFree) != 0) return;
+        MEM_W(0, kFree) = MEM_W(0, waiting);
+        MEM_W(0, waiting) = MEM_W(4, waiting) = 0;
+    }
+}
+
 // Run a host function when a game function starts.
 struct EntryHook {
     const char* func;
@@ -231,12 +248,13 @@ void hook_update(uint8_t* rdram, recomp_context* ctx) {
     for (const halberd::NativeMod& m : halberd::native_mods()) {
         if (m.update != nullptr) m.update(rdram);
     }
+    halberd::visitors::frame(rdram, ctx);
     halberd::kirby_draw_frame(rdram);
     halberd::menu_hold_game();
 }
 // dma_read(ROM address, address, size)
 void hook_dma_read(uint8_t*, recomp_context* ctx) {
-    halberd::pictures::read_from_rom(uint32_t(ctx->r4), uint32_t(ctx->r5), uint32_t(ctx->r6));
+    halberd::pictures::read_from_rom(halberd::japanese_origin(uint32_t(ctx->r4)), uint32_t(ctx->r5), uint32_t(ctx->r6));
 }
 constexpr EntryHook kEntryHooks[] = {
     {"dma_read", hook_dma_read},  // which pictures are in memory (picture_packs.cpp)
@@ -245,6 +263,7 @@ constexpr EntryHook kEntryHooks[] = {
     {"func_80003DC0", halberd::input_sync_game_ports},  // the game's players from its ports, each frame (input.cpp)
     {"func_80170D88_ovl3", hook_infinite_flight},       // puffed-up Kirby, each frame (above)
     {"fatal_printf", hook_fatal_printf},  // (above)
+    {"pop_spobj", hook_pop_sprite},       // (above)
     {"func_80000510", hook_update},  // gtlMain's stack check: once per game update (achievements.cpp)
 };
 
@@ -284,20 +303,38 @@ void around_planet_move(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
     g_planet_middle = ctx->r5 == 0 && on;
     original(rdram, ctx);
 }
+// Rumble for a player's controller, by port: -1 for one that is not there (the
+// minigames ask for all four players), and the game then writes before its
+// lists of the four ports. The next request for the last port ran for ever.
+void around_rumble(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (static_cast<uint32_t>(ctx->r4) < 4) original(rdram, ctx);
+}
+void around_matrix(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // below
 // (Kirby's colours are kirby_draw.cpp's; mods in C++ bring their own.)
 constexpr Wrap kWraps[] = {
+    {"renderPrepareModelMatrix", nullptr, around_matrix},  // an object's matrix goes into the list
+    {"func_800BDE0C", nullptr, halberd::japanese_around_hud},  // the HUD (japanese.cpp)
     {"func_80154D60_ovl6", nullptr, around_cutscene},  // a cutscene plays
     {"alCSPPlay", nullptr, halberd::sound_packs::around_play},  // a song starts, its volume, and its end (sound_packs.cpp)
     {"alCSPSetVol", nullptr, halberd::sound_packs::around_volume},
     {"func_8002D180", nullptr, halberd::sound_packs::around_stop},
-    {"func_80159A54_ovl4", halberd_test_warp_world, nullptr},  // HALBERD_WARP
-    {"func_8015531C_ovl4", halberd_test_warp_level, nullptr},
+    {"func_80159A54_ovl4", halberd::visitors::pick_world, nullptr},  // HALBERD_WARP
+    {"func_8015531C_ovl4", halberd::visitors::pick_level, nullptr},
     {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
     {"func_8009E8F4", nullptr, around_particles},   // the 2D effects (widescreen)
     {"func_800BB98C", nullptr, around_wipe},        // the star wipe (widescreen)
+    {"func_800BB364", nullptr, around_rumble},      // rumble starts
+    {"func_800BB394", nullptr, around_rumble},      // and ends: all of it,
+    {"func_800BB3C0", nullptr, around_rumble},      // or one kind
+    {"gtlMain", nullptr, halberd::online::around_scene},  // a scene runs (online_sync.cpp)
+    {"contSetPlayerPads", nullptr, halberd::online::around_pads},  // the game takes the controllers (online_sync.cpp)
     {"func_80159828_ovl4", nullptr, around_planets},  // the planet select starts
     {"func_80158E98_ovl4", nullptr, around_planet_move},  // the planet select: on to another planet
 };
+
+// Where the game's functions are, by address: in the ROM, how many words (several
+// overlays may be loaded at one address).
+std::unordered_map<uint32_t, std::vector<std::pair<uint32_t, uint32_t>>> g_function_starts;
 
 // Game functions the hook functions call, resolved when the code is built.
 recomp_func_t* g_func_80020EB4 = nullptr;  // audio busy query
@@ -375,12 +412,45 @@ void hook_infinite_flight(uint8_t* rdram, recomp_context*) {
 // the screen covers everything shown. Only that matrix: what is drawn comes
 // from the camera's own, untouched.
 void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
-    const float widen = halberd::widescreen_factor();
+    const float widen = halberd::online::session_wide(halberd::widescreen_factor());
     const float aspect = float_of(ctx->r7);
     if (widen > 1.0f && aspect > 0.0f) {
         ctx->r7 = bits_of(aspect * widen);
     }
     g_func_HS64_PerspectiveF(rdram, ctx);
+}
+
+// What always faces the camera (trees, flowers, stars): the game works out
+// where it is on the screen by itself and puts that into the RSP (G_MW_MATRIX,
+// renderPrepareModelMatrix), instead of a matrix the RSP multiplies by the
+// camera's. RT64 divides the camera out of it again, which leaves the column
+// for perspective at 0 or, by rounding, next to it. RT64 takes matrices apart
+// for its in-between frames, and with anything in that column it works out a
+// perspective that throws the object off the screen: 1-3's trees by the
+// drawbridge went and came as the camera moved.
+// So those are mixed as they are (gEXMatrixGroup without decomposing), and
+// what comes after them as before. RT64 begins each frame with the latter.
+void around_matrix(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const auto word = [&](uint32_t a) -> uint32_t& { return *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC)); };
+    const uint32_t list = static_cast<uint32_t>(ctx->r4);  // Gfx**
+    const uint32_t from = word(list);
+    static std::unordered_map<uint32_t, bool> plain;  // by list: what is drawn next is mixed as it is
+    original(rdram, ctx);
+    if (halberd::settings().refresh_rate == halberd::RefreshMode::Original) return plain.clear();
+    uint32_t to = word(list);
+    bool own = false;
+    for (uint32_t a = from; a < to && to - from < 0x1000 && !own; a += 8) own = (word(a) & 0xFFFF0000) == 0xDB000000;
+    bool& now = plain[list];
+    if (std::exchange(now, own) == own) return;
+    // (RT64's own choices: all "auto", but no mixing of vertices and texture coordinates.)
+    constexpr uint32_t kDecompose = 1u << 2, kAuto = 2u << 3 | 2u << 5 | 2u << 7 | 2u << 9 | 2u << 11 | 2u << 15 | 1u << 17 | 2u << 24;
+    for (const uint32_t w : {0xE0525464u, 0x10000064u,                                         // gEXEnable
+                             0x6400000Cu, 0xFFFFFFFFu, own ? kAuto : kAuto | kDecompose, 0u,  // gEXMatrixGroup, G_EX_ID_AUTO
+                             0xE0525464u, 0x20000000u}) {                                      // gEXDisable
+        word(to) = w;
+        to += 4;
+    }
+    word(list) = to;
 }
 
 // The star a stage opens and closes with, and the bosses' (func_800BB98C):
@@ -389,7 +459,7 @@ void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
 // it, and is clear of its sides when it is over. Returns &dobj->scale.
 void around_wipe(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     original(rdram, ctx);
-    const float widen = halberd::widescreen_factor();
+    const float widen = halberd::online::session_wide(halberd::widescreen_factor());
     const uint32_t scale = static_cast<uint32_t>(ctx->r2);
     if (widen <= 1.001f || (scale & 0xFF800003) != 0x80000000) return;
     for (uint32_t a : {scale, scale + 4}) {
@@ -1287,13 +1357,13 @@ struct Built {
     size_t code_size = 0;
     double ms = 0;
     // For mods (game_code_offer_to_mods): the hooked functions' entries in
-    // `funcs` with the stub the game calls and the body mods may change, and
+    // `funcs` (the stub the game calls) with the slot that has the body, and
     // the instruction words HALBERD compiled in (ROM offset, word as stored).
     struct Hooked {
         FuncEntry* entry;
-        recomp_func_t* stub;
-        recomp_func_t* body;
+        size_t slot;
         uint32_t body_size;
+        recomp::mods::PatchData stub_start{};  // before mods load
     };
     std::vector<Hooked> hooked;
     std::vector<std::pair<uint32_t, uint32_t>> changed_words;
@@ -1844,11 +1914,17 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
         return it != context.functions_by_vram.end() && it->second.size() == 1 ? code->functions[it->second[0]]
                                                                                 : nullptr;
     };
+    g_function_starts.clear();
+    for (const N64Recomp::Function& f : context.functions) {
+        if (f.rom != 0 && !f.words.empty()) g_function_starts[f.vram].emplace_back(f.rom, static_cast<uint32_t>(f.words.size()));
+    }
     g_func_80020EB4 = only_func_at(0x80020EB4);
     g_func_80020BB8 = only_func_at(0x80020BB8);
     g_func_800A2C80 = only_func_at(0x800A2C80);
     g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
     halberd::sound_packs::bind(only_func_at(0x8002CF00));  // alCSPSetVol
+    halberd::japanese_bind(only_func_at(0x800BD208));
+    halberd::visitors::bind(only_func_at(0x800A5744), only_func_at(0x800A5A14), only_func_at(0x800B9C50));
     for (const halberd::NativeMod& m : halberd::native_mods()) {
         if (m.bind != nullptr) m.bind(only_func_at);
     }
@@ -1878,7 +1954,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     for (size_t s = 0; s < context.sections.size(); s++) {
         const N64Recomp::Section& section = context.sections[s];
         std::vector<FuncEntry> entries;
-        std::vector<std::pair<size_t, size_t>> hooked_here;  // entry, body
+        std::vector<std::array<size_t, 3>> hooked_here;  // entry, body, slot
         for (size_t fi : context.section_functions[s]) {
             const N64Recomp::Function& f = context.functions[fi];
             if (f.reimplemented || (!f.name.empty() && !f.ignored && !f.words.empty())) {
@@ -1887,15 +1963,14 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
                 e.offset = f.rom - section.rom_addr;
                 // 0: mods cannot hook it (the runtime's, or stubbed out).
                 e.rom_size = f.reimplemented || f.words.size() <= 2 ? 0 : static_cast<uint32_t>(f.words.size() * 4);
-                if (auto body = body_of.find(fi); body != body_of.end()) hooked_here.emplace_back(entries.size(), body->second);
+                if (auto body = body_of.find(fi); body != body_of.end()) hooked_here.push_back({entries.size(), body->second, inputs.entry_func_hooks.at(fi)});
                 entries.push_back(e);
             }
         }
         if (entries.empty()) continue;
         out.funcs.push_back(std::move(entries));
-        for (const auto& [at, body] : hooked_here) {
-            FuncEntry* e = &out.funcs.back()[at];
-            out.hooked.push_back({e, e->func, code->functions[body], static_cast<uint32_t>(context.functions[body].words.size() * 4)});
+        for (const auto& [at, body, slot] : hooked_here) {
+            out.hooked.push_back({&out.funcs.back()[at], slot, static_cast<uint32_t>(context.functions[body].words.size() * 4)});
         }
         SectionTableEntry t{};
         t.rom_addr = section.rom_addr;
@@ -2018,16 +2093,41 @@ void halberd::register_game_code() {
     recomp::overlays::register_overlays(sections, overlays);
 }
 
+void unpatch_func(void* target_func, const recomp::mods::PatchData& data);  // librecomp's (mods.cpp)
+
+// Where the jump leads that librecomp's patch_func wrote at a function's start.
+static recomp_func_t* jump_of_mod(const uint8_t* at) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+    constexpr size_t kTarget = 8;  // ldr x2, #8; br x2; the address
+#else
+    constexpr size_t kTarget = 2;  // movabs rax, the address; jmp rax
+#endif
+    recomp_func_t* to = nullptr;
+    std::memcpy(&to, at + kTarget, sizeof(to));
+    return to;
+}
+
 // Mods change functions through librecomp's section table: a replacement
 // writes a jump at the function's start, a hook rebuilds it from the ROM and
-// does the same. While mods load, a function HALBERD hooks stands there as
-// its body, so HALBERD's hook runs around whatever a mod made of it; and the
-// ROM in memory has HALBERD's instruction words, so a rebuilt function keeps
-// them. While the game runs the table has the stubs the game must call.
+// does the same. A function HALBERD hooks stands there as its stub, which is
+// what a mod's code calls too; once mods are loaded, the jump a mod wrote into
+// a stub becomes the body the stub runs, so HALBERD's hook is around whatever
+// a mod made of it. While mods load, the ROM in memory has HALBERD's
+// instruction words, so a rebuilt function keeps them.
 void halberd::game_code_offer_to_mods(bool loading) {
-    for (const Built::Hooked& h : g_built.hooked) {
-        h.entry->func = loading ? h.body : h.stub;
+    static bool offered = false;
+    if (!loading && !offered) return;  // (no mods were loaded)
+    offered = true;
+    for (Built::Hooked& h : g_built.hooked) {
         h.entry->rom_size = loading ? h.body_size : 0;
+        void* const stub = reinterpret_cast<void*>(h.entry->func);
+        auto& start = h.stub_start.replaced_bytes;
+        if (loading) {
+            std::memcpy(start.data(), stub, start.size());
+        } else if (std::memcmp(start.data(), stub, start.size()) != 0) {
+            g_wrap_original[h.slot] = jump_of_mod(static_cast<const uint8_t*>(stub));
+            unpatch_func(stub, h.stub_start);
+        }
     }
     if (!loading) return;
     const std::span<const uint8_t> rom = recomp::get_rom();
@@ -2057,4 +2157,21 @@ recomp_func_t* halberd::game_code_entrypoint() {
 
 int32_t halberd::game_code_entrypoint_address() {
     return g_built.entrypoint_address;
+}
+
+// Whether a function of the game begins at `vram` in what is loaded now (an
+// address from another PC, before the game calls it).
+bool halberd::game_function_here(const uint8_t* rdram, uint32_t vram) {
+    const auto it = g_function_starts.find(vram);
+    if (it == g_function_starts.end()) return false;
+    const std::span<const uint8_t> rom = recomp::get_rom();
+    return std::any_of(it->second.begin(), it->second.end(), [&](const auto& at) {
+        const auto [from, words] = at;
+        const uint32_t bytes = 4 * std::min(words, 8u);
+        if (from + bytes > rom.size() || (vram & 0x00FFFFFF) + bytes > 0x00800000) return false;
+        for (uint32_t k = 0; k < bytes; k++) {
+            if (rdram[((vram & 0x00FFFFFF) + k) ^ 3] != rom[from + k]) return false;
+        }
+        return true;
+    });
 }

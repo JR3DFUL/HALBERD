@@ -158,7 +158,7 @@ HOOK("func_80000510") void on_update(void) {
     const s32 on = halberd_mod_on();
     s32 p;
     for (p = 0; p < PLAYERS; p++) {
-        const u32 c = on ? recomp_get_config_u32(options[p]) : 0;
+        const u32 c = on ? halberd_option_pick(options[p]) : 0;
         if (c == chosen[p]) continue;
         if (c != 0) {
             const s32 game = c <= PLAYERS ? (s32)c - 1 : 0;
@@ -226,6 +226,25 @@ static void eyes_apart(u8* face) {
     }
 }
 
+// The edges of the eyes and the mouth, which the game draws with the cheeks'
+// edge (8), in the skin darkened (15): HALBERD's kirby_face_edges.
+static void edges_apart(u8* face) {
+    s32 i, x, y;
+    for (i = 0; i < SIDE * SIDE; i++) {
+        s32 cheek = 0;
+        if (pixel(face, i) != 8) continue;
+        for (y = i / SIDE - 1; y <= i / SIDE + 1; y++) {
+            for (x = i % SIDE - 1; x <= i % SIDE + 1; x++) {
+                s32 px;
+                if (x < 0 || y < 0 || x >= SIDE || y >= SIDE) continue;
+                px = pixel(face, y * SIDE + x);
+                if (px == 2 || px == 6) cheek = 1;
+            }
+        }
+        if (!cheek) face[i >> 1] |= (i & 1) != 0 ? 0x0F : 0xF0;
+    }
+}
+
 // func_800A8B0C(id, kind): an image from the ROM.
 static u32 image;
 HOOK("func_800A8B0C") void on_image(u32 id) { image = id; }
@@ -241,8 +260,9 @@ HOOK_RETURN("func_800A8B0C") void on_image_loaded(void) {
         if (chosen[p] != 0 && looks[p].whole_eyes) {
             palette[0] = palette[3] = palette[7] = palette[9] = palette[11] = palette[13];
         }
-    } else if (any_whole_eyes()) {
-        eyes_apart(at);
+    } else {
+        if (chosen[p] != 0) edges_apart(at);
+        if (any_whole_eyes()) eyes_apart(at);
     }
 }
 

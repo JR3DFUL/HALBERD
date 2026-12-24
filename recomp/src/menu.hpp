@@ -50,6 +50,9 @@ bool menu_take_fullscreen_request(bool& fullscreen);
 // A window size picked in the menu: true once, with the size.
 bool menu_take_window_size_request(int& width, int& height);
 
+// Any thread: what was changed outside the menu is saved with its settings.
+void menu_save_soon();
+
 // ------------------------------------------------------------ graphics thread
 enum MenuChange : uint32_t {
     kMenuChangeGraphics = 1u << 0,    // RT64 user configuration (resolution, aspect, ...)

@@ -24,6 +24,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <string_view>
 #include <system_error>
 
@@ -154,13 +155,19 @@ motion_blur = 10
 # Volume in percent: 0 (mute) to 100 (full).
 volume = 100
 
+[online]
+# Your name, as others in a room see it, and how many players join on this PC
+# (1 to 3).
+name = ""
+players = 1
+
 [enhancements]
 # Zoom the picture slightly so the game's black frame is out of view.
 remove_black_border = false
 
 [japanese]
 # Pictures of the Japanese game in place of the USA game's, from your own ROM
-# of it (chosen in the menu, General page): its HUD (Display 4), the
+# of it (chosen in the menu, Add-Ons, Asset Packs): its HUD (Display 4), the
 # rice ball, its text, its title.
 hud = false
 items = false
@@ -170,19 +177,19 @@ title = false
 [assets]
 # Texture packs that are on, by the name of their folder or file in
 # "asset_packs" next to this file: the first wins over the others. The
-# menu's Assets page (Esc) lists them.
+# menu's Add-Ons page (Esc) lists them.
 packs = []
 
 [mods]
 # Mods from the "mods" folder next to this file, by id: on (true) or off
-# (false). The menu's Mods page (Esc) lists them; their options are in
+# (false). The menu's Add-Ons page (Esc) lists them; their options are in
 # mod_config. HALBERD's own (co-op, Kirby tweaks, crystal tracker) are
 # mods too.
 
 [cheats]
 # Cheats from the "cheats" folder next to this file: one .toml file per
 # cheat, listed here by file name: on (true) or off (false). The format is
-# in README.md, "Cheats"; the menu's Cheats page adds them.
+# in README.md, "Cheats"; the menu's Add-Ons page adds them.
 
 [cheat_values]
 # The value picked for a cheat that has one to pick.
@@ -220,10 +227,10 @@ z = ["Z"]
 start = ["Return"]
 l = ["A"]
 r = ["S"]
-dpad_up = ["Up"]
-dpad_down = ["Down"]
-dpad_left = ["Left"]
-dpad_right = ["Right"]
+dpad_up = ["Up", "W"]
+dpad_down = ["Down", "S"]
+dpad_left = ["Left", "A"]
+dpad_right = ["Right", "D"]
 c_up = ["I"]
 c_down = ["K"]
 c_left = ["J"]
@@ -251,10 +258,11 @@ z = ["lefttrigger", "righttrigger"]
 start = ["start"]
 l = ["leftshoulder"]
 r = ["rightshoulder"]
-dpad_up = ["dpup"]
-dpad_down = ["dpdown"]
-dpad_left = ["dpleft"]
-dpad_right = ["dpright"]
+# (Kirby walks with the D-pad, never with the stick: here either does.)
+dpad_up = ["dpup", "lefty-"]
+dpad_down = ["dpdown", "lefty+"]
+dpad_left = ["dpleft", "leftx-"]
+dpad_right = ["dpright", "leftx+"]
 c_up = ["y", "righty-"]
 c_down = ["righty+"]
 c_left = ["rightx-"]
@@ -274,9 +282,6 @@ deadzone = 0.12
 axis_threshold = 0.5
 # Rumble strength in percent (0 turns rumble off).
 rumble = 100
-# The stick also presses the D-pad directions when pushed past half way:
-# Kirby walks, climbs and crouches on the D-pad, not the stick's position.
-stick_as_dpad = true
 
 [hotkeys]
 # Key combinations: an SDL key name, optionally prefixed with "Ctrl+",
@@ -286,9 +291,10 @@ stick_as_dpad = true
 # combination is held.
 fullscreen = ["F11", "Alt+Return"]
 quit = ["Ctrl+Q"]
-# Opens and closes the in-game settings menu (a controller's Back / Select /
-# View button does too). Changes made there are saved to this file.
+# Opens and closes the in-game settings menu, on the keyboard and on any
+# controller. Changes made there are saved to this file.
 menu = ["Escape"]
+menu_pad = ["back"]
 )TOML";
 
 const char* const kControlNames[kControlCount] = {
@@ -318,6 +324,13 @@ const EnumName<ResolutionMode> kResolutionNames[] = {
     {"window", ResolutionMode::Window}, {"original", ResolutionMode::Original}, {"manual", ResolutionMode::Manual}};
 const EnumName<Msaa> kMsaaNames[] = {
     {"none", Msaa::None}, {"2x", Msaa::X2}, {"4x", Msaa::X4}, {"8x", Msaa::X8}};
+const EnumName<halberd::Settings::Hud> kHudNames[] = {{"own", halberd::Settings::Hud::Own}, {"shared", halberd::Settings::Hud::Shared}};
+const EnumName<halberd::Settings::Bounds> kBoundsNames[] = {
+    {"room", halberd::Settings::Bounds::Room},
+    {"stage", halberd::Settings::Bounds::Stage},
+    {"planet", halberd::Settings::Bounds::Planet},
+    {"anywhere", halberd::Settings::Bounds::Anywhere},
+};
 const EnumName<AspectMode> kAspectNames[] = {
     {"original", AspectMode::Original}, {"expand", AspectMode::Expand}, {"manual", AspectMode::Manual}};
 const EnumName<TextureFilter> kTextureFilterNames[] = {
@@ -793,6 +806,10 @@ private:
 
     void audio() {
         get_double("audio", "volume", s_.volume, 0.0, 100.0);
+        get_string("online", "name", s_.online_name);
+        get_int("online", "players", s_.online_players, 1, 4);
+        get_enum("online", "hud", s_.online_hud, kHudNames);
+        get_enum("online", "bounds", s_.online_bounds, kBoundsNames);
     }
 
     void enhancements() {
@@ -967,6 +984,8 @@ private:
         get_list("hotkeys", "fullscreen", s_.hotkey_fullscreen, "key", conv, desc);
         get_list("hotkeys", "quit", s_.hotkey_quit, "key", conv, desc);
         get_list("hotkeys", "menu", s_.hotkey_menu, "key", conv, desc);
+        get_list("hotkeys", "menu_pad", s_.menu_pad, "controller input",
+                 [](const std::string& name, PadInput& in) { return parse_pad_input(name, in); }, pad_input_name);
     }
 
     void report_unknown() {
@@ -1120,6 +1139,27 @@ int load_settings(const std::filesystem::path& file) {
     problems += drop_conflicting_hotkeys(g_settings, "fullscreen", g_settings.hotkey_fullscreen);
     problems += drop_conflicting_hotkeys(g_settings, "quit", g_settings.hotkey_quit);
     problems += drop_conflicting_hotkeys(g_settings, "menu", g_settings.hotkey_menu);
+    // Older files have the stick press the D-pad by a switch of its own
+    // (stick_as_dpad): now it is bound to it, once and for all.
+    if (const Settings before = g_settings; std::any_of(before.players.begin(), before.players.end(), [](const PlayerInput& p) { return p.stick_as_dpad; })) {
+        constexpr int kDpad = 6, kStickKeys = 14;  // the first of each four controls: up, down, left, right
+        using Kind = PadInput::Kind;
+        for (PlayerInput& p : g_settings.players) {
+            if (!std::exchange(p.stick_as_dpad, false)) continue;
+            for (int i = 0; i < 4; i++) {
+                for (const int key : p.keys[kStickKeys + i]) {
+                    if (std::find(p.keys[kDpad + i].begin(), p.keys[kDpad + i].end(), key) == p.keys[kDpad + i].end()) p.keys[kDpad + i].push_back(key);
+                }
+                if (p.stick == StickSource::None) continue;
+                PadInput in;
+                in.kind = i == 0 || i == 2 ? Kind::AxisNegative : Kind::AxisPositive;
+                const bool right = p.stick == StickSource::Right;
+                in.index = i < 2 ? (right ? SDL_CONTROLLER_AXIS_RIGHTY : SDL_CONTROLLER_AXIS_LEFTY) : (right ? SDL_CONTROLLER_AXIS_RIGHTX : SDL_CONTROLLER_AXIS_LEFTX);
+                if (std::find(p.pad[kDpad + i].begin(), p.pad[kDpad + i].end(), in) == p.pad[kDpad + i].end()) p.pad[kDpad + i].push_back(in);
+            }
+        }
+        if (std::string why; !save_settings_changes(file, before, g_settings, why)) fprintf(stderr, "[halberd] settings: %s\n", why.c_str());
+    }
     fprintf(stdout, "[halberd] settings: %s (%d problem%s)\n", label.c_str(), problems, problems == 1 ? "" : "s");
     return problems;
 }
@@ -1262,7 +1302,18 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.depth_of_field.amount != b.depth_of_field.amount, "graphics", "depth_of_field", std::to_string(b.depth_of_field.amount));
     add(a.motion_blur.on != b.motion_blur.on, "graphics", "motion_blur_on", boolean(b.motion_blur.on));
     add(a.motion_blur.amount != b.motion_blur.amount, "graphics", "motion_blur", std::to_string(b.motion_blur.amount));
+    const auto keys_text = [](const std::vector<Hotkey>& list) {
+        std::vector<std::string> names;
+        for (const Hotkey& hk : list) names.push_back(hk.text);
+        return name_list(names);
+    };
+    add(keys_text(a.hotkey_menu) != keys_text(b.hotkey_menu), "hotkeys", "menu", keys_text(b.hotkey_menu));
+    add(a.menu_pad != b.menu_pad, "hotkeys", "menu_pad", pad_list(b.menu_pad));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
+    add(a.online_name != b.online_name, "online", "name", toml_string(b.online_name));
+    add(a.online_players != b.online_players, "online", "players", std::to_string(b.online_players));
+    add(a.online_hud != b.online_hud, "online", "hud", quoted(enum_name(kHudNames, b.online_hud)));
+    add(a.online_bounds != b.online_bounds, "online", "bounds", quoted(enum_name(kBoundsNames, b.online_bounds)));
     add(a.remove_black_border != b.remove_black_border, "enhancements", "remove_black_border",
         boolean(b.remove_black_border));
     add(a.japanese_hud != b.japanese_hud, "japanese", "hud", boolean(b.japanese_hud));

@@ -78,17 +78,18 @@ Esc > Controls has a page for each of the four players: keyboard or controller, 
 - **Path tracing (experimental):** sun and sky shadows, bounced light, light from stars, flames, lava and
   lamps, and reflections on water, ice and crystals, on any GPU.
 - **Japanese version:** its title, text, HUD and rice ball in the USA game, from your own
-  Japanese ROM (Esc > General).
-- **Mods:** Back to Main Menu, Boss Battles Extended, Co-Op, Crystal Tracker, Kirby Colors and
-  Kirby Tweaks are included; add others, or `.bps` ROM hacks, to the `mods` folder
-  ([making one](docs/mod-template)).
+  Japanese ROM (Esc > Add-Ons > Asset Packs).
+- **Mods:** Back to Main Menu, Boss Battles Mode Extended, Co-Op, Crystal Tracker, Kirby Colors and
+  Kirby Tweaks are included; add others to the `mods` folder ([making one](docs/mod-template)).
+- **ROM hacks:** put a `.bps` patch for the USA version in the `romhacks` folder. Each has its own save.
 - **Asset packs:** textures, pictures, models, music, sounds, and lighting for path tracing; switch
-  them on and put them in order in Esc > Assets. **Dump Assets** there saves the game's own, to
+  them on and put them in order in Esc > Add-Ons. **Dump Assets** there saves the game's own, to
   [make a pack](recomp/README.md#asset-packs) from.
 - **Cheats:** infinite health, lives and flight, any power, all stages and more; or paste
-  GameShark codes for the USA version in Esc > Cheats.
+  GameShark codes for the USA version in Esc > Add-Ons.
+- **Online (highly experimental):** Co-Op over the internet with a room code. See [below](#online-highly-experimental).
 - **Audio and controls:** volume; keyboard and controller switched on for each player, button remapping
-  with the names on Xbox, PlayStation and Switch controllers, stick deadzone, rumble.
+  with pictures of the keys and of Xbox, PlayStation and Switch buttons, stick deadzone, rumble.
 - **General:** portable mode, and an option to pause the game while the menu is open.
 - **RecompLauncher support:** setup, settings on the game page, save backups, logs in crash
   reports, fullscreen in Big Picture mode, and
@@ -103,7 +104,7 @@ Some settings need a restart.
 > Co-op is experimental and has known bugs. To report one, include the level, what happened, and
 > `halberd.log` from the data folder.
 
-Enable it in Esc > Mods.
+Enable it in Esc > Add-Ons > Mods.
 
 - 1 to 4 players, each with its own colour and HUD section.
 - Press START on a controller to join. Hold START for 2 seconds to leave; you keep
@@ -117,11 +118,53 @@ Enable it in Esc > Mods.
 - After eating food, touch another player to share health.
 - Players can inhale and spit each other, and combine ability stars.
 - Everyone can ride King Dedede and Waddle Dee's vehicles.
-- Boss Battles works in co-op, with one life each per run.
-- Settings: Boss Health, Deaths Use Lives, Friendly Fire, Leave When Unplugged and Piggyback Flight Exhaustion.
+- Boss Battles works in co-op. A player who goes down is out for the rest of the run, comes back at the
+  next boss, or takes the others along (an option).
+- Settings: Boss Battles Mode, Boss Health, Deaths Use Lives, Friendly Fire, Leave When Unplugged, Piggyback
+  Flight Exhaustion, and what swallowing another Kirby costs it and gives you (health, ability, both or nothing).
 
 Known issues: little testing with more than two controllers, and some boss and helper scenes were
 only partly tested.
+
+## Online (highly experimental)
+
+> [!WARNING]
+> Online is highly experimental, and has had little testing outside one PC. Expect bugs, players out of
+> step and lost connections. To report one, include the level, what happened, and `halberd.log` of every PC.
+
+Play over the internet, with players on one PC and on others in any mix. Everyone needs the same
+version of HALBERD and their own ROM.
+
+1. The host opens Esc > Online, picks **Host a Room** and sends the room code to friends. The code
+   contains the host's internet address, so give it only to people you know.
+2. The others paste the code and pick **Join**.
+3. The host picks **Start**. HALBERD restarts for everyone, in the same game.
+
+- The host's save, mods, options and cheats are used, and progress is saved on the host's PC only. Your
+  own save stays as it is. Everyone brings their own Kirby color (Kirby Colors).
+- **HUD** (the host's, chosen before the start):
+  - *Own* (default): each PC has its own camera and HUD, with up to four players on it. Up to 16 players in all.
+  - *Shared*: one camera and HUD for everyone, as in co-op on one PC. Up to four players in all.
+- **Player Bounds** (the host's, with *Own*) sets how far apart players can be:
+  - *Room* (default): everyone can roam the room. Entering the next one brings everyone.
+  - *Stage*: everyone can roam the stage. Finishing it brings everyone.
+  - *Planet*: everyone can roam to any stage on the planet the host is on.
+  - *Free Roam*: everyone can go anywhere.
+- Players in the same room share its enemies, items, bosses, breakable blocks and moving platforms, and
+  can hit, inhale and ride each other.
+  With *Own*, enemies and bosses do the same on every PC, and go for players on any of them. They can
+  be a moment apart.
+- Boss Battles work with both. With *Own*, everyone starts them on their own PC and fights the same boss
+  together. The bonus games for four are for *Shared*.
+- The host can change Player Bounds, mods, their options and cheats while playing; they change for everyone.
+  Those marked *Start Again* wait for that. For the others Esc > Add-Ons is off while playing.
+- Only the mods that come with HALBERD work online, and no ROM hacks.
+- While playing, **START** on one more controller joins if there is a free place. Unplugging it
+  leaves; with *Shared* the place is free again after half a minute.
+- With *Own*, others can join (or come back) while you play. With *Shared*, they wait for the host's **Start Again**.
+- HALBERD connects straight to the host's PC. If a player gets no answer, a guest code shows up on their
+  screen: the host enters it under **Guest Code** and picks **Let In**. If that does not help, forward UDP
+  port 26464 to the host's PC, and allow HALBERD in the firewall.
 
 ## Saves
 

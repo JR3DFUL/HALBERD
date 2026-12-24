@@ -25,8 +25,12 @@ struct Rgb {
 struct Party {
     bool (*on)() = nullptr;
     bool (*others)() = nullptr;  // more than one Kirby is in the level now
+    // The Kirbys playing: their slots and whose they are, up to four.
+    int (*kirbys)(uint8_t* rdram, uint32_t* slots, int* players) = nullptr;
 };
 void set_party(const Party& party);
+
+int kirbys(uint8_t* rdram, uint32_t (&slots)[4], int (&players)[4]);  // the Kirbys playing (Party)
 
 bool recoloured(int player);  // 0-3: in colours other than Kirby's own
 Rgb hud_colour(int player);
@@ -61,6 +65,36 @@ void draw_game_over(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, ui
 
 uint32_t cutscene_model(uint32_t slot);  // the model a cutscene's actor was given, 0 none
 bool is_kirby_model(uint32_t model);     // one of Kirby's in the cutscenes
+
+// ---- other PCs' Kirbys (visitors.cpp): a Kirby's pose, drawn with a model of their own
+
+constexpr int kPoseParts = 20;
+constexpr uint16_t kNoList = 0, kSameList = 0xFFFF;
+struct Pose {
+    uint32_t model = 0;  // which of Kirby's (the forms have others)
+    bool shown = true;
+    int count = 0;
+    struct Part {
+        float pos[3], angle[3], scale[3];
+        uint16_t list;  // what is drawn, in the model
+        uint8_t flags;
+    } part[kPoseParts];
+    uint16_t face[2] = {};  // its material's pictures
+    float palette = 0.0f;
+    std::array<uint8_t, 6> light{};  // the colours of the light on it (hurt or burning it blinks): around, and from the side
+};
+bool read_pose(uint8_t* rdram, uint32_t slot, Pose& pose);
+// Kirby's light is that of the one in slot 0, but while a partner's own is in
+// its place: then this keeps it for read_pose.
+void note_light(uint8_t* rdram, uint32_t slot);
+// As visitor 0-14, in kirby_visitor_look's colours; after the Kirby in slot 0
+// was drawn (it lends the model).
+void draw_visitor(uint8_t* rdram, recomp_context* ctx, recomp_func_t* draw, int visitor, const Pose& pose);
+bool drawing_visitor();  // Kirby's draw runs for one: not a Kirby of this game
+// The memory they are in, up to the faces (kirby_draw.cpp).
+constexpr uint32_t kVisitorModels = 0x80E68000, kVisitorModelBytes = 0x5000;
+constexpr uint32_t kVisitorMoreModels = 0x80D48000, kVisitorModelSets = 3;  // two more of each (after border_zoom.cpp's copies)
+constexpr uint32_t kVisitorTrees = kVisitorModels + kVisitorModelBytes * uint32_t(kKirbyVisitors), kVisitorTreeBytes = 0x1A00;
 
 const std::vector<GameWrap>& wraps();  // what player 1's Kirby alone needs
 

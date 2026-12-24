@@ -6,9 +6,12 @@
 // through last frame's clip_from_world: a walking character keeps its
 // history); history whose depth or normal does not match is dropped. Sun
 // visibility keeps a short history clamped to the pixel's neighbours (a
-// moving shadow follows at once), sky and bounce a longer one clamped to its
-// neighbours' spread (shorter on moving surfaces). History of another colour
-// of surface is dropped too: nothing trails a moving object.
+// moving shadow follows at once), sky and bounce a longer one (shorter on
+// moving surfaces). That one is not clamped to the few samples around it, as
+// they are too noisy to say what the light is: a second average of only the
+// latest samples, and how far they lie apart, tell when the light really
+// changed, and only then is the older light let go. History of another
+// colour of surface is dropped too: nothing trails a moving object.
 
 #include "PathTraceCommon.hlsli"
 
@@ -24,6 +27,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     const Surface s = unpackSurface(gGBuffer[cur * n + idx]);
     float4 noisy = gNoisy[idx];
     if (!s.hit) {
+        noisy.x = packTwo(noisy.x, 1.0f);
         gHistory[(cur * n + idx) * 2 + 0] = noisy;
         gHistory[(cur * n + idx) * 2 + 1] = float4(0.0f, 0.0f, 0.0f, 0.0f);
         gFilter[idx] = noisy;
@@ -32,7 +36,8 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
 
     // Neighbourhood of this frame's samples.
     float sunMin = noisy.x, sunMax = noisy.x;
-    float3 skySum = 0.0f, skySq = 0.0f;
+    float glowMin = 1.0f, glowMax = 0.0f, glowSum = 0.0f;
+    float3 skySum = 0.0f;
     float count = 0.0f;
     [unroll]
     for (int dy = -1; dy <= 1; dy++) {
@@ -43,31 +48,39 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
                 continue;
             }
             const float4 v = gNoisy[pixelIndex(uint2(c))];
+            const float seen = unpackTwo(gAux[pixelIndex(uint2(c))].w).x;
             sunMin = min(sunMin, v.x);
             sunMax = max(sunMax, v.x);
             if (v.y >= 0.0f) {  // (every other pixel has light from the sky and bounces)
                 skySum += v.yzw;
-                skySq += v.yzw * v.yzw;
+                glowSum += seen;
+                glowMin = min(glowMin, seen);
+                glowMax = max(glowMax, seen);
                 count += 1.0f;
             }
         }
     }
     const float3 skyMean = skySum / max(count, 1.0f);
-    const float3 skyDev = sqrt(max(skySq / max(count, 1.0f) - skyMean * skyMean, 0.0f));
     const bool given = noisy.y >= 0.0f;
     noisy.yzw = given ? noisy.yzw : skyMean;
+
+    const float glowMean = glowSum / max(count, 1.0f);
 
     // No history (just uncovered, or a moving object): start from the
     // neighbours' mean, not the single noisy sample.
     float4 history = float4(noisy.x, skyMean);
+    float glowHistory = glowMean;
     float2 lengths = float2(0.0f, 0.0f);
+    const float meanLuma = luminance(skyMean);
+    float2 latest = float2(meanLuma, meanLuma * meanLuma);  // of the sky and bounce's brightness: its average, that of its square
     if (gParams.size.w != 0u) {
         const float3 q = pixelFromWorld(gParams, gParams.prevClipFromWorld, gAux[idx].xyz);
         const float2 pp = q.xy - 0.5f;
         const float2 base = floor(pp);
         const float2 f = pp - base;
         float4 sum = 0.0f;
-        float2 lenSum = 0.0f;
+        float glowOld = 0.0f;
+        float4 lenSum = 0.0f;
         float weight = 0.0f;
         [unroll]
         for (int k = 0; k < 4; k++) {
@@ -83,24 +96,44 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
                 continue;
             }
             const float w = ((k & 1) ? f.x : 1.0f - f.x) * ((k >> 1) ? f.y : 1.0f - f.y);
-            sum += gHistory[(prev * n + pidx) * 2 + 0] * w;
-            lenSum += gHistory[(prev * n + pidx) * 2 + 1].xy * w;
+            const float4 old = gHistory[(prev * n + pidx) * 2 + 0];
+            const float2 seen = unpackTwo(old.x);
+            sum += float4(seen.x, old.yzw) * w;
+            glowOld += seen.y * w;
+            lenSum += gHistory[(prev * n + pidx) * 2 + 1] * w;
             weight += w;
         }
         if (weight > 1e-3f) {
             history = sum / weight;
-            lengths = lenSum / weight;
+            glowHistory = glowOld / weight;
+            lengths = lenSum.xy / weight;
+            latest = lenSum.zw / weight;
         }
     }
 
     history.x = clamp(history.x, sunMin, sunMax);
-    history.yzw = clamp(history.yzw, skyMean - skyDev * 1.5f - 0.02f, skyMean + skyDev * 1.5f + 0.02f);
+    if (given && (lengths.y >= 0.5f)) {
+        const float own = luminance(noisy.yzw);
+        const float a = max(1.0f / (lengths.y + 1.0f), gParams.debug.y * (1.0f / 65536.0f));
+        latest = lerp(latest, float2(own, own * own), a);
+        // How far chance alone takes the latest samples' average.
+        const float chance = sqrt(max(latest.y - latest.x * latest.x, 0.0f) * a / (2.0f - a));
+        const float old = luminance(history.yzw);
+        const float apart = abs(old - latest.x), most = chance * 2.5f + 0.01f;
+        if (apart > most) {
+            const float go = 1.0f - most / apart;
+            history.yzw *= lerp(1.0f, latest.x / max(old, 1e-3f), go);
+            lengths.y *= 1.0f - go;
+        }
+    }
     const float aSun = max(1.0f / (lengths.x + 1.0f), gParams.tuning.z);
     const float aSky = (!given || (lengths.y < 0.5f)) ? 0.0f : max(1.0f / (lengths.y + 1.0f), s.moving ? gParams.tuning2.w : gParams.tuning.w);
     float4 acc;
-    acc.x = lerp(history.x, noisy.x, aSun);
+    const float glowNew = given ? unpackTwo(gAux[idx].w).x : 0.0f;
+    const float glow = given ? lerp(clamp(glowHistory, glowMin, glowMax), (lengths.y < 0.5f) ? glowMean : glowNew, max(1.0f / (lengths.y + 1.0f), gParams.tuning.z)) : glowHistory;
+    acc.x = packTwo(lerp(history.x, noisy.x, aSun), glow);
     acc.yzw = lerp(history.yzw, noisy.yzw, aSky);
     gHistory[(cur * n + idx) * 2 + 0] = acc;
-    gHistory[(cur * n + idx) * 2 + 1] = float4(min(lengths + float2(1.0f, given ? 1.0f : 0.0f), 255.0f), 0.0f, 0.0f);
+    gHistory[(cur * n + idx) * 2 + 1] = float4(min(lengths + float2(1.0f, given ? 1.0f : 0.0f), 255.0f), latest);
     gFilter[idx] = acc;
 }

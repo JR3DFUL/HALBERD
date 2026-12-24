@@ -95,7 +95,7 @@ bool last_boss(uint8_t* rdram, uint32_t slot) {
 // are the object's axes, the third toward the boss).
 using Turn = std::array<std::array<float, 3>, 3>;
 Turn turn_of(float r, float p, float h) {
-    const float sr = std::sin(r), cr = std::cos(r), sp = std::sin(p), cp = std::cos(p), sh = std::sin(h), ch = std::cos(h);
+    const float sr = halberd::same::sin(r), cr = halberd::same::cos(r), sp = halberd::same::sin(p), cp = halberd::same::cos(p), sh = halberd::same::sin(h), ch = halberd::same::cos(h);
     return Turn{{{cp * ch, cp * sh, -sp},
                  {sr * sp * ch - cr * sh, sr * sp * sh + cr * ch, sr * cp},
                  {cr * sp * ch + sr * sh, cr * sp * sh - sr * ch, cr * cp}}};
@@ -105,7 +105,7 @@ Turn fly_turn(uint8_t* rdram, uint32_t slot) {
                    word_float(rdram, kFlyAngle[2] + 4 * slot));
 }
 void fly_angles(uint8_t* rdram, uint32_t slot, const Turn& m) {
-    const float angle[3] = {std::atan2(m[1][2], m[2][2]), std::asin(std::clamp(-m[0][2], -1.0f, 1.0f)), std::atan2(m[0][1], m[0][0])};
+    const float angle[3] = {halberd::same::atan2(m[1][2], m[2][2]), halberd::same::asin(std::clamp(-m[0][2], -1.0f, 1.0f)), halberd::same::atan2(m[0][1], m[0][0])};
     for (int k = 0; k < 3; k++) {
         if (!std::isfinite(angle[k])) return;
     }
@@ -301,6 +301,7 @@ bool can_share(uint8_t* rdram, int i) {
 constexpr uint32_t kKsCandyOn = 0x8012E7C9, kKsCandyLeft = 0x8012E82A, kKsCandySparkle = 0x8012E82C;
 constexpr uint32_t kKsCandySong = 0x8012E814, kKsCandyTouch = 0x8012E828, kKsCandyTaken = 0x8012E84C;
 constexpr uint32_t kCandyFrames = 600;  // what the candy gives (func_80121D3C)
+constexpr uint32_t kCandySong = 0x1F;   // and its song
 
 int candy_left(uint8_t* rdram, int i) {
     return (ks_get(rdram, i, kKsCandyOn, 1) & 1) != 0 ? static_cast<int>(ks_get(rdram, i, kKsCandyLeft, 2)) : 0;
@@ -433,7 +434,20 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
         const float meal = std::exchange(g.k[i].meal, 0.0f);
         const bool ate = hp[i] >= 0.0f && g.k[i].hp_seen >= 0.0f && (hp[i] > g.k[i].hp_seen + 0.01f || meal > 0.0f);
         // the candy: its frames start (or start again), func_80121D3C
-        const int left = hp[i] >= 0.0f ? candy_left(rdram, i) : 0;
+        int left = hp[i] >= 0.0f ? candy_left(rdram, i) : 0;
+        if (s.candy_far[i] > 0 && (left > 0 || (ks_get(rdram, i, kKsCandyOn, 1) & 1) == 0)) {  // another PC's, just started: as long as that one has it
+            if (left > 0) {
+                left = std::min(left, s.candy_far[i]);
+                ks_set(rdram, i, kKsCandyLeft, 2, static_cast<uint32_t>(left));
+                s.candy_seen[i] = left;  // (not as if it ate one)
+                if (ks_get(rdram, i, kKsCandySong, 4) == kCandySong && s.level_song != 0) ks_set(rdram, i, kKsCandySong, 4, s.level_song);  // (again after it, not the candy's)
+                if (g_trace) {
+                    fprintf(stdout, "[halberd] co-op trace: invincibility from another PC for player %d, %d frames left\n", (i == 0 ? lead_person() : g.k[i].person) + 1, left);
+                    fflush(stdout);
+                }
+            }
+            s.candy_far[i] = 0;
+        }
         const bool candy = left > 0 && s.candy_seen[i] >= 0 && left > s.candy_seen[i] + 2;
         s.candy_seen[i] = hp[i] >= 0.0f ? left : -1;
         if (!ate && !candy) continue;
@@ -515,6 +529,7 @@ void update_share(uint8_t* rdram, const recomp_context* ctx) {
             }
         }
         s.waited = wait;
+        if (s.frames > 0 && !wait) far_share(rdram, ctx, hp);
     }
     for (int i = 0; i < kPlayers; i++) g.k[i].hp_seen = can_share(rdram, i) ? health(rdram, i) : -1.0f;
 }
@@ -905,6 +920,7 @@ void trade_pips(uint8_t* rdram, int i) {
 
 // Slot 0 and partner i trade places for good: the partner carries on as
 // the game's player, with its controller.
+void far_traded(int i);  // ("others")
 void swap_roles(uint8_t* rdram, int i) {
     trade_pips(rdram, i);
     if (dedede_swap(rdram, i)) return;  // on King Dedede: who plays which ("dedede")
@@ -956,6 +972,7 @@ void swap_roles(uint8_t* rdram, int i) {
         }
     }
     slots_traded(0, slot);
+    far_traded(i);
     std::swap(g.k[0].person, g.k[i].person);
     std::swap(g.k[0].down, g.k[i].down);
     std::swap(g.k[0].ret, g.k[i].ret);  // (its flight goes on in its new place)

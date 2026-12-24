@@ -246,6 +246,7 @@ private:
     // The workload's draws, in the order RT64 numbers them (addFramebuffer()).
     void plan() {
         planned_ = true;
+        lighting_ = halberd::pt::enabled() || halberd::effects::wanted();
         draws_.clear();
         const RT64::WorkloadQueue& queue = *queue_;
         const RT64::GameFrame& frame = queue.gameFrames[queue.curFrameIndex];
@@ -437,7 +438,7 @@ private:
         if (waiting_ && !scene_done_ && index >= over_) hand_over();
         if (waiting_ && scene_done_ && index >= hud_) hand_over();
         Draw& d = draws_[index];
-        if (waiting_ && !scene_done_ && index >= solid_until_ && !d.lit && (d.kind == kGlass || d.kind == kGlassFlat) && d.pair == draws_[main_].pair) {
+        if (waiting_ && !scene_done_ && lighting_ && index >= solid_until_ && !d.lit && (d.kind == kGlass || d.kind == kGlassFlat) && d.pair == draws_[main_].pair) {
             holding_ = kForLight;
             return;
         }
@@ -530,6 +531,7 @@ private:
         waiting_ = scene && halberd::effects::wanted();
         if (scene && !halberd::pt::enabled() && !halberd::effects::wanted()) {
             halberd::pt::rest();
+            if (!unlit_.empty()) draw_unlit(), put_back();
             return;
         }
         Picture p = picture(solid_);
@@ -747,6 +749,7 @@ private:
     std::unordered_set<std::string> seen_;
 
     // The see-through things that wait.
+    bool lighting_ = false; // something is done between the scene and them (else none waits)
     bool trusted_ = false;  // draws_ is numbered as RT64's are
     enum Holding { kNo, kForLight, kForSharp } holding_ = kNo;  // the draw to come is one
     std::vector<Held> unlit_;               // see-through things that wait for the light

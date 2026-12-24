@@ -62,6 +62,7 @@ extern char** environ;
 
 #include "halberd.hpp"
 #include "menu.hpp"
+#include "online.hpp"
 #include "settings.hpp"
 #include "shader_filters.hpp"
 
@@ -412,6 +413,7 @@ int g_log_fd = 2;
     nanosleep(&ts, nullptr);
 #endif
     halberd::portable_finish();
+    halberd::online::shut_down();
     halberd::restart_if_requested();
     _exit(halberd::exit_code());
 }
@@ -712,6 +714,7 @@ void report_crash(const char* what, const void* context = nullptr) {
     (void)context;
     snprintf(line, sizeof(line), "[halberd] crash: %s\n", what);
     (void)!write(g_log_fd, line, strlen(line));
+    halberd::write_memory(nullptr);  // (a test's HALBERD_LIST_DUMP only)
     if (halberd::dialogs_allowed() && !write_and_open_crash_report(what)) {
         char text[1400];
         snprintf(text, sizeof(text), "%s\n\n%s", g_crash_text, what);
@@ -1257,7 +1260,7 @@ void message_box(const char* msg) {
 
 void on_vi() {
     halberd::input_on_vi();
-    halberd::cheats_apply_ram(halberd::rdram_now());
+    if (!halberd::online::shared_game()) halberd::cheats_apply_ram(halberd::rdram_now());  // (that one by its steps: online_sync.cpp)
 }
 
 std::string thread_name(const OSThread* t) {
@@ -1342,7 +1345,7 @@ int main(int argc, char** argv) {
         halberd::menu_set_open(true);
     }
 
-    fprintf(stdout, "[halberd] halberd-recomp %s\n", halberd::kVersion);
+    fprintf(stdout, "[halberd] halberd-recomp %s, build %s\n", halberd::kVersion, halberd::kBuild);
 
     std::error_code ec;
     std::filesystem::create_directories(opt.data_dir, ec);
@@ -1373,9 +1376,11 @@ int main(int argc, char** argv) {
         return halberd::filters::check() ? 0 : 1;  // (shader_filters.cpp)
     }
 
-    recomp::register_config_path(opt.data_dir);
+    halberd::online::session_begin();
+    recomp::register_config_path(halberd::online::state_dir());
 
     halberd::load_settings(opt.settings_path);
+    halberd::online::session_settings();
     halberd::cheats_load();
     halberd::mods_prepare();
     halberd::filters::load();          // (shader_filters.cpp)
@@ -1487,6 +1492,7 @@ int main(int argc, char** argv) {
     SDL_Quit();
     fprintf(stdout, "[halberd] exit %d\n", halberd::exit_code());
     halberd::portable_finish();
+    halberd::online::shut_down();
     halberd::restart_if_requested();
     return halberd::exit_code();
 }

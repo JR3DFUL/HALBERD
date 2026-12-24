@@ -4,7 +4,10 @@ To test by playing (fixed, checked in scripted runs only)
 - 5-5's boss: spitting a player off either side of the arena (a reported freeze, never
   seen in a test; the player used to land where there is no floor).
 - Zero-Two: joining during the fight, and winning it with three or four players.
-- Boss Battles with two to four players, all the way through, also with Boss Battles Extended.
+- Boss Battles with two to four players, all the way through, also with Boss Battles Mode Extended.
+- Boss Battles Mode Extended's room guarders: beating each of the fifteen (only Big N-Z was beaten in a
+  test; the others' rooms were run through and ended by hand).
+- Path tracing's steadier light, on a real graphics card.
 - Kirby Colors: all three minigames with friends, abilities and Dedede's ride with player 1 in another color.
 - Miracle Matter with two or more players: that it now takes twice the hits (or more).
 - Real food and Maxim Tomatoes on a ride; combo stars with 3 or 4 players;
@@ -29,6 +32,11 @@ Next, in this order
    Its levels and sounds are the same as the USA game's; the staff list is left as it is.
 5. Done: asset packs (Esc > Assets) with textures, whole pictures, models, music, sounds and lighting,
    and Dump Assets, which saves them all from the ROM. Models are the game's own format only.
+
+6. Online: done, to test over the real internet, through routers, and between Windows, Linux and macOS.
+   Later: ROM hacks and players' own mods.
+   HUD: Own (a game on each PC, up to 16 players) has enemies, items, bosses, hits, inhaling,
+   piggyback, powers and forms across PCs. Bosses do the same on every PC as long as they are hit at the same moment. To test: spitting and food across PCs.
 
 Later
 - Custom levels, mod option pages for more types.

@@ -18,6 +18,7 @@ size_t count(const std::vector<std::string>& files);
 // The packs that are on, the last one wins (asset_packs.cpp).
 void load(const std::vector<sound_packs::Source>& packs);
 std::string problem(const std::string& pack);
+bool any(const std::string& pack);  // a pack that is on: some of its models are used
 
 // Room for them after the game's ROM, `at` is where it starts.
 constexpr uint32_t kRoom = 0x800000;

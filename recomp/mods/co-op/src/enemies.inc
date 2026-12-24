@@ -35,7 +35,7 @@ constexpr int kRepickFrames = 240, kRepickSpread = 180;  // a boss chooses again
 constexpr int kLookFrames = 15;       // how often another enemy looks who is nearest
 constexpr float kMuchNearer = 0.65f;  // of how far off the one it goes for is
 constexpr uint32_t kCaught = 0x800E8760; // D_800E8760, per slot: caught by an enemy (until func_8016BD24_ovl3)
-constexpr uint32_t kNoSlot = 0xFFFFFFFF;
+constexpr uint32_t kNoSlot = 0xFFFFFFFF, kElsewhere = 0xFFFFFFFE;
 constexpr int kPartnersMost = kPlayers - 1;
 // (for the trace) D_800E7730 (u8) and D_800E77A0 (u16): an entity's bank and
 // kind; D_800E6A10: which way along its path it faces; gEntitiesAngleYArray.
@@ -54,7 +54,7 @@ struct Target {
 };
 std::array<Target, kSlots> g_targets;
 int g_target_frames = 0;
-uint32_t g_target_rand = std::random_device{}() | 1u;
+uint32_t g_target_rand = 0;  // (0: none yet)
 // Test aid: HALBERD_COOP_TEST_TARGET=1: every enemy goes for the lead; 2-4:
 // for that player (if playing as a partner; else the first partner).
 const int g_target_test = [] {
@@ -65,7 +65,8 @@ const int g_target_test = [] {
 // An enemy's call running as a partner's.
 struct View {
     bool on = false;
-    uint32_t partner = 0;
+    uint32_t partner = 0;      // kElsewhere: a Kirby of another PC, at `there` ("in step")
+    std::array<uint32_t, 11> there{}, saved{};
     uint32_t lead_gobj = 0, partner_gobj = 0;
     std::thread::id thread;  // the game thread that took it (thread_ended)
 } g_view;
@@ -88,6 +89,8 @@ int target_partners(uint8_t* rdram, uint32_t out[]) {
 
 uint32_t target_random() {
     uint32_t& x = g_target_rand;
+    // (Online the same on every PC. Not before the first use: as the program starts it does not know of the session yet.)
+    if (x == 0) x = (halberd::online::in_step() ? halberd::online::session_seed() ^ 0x4B697262u : std::random_device{}()) | 1u;
     x ^= x << 13;
     x ^= x >> 17;
     x ^= x << 5;
@@ -171,6 +174,10 @@ uint32_t nearest_kirby(uint8_t* rdram, uint32_t slot) {
 
 // The Kirby an enemy goes for (slot 0 or a partner's), chosen on its first run.
 bool holds_kirby(uint8_t* rdram, uint32_t slot);  // ("caught")
+const halberd::visitors::Other* step_aim(uint8_t* rdram, uint32_t slot, int& place);  // ("in step")
+bool step_waits(uint8_t* rdram, uint32_t gobj);
+extern bool g_step_round, g_step_quiet;
+extern recomp_func_t *g_run_update, *g_run_process;
 uint32_t enemy_target(uint8_t* rdram, uint32_t slot, uint32_t gobj, int depth) {
     Target& t = g_targets[slot];
     if (t.gobj == gobj && holds_kirby(rdram, slot)) return t.holds;  // the one it holds
@@ -196,6 +203,16 @@ uint32_t enemy_target(uint8_t* rdram, uint32_t slot, uint32_t gobj, int depth) {
     if (takes_anyone(rdram, slot)) {
         t.kirby = nearest_kirby(rdram, slot);
         return t.kirby;
+    }
+    if (int place = -1; step_aim(rdram, slot, place) == nullptr && place >= 0) {  // (the same on every PC)
+        uint32_t partners[kPartnersMost];
+        const int n = target_partners(rdram, partners);
+        const uint32_t to = kSlotOf[place];
+        if (place == 0 || std::find(partners, partners + n, to) != partners + n) {
+            t.chosen = true;
+            if (std::exchange(t.kirby, to) != to) trace_target(rdram, slot, "goes, as on every PC, for");
+            return to;
+        }
     }
     if (t.maker != kNoSlot) {
         if (depth < 4 && word(rdram, kGObjOf + 4 * t.maker) == t.maker_gobj) {
@@ -243,8 +260,16 @@ uint32_t runs_as(uint8_t* rdram, uint32_t gobj) {
 
 // Slot 0 and a partner trade places (the per-object arrays, the player
 // globals, the two GObjs' objIds), and back.
+// (One of another PC: only where he is, on the path as well, is in slot 0 meanwhile.)
+constexpr uint32_t kThereAt[] = {kPosX, kPosY, kPosZ, kCurPosX, kCurPosY, kCurPosZ, kRailNode, 0x800E6150, kRailProgress, 0x800E6D90, kFacing};
 void view_enter(uint8_t* rdram, uint32_t partner) {
     g_view.partner = partner;
+    if (partner == kElsewhere) {
+        for (size_t k = 0; k < g_view.saved.size(); k++) g_view.saved[k] = std::exchange(word(rdram, kThereAt[k]), g_view.there[k]);
+        g_view.on = true;
+        g_view.thread = std::this_thread::get_id();
+        return;
+    }
     g_view.lead_gobj = word(rdram, kGObjOf);
     g_view.partner_gobj = word(rdram, kGObjOf + 4 * partner);
     swap_slots(rdram, 0, partner);
@@ -256,6 +281,11 @@ void view_enter(uint8_t* rdram, uint32_t partner) {
 }
 
 void view_leave(uint8_t* rdram) {
+    if (g_view.partner == kElsewhere) {
+        for (size_t k = 0; k < g_view.saved.size(); k++) word(rdram, kThereAt[k]) = g_view.saved[k];
+        g_view.on = false;
+        return;
+    }
     swap_globals(rdram, g.k[partner_of_slot(g_view.partner)]);
     swap_slots(rdram, 0, g_view.partner);
     word(rdram, g_view.partner_gobj + kGObjObjId) = g_view.partner;
@@ -263,8 +293,32 @@ void view_leave(uint8_t* rdram) {
     g_view.on = false;
 }
 
+// Whether it goes for a Kirby of another PC (then g_view.there is where).
+bool aims_elsewhere(uint8_t* rdram, uint32_t gobj) {
+    if (g.swapped || g_view.on || gobj == 0 || !halberd::online::own_games()) return false;
+    const uint32_t slot = word(rdram, gobj + kGObjObjId);
+    if (slot == 0 || slot >= kSlots || word(rdram, kGObjOf + 4 * slot) != gobj || !enemy_job(word(rdram, kJobKind + 4 * slot))) return false;
+    int place = -1;
+    const halberd::visitors::Other* o = step_aim(rdram, slot, place);
+    if (o == nullptr || kirbys(rdram, slot) || takes_anyone(rdram, slot) || holds_kirby(rdram, slot)) return false;
+    if (word(rdram, kJobKind + 4 * slot) != kEnemyJobFirst && boss_room(rdram) && !boss_fight(rdram)) return false;
+    for (int k = 0; k < 3; k++) g_view.there[k] = g_view.there[3 + k] = float_bits(o->pos[k]);
+    const float along = std::bit_cast<float>(o->info[2]);
+    const bool walks = node_ok(rdram, o->info[1]) && along >= 0.0f && along <= 1.0f;
+    g_view.there[6] = g_view.there[7] = walks ? o->info[1] : word(rdram, kRailNode);
+    g_view.there[8] = g_view.there[9] = walks ? o->info[2] : word(rdram, kRailProgress);
+    g_view.there[10] = float_bits((o->info[0] & 16) != 0 ? -1.0f : 1.0f);  // (kInfoLeft)
+    return true;
+}
+
 // An object's update or process: an enemy going for a partner as above.
 void run_enemy(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj) {
+    if (aims_elsewhere(rdram, gobj)) {
+        view_enter(rdram, kElsewhere);
+        original(rdram, ctx);
+        if (g_view.on) view_leave(rdram);
+        return;
+    }
     const uint32_t partner = runs_as(rdram, gobj);
     if (partner == 0 || word(rdram, kGObjOf) == 0 || word(rdram, kGObjOf + 4 * partner) == 0) {
         original(rdram, ctx);
@@ -323,7 +377,7 @@ void update_targets(uint8_t* rdram) {
                 const uint32_t k = kSlotOf[i];
                 const float dx = word_float(rdram, kPosX + 4 * k) - word_float(rdram, kPosX + 4 * s);
                 const float dz = word_float(rdram, kPosZ + 4 * k) - word_float(rdram, kPosZ + 4 * s);
-                const float d = std::atan2(dx, dz) - word_float(rdram, kAngleY + 4 * s);
+                const float d = halberd::same::atan2(dx, dz) - word_float(rdram, kAngleY + 4 * s);
                 snprintf(item, sizeof(item), " %c%d %.0f", i == 0 ? 'L' : 'P', i == 0 ? 1 : g.k[i].person + 1,
                          std::fabs(std::remainder(d, 6.2831853f)) * 57.29578f);
                 line += item;
@@ -464,6 +518,27 @@ constexpr float kThrownDamage = 1.0f;
 
 bool in_play(uint8_t* rdram, int i) {
     return i == 0 ? word(rdram, kJobKind) == kKirbyJob && !going_down(0) && !g.k[0].ret.active : playing(rdram, i) && !g.k[i].ret.active && !held(i);
+}
+
+// Out of health, as an enemy's last hit leaves it (func_801105E8).
+void knock_out(uint8_t* rdram, int i) {
+    if (i != 0) enter(rdram, i);
+    word(rdram, kKirbyHp) = word(rdram, kHpOfSlot) = 0;
+    word(rdram, kHudHpTarget) = 0;
+    byte_at(rdram, kKsPrevAction) = byte_at(rdram, kKirbyAction);
+    word(rdram, kKsActionChange) = 0x16;
+    byte_at(rdram, kKirbyAction) = 0x17;
+    word(rdram, kKsHurt) |= 1u;
+    word(rdram, kKnockDir) = 1u;
+    if (i != 0) leave(rdram);
+}
+
+// Players Die Together, in the Boss Battles: with one down, the others.
+void die_together(uint8_t* rdram) {
+    if (g_options.boss_battles != Options::kTogether || !start_any_lost(rdram)) return;
+    for (int i = 0; i < kPlayers; i++) {
+        if (in_play(rdram, i) && health(rdram, i) > 0.0f && !g.pose) knock_out(rdram, i);
+    }
 }
 
 // The Kirby in slot `ts`, flying (thrown, or spat: "gulp"), meets Kirby d
@@ -700,6 +775,25 @@ bool scale_whispy(uint8_t* rdram, uint32_t slot, float factor) {
     return true;
 }
 
+int others_here();  // ("others")
+int boss_players(uint8_t* rdram) { return 1 + playing_count(rdram) + others_here(); }  // (of all PCs in the room)
+
+// Pix (2-5, ovl12): his bar is that of his three crystals together
+// (D_800D70D8.unk4), each with its own health (D_800E7B20) as he and all of them
+// are one kind of enemy.
+constexpr uint32_t kPixHp = 0x800D70DC;
+bool pix(uint8_t* rdram, uint32_t slot) { return slot < kSlots && byte_at(rdram, kEntityBank + slot) == 2 && half(rdram, kEntityKind + 2 * slot) == 1; }
+float scale_pix(uint8_t* rdram, uint32_t slot, float factor) {
+    float sum = 0.0f;
+    for (uint32_t i = 1; i < kSlots; i++) {
+        const float hp = word_float(rdram, kHpArray + 4 * i);
+        if (i == slot || !pix(rdram, i) || word(rdram, kGObjOf + 4 * i) == 0 || !(hp > 0.0f)) continue;
+        word(rdram, kHpArray + 4 * i) = float_bits(std::round(hp * factor));
+        sum += std::round(hp * factor);
+    }
+    return sum;
+}
+
 struct BossJoin {
     uint32_t gobj = 0, slot = 0;
     int players = 0;  // its health is for this many
@@ -708,11 +802,13 @@ struct BossJoin {
     bool count = false;     // Adeleine (1-2): her bar counts her five paintings first, no health
 };
 BossJoin g_boss_join;
+uint8_t g_boss_bars = 0;  // how many started in this room
 
 void boss_bar_started(uint8_t* rdram, uint32_t gobj, int players) {
     const uint32_t slot = gobj != 0 ? word(rdram, gobj + kGObjObjId) : kSlots;
     constexpr uint32_t kOwnHp = 0x800EA6E0;  // (her slot's; a painting's bar is started by the painting)
     g_boss_join = {};
+    g_boss_bars++;
     if (slot < kSlots && !g.swapped) g_boss_join = {gobj, slot, players};
     g_boss_join.count = slot < kSlots && word(rdram, 0x800BE500) == 0 && word(rdram, 0x800BE504) == 1 && word_float(rdram, kOwnHp + 4 * slot) == 5.0f;
     uint32_t trees[3];
@@ -727,19 +823,20 @@ void update_boss_join(uint8_t* rdram) {
         b = {};
         return;
     }
-    const int players = 1 + playing_count(rdram);
+    const int players = boss_players(rdram);
     if (players <= b.players) return;
     // where the boss keeps the health the bar shows (as around_boss_health finds it)
     constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
     const uint32_t link = word(rdram, kEntityLink + 4 * b.slot);
-    const uint32_t sources[4] = {kEntityHp + 4 * b.slot, kEntityHp2 + 4 * b.slot,
+    const bool his = pix(rdram, b.slot);
+    const uint32_t sources[4] = {his ? kPixHp : kEntityHp + 4 * b.slot, kEntityHp2 + 4 * b.slot,
                                  link < kSlots ? kEntityHp2 + 4 * link : kEntityHp + 4 * b.slot, kWhispyHp};
     const float shown = word_float(rdram, kBossHp);
     const float ratio = boss_health_factor(players) / boss_health_factor(b.players);
     for (uint32_t a : sources) {
         const float f = word_float(rdram, a);
         if (!(f > 0.0f) || std::fabs(f - shown) >= 0.5f || (a != kWhispyHp && whispy(rdram))) continue;
-        const float now = b.elements ? scale_elements(rdram, ratio)
+        const float now = b.elements ? scale_elements(rdram, ratio) : a == kPixHp ? scale_pix(rdram, b.slot, ratio)
                           : b.trees ? (scale_whispy(rdram, b.slot, ratio) ? word_float(rdram, a) : 0.0f) : std::round(f * ratio);
         if (!(now > 0.0f)) return;  // (a tree is falling: once it is down)
         const float grown = f > 0.0f ? now / f : ratio;
@@ -757,6 +854,351 @@ void update_boss_join(uint8_t* rdram) {
     b.players = players;
 }
 
+// ---- one boss for the PCs in its room (Online: "things"): each says how much
+// health its Kirbys took off it, and takes off its own what the others did.
+struct BossShared {
+    uint32_t gobj = 0;
+    float most = 0.0f, last = 0.0f;  // the bar as last seen
+    float own = 0.0f;                // taken off here
+    float coming = 0.0f;             // on its way through a hit (piece_hit), not this PC's
+    int down_for = 0;
+    uint8_t bars = 0;                // g_boss_bars then (the same boss may start another)
+    float owed = 0.0f;               // to come off yet: nothing there to hit (guarders_lose)
+};
+BossShared g_boss_shared;
+std::array<float, halberd::online::kSeats> g_boss_theirs{}, g_boss_applied{};  // by PC, as it says; as taken off here
+std::array<bool, halberd::online::kSeats> g_boss_down{};
+std::array<uint8_t, halberd::online::kSeats> g_bars_of{};  // (their g_boss_bars)
+// Which fight what a PC says is of: another number each time its count begins
+// anew. As long as it is the same, nothing of it is taken off twice, also not
+// after it was not heard of for a while, or if an older message comes late.
+uint16_t g_fight = 0;
+std::array<uint16_t, halberd::online::kSeats> g_fight_of{};
+void fight_begins() {
+    static std::mt19937 any{std::random_device{}()};
+    uint16_t next = g_fight;
+    while (next == g_fight || next == 0) next = static_cast<uint16_t>(any());
+    g_fight = next;
+}
+constexpr uint32_t kHudBossPips = 0x800D6E94;  // what the bar shows, of 30
+void piece_hit(uint32_t slot, uint8_t result, float damage);  // ("things")
+
+// A boss may ask for hits several times in an update and make nothing of what
+// comes at some of them (his body while only his weak spot counts). A hit of
+// another PC that took health off him but nothing off his bar goes back, and to
+// his next question.
+struct BossCheck {
+    uint32_t update = 0, asked_at = 0;  // now; when he asked last
+    int asked = 0, at = 0;              // his questions this update; the one hits are given to
+    int waited = 0;                     // updates without that many
+    int judge = 0;                      // updates until the one given is looked at
+    float bar = 0.0f, from = 0.0f, to = 0.0f;
+    int behind = 0;                     // updates his bar has shown more than he has
+    bool his = false;                   // the bar is D_800E7B20 of his slot
+};
+BossCheck g_boss_check;
+bool boss_check_now(uint32_t slot);  // (thing_hit: whether this question gets it)
+void boss_check_given(uint8_t* rdram, float from, float to);
+size_t pieces_waiting(uint32_t slot);
+
+constexpr uint32_t kRoomJob = 0x21;  // the object of a room with guarders
+// The large one, 0: none.
+uint32_t large_guarder(uint8_t* rdram) {
+    constexpr uint32_t kFirstKind = 0x4E, kLastKind = 0x5E, kKindOf = 0x800E77A0;  // (u16)
+    for (uint32_t i = 1; i < kSlots; i++) {
+        const uint32_t kind = half(rdram, kKindOf + 2 * i), job = word(rdram, kJobKind + 4 * i);
+        if (job >= 0x17 && job <= 0x19 && word(rdram, kGObjOf + 4 * i) != 0 && kind >= kFirstKind && kind <= kLastKind) return i;
+    }
+    return 0;
+}
+// Its bar goes with its health, also after a hit it took while it does not
+// look for one (Big Galbo, Big Chilly).
+void guarder_bar(uint8_t* rdram) {
+    if (word(rdram, kJobKind + 4 * g_boss_join.slot) != kRoomJob) return;
+    const uint32_t i = large_guarder(rdram);
+    const float hp = i != 0 ? word_float(rdram, kHpArray + 4 * i) : 0.0f, most = word_float(rdram, kBossHpMost);
+    static int behind = 0;
+    behind = i != 0 && most > 0.0f && hp >= 0.0f && hp < word_float(rdram, kBossHp) - 0.5f ? behind + 1 : 0;
+    if (behind < 4) return;
+    behind = 0;
+    word(rdram, kBossHp) = float_bits(hp);
+    word(rdram, kHudBossPips) = hp > 0.0f ? static_cast<uint32_t>(std::clamp(hp / most * 30.0f, 1.0f, 30.0f)) : 0;
+}
+
+// A room's guarders (ovl18: the bar is their room's own object's): one large
+// enemy that has the health, or a number of small ones the bar counts.
+bool guarders_lose(uint8_t* rdram, float by) {
+    constexpr uint32_t kLanes = 0x8022BC94, kSlotsOf = 0x8022BCD8, kLivesOf = 0x8022BCF8, kCounted = 0x8022BD18, kLifeOf = 0x800E7650;  // u8[8][4], u8 by slot
+    BossShared& s = g_boss_shared;
+    if (word(rdram, kJobKind + 4 * g_boss_join.slot) != kRoomJob) return false;
+    if (const uint32_t i = large_guarder(rdram); i != 0) {
+        const float hp = word_float(rdram, kHpArray + 4 * i);
+        if (!(hp > 0.0f) || pieces_waiting(i) != 0) return s.owed += hp > 0.0f ? by : 0.0f, true;
+        const float off = std::min(hp, by);
+        s.coming += off;
+        piece_hit(i, hp - off > 0.0f ? 2 : 1, off);
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: guarder hit on other PCs: %.1f -> %.1f\n", hp, hp - off);
+            fflush(stdout);
+        }
+        return true;
+    }
+    static std::array<int, kSlots> told{};  // (updates until one is hit again: it may be asked later)
+    for (int& t : told) t = std::max(0, t - 1);
+    for (uint32_t k = 0; k < 4 * std::min(word(rdram, kLanes), 8u) && by > 0.0f; k++) {
+        const uint32_t i = byte_at(rdram, kSlotsOf + k);
+        if (i == 0 || i >= kSlots || (byte_at(rdram, kCounted + k) & 0x80) == 0 || byte_at(rdram, kLifeOf + i) != byte_at(rdram, kLivesOf + k) || told[i] > 0) continue;
+        told[i] = 60;
+        s.coming += 1.0f;
+        piece_hit(i, 1, std::max(1.0f, word_float(rdram, kHpArray + 4 * i)));
+        by -= 1.0f;
+    }
+    s.owed += std::max(0.0f, by);
+    return true;
+}
+
+void boss_loses(uint8_t* rdram, float by) {
+    BossJoin& b = g_boss_join;
+    if (guarders_lose(rdram, by)) return;
+    constexpr uint32_t kEntityHp = 0x800E7B20, kEntityHp2 = 0x800EA6E0, kEntityLink = 0x800EA520;
+    if (b.trees) {  // (his small trees have it: one of them is hit)
+        uint32_t trees[3];
+        float sum = 0.0f;
+        if (const int n = small_trees(rdram, b.slot, trees, sum); n > 0) {
+            float left = by;
+            for (int k = 0; k < n && left > 0.0f; k++) {
+                const float hp = word_float(rdram, kHpArray + 4 * trees[k]), d = std::min(hp, left);
+                piece_hit(trees[k], hp - d > 0.0f ? 2 : 1, d);
+                left -= d;
+            }
+            g_boss_shared.coming += by - left;
+            return;
+        }
+    }
+    const uint32_t link = word(rdram, kEntityLink + 4 * b.slot);
+    const uint32_t sources[4] = {kEntityHp + 4 * b.slot, kEntityHp2 + 4 * b.slot, link < kSlots ? kEntityHp2 + 4 * link : kEntityHp + 4 * b.slot, kWhispyHp};
+    const float shown = word_float(rdram, kBossHp);
+    for (const uint32_t a : sources) {
+        const float f = word_float(rdram, a);
+        if (!(f > 0.0f) || std::fabs(f - shown) >= 0.5f || (a != kWhispyHp && whispy(rdram))) continue;
+        const float now = std::max(0.0f, f - by);
+        // As his own hits do it, so he takes it as one: most bosses are asked
+        // by the game's hit check (D_800E83E0: 2 hurt, 1 beaten).
+        // (Magman's first half: his arms' go off him through D_800EC660, func_801DB460_ovl14. The second is hit himself.)
+        const bool magman = word(rdram, 0x800DF150 + 4 * b.slot) == 0x801DB460 && word(rdram, 0x800BE500) == 3 && word(rdram, 0x800BE504) == 4;
+        if (g_trace) {
+            fprintf(stdout, "[halberd] co-op trace: boss hit on other PCs: %.1f -> %.1f\n", f, now);
+            fflush(stdout);
+        }
+        if (a == kEntityHp + 4 * b.slot) {
+            g_boss_shared.coming += f - now;
+            if (magman) word(rdram, 0x800EC660 + 4 * b.slot) = float_bits(word_float(rdram, 0x800EC660 + 4 * b.slot) + f - now);
+            else piece_hit(b.slot, now > 0.0f ? 2 : 1, f - now);
+            return;
+        }
+        word(rdram, a) = float_bits(now);
+        if (a == kWhispyHp) word(rdram, 0x800E98E0 + 4 * b.slot) = 1;  // (func_801DC83C_ovl11: he was hurt)
+        word(rdram, kBossHp) = float_bits(now);
+        if (word_float(rdram, kBossHpMost) > 0.0f) word(rdram, kHudBossPips) = now > 0.0f ? static_cast<uint32_t>(std::clamp(now / word_float(rdram, kBossHpMost) * 30.0f, 1.0f, 30.0f)) : 0;
+        if (g.boss_gobj == b.gobj) g.boss_hp_bits = word(rdram, a);
+        g_boss_shared.last = now;
+        return;
+    }
+    g_boss_shared.owed += by;  // (his health and his bar are apart for now: once they are not)
+}
+
+// Miracle Matter's seven elements each have hits of their own, his health is
+// what is left of them. One of the element he is in, landed on another PC, goes
+// through his own hit check, so that he takes it as one of here (around_element_
+// hit); of the others their hits only are fewer.
+struct ElementsShared {
+    uint32_t gobj = 0;
+    std::array<int, kElements> last{}, own{}, due{};
+    int down_for = 0;
+    bool beaten = false;  // on another PC
+};
+ElementsShared g_elements;
+std::array<std::array<int, kElements>, halberd::online::kSeats> g_elements_theirs{}, g_elements_applied{};
+constexpr uint32_t kElementNow = 0x800D709C, kElementsLeft = 0x800D70A4, kElementsList = 0x801F0140;  // D_800D7098's, D_801F0140_ovl16
+
+void elements_shared(uint8_t* rdram) {
+    ElementsShared& s = g_elements;
+    const uint32_t slot = g_boss_join.slot;
+    const auto hits = [&](uint32_t e) { return static_cast<int>(word(rdram, kElementHits + 4 * e)); };
+    if (s.gobj != g_boss_join.gobj) {
+        s = {};
+        s.gobj = g_boss_join.gobj;
+        g_elements_applied = g_elements_theirs = {};
+        fight_begins();
+        for (uint32_t e = 0; e < kElements; e++) s.last[e] = hits(e);
+    }
+    int gone = 0;
+    for (uint32_t e = 0; e < kElements; e++) {
+        if (hits(e) < s.last[e]) s.own[e] += s.last[e] - hits(e);
+        s.last[e] = hits(e);  // (more: another player)
+        for (size_t pc = 0; pc < g_elements_theirs.size(); pc++) {
+            s.due[e] += std::max(0, g_elements_theirs[pc][e] - g_elements_applied[pc][e]);
+            g_elements_applied[pc][e] = std::max(g_elements_applied[pc][e], g_elements_theirs[pc][e]);
+        }
+        if (hits(e) <= 0) s.due[e] = 0;
+        if (s.due[e] <= 0 || e == word(rdram, kElementNow)) continue;
+        const int n = std::min(s.due[e], hits(e));
+        s.due[e] = 0;
+        word(rdram, kElementHits + 4 * e) = static_cast<uint32_t>(s.last[e] -= n);
+        gone += n;
+        if (s.last[e] == 0 && word(rdram, kElementsLeft) > 1) word(rdram, kElementsLeft)--;
+    }
+    if (gone > 0) {
+        uint32_t j = 0;
+        for (uint32_t e = 0; e < kElements; e++) {
+            if (hits(e) > 0) word(rdram, kElementsList + 4 * j++) = e;
+        }
+        const float hp = std::max(1.0f, word_float(rdram, kHpArray + 4 * slot) - static_cast<float>(gone));
+        word(rdram, kHpArray + 4 * slot) = word(rdram, kBossHp) = float_bits(hp);
+        if (g.boss_gobj == s.gobj) g.boss_hp_bits = float_bits(hp);
+        if (word_float(rdram, kBossHpMost) > 0.0f) word(rdram, kHudBossPips) = static_cast<uint32_t>(std::clamp(hp / word_float(rdram, kBossHpMost) * 30.0f, 1.0f, 30.0f));
+    }
+    const bool down = std::any_of(g_boss_down.begin(), g_boss_down.end(), [](bool d) { return d; });
+    s.down_for = down && word_float(rdram, kBossHp) > 0.0f ? s.down_for + 1 : 0;
+    if (s.down_for > 30) s.beaten = true;
+}
+void around_element_hit(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    original(rdram, ctx);
+    ElementsShared& s = g_elements;
+    const uint32_t gobj = word(rdram, kOmCurrentObj), e = word(rdram, kElementNow);
+    if (gobj == 0 || s.gobj != gobj || e >= kElements || !halberd::online::own_games()) return;
+    const int32_t result = static_cast<int32_t>(ctx->r2);
+    if (result == 1 || result == 2 || (!s.beaten && static_cast<int32_t>(word(rdram, kElementHits + 4 * e)) <= 0)) return;
+    // (Test aid, as in update_boss_shared: a hit of here.)
+    static const int often = std::getenv("HALBERD_COOP_TEST_BOSS_HIT") != nullptr ? std::atoi(std::getenv("HALBERD_COOP_TEST_BOSS_HIT")) : 0;
+    static int n = 0;
+    const bool test = often > 0 && ++n % often == 0;
+    if (!test && !s.beaten && s.due[e] <= 0) return;
+    if (!test && !s.beaten) s.due[e]--, s.last[e]--;
+    const uint32_t slot = word(rdram, gobj + kGObjObjId);
+    const float hp = s.beaten ? 0.0f : std::max(0.0f, word_float(rdram, kHpArray + 4 * slot) - 1.0f);
+    word(rdram, kHpArray + 4 * slot) = float_bits(hp);
+    constexpr uint32_t kResultOf = 0x800E83E0, kBlinkOf = 0x800E7CE0;
+    word(rdram, kResultOf + 4 * slot) = hp > 0.0f ? 2 : 1;
+    if (hp > 0.0f) word(rdram, kBlinkOf + 4 * slot) = 0x2D;
+    ctx->r2 = hp > 0.0f ? 2 : 1;
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: element %u hit %s: %.0f left\n", e, test ? "here" : "on other PCs", hp);
+        fflush(stdout);
+    }
+}
+
+float boss_own(uint8_t* rdram, bool& down) {
+    down = g_boss_shared.gobj != 0 && word_float(rdram, kBossHpMost) > 0.0f && !(word_float(rdram, kBossHp) > 0.0f);
+    return g_boss_shared.own;
+}
+
+bool boss_check_now(uint32_t slot) {
+    BossCheck& c = g_boss_check;
+    if (g_boss_join.gobj == 0 || slot != g_boss_join.slot) return true;
+    c.asked = c.asked_at == c.update ? c.asked + 1 : 0;
+    c.asked_at = c.update;
+    return c.judge == 0 && c.asked == c.at;
+}
+void boss_check_given(uint8_t* rdram, float from, float to) {
+    BossCheck& c = g_boss_check;
+    c.bar = word_float(rdram, kBossHp), c.from = from, c.to = to;
+    c.judge = 3, c.waited = 0;
+}
+void update_boss_check(uint8_t* rdram) {
+    constexpr uint32_t kBlinkOf = 0x800E7CE0;
+    BossCheck& c = g_boss_check;
+    c.update++;
+    const uint32_t slot = g_boss_join.slot, hp_at = kHpArray + 4 * slot;
+    if (g_boss_join.gobj == 0 || slot >= kSlots) return;
+    const float shown = word_float(rdram, kBossHp), hp = word_float(rdram, hp_at);
+    if (c.judge > 0) {
+        if (shown < c.bar - 0.01f) {
+            c.judge = 0;
+        } else if (--c.judge == 0 && hp == c.to) {
+            word(rdram, hp_at) = float_bits(c.from);
+            word(rdram, kBlinkOf + 4 * slot) = 0;
+            piece_hit(slot, c.to > 0.0f ? 2 : 1, c.from - c.to);
+            c.at = (c.at + 1) % 12;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: boss: %.0f that did nothing goes to his question %d\n", c.from - c.to, c.at);
+                fflush(stdout);
+            }
+        }
+        return;
+    }
+    if (pieces_waiting(slot) != 0) {  // (fewer questions than that, for long)
+        if (++c.waited > 20 && c.asked_at + 2 >= c.update && c.asked < c.at) c.at = c.waited = 0;
+        return;
+    }
+    c.waited = 0;
+    // (His bar did not go along with a hit of here.)
+    c.behind = c.his && hp > 0.0f && hp < shown - 0.5f ? c.behind + 1 : 0;
+    if (c.behind < 30) return;
+    c.behind = 0;
+    word(rdram, kBossHp) = float_bits(hp);
+    if (word_float(rdram, kBossHpMost) > 0.0f) word(rdram, kHudBossPips) = static_cast<uint32_t>(std::clamp(hp / word_float(rdram, kBossHpMost) * 30.0f, 1.0f, 30.0f));
+}
+
+void update_boss_shared(uint8_t* rdram) {
+    update_boss_check(rdram);
+    if (g_boss_join.gobj != 0 && halberd::online::own_games()) guarder_bar(rdram);
+    BossShared& s = g_boss_shared;
+    const float most = word_float(rdram, kBossHpMost), hp = word_float(rdram, kBossHp);
+    if (!(most > 0.0f) || g_boss_join.gobj == 0 || g_boss_join.count || g_boss_join.elements) {
+        s = {};
+        g_boss_applied = {};
+        if (g_boss_join.elements && g_boss_join.gobj != 0 && most > 0.0f) {
+            s.gobj = g_boss_join.gobj;
+            elements_shared(rdram);
+        }
+        return;
+    }
+    if (s.gobj != g_boss_join.gobj || s.bars != g_boss_bars || s.most != most) {  // (a new one, or it grew)
+        const bool grew = s.gobj == g_boss_join.gobj && s.bars == g_boss_bars;
+        s.bars = g_boss_bars;
+        s.gobj = g_boss_join.gobj, s.most = most, s.last = hp;
+        if (!grew) {
+            const uint32_t update = g_boss_check.update;
+            g_boss_check = {};
+            g_boss_check.update = update;
+            g_boss_check.his = !whispy(rdram) && std::fabs(word_float(rdram, kHpArray + 4 * g_boss_join.slot) - hp) < 0.5f;
+        }
+        if (!grew) s.own = s.coming = s.owed = 0.0f, s.down_for = 0, g_boss_applied = g_boss_theirs = {}, g_boss_down = {}, fight_begins();  // (what they did to the one before is not of this one)
+    }
+    if (hp < s.last) {
+        const float lost = s.last - hp, theirs = std::min(lost, s.coming);
+        s.coming -= theirs;
+        s.own += lost - theirs;
+        if (g_trace && lost > theirs) {
+            fprintf(stdout, "[halberd] co-op trace: boss hit here: %.1f -> %.1f\n", s.last, hp);
+            fflush(stdout);
+        }
+    }
+    s.last = hp;
+    if (!(hp > 0.0f)) return;
+    // Test aid: HALBERD_COOP_TEST_BOSS_HIT=<updates>: a hit of 3 on the boss that
+    // often, as if a Kirby here did it.
+    static const int often = std::getenv("HALBERD_COOP_TEST_BOSS_HIT") != nullptr ? std::atoi(std::getenv("HALBERD_COOP_TEST_BOSS_HIT")) : 0;
+    if (static int n = 0; often > 0 && ++n % often == 0) {
+        const float before = s.coming, owed = s.owed;
+        boss_loses(rdram, 3.0f);
+        s.coming = before, s.owed = owed;
+        if (word_float(rdram, kBossHp) < hp) s.last = hp;
+    }
+    float by = 0.0f;
+    bool down = false;
+    for (size_t pc = 0; pc < g_boss_theirs.size(); pc++) {
+        if (g_boss_theirs[pc] > g_boss_applied[pc]) by += g_boss_theirs[pc] - g_boss_applied[pc];
+        g_boss_applied[pc] = std::max(g_boss_applied[pc], g_boss_theirs[pc]);
+        down = down || g_boss_down[pc];
+    }
+    s.down_for = down ? s.down_for + 1 : 0;
+    if (s.down_for > 30) by = std::max(by, hp), s.down_for = 0;  // (theirs is beaten)
+    by = std::min(by + std::exchange(s.owed, 0.0f), hp);
+    if (by > 0.0f) boss_loses(rdram, by);
+}
+
 // ---------------------------------------------------------------- stood on
 //
 // The level's moving collision (bank 5 of a room's entities, ovl2_10.c:
@@ -771,10 +1213,17 @@ constexpr uint32_t kPieceJob = 0x1D;          // a moving collision piece (func_
 constexpr uint32_t kPieceRecord = 0x4C;       // GObj +0x4C: its record; its number at +0
 constexpr uint32_t kStandsOn = 0x8012E9B8;    // D_8012E9B8 (gPositionState): the piece under Kirby
 
+// Lifts and the like that take hold of the game's Kirby as he steps on one
+// (func_8011E4E4), as D_800DEF90 has them while they wait: not for one of another
+// PC, whose own takes him along there.
+constexpr uint32_t kPieceDoes = 0x800DEF90;  // per slot: GObj.onAnimate
+constexpr uint32_t kPieceTakes[] = {0x80116F80, 0x80117178, 0x8011AEF0, 0x8011AF50, 0x8011B7CC};
+bool others_stand_on(uint8_t piece);  // ("others")
+
 // func_8011E244(): the moving collision piece Kirby stands on (0x14: none).
 void around_stood_on(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     original(rdram, ctx);
-    if (g.swapped || g_view.on || !any_active()) return;
+    if (g.swapped || g_view.on || (!any_active() && !halberd::online::own_games())) return;
     const uint32_t current = word(rdram, kOmCurrentObj);
     const uint32_t slot = current != 0 ? word(rdram, current + kGObjObjId) : kSlots;
     if (slot >= kSlots || word(rdram, kGObjOf + 4 * slot) != current || word(rdram, kJobKind + 4 * slot) != kPieceJob) return;
@@ -788,11 +1237,13 @@ void around_stood_on(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origina
         const uint8_t* under = global_byte(rdram, i, kStandsOn);
         if (word(rdram, kGrounded + 4 * kSlotOf[i]) == 1 && under != nullptr && *under == piece) by = i;
     });
+    if (by == 0 && others_stand_on(piece) &&
+        std::find(std::begin(kPieceTakes), std::end(kPieceTakes), word(rdram, kPieceDoes + 4 * slot)) == std::end(kPieceTakes)) by = kPlayers;
     if (by != 0) ctx->r2 = static_cast<gpr>(piece);
     static std::array<uint8_t, 256> seen{};  // (trace: who last stood on each piece, +1)
     if (g_trace && seen[piece] != by) {
         fprintf(stdout, "[halberd] co-op trace: stood on: piece %u (slot %02X) %s\n", piece, slot,
-                by != 0 ? kirby_name(kSlotOf[by]) : "by nobody but maybe the lead");
+                by == kPlayers ? "on another PC" : by != 0 ? kirby_name(kSlotOf[by]) : "by nobody but maybe the lead");
         fflush(stdout);
     }
     seen[piece] = static_cast<uint8_t>(by);
@@ -1225,12 +1676,13 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
         if (in) continue;
         if (start_lost(rdram, person)) {
             if ((who.pad.pressed & 0x1000) != 0) {
-                fprintf(stdout, "[halberd] co-op: START: player %d went down in this run of the Boss Battles: out until it ends\n", person + 1);
+                fprintf(stdout, "[halberd] co-op: START: player %d went down in this run of the Boss Battles: out until %s\n", person + 1,
+                        g_options.boss_battles == Options::kRevive ? "the next boss" : "it ends");
                 fflush(stdout);
             }
             continue;
         }
-        if ((who.pad.pressed & 0x1000) != 0 && who.cooldown == 0) {
+        if ((who.pad.pressed & 0x1000) != 0 && who.cooldown == 0 && halberd::online::seat_free(person)) {
             join(rdram, ctx, person, true);
             start_out(person, false);
             who.start_held = 0;
@@ -1238,13 +1690,13 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
             start_refused(person, who.cooldown);
         }
     }
-    // The option on, a player whose controller is unplugged (and stays so for a second)
+    // The option on or online, a player whose controller is unplugged (and stays so for a second)
     // leaves, as one who holds START; the lead once another player leads.
     for (int n = 0; n < kPlayers; n++) {
         Person& p = g.people[n];
         const bool plugged = halberd::input_player_plugged(n);
         p.plugged = p.plugged || plugged;
-        p.unplugged = g_options.leave_on_unplug && p.plugged && !plugged ? std::min(p.unplugged + 1, kUnpluggedLeaves) : 0;
+        p.unplugged = (g_options.leave_on_unplug || halberd::online::in_step()) && p.plugged && !plugged ? std::min(p.unplugged + 1, kUnpluggedLeaves) : 0;
     }
     if (g.people[lead_person()].unplugged >= kUnpluggedLeaves && !going_down(0) && !g.k[0].ret.active && !held(0) && !holding(0) &&
         !lead_in_scene(rdram) && !g.pose && g.door_in == 0) {
@@ -1314,7 +1766,18 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
             start_return(rdram, ctx, i);
         }
     });
-    if (!any_active()) return;
+    if (!any_active()) {
+        // (Alone on this PC: still with those of other PCs.)
+        const Coop::Share& share = g.share;
+        if (others_here() > 0 || share.kiss_frame >= 0 || share.frames > 0 || share.sparkle != 0) {
+            update_smooch(rdram, ctx);
+            if (!any_gulp()) update_share(rdram, ctx);
+        } else {
+            g.k[0].hp_seen = -1.0f, g.k[0].meal = 0.0f;
+        }
+        return;
+    }
+    die_together(rdram);
     friendly_fire(rdram, ctx);
     update_smooch(rdram, ctx);
     if (!any_gulp()) update_share(rdram, ctx);
@@ -1322,21 +1785,13 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
     draw_split_hud(rdram, ctx);
     g.frames++;
     // Test aid: HALBERD_COOP_TEST_KO=<frame>[:<place>][,...]: that Kirby is
-    // out of health then, as an enemy's last hit leaves it (func_801105E8).
+    // out of health then.
     for (const char* p = std::getenv("HALBERD_COOP_TEST_KO"); p != nullptr && *p != '\0';) {
         char* end = nullptr;
         const long at = std::strtol(p, &end, 10);
         const int i = *end == ':' ? std::clamp(std::atoi(end + 1), 0, kPlayers - 1) : 0;
         if (at == g.frames && (i == 0 || playing(rdram, i))) {
-            if (i != 0) enter(rdram, i);
-            word(rdram, kKirbyHp) = word(rdram, kHpOfSlot) = 0;
-            word(rdram, kHudHpTarget) = 0;
-            byte_at(rdram, kKsPrevAction) = byte_at(rdram, kKirbyAction);
-            word(rdram, kKsActionChange) = 0x16;
-            byte_at(rdram, kKirbyAction) = 0x17;
-            word(rdram, kKsHurt) |= 1u;
-            word(rdram, kKnockDir) = 1u;
-            if (i != 0) leave(rdram);
+            knock_out(rdram, i);
         }
         p = std::strchr(end, ',');
         if (p != nullptr) p++;
@@ -1354,9 +1809,21 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
 // partner's slot its parent). `next`: what the object manager's call
 // returns (the next object or process in its list), which it walks on
 // with; a call left out returns it.
+struct Luck {  // the same random numbers for it on every PC ("things")
+    struct Numbers {
+        uint32_t hard = 0;
+        uint16_t soft = 0;
+    };
+    Luck(uint8_t* mem, uint32_t gobj);
+    ~Luck();
+    uint8_t* rdram;
+    uint32_t slot = kSlots, saved = 0;
+    uint16_t saved_soft = 0;
+};
 void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj, uint32_t next) {
+    const Luck luck(rdram, gobj);
     auto skip = [&] { ctx->r2 = static_cast<gpr>(static_cast<int32_t>(next)); };
-    if (g.stutter > 0 || smooch_holds(gobj)) {  // the moment's freeze when a Kirby goes down; a kiss (smooch)
+    if (g.stutter > 0 || smooch_holds(gobj) || far_holds(gobj) || step_waits(rdram, gobj)) {  // (step_waits: "in step") the moment's freeze when a Kirby goes down; a kiss (smooch)
         skip();
         return;
     }
@@ -1431,7 +1898,7 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
             colour_slot(rdram, slot, false, lead);
         }
     };
-    if (g.swapped || gobj == 0 || (!any_active() && lead == 0)) {
+    if (g.swapped || gobj == 0 || (!any_active() && lead == 0 && !halberd::online::own_games())) {
         original(rdram, ctx);
         if (g.swapped || gobj == 0) return;
         if (const uint32_t slot = word(rdram, gobj + kGObjObjId); slot < kSlots) lead_colours(slot);
@@ -1453,18 +1920,25 @@ void run_object(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, ui
     }
 }
 
+bool moving_piece(uint8_t* rdram, uint32_t gobj, uint32_t& slot);  // ("moving pieces")
+void piece_run(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj, uint32_t slot, uint32_t proc);
+
 void around_update(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    g_run_update = original;
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
+    if (uint32_t slot = 0; moving_piece(rdram, gobj, slot)) return piece_run(rdram, ctx, original, gobj, slot, 0);
     run_object(rdram, ctx, original, gobj, gobj != 0 ? word(rdram, gobj + 4) : 0);  // GObj.next
 }
 
 void around_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    g_run_process = original;
     const uint32_t proc = static_cast<uint32_t>(ctx->r4);
     const uint32_t gobj = proc != 0 ? word(rdram, proc + kProcGObj) : 0;
     if (ride_process(rdram, ctx, proc, gobj)) {  // a rider in the Dedede ride's pose ("ride")
         ctx->r2 = static_cast<gpr>(static_cast<int32_t>(word(rdram, proc + 8)));
         return;
     }
+    if (uint32_t slot = 0; moving_piece(rdram, gobj, slot)) return piece_run(rdram, ctx, original, gobj, slot, proc);
     run_object(rdram, ctx, original, gobj, proc != 0 ? word(rdram, proc + 8) : 0);  // GObjProcess.nextPriProc
     if (gobj != 0) {
         for (const Kirby& p : g.k) {
@@ -1480,6 +1954,7 @@ constexpr float kPoseSide[kPlayers] = {0.0f, -1.0f, 1.0f, -2.0f};
 // func_80123354(GObj*): Kirby's draw. A partner is drawn in its own light
 // (its own hurt blink), which its update wrote into its copy.
 void around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    if (halberd::kirby_draw::drawing_visitor()) return original(rdram, ctx);  // (none of these)
     const uint32_t gobj = static_cast<uint32_t>(ctx->r4);
     const int i = partner_of_gobj(gobj);
     if (scene_hides(rdram, i)) return;
@@ -1489,7 +1964,7 @@ void around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
         if (partner) colour_slot(rdram, kSlotOf[i], true, g.k[i].person);
         if (i == 0) helper_colours(rdram, gobj);  // (a helper's Kirby is the lead's, "dedede")
     }
-    if (partner) swap_region(rdram, i, kLight, kLightSize);
+    if (partner) swap_region(rdram, i, kLight, kLightSize), halberd::kirby_draw::note_light(rdram, kSlotOf[i]);
     // A partner is drawn a little to Kirby's left, away from the camera on
     // the ground plane (the view x projection's depth row), each a little
     // further, so where they overlap one clips into the other instead of
@@ -1561,21 +2036,19 @@ void around_hurt(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     leave(rdram);
 }
 
-// A hit list entry for a partner (or what it made), when the list or the
-// shapes are full: the game would stop (an endless loop), so the entry is
-// left out instead -- the caller gets a spare empty one.
+// A hit list entry when the list or the shapes are full: the game would stop
+// (an endless loop), so the entry is left out instead -- the caller gets a
+// spare empty one.
 void add_hit_entry(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, const HitList& list) {
-    if (g.swapped) {
-        const uint32_t entry = static_cast<uint32_t>(ctx->r4);
-        const uint32_t n = word(rdram, entry) != 0 ? 1 : 0;
-        if (n + word(rdram, kShapeCount) + word(rdram, entry + 4) >= kShapeCapacity ||
-            word(rdram, list.count) >= list.capacity) {
-            for (uint32_t i = 0; i < 0x40; i += 4) word(rdram, kSpareBodyEntry + i) = 0;
-            word(rdram, kSpareBodyEntry + 0x1C) = 0;                     // no shapes
-            word(rdram, kSpareBodyEntry + 0x20) = kSpareBodyEntry + 0x24;  // (pointer the caller may read)
-            ctx->r2 = static_cast<gpr>(static_cast<int32_t>(kSpareBodyEntry));
-            return;
-        }
+    const uint32_t entry = static_cast<uint32_t>(ctx->r4);
+    const uint32_t n = word(rdram, entry) != 0 ? 1 : 0;
+    if (n + word(rdram, kShapeCount) + word(rdram, entry + 4) >= kShapeCapacity ||
+        word(rdram, list.count) >= list.capacity) {
+        for (uint32_t i = 0; i < 0x40; i += 4) word(rdram, kSpareBodyEntry + i) = 0;
+        word(rdram, kSpareBodyEntry + 0x1C) = 0;                     // no shapes
+        word(rdram, kSpareBodyEntry + 0x20) = kSpareBodyEntry + 0x24;  // (pointer the caller may read)
+        ctx->r2 = static_cast<gpr>(static_cast<int32_t>(kSpareBodyEntry));
+        return;
     }
     original(rdram, ctx);
 }
@@ -1770,13 +2243,13 @@ void around_last_boss_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t*
     };
     // Toward the middle, and as it stands with none (across the boss from each other).
     const auto toward = [&](Way& now, Way want, float most) {
-        const float angle = std::acos(std::clamp(dot(now, want), -1.0f, 1.0f));
+        const float angle = halberd::same::acos(std::clamp(dot(now, want), -1.0f, 1.0f));
         if (angle <= most) {
             now = want;
             return;
         }
         if (!square(want, now)) return;
-        for (int c = 0; c < 3; c++) now[c] = now[c] * std::cos(most) + want[c] * std::sin(most);
+        for (int c = 0; c < 3; c++) now[c] = now[c] * halberd::same::cos(most) + want[c] * halberd::same::sin(most);
         unit(now);
     };
     const bool middle = unit(ahead) && square(up, ahead);
@@ -1801,7 +2274,7 @@ void around_last_boss_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t*
     const Way& y = cam.up;
     const Way x = {y[1] * z[2] - y[2] * z[1], y[2] * z[0] - y[0] * z[2], y[0] * z[1] - y[1] * z[0]};
     const float distance = word_float(rdram, kDistance), picture = word_float(rdram, kPicture);
-    const float own = std::tan(picture * 0.5f * kRad);  // half its height, per unit of depth
+    const float own = halberd::same::tan(picture * 0.5f * kRad);  // half its height, per unit of depth
     const auto reach = [&](int p) {  // half the height a player needs, in units
         const Way& at = cam.turn[p][2];
         return std::max((kRound * std::fabs(dot(at, x)) + kRoomX) / kWide, kRound * std::fabs(dot(at, y)) + kRoomY);
@@ -1829,7 +2302,7 @@ void around_last_boss_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t*
     const uint16_t held = pad;
     pad = static_cast<uint16_t>((held & ~kSteer) | steer);
     word(rdram, kDistance) = float_bits(distance + cam.back);
-    word(rdram, kPicture) = float_bits(2.0f * std::atan(own + cam.wider) / kRad);
+    word(rdram, kPicture) = float_bits(2.0f * halberd::same::atan(own + cam.wider) / kRad);
     original(rdram, ctx);
     word(rdram, kDistance) = float_bits(word_float(rdram, kDistance) - cam.back);  // (the game moves it when the fight is won)
     word(rdram, kPicture) = float_bits(picture);
@@ -1918,8 +2391,8 @@ bool ring_frame(uint8_t* rdram, const recomp_context* ctx) {
         if (count != 0) g_ring.weight[p] = std::clamp(g_ring.weight[p] + (in[p] ? 1.0f : -1.0f) / kRingJoin, 0.0f, 1.0f);
         const float w = g_ring.weight[p];
         sum += w;
-        x += w * std::cos(2.0f * kPi * g_ring.last[p]);
-        z += w * std::sin(2.0f * kPi * g_ring.last[p]);
+        x += w * halberd::same::cos(2.0f * kPi * g_ring.last[p]);
+        z += w * halberd::same::sin(2.0f * kPi * g_ring.last[p]);
         along += w * moved[p];
         height += w * g_ring.pos[p][1];
     }
@@ -1929,7 +2402,7 @@ bool ring_frame(uint8_t* rdram, const recomp_context* ctx) {
     }
     g_ring.at += along / sum;
     const float clear = std::min(1.0f, std::sqrt(x * x + z * z) / sum / 0.3f);  // how clear their middle is
-    const float off = ring_way(g_ring.at, std::atan2(z, x) / (2.0f * kPi));
+    const float off = ring_way(g_ring.at, halberd::same::atan2(z, x) / (2.0f * kPi));
     g_ring.at += std::clamp(off * 0.1f, -kRingTurn, kRingTurn) * clear;
     g_ring.at -= std::floor(g_ring.at);
     if (!path_point(rdram, ctx, node, g_ring.at, g_ring.point)) {
@@ -1952,7 +2425,7 @@ void ring_fit(uint8_t* rdram, uint32_t state) {
     if (!(n > 1.0f) || !(distance > 1.0f) || !(picture > 1.0f)) return;
     look[0] /= n;
     look[1] /= n;
-    const float own = std::tan(picture * 0.5f * kRad) * kWide;  // half its width, per unit of depth
+    const float own = halberd::same::tan(picture * 0.5f * kRad) * kWide;  // half its width, per unit of depth
     float needed = distance, width = own, deep[kPlayers], side[kPlayers], weight[kPlayers];
     for (int p = 0; p < kPlayers; p++) {
         const float dx = g_ring.pos[p][0] - g_ring.point[0], dz = g_ring.pos[p][2] - g_ring.point[2];
@@ -1969,7 +2442,7 @@ void ring_fit(uint8_t* rdram, uint32_t state) {
     g_ring.back += (needed - distance - g_ring.back) * kRingEase;
     g_ring.wider += (std::min(width, 0.9f) - own - g_ring.wider) * kRingEase;
     word(rdram, state + 0xC) = float_bits(distance + g_ring.back);
-    word(rdram, state + 0x10) = float_bits(2.0f * std::atan((own + g_ring.wider) / kWide) / kRad);
+    word(rdram, state + 0x10) = float_bits(2.0f * halberd::same::atan((own + g_ring.wider) / kWide) / kRad);
 }
 
 // func_800FA438(slot, state): the camera's settings from the followed slot's
@@ -1994,7 +2467,9 @@ void around_camera(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original)
     }
     const bool ring = g.swapped ? g_ring.on : ring_frame(rdram, ctx);  // (in a partner's window: as it was)
     if (!ring) {
-        original(rdram, ctx);
+        // (Its way along the path is read with no check either: not before
+        // the lead stands on it, as a room begins.)
+        if (const uint32_t node = word(rdram, kRailNode); static_cast<int32_t>(node) >= 0 && node_ok(rdram, node)) original(rdram, ctx);
         return;
     }
     const uint32_t node = word(rdram, kRailNode), progress = word(rdram, kRailProgress);
@@ -2149,7 +2624,7 @@ void around_boss_health(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
             fflush(stdout);
         }
     }
-    const int players = 1 + playing_count(rdram);
+    const int players = boss_players(rdram);
     boss_bar_started(rdram, cur, players);  // ("boss join")
     if (hp == 20 && fresh_elements(rdram)) g_boss_join.elements = true;
     if (g_options.on && g_options.boss_health > 0 && players > 1 && hp > 0 && cur != 0 && !g.swapped && !g_boss_join.count) {
@@ -2158,14 +2633,14 @@ void around_boss_health(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
         const uint32_t slot = word(rdram, cur + kGObjObjId);
         if (slot < kSlots) {
             const uint32_t link = word(rdram, kEntityLink + 4 * slot);
-            const uint32_t sources[4] = {kEntityHp + 4 * slot, kEntityHp2 + 4 * slot,
+            const uint32_t sources[4] = {pix(rdram, slot) ? kPixHp : kEntityHp + 4 * slot, kEntityHp2 + 4 * slot,
                                          link < kSlots ? kEntityHp2 + 4 * link : kEntityHp + 4 * slot, kWhispyHp};
             for (uint32_t a : sources) {
                 const float f = word_float(rdram, a);
                 if (!(f > 0.0f) || static_cast<int32_t>(f) != hp || (a != kWhispyHp && whispy(rdram))) continue;
                 if (!(cur == g.boss_gobj && word(rdram, a) == g.boss_hp_bits)) {  // not this boss's made-more health again
                     if (!g_boss_join.trees || !scale_whispy(rdram, slot, factor)) {
-                        word(rdram, a) = float_bits(g_boss_join.elements ? scale_elements(rdram, factor) : std::round(f * factor));
+                        word(rdram, a) = float_bits(g_boss_join.elements ? scale_elements(rdram, factor) : a == kPixHp ? scale_pix(rdram, slot, factor) : std::round(f * factor));
                     }
                     g.boss_gobj = cur;
                     g.boss_hp_bits = word(rdram, a);

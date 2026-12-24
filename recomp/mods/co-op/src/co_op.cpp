@@ -75,19 +75,25 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <random>
 #include <string>
 #include <utility>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 #include "halberd.hpp"
 #include "kirby_draw.hpp"
 #include "native_mods.hpp"
+#include "rom_files.hpp"
+#include "same_math.hpp"
+#include "online_sync.hpp"
 #include "settings.hpp"
 #include "sound_packs.hpp"
+#include "visitors.hpp"
 
 namespace {
 
@@ -219,6 +225,7 @@ constexpr uint32_t kPanelX[2] = {228, 264};
 // it; its halves meet at line 23, the panels' middle.
 constexpr uint32_t kBoxX = 220, kBoxY = 0, kBoxW = 76, kBoxH = 47, kBoxMiddle = 23;
 constexpr uint32_t kModelOf = 0x800DF4D0;  // gSegment4StartArray: per slot, its model
+constexpr uint32_t kModelSpecOf = 0x800E02D0;  // D_800E02D0, per slot: the model func_800A9864 set
 
 // The parts, in order (each uses the ones before).
 #include "state.inc"
@@ -226,10 +233,16 @@ constexpr uint32_t kModelOf = 0x800DF4D0;  // gSegment4StartArray: per slot, its
 #include "return.inc"
 #include "together.inc"
 #include "enemies.inc"
+#include "things.inc"
+#include "others.inc"
+#include "steps.inc"
 #include "goal.inc"
 #include "scenes.inc"
 #include "spots.inc"
 #include "rides.inc"
+#include "shows.inc"
+#include "puffs.inc"
+#include "blocks.inc"
 
 // ---------------------------------------------------------------- the mod
 
@@ -237,19 +250,44 @@ constexpr const char* kId = "halberd_co_op";
 
 void read_options(uint8_t*) {
     static uint32_t seen = ~0u;
+    static halberd::online::Rules own{}, used{};
     const uint32_t now = halberd::mods_changes();
-    if (now == seen) return;
-    seen = now;
-    const Options d;
-    auto percent = [](const char* option, int otherwise) {
-        return static_cast<int>(std::clamp(std::lround(halberd::mod_number(kId, option, otherwise)), 0l, 400l));
-    };
-    g_options.on = halberd::included_mod_on(kId);
-    g_options.deaths_use_lives = halberd::mod_flag(kId, "deaths_use_lives", d.deaths_use_lives);
-    g_options.leave_on_unplug = halberd::mod_flag(kId, "leave_on_unplug", d.leave_on_unplug);
-    g_options.friendly_fire = halberd::mod_flag(kId, "friendly_fire", d.friendly_fire);
-    g_options.boss_health = percent("boss_health", d.boss_health);
-    g_options.flight_exhaustion = percent("flight_exhaustion", d.flight_exhaustion);
+    const bool changed = now != seen;
+    if (changed) {
+        seen = now;
+        const Options d;
+        auto percent = [](const char* option, int otherwise) {
+            return static_cast<uint16_t>(std::clamp(std::lround(halberd::mod_number(kId, option, otherwise)), 0l, 400l));
+        };
+        auto flag = [](const char* option, bool otherwise) { return static_cast<uint16_t>(halberd::mod_flag(kId, option, otherwise) ? 1 : 0); };
+        auto choice = [](const char* option, uint32_t otherwise) { return static_cast<uint16_t>(halberd::mod_choice(kId, option, otherwise)); };
+        g_options.on = halberd::included_mod_on(kId);
+        own = {flag("deaths_use_lives", d.deaths_use_lives), choice("boss_battles", d.boss_battles), flag("leave_on_unplug", d.leave_on_unplug),
+               flag("friendly_fire", d.friendly_fire),       choice("swallow_damage", d.swallow_damage), choice("swallow_steals", d.swallow_steals),
+               percent("boss_health", d.boss_health),        percent("flight_exhaustion", d.flight_exhaustion)};
+    }
+    // Test aid: HALBERD_COOP_TEST_RULES=<updates>: Friendly Fire turned over that often here.
+    static const int often = std::getenv("HALBERD_COOP_TEST_RULES") != nullptr ? std::atoi(std::getenv("HALBERD_COOP_TEST_RULES")) : 0;
+    if (static int n = 0; often > 0 && ++n % often == 0) own[3] ^= 1;
+    // (Online the host's are everyone's, from the same update on.)
+    const halberd::online::Rules rules = halberd::online::session_rules(own);
+    static uint32_t updates = 0;
+    updates++;
+    if (!changed && rules == used) return;
+    used = rules;
+    g_options.deaths_use_lives = rules[0] != 0;
+    g_options.boss_battles = std::min<uint32_t>(rules[1], Options::kRevive);
+    g_options.leave_on_unplug = rules[2] != 0;
+    g_options.friendly_fire = rules[3] != 0;
+    g_options.swallow_damage = std::min<uint32_t>(rules[4], Options::kAllHealth);
+    g_options.swallow_steals = rules[5] & (Options::kStealHealth | Options::kStealPower);
+    g_options.boss_health = std::min<int>(rules[6], 400);
+    g_options.flight_exhaustion = std::min<int>(rules[7], 400);
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: options at update %u: friendly fire %d, swallow %u/%u, boss health %d\n", updates, g_options.friendly_fire, g_options.swallow_damage,
+                g_options.swallow_steals, g_options.boss_health);
+        fflush(stdout);
+    }
 }
 
 void bind(const std::function<recomp_func_t*(uint32_t vram)>& game_function) {
@@ -268,6 +306,11 @@ void bind(const std::function<recomp_func_t*(uint32_t vram)>& game_function) {
         {g_puff, 0x800FD754},
         {g_effect, 0x800A8234},
         {g_effect_end, 0x800A22D4},
+        {g_puff_make, 0x800A19EC},
+        {g_puff_placed, 0x800A0558},
+        {g_block_break, 0x8011BB98},
+        {g_block_crack, 0x8011BD30},
+        {g_part_place, 0x800A4794},
         {g_play_sound, 0x800A7678},
         {g_sleep, 0x8000B6BC},
         {g_overlap, 0x8010FC30},
@@ -293,9 +336,21 @@ void bind(const std::function<recomp_func_t*(uint32_t vram)>& game_function) {
         {g_seqp_vol, 0x8002CF00},
         {g_seqp_priority, 0x800232B0},
         {g_voice_vol, 0x8002D250},
+        {g_spawn_thing, 0x800FC9C0},
+        {g_add_stars, 0x800BC240},
+        {g_save_shard, 0x800B9CB4},
+        {g_has_shard, 0x800B9DF8},
     };
     for (const auto& [f, vram] : functions) f = game_function(vram);
-    set_party({[] { return g_options.on; }, any_active});
+    halberd::visitors::set_info(other_info, others_stacked);
+    set_party({[] { return g_options.on; }, any_active, [](uint8_t* rdram, uint32_t* slots, int* players) {
+                   int n = 0;
+                   slots[n] = 0, players[n++] = lead_person();
+                   for (int i = 1; i < kPlayers; i++) {
+                       if (playing(rdram, i)) slots[n] = kSlotOf[i], players[n++] = std::max(0, g.k[i].person);
+                   }
+                   return n;
+               }});
 }
 
 const halberd::AddNativeMod g_mod{{
@@ -339,6 +394,27 @@ const halberd::AddNativeMod g_mod{{
         {"func_801DDBA4_ovl11", around_small_tree_hit},  // hits on Whispy Woods' small trees
         {"func_801F0050_ovl10", around_goal_game},  // the goal room's game
         {"func_800AF27C", around_anim_wait},
+        {"func_800A9864", around_model_set},   // an object's model, and its animations (Online: "shows")
+        {"func_800A9760", around_model_set},
+        {"func_800A8EC0", around_model_set},
+        {"func_800A9088", around_model_set},
+        {"func_800AF9B8", around_model_drawn},
+        {"omGDeleteObj", around_object_gone},
+        {"func_800F8078", around_entrance},
+        {"func_800A8358", around_pool_take},
+        {"func_801DBBCC_ovl16", around_element_hit},
+        {"func_801E073C_ovl17", around_zero_hit},
+        {"func_800A8D64", around_model_let_go},
+        {"func_800AA78C", around_blend},
+        {"func_800A19EC", around_puff_made},  // particles (Online: "puffs")
+        {"func_800A2080", around_puff_stopped},
+        {"func_8009B550", around_places_made},
+        {"func_8011BABC", around_block_gone},  // blocks and walls that break (Online: "blocks")
+        {"func_8011BB98", around_block_gone},
+        {"func_8011BD30", around_block_cracks},
+        {"func_8011BA10", around_block_fell},
+        {"func_800A9F98", around_set_anim},
+        {"func_800AA0C4", around_set_anim},
         {"request_track_general", around_request_track},
         {"func_801F0EC8_ovl10", around_goal_hit},  // the goal game's prize under a Kirby
         {"ohSleep", around_sleep},
@@ -366,11 +442,17 @@ const halberd::AddNativeMod g_mod{{
         {"alCSPSetVol", around_seq_volume},
         {"curObjSleepForever", around_sleep_forever},
         {"func_800B1E08", around_hold_process},  // an object's process held or let go (by its slot)
-        {"func_80110150", around_contact},  // an object's checks against the players' hit lists (enemies, power stars)
+        {"assign_new_process_entry", around_new_process},  // what an object does starts over (Online: "in step")
+        {"utilFuncTableJump", around_table_jump},
+        {"func_801A0D50_ovl7", around_loop_told},
+        {"play_sound", around_sound},
+        {"func_80110150", around_touch},  // an object's checks against the players' hit lists (enemies, power stars)
         {"func_80110B00", around_contact},
         {"func_80110FD4", around_contact},
         {"func_800AFBB4", around_show},  // an object shown or hidden (never the gulp's stand-in star)
         {"request_job", around_request_job},
+        {"func_800B3234", around_off_screen},  // what runs now is out of the picture (Online: "things")
+        {"func_800F7578", around_things_come},  // what comes from the room's list
         {"func_8015170C_ovl6", around_scene_draw},  // a cutscene actor's draws
         {"func_8015198C_ovl6", around_scene_draw},
         {"func_801524C8_ovl6", around_scene_draw},

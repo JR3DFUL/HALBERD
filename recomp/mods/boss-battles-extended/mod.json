@@ -26,6 +26,13 @@
                 "type" : "Bool"
             },
             {
+                "default" : true,
+                "description" : "Adds the big enemies that guard a room in the levels, fifteen of them. The room ends when they are beaten; its doors stay closed.",
+                "id" : "room_guarders",
+                "name" : "Include Room Guarders",
+                "type" : "Bool"
+            },
+            {
                 "default" : false,
                 "description" : "Shuffles the bosses, all of them, for every run.",
                 "id" : "random_order",
@@ -35,10 +42,10 @@
         ]
     },
     "description" : "More bosses and a random order in Boss Battles. Changes apply from the next run.",
-    "display_name" : "Boss Battles Extended",
+    "display_name" : "Boss Battles Mode Extended",
     "game_id" : "kirby64",
     "id" : "halberd_boss_battles_extended",
     "minimum_recomp_version" : "0.3.1",
     "short_description" : "More bosses and a random order in Boss Battles.",
-    "version" : "1.0.0"
+    "version" : "1.1.0"
 }

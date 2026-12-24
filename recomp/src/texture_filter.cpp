@@ -166,14 +166,15 @@ void halberd::texture_filter_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_d
         if ((word & kTextFiltMask) == 0) {
             continue;  // already G_TF_POINT
         }
-        undo.push_back({word_addr, word});
+        undo.push_back({word_addr, word, word & ~kTextFiltMask});
         wr32(rdram, word_addr, word & ~kTextFiltMask);
     }
 }
 
 void halberd::texture_filter_restore(uint8_t* rdram, const std::vector<FilterUndo>& undo) {
     for (const FilterUndo& u : undo) {
-        wr32(rdram, u.address, u.word);
+        // (The game goes on meanwhile: it may have loaded something else there.)
+        if (rd32(rdram, u.address) == u.ours) wr32(rdram, u.address, u.word);
     }
 }
 
@@ -198,7 +199,7 @@ void halberd::solid_bodies_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_dat
             for (uint32_t s = 0; s < kSlots; s++) {
                 const uint32_t job = rd32(rdram, kJob + 4 * s);
                 if ((rd32(rdram, kModelAt + 4 * s) & 0x00FFFFFF) != model || job < 0x17 || job > 0x19) continue;  // (enemies, bosses)
-                undo.push_back({mode_at, word});
+                undo.push_back({mode_at, word, kCutout | (word & 7)});
                 wr32(rdram, mode_at, kCutout | (word & 7));
                 break;
             }

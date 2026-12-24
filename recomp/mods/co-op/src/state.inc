@@ -86,7 +86,8 @@ struct Gulp {
     int frames = 0;
     float from[3] = {};
     float scale[3] = {1.0f, 1.0f, 1.0f};  // its model's, before
-    float hp = 0.0f;           // the health the gulp gives (gulp_begin)
+    float damage = 0.0f;       // what a swallow costs it (gulp_begin)
+    float hp = 0.0f;           // the health the gulp gives
     uint32_t power = 0;        // its power, which the star carries (the gulp gives it)
     bool swallowing = false;   // the holder swallowing it (the gulp, or its star told to go)
     bool hit = false;          // the star hit an enemy
@@ -196,6 +197,8 @@ struct Coop {
         uint32_t sparkle = 0;
         int sparkle_frames = 0;
         bool waited = false;  // (trace)
+        uint32_t level_song = 0;      // as that began
+        int candy_far[kPlayers] = {};  // by place: frames of it another PC's Kirby shares (0 none)
         int candy_seen[kPlayers] = {-1, -1, -1, -1};  // by place: its invincibility frames left last frame (0 none)
         // a partner's health pips, by person, ticking to its health as the
         // game's own do (tick_partner_pips); -1 shown as it is
@@ -210,6 +213,7 @@ struct Coop {
         float kiss_gain = 0.0f;  // (each gets what fits of it)
         uint32_t kiss_candy = 0;  // the object of the one whose invincibility is shared; 0 none
         float kiss_mid[3] = {};
+        bool kiss_far = false;  // with a Kirby of another PC (kiss_gobj[1] none): each PC has its own one's
     } share;
     // The goal room's game for everyone (see "goal").
     uint32_t goal_end = 0xFFFFFFFF;  // the level-end object the first to finish made
@@ -235,8 +239,14 @@ Coop g;
 struct Options {
     bool on = false;
     bool deaths_use_lives = true;   // a Kirby going down costs a life (none left: back with half the health)
+    enum Battles : uint32_t { kPermadeath, kTogether, kRevive };
+    uint32_t boss_battles = kPermadeath;  // one who goes down there: out until the run ends, takes the others along, or is back at the next boss
     bool leave_on_unplug = false;   // a player whose controller is unplugged leaves
     bool friendly_fire = false;     // a Kirby's ability attacks hurt the other Kirbys
+    enum Damage : uint32_t { kNoDamage, kOneHealth, kAllHealth };
+    uint32_t swallow_damage = kOneHealth;  // what a swallowed Kirby loses
+    enum Steals : uint32_t { kStealHealth = 1, kStealPower = 2 };
+    uint32_t swallow_steals = kStealHealth | kStealPower;  // what of it the other one gets
     int boss_health = 100;          // % of a boss's own health added per extra player
     int flight_exhaustion = 100;    // % of a floating Kirby's tiring added per Kirby on its head ("ride")
 } g_options;
@@ -295,6 +305,7 @@ uint32_t ks_get(uint8_t* rdram, int i, uint32_t address, int n);  // gulp, below
 void ks_set(uint8_t* rdram, int i, uint32_t address, int n, uint32_t v);
 int ride_under(int place);  // the place a Kirby rides on, -1 none (piggyback, below)
 void smooch_cancel(uint8_t* rdram);
+void far_share(uint8_t* rdram, const recomp_context* ctx, const float hp[]);  // ("others")
 bool smooching(uint8_t* rdram, int i);
 bool in_ride(int place);  // riding or carrying (piggyback, below)
 bool riding(int place);
@@ -321,6 +332,7 @@ bool scene_shows(uint8_t* rdram, int person);  // stands beside Kirby in the cut
 void start_out(int person, bool out);
 void start_down(uint8_t* rdram, int person);  // the player went down
 bool start_lost(uint8_t* rdram, int person);  // and stays out (the Boss Battles)
+bool start_any_lost(uint8_t* rdram);
 bool perfect_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original, uint32_t gobj);  // ("results")
 void start_refused(int person, int cooldown);
 bool start_shows(uint8_t* rdram, int person);
@@ -461,19 +473,22 @@ bool playing(uint8_t* rdram, int i) {
 }
 
 // Partner i is held in another Kirby's mouth (or rides its star): see "gulp".
+bool held_far(int i);     // in one on another PC's ("others")
+bool holding_far(int i);  // it holds one of another PC's
+bool far_holds(uint32_t gobj);
 bool held(int i) {
-    return i > 0 && g.k[i].gulp.phase != Gulp::kNone;
+    return (i > 0 && g.k[i].gulp.phase != Gulp::kNone) || held_far(i);
 }
 // Kirby i holds a partner; or takes part in a gulp either way.
 bool holding(int i) {
     for (int v = 1; v < kPlayers; v++) {
-        if (held(v) && g.k[v].gulp.holder == i) return true;
+        if (g.k[v].gulp.phase != Gulp::kNone && g.k[v].gulp.holder == i) return true;
     }
-    return false;
+    return holding_far(i);
 }
 bool any_gulp() {
     for (int v = 1; v < kPlayers; v++) {
-        if (held(v)) return true;
+        if (g.k[v].gulp.phase != Gulp::kNone) return true;
     }
     return false;
 }
