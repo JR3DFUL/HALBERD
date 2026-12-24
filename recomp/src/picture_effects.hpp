@@ -1,7 +1,7 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: effects on the game's 3D picture (Graphics > Effects):
+// halberd-recomp: effects on the game's 3D picture (Display > Effects):
 // ambient occlusion on the solid scene; motion blur, depth of field and
 // bloom on all of it, under the HUD (picture_tap.hpp).
 

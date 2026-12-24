@@ -1,0 +1,41 @@
+# Status
+
+This page lists partial features, planned features and known issues.
+
+## Partial features
+
+| Feature | Limits | Page |
+| --- | --- | --- |
+| Co-op | Little testing with more than two controllers. | [Co-op](player/co-op.md) |
+| Online | Little testing outside one computer. Players can lose the connection or see different things. No ROM hacks and no mods other than the included ones. | [Online](player/online.md) |
+| Path tracing | The speed and the stability of the light are not fully tested on real graphics cards. | [Path tracing](player/enhancements.md#path-tracing) |
+| macOS | No filter presets. Not every release has a macOS download. No reports from players yet. Intel Macs are not supported. | [Install](player/install.md) |
+| ROM hacks | Machine code in new places of the ROM does not always run. | [ROM hacks](modder/romhacks.md) |
+| RecompLauncher achievements | HALBERD supports them, but no list of achievements exists for the game. | |
+
+## Planned features
+
+- Custom levels
+- ROM hacks and other players' mods in online play
+- More types of mod options in the menu
+
+## Known issues
+
+### Co-op
+
+These parts are not fully tested:
+
+- Zero-Two: a player who joins during the fight, and a win with three or four players
+- Boss Battles with two to four players from start to end
+- The fights that Include Room Guarders adds to Boss Battles Mode Extended
+- King Dedede's ride with two or more players
+
+### Online
+
+- Enemies and other players can be in a different place for a moment on each computer.
+- Spitting and food between computers are not fully tested.
+
+### Reports
+
+Known bugs are in the [issues](https://github.com/JR3DFUL/HALBERD/issues). [Report a
+bug](player/troubleshooting.md#report-a-bug) explains how to add one.

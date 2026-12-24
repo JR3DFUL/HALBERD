@@ -15,7 +15,7 @@
     {
       "id": "japanese",
       "label": "Japanese ROM (NK4J)",
-      "help": "For the Japanese HUD, items, text and title in the USA game. Turn them on in Esc > General > Japanese Version.",
+      "help": "For the Japanese HUD, items, text and title in the USA game. Turn them on in Esc > Add-Ons > Asset Packs > Japanese Version.",
       "role": "dlc",
       "optional": true,
       "formats": [{ "type": "file", "extensions": ["z64", "v64", "n64", "zip"] }],

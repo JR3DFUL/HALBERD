@@ -73,8 +73,8 @@ More controller mappings can go in `gamecontrollerdb.txt` in the data folder.
 
 ## Mods, asset packs and cheats
 
-How to use them is in the [player guide](../docs/guide.md#add-ons), how to make them in the
-[modding guide](../docs/modding.md).
+How to use them is in the [player pages](../docs/player/mods.md), how to make them in the
+[modder pages](../docs/modder/overview.md).
 
 The included mods are the folders in `recomp/mods`, each with its code in `src`. Without its folder a mod
 is gone from HALBERD, and the others still work. After changing one, run `recomp/mod-api/build.sh <folder>`

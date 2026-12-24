@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // halberd-recomp: RetroArch slang shader presets (.slangp) as filters
-// ([graphics] screen_filter_preset and texture_filter_preset, Graphics >
+// ([graphics] screen_filter_preset and texture_filter_preset, Display >
 // Textures), run by librashader (MPL-2.0), which is loaded at run time: a
 // build or a system without it plays as before, with the filters off.
 //   - presets come from the filters/ folder shipped next to the program and

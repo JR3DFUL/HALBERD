@@ -30,7 +30,7 @@ Next, in this order
 3. Done: each included mod is all in its own folder.
 4. Done: the Japanese game's title, text, HUD and rice ball as options (`japanese.cpp`).
    Its levels and sounds are the same as the USA game's; the staff list is left as it is.
-5. Done: asset packs (Esc > Assets) with textures, whole pictures, models, music, sounds and lighting,
+5. Done: asset packs (Esc > Add-Ons > Asset Packs) with textures, whole pictures, models, music, sounds and lighting,
    and Dump Assets, which saves them all from the ROM. Models are the game's own format only.
 
 6. Online: done, to test over the real internet, through routers, and between Windows, Linux and macOS.

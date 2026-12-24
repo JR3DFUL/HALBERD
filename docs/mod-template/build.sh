@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the mod into build/<name>.nrm (docs/modding.md). Needs clang and lld with the MIPS
+# Builds the mod into build/<name>.nrm (docs/modder/setup.md). Needs clang and lld with the MIPS
 # target, and RecompModTool (RECOMP_MOD_TOOL, or on the PATH), which comes
 # with N64Recomp: cmake --build <build> --target RecompModTool.
 set -e

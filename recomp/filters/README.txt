@@ -1,12 +1,12 @@
 HALBERD's filters
 =================
 
-RetroArch "slang" shader presets (.slangp) for the menu's Graphics >
+RetroArch "slang" shader presets (.slangp) for the menu's Display >
 Textures settings. Each list has its own folder:
 
 texture/ - 2D Texture Filter: enlarges each texture once, the first time it
            is drawn, and keeps the result in cache/textures in the data
-           folder (Graphics > Clear Filter Cache deletes it). Built in
+           folder (Display > Clear Filter Cache deletes it). Built in
            (no preset needed): xBRZ (CPU) and Pixelated 1:1, 1/2 and 1/4.
   ScaleFX         scalefx.slangp          3x
   xBRZ 4x         xbrz-4x.slangp          4x
@@ -26,7 +26,7 @@ shaders/ - the shader files the presets use.
 More filters
 ------------
 HALBERD puts these filters into the "filters" folder of its data folder too
-(Graphics > Filters Folder opens it), each time it starts: a file that is
+(Display > Filters Folder opens it), each time it starts: a file that is
 missing comes back, one you changed stays as it is. The folder next to the
 program is replaced when HALBERD is updated, so put your own presets into the
 data folder's: in its "texture" folder for the 2D Texture Filter list,

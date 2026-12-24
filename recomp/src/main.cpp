@@ -98,7 +98,7 @@ void print_usage(FILE* out) {
 "  --quit-after-frames N      exit after N VIs of game time (also\n"
 "                             $HALBERD_QUIT_AFTER_FRAMES)\n"
 "  --rom ROM                  the ROM (same as the positional argument)\n"
-"  --japanese-rom ROM         the Japanese game's, for Japanese Version (Esc > General)\n"
+"  --japanese-rom ROM         the Japanese game's, for Japanese Version (Add-Ons)\n"
 "  --data-dir DIR             saves, stored ROM, settings.toml (default\n"
 "                             $HALBERD_DATA_DIR, else $RECOMPLAUNCHER_DATA,\n"
 "                             else halberd-data/ next to the program if a\n"

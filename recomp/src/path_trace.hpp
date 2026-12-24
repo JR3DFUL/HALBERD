@@ -1,7 +1,7 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: path tracing ([graphics] path_tracing, Graphics >
+// halberd-recomp: path tracing ([graphics] path_tracing, Display >
 // Renderer > Path tracing). RT64 (unmodified) has no path tracer of its own
 // in its public code, so HALBERD brings one:
 //   - path_trace_capture.cpp, on the display-list thread (send_dl): walks the
