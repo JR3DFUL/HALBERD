@@ -124,6 +124,8 @@ def notes(tag, path, macos):
             last = max(older, key=number)
             line += " Until then, use [%s](%s%s)." % (last, RELEASES, last)
     text = path.read_text(encoding="utf-8")
+    if macos == "without" and "-macOS-" not in macos_line(text, path.name):
+        line = macos_line(text, path.name)  # (they say it themselves)
     path.write_text(text.replace(macos_line(text, path.name), line), encoding="utf-8")
     print("release: " + line)
 
