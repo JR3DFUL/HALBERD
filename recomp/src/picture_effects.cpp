@@ -5,6 +5,8 @@
 // own command list, each effect only while its setting is above 0:
 //   - ambient occlusion: from the picture's depth at half its size, laid
 //     over it depth-aware (EffectOcclusion*);
+//   - edge bevel: outward corners lit as if they were rounded off, from the
+//     depth too (EffectBevel);
 //   - motion blur: the solid scene's triangles once more, from RT64's own
 //     vertices, with how far each went since the last picture; each thing
 //     then trails behind itself (EffectMotion*). RT64 knows the ways only
@@ -42,6 +44,8 @@
 
 #include "halberd_shaders/EffectBehindMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBehindPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectBevelMSPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectBevelPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBlurLayPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBlurPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBrightMSPS.hlsl.spirv.h"
@@ -70,6 +74,8 @@
 #if defined(_WIN32)
 #include "halberd_shaders/EffectBehindMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBehindPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectBevelMSPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectBevelPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBlurLayPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBlurPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBrightMSPS.hlsl.dxil.h"
@@ -99,6 +105,8 @@
 #if defined(__APPLE__)
 #include "halberd_shaders/EffectBehindMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBehindPS.hlsl.metal.h"
+#include "halberd_shaders/EffectBevelMSPS.hlsl.metal.h"
+#include "halberd_shaders/EffectBevelPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBlurLayPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBlurPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBrightMSPS.hlsl.metal.h"
@@ -178,7 +186,7 @@ struct Blob {
     Blob { name##BlobSPIRV, FX_DXIL(name), FX_METAL(name), sizeof(name##BlobSPIRV), FX_DXIL_SIZE(name), FX_METAL_SIZE(name) }
 
 enum Pass {
-    kOcclusion, kOcclusionLay, kMotion, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kHalf, kGlow, kMirror, kBright, kDown, kUp, kUpLay, kPassCount
+    kOcclusion, kOcclusionLay, kBevel, kMotion, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kHalf, kGlow, kMirror, kBright, kDown, kUp, kUpLay, kPassCount
 };
 
 struct Image {
@@ -250,6 +258,7 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
     const Kind kinds[] = {
         {kOcclusion, many ? FX_BLOB(EffectOcclusionMSPS) : FX_BLOB(EffectOcclusionPS), false, plume::RenderFormat::R8_UNORM, B::ONE, B::ZERO},
         {kOcclusionLay, many ? FX_BLOB(EffectOcclusionLayMSPS) : FX_BLOB(EffectOcclusionLayPS), true, format, B::DEST_COLOR, B::ZERO},
+        {kBevel, many ? FX_BLOB(EffectBevelMSPS) : FX_BLOB(EffectBevelPS), true, format, B::ONE, B::SRC_ALPHA},
         {kMotion, many ? FX_BLOB(EffectMotionMSPS) : FX_BLOB(EffectMotionPS), false, plume::RenderFormat::R16G16_FLOAT, B::ONE, B::ZERO},
         {kCopy, many ? FX_BLOB(EffectCopyMSPS) : FX_BLOB(EffectCopyPS), false, kColour, B::ONE, B::ZERO},
         {kMotionLay, FX_BLOB(EffectMotionLayPS), true, format, B::ONE, B::ZERO},
@@ -279,7 +288,7 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
             desc.multisampling = samples;
             desc.depthTargetFormat = RT64::RenderTarget::depthBufferFormat();
             desc.depthEnabled = true;
-            desc.depthFunction = k.pass == kOcclusionLay ? plume::RenderComparisonFunction::GREATER : plume::RenderComparisonFunction::ALWAYS;
+            desc.depthFunction = k.pass == kOcclusionLay || k.pass == kBevel ? plume::RenderComparisonFunction::GREATER : plume::RenderComparisonFunction::ALWAYS;
         }
         plume::RenderBlendDesc& blend = desc.renderTargetBlend[0];
         blend.blendEnabled = k.onto || k.dst != B::ZERO;
@@ -348,12 +357,12 @@ plume::RenderRect area(const Picture& p) {
 
 // The settings, 0 to 1.
 struct Amounts {
-    float bloom, field, occlusion, motion;
+    float bloom, field, occlusion, motion, bevel;
 };
 Amounts amounts() {
     const halberd::Settings& s = halberd::settings();
     auto part = [&](const halberd::Effect& e) { return !s.effects || !e.on ? 0.0f : float(std::clamp(e.amount, 0, 100)) / 100.0f; };
-    return {part(s.bloom), part(s.depth_of_field), part(s.ambient_occlusion), part(s.motion_blur)};
+    return {part(s.bloom), part(s.depth_of_field), part(s.ambient_occlusion), part(s.motion_blur), part(s.edge_bevel)};
 }
 
 // Draws one pass: into `to`, or onto the picture.
@@ -439,9 +448,10 @@ public:
     // Those without depth behind the rest, into the half-sized picture of
     // what is out of focus.
     void draw_behind(Image& to, const halberd::pt::Frame* frame) {
-        if (frame == nullptr || frame->backdrop.empty()) return;
+        if (frame == nullptr || (frame->backdrop.empty() && frame->floors.empty())) return;
         begin(kBehind, &to, nullptr, nullptr, {}, false);
         half_triangles(frame->backdrop);
+        half_triangles(frame->floors);
     }
 
     // The outlines of cut-out pictures; `picture`: as it is.
@@ -693,7 +703,7 @@ bool ready(const Picture& p) {
 
 bool halberd::effects::wanted() {
     const Amounts a = amounts();
-    return a.bloom + a.field + a.occlusion + a.motion > 0.0f || halberd::pt::enabled();  // (path tracing: reflections)
+    return a.bloom + a.field + a.occlusion + a.motion + a.bevel > 0.0f || halberd::pt::enabled();  // (path tracing: reflections)
 }
 
 void halberd::effects::scene_drawn(const tap::Picture& p) {
@@ -703,7 +713,7 @@ void halberd::effects::scene_drawn(const tap::Picture& p) {
         start_timing(*g_state, p);
     }
     const Amounts a = amounts();
-    if (a.occlusion + a.bloom <= 0.0f || !ready(p)) return;
+    if (a.occlusion + a.bloom + a.bevel <= 0.0f || !ready(p)) return;
     State& s = *g_state;
     Painter paint(s, p);
     mark(s, p, "");
@@ -713,6 +723,15 @@ void halberd::effects::scene_drawn(const tap::Picture& p) {
         paint.draw(kOcclusion, &s.occlusion, nullptr, nullptr, {});
         paint.draw(kOcclusionLay, nullptr, &s.occlusion, nullptr, {});
         mark(s, p, "ambient occlusion");
+    }
+    if (a.bevel > 0.0f) {
+        size_image(s, s.copy, uint32_t(std::ceil(p.width)), uint32_t(std::ceil(p.height)), kColour);
+        paint.draw(kCopy, &s.copy, nullptr, nullptr, {}, true);
+        PassConstants c;
+        c.more[0] = a.bevel * 2.0f;
+        c.more[1] = float(std::clamp(halberd::settings().edge_bevel_width, 1, 100)) * 0.12f;  // in the world (Kirby is about 30 wide)
+        paint.draw(kBevel, nullptr, &s.copy, nullptr, c);
+        mark(s, p, "edge bevel");
     }
     if (a.bloom > 0.0f) {
         size_image(s, s.half, width, height, kColour);
@@ -797,6 +816,14 @@ bool halberd::effects::in_focus(const tap::Picture& p, float distance, float nea
     if (f.distance <= 0.0f) return false;
     if (f.planet) return f.off(distance) < 0.0f;
     return f.off(distance) < 0.14f && f.off(nearest) < 0.2f && f.off(farthest) < 0.2f;
+}
+
+// Whether a see-through draw is what a level is made of (Frame::floors): it is
+// blurred by how far off each part of it is.
+bool halberd::effects::is_floor(const tap::Picture& p, uint32_t first, uint32_t count) {
+    const std::shared_ptr<const halberd::pt::Frame> frame = halberd::pt::frame_of(p.workload);
+    if (frame == nullptr) return false;
+    return std::any_of(frame->floors.begin(), frame->floors.end(), [&](const auto& t) { return first < t.first + t.count && t.first < first + count; });
 }
 
 void halberd::effects::shutdown() {

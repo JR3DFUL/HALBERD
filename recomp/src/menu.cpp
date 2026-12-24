@@ -891,6 +891,11 @@ void effect_rows(halberd::Settings& s) {
     ImGui::SliderInt("##threshold", &s.bloom_threshold, 0, 100, "%d%%");
     ImGui::EndDisabled();
     effect("Depth of Field", s.depth_of_field);
+    effect("Edge Bevel (Experimental)", s.edge_bevel);
+    sub_row("Bevel Width", s.effects && s.edge_bevel.on, 2);
+    ImGui::BeginDisabled(!s.edge_bevel.on);
+    ImGui::SliderInt("##bevelwidth", &s.edge_bevel_width, 1, 100, "%d%%");
+    ImGui::EndDisabled();
     effect("Motion Blur", s.motion_blur);
     sub_row("Path Tracing (Experimental)", s.effects && s.path_tracing);
     tick_box("##rt", &s.path_tracing);

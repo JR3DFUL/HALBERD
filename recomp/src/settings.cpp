@@ -148,6 +148,10 @@ bloom = 25
 bloom_threshold = 72
 depth_of_field_on = true
 depth_of_field = 50
+edge_bevel_on = false
+edge_bevel = 50
+# How wide the bevel is.
+edge_bevel_width = 35
 motion_blur_on = true
 motion_blur = 10
 
@@ -756,6 +760,8 @@ private:
         get_effect("ambient_occlusion", s_.ambient_occlusion);
         get_effect("bloom", s_.bloom);
         get_int(g, "bloom_threshold", s_.bloom_threshold, 0, 100);
+        get_effect("edge_bevel", s_.edge_bevel);
+        get_int(g, "edge_bevel_width", s_.edge_bevel_width, 1, 100);
         get_effect("depth_of_field", s_.depth_of_field);
         get_effect("motion_blur", s_.motion_blur);
 
@@ -1297,6 +1303,9 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(a.ambient_occlusion.amount != b.ambient_occlusion.amount, "graphics", "ambient_occlusion", std::to_string(b.ambient_occlusion.amount));
     add(a.bloom.on != b.bloom.on, "graphics", "bloom_on", boolean(b.bloom.on));
     add(a.bloom.amount != b.bloom.amount, "graphics", "bloom", std::to_string(b.bloom.amount));
+    add(a.edge_bevel.on != b.edge_bevel.on, "graphics", "edge_bevel_on", boolean(b.edge_bevel.on));
+    add(a.edge_bevel.amount != b.edge_bevel.amount, "graphics", "edge_bevel", std::to_string(b.edge_bevel.amount));
+    add(a.edge_bevel_width != b.edge_bevel_width, "graphics", "edge_bevel_width", std::to_string(b.edge_bevel_width));
     add(a.bloom_threshold != b.bloom_threshold, "graphics", "bloom_threshold", std::to_string(b.bloom_threshold));
     add(a.depth_of_field.on != b.depth_of_field.on, "graphics", "depth_of_field_on", boolean(b.depth_of_field.on));
     add(a.depth_of_field.amount != b.depth_of_field.amount, "graphics", "depth_of_field", std::to_string(b.depth_of_field.amount));

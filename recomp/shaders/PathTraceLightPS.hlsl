@@ -21,6 +21,7 @@ struct LightCB {
     float4 widths;              // how wide a traced pixel is at w = 1, for either moment; x to be lit up to; 1: a debug view, as it is
     float4 target;              // width, height; 1: some of the level's far side is lit too (gFar)
     float4 look;                // how pale highlights go, how much colour the shade has (lighting.toml)
+    float4 room;                // the colour of a dark place that is all of one, and how much it is one
 };
 ConstantBuffer<LightCB> gLight : register(b1);
 StructuredBuffer<float4> gFirst : register(t2);   // 5 x pixels: the light + what is there (-1 nothing, 0 still, 1 moving); place + which way it faces; how far it goes in one of the game's frames + 1 on a round thing; its colour over the game's shading of it; the light that comes off what is around it + how much of all its light that is
@@ -227,6 +228,15 @@ float3 toned(float3 colour, float3 factor, float4 around) {
     return saturate(lerp(hue * bright * lerp(1.0f, tint, 0.5f - 0.4f * clash), glow * bright, saturate(laid)) * (1.0f + 0.6f * laid * (1.0f - laid)));
 }
 
+// In a dark place all of one colour (Dark Star, Miracle Matter's), things are
+// lit by that: what is white there is not, and what is turned away is dark.
+float3 roomed(float3 lit, float3 colour, float3 factor) {
+    const float light = dot(factor, float3(0.299f, 0.587f, 0.114f));
+    const float3 there = colour * gLight.room.rgb * lerp(0.3f, 1.05f, smoothstep(0.2f, 1.1f, light));
+    // (Its brightest side keeps a little of its own colour.)
+    return lerp(lit, lerp(there, lit, 0.18f + 0.2f * smoothstep(0.95f, 1.5f, light)), gLight.room.w);
+}
+
 float4 PSMain(in float4 pos : SV_Position
 #if defined(PT_SAMPLES) && !defined(PT_WHOLE)
     , in uint s : SV_SampleIndex
@@ -278,5 +288,6 @@ float4 PSMain(in float4 pos : SV_Position
 #else
     const float3 colour = gPicture.Load(int3(c, 0)).rgb;
 #endif
-    return float4(toned(min(colour * lerp(1.0f, found.undo, gLight.times.w), 1.0f), lerp(1.0f, max(factor, 0.0f), gLight.times.w), found.around), 1.0f);
+    const float3 plain = min(colour * lerp(1.0f, found.undo, gLight.times.w), 1.0f), by = lerp(1.0f, max(factor, 0.0f), gLight.times.w);
+    return float4(roomed(toned(plain, by, found.around), plain, by), 1.0f);
 }

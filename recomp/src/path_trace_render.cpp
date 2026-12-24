@@ -1288,6 +1288,7 @@ struct LightParams {
     float widths[4];
     float target[4];
     float look[4];
+    float room[4];
 };
 
 // Must match PathTraceFarVS.hlsl's FarCB.
@@ -1956,6 +1957,9 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
     p.colour[3] = g.glow_own;
     p.compose[0] = g.curve;
     p.compose[1] = 0.8f * scene->walled;
+    p.compose[2] = scene->walled;
+    // (There: less from all around, so that things have a dark side.)
+    for (int i = 0; i < 3; i++) p.ambient[i] *= 1.0f - 0.65f * scene->walled;
     p.compose[3] = g.max_factor;
     void* mapped = g.params->map();
     std::memcpy(mapped, &p, sizeof(p));
@@ -2211,6 +2215,10 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Frame& frame, c
     l.widths[3] = g.debug_view != 0 && g.debug_view != 9 ? 1.0f : 0.0f;
     l.target[0] = p.width, l.target[1] = p.height;
     l.look[0] = frame.look.highlights, l.look[1] = frame.look.shade_color;
+    // A dark place all of one colour (walled_in): the light in it is that colour.
+    const float most = std::max({frame.sky_color[0], frame.sky_color[1], frame.sky_color[2], 1e-3f});
+    for (int k = 0; k < 3; k++) l.room[k] = 0.27f + 0.73f * frame.sky_color[k] / most;
+    l.room[3] = a.params.compose[2] + (b.params.compose[2] - a.params.compose[2]) * l.times[2];
 
     // (The last picture's list is done: RT64 waits for each.)
     plume::RenderBuffer* params = g.light_params[p.again].get();

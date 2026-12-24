@@ -134,6 +134,7 @@ struct Frame {
     std::vector<Shining> backdrop;     // drawn without depth, behind the rest
     std::vector<Shining> far_side;     // of these, the ones that hide what is behind them; strength 1: lit
     std::vector<Shining> see_through;  // triangles that leave no depth of their own
+    std::vector<Shining> floors;       // of these, the level's own, where most of it is such (Dark Star)
     std::vector<Glow> glows;           // the strongest first, kMostGlows at most
     float clip_from_world[16] = {};    // column-major: clip = M * (x, y, z, 1), the main view
     float prev_clip_from_world[16] = {};  // the frame before's (this one's after a frame without a scene)

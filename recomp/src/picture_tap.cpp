@@ -452,7 +452,7 @@ private:
             return false;
         }
         measure(*workload_, d);
-        if (!halberd::effects::in_focus(picture_, d.distance, d.nearest, d.farthest)) return false;
+        if (!halberd::effects::in_focus(picture_, d.distance, d.nearest, d.farthest) || halberd::effects::is_floor(picture_, d.faces / 3, d.triangles)) return false;
         sharp_triangles_.push_back({d.faces / 3, d.triangles});
         return true;
     }

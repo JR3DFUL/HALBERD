@@ -223,5 +223,9 @@ snow = true
 [level.5-5]
 snow = true
 
+# (Miracle Matter's room: the colour of the bright parts of its walls. Its backdrop is found to be only blue.)
+[level.6-4]
+sky_color = "#20044c"
+
 [level.title]
 sky_color = "#e69ec2"

@@ -572,6 +572,7 @@ private:
     const Glassy* glassy_of(int slot);
     const Glassy* glassy_ = nullptr;
     bool see_through_ = false;
+    uint32_t level_solid_ = 0, level_glass_ = 0;  // the level's triangles, solid and see-through
     bool faded_ = false;       // solid but for its rim
     bool plain_ = false;       // has its corners' colours alone
     bool water_ = false;       // drawn as the game draws its pools: where it lies flat it is water
@@ -652,6 +653,8 @@ void Capturer::reset_frame() {
     f.mirrors.clear();
     f.see_through.clear();
     f.backdrop.clear();
+    f.floors.clear();
+    level_solid_ = level_glass_ = 0;
     f.far_side.clear();
     far_numbers_.clear();
     triangles_ = 0;
@@ -1179,6 +1182,14 @@ void Capturer::triangle(int ia, int ib, int ic) {
         } else {
             m.push_back({number, 1, 1.0f});
         }
+    }
+    if (object_.level && cv.perspective && valid && see_through_) {
+        level_glass_++;
+        std::vector<Shining>& m = frame_->floors;
+        if (!m.empty() && m.back().first + m.back().count == number) m.back().count++;
+        else m.push_back({number, 1, 1.0f});
+    } else if (object_.level && cv.perspective && valid && scene_ok_) {
+        level_solid_++;
     }
     const bool holes = (om_l_ & kAcMask) == kAcThreshold || (om_l_ & kCvgXAlpha) != 0;
     const bool far_side = far_ && behind && object_.level && !holes;
@@ -2231,6 +2242,8 @@ void Capturer::finish() {
         f.sky_found = true;
     }
     if (place_.sun_color) std::copy(place_.sun_color->begin(), place_.sun_color->end(), f.sun_color);
+
+    if (level_glass_ <= level_solid_ * 2) f.floors.clear();
 
     // Only the main view's triangles stay.
     if (vw.scene_tris != f.triangles.size()) {
