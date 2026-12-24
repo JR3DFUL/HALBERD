@@ -30,6 +30,12 @@ on:
       - "recomp/**"
       - ".github/workflows/recomp-host.yml"
   workflow_dispatch:
+    inputs:
+      # As below; "add": a trial of the macOS build, whose failure does not fail the run
+      macos:
+        type: choice
+        options: [with, without, add]
+        default: with
   workflow_call:
     inputs:
       # with: everything; without: no macOS; add: only macOS (see release.yml)
@@ -285,6 +291,7 @@ jobs:
   macos:
     name: macOS arm64 (Metal)
     if: inputs.macos != 'without'
+    continue-on-error: ${{ github.workflow == 'recomp host build' && inputs.macos == 'add' }}
     runs-on: macos-15
     timeout-minutes: 120
     env:
