@@ -88,6 +88,7 @@ These keys work only in a `[level]` section:
 | `gems` | `true`, `false` | Bright rocks without a texture are gems. |
 | `sea` | `true`, `false` | Flat blue surfaces without a texture are water. |
 | `snow` | `true`, `false` | White ground is snow. |
+| `walls` | `true`, `false` | The background is the walls of the room, and lights shine on it. |
 
 ## Keys of texture
 

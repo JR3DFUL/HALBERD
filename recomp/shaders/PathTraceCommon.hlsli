@@ -308,6 +308,16 @@ float3 motion(uint tri, float u, float v) {
     return (gVerts[info.x * 3 + 2].xyz * w + gVerts[info.y * 3 + 2].xyz * u + gVerts[info.z * 3 + 2].xyz * v);
 }
 
+// The light of the things that glow (0..4), in one number; on what glows
+// itself there is only the mark of it.
+uint packGlow(float3 light, bool itself) {
+    if (itself) {
+        return 1u << 30;
+    }
+    const uint3 q = uint3(sqrt(saturate(light * 0.25f)) * 1023.0f + 0.5f);
+    return q.r | (q.g << 10) | (q.b << 20);
+}
+
 bool glows(uint material) {
     return (gMaterials[material * 2].y & PT_MAT_GLOW) != 0u;
 }

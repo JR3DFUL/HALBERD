@@ -24,7 +24,7 @@ struct LightCB {
     float4 room;                // the colour of a dark place that is all of one, and how much it is one
 };
 ConstantBuffer<LightCB> gLight : register(b1);
-StructuredBuffer<float4> gFirst : register(t2);   // 5 x pixels: the light + what is there (-1 nothing, 0 still, 1 moving); place + which way it faces; how far it goes in one of the game's frames + 1 on a round thing; its colour over the game's shading of it + 1 where it gives off light; the light that comes off what is around it + how much of all its light that is
+StructuredBuffer<float4> gFirst : register(t2);   // 5 x pixels: the light + what is there (-1 nothing, 0 still, 1 moving); place + which way it faces; how far it goes in one of the game's frames + 1 on a round thing; its colour over the game's shading of it + the light of what glows (packGlow()); the light that comes off what is around it + how much of all its light that is
 StructuredBuffer<float4> gSecond : register(t3);
 #ifdef PT_SAMPLES
 Texture2DMS<float> gDepth : register(t4);
@@ -34,6 +34,15 @@ Texture2D<float> gDepth : register(t4);
 Texture2D<float4> gPicture : register(t5);
 #endif
 Texture2D<float> gFar : register(t6);  // the depth of what the game draws without any
+
+// (w: 1 where it glows itself.)
+float4 unpackGlow(uint v) {
+    if ((v >> 30) != 0u) {
+        return float4(0.0f, 0.0f, 0.0f, 1.0f);
+    }
+    const float3 q = float3(v & 1023u, (v >> 10) & 1023u, (v >> 20) & 1023u) / 1023.0f;
+    return float4(q * q * 4.0f, 0.0f);
+}
 
 float3 unpackNormal(uint v) {
     const float2 p = float2(v & 0xFFFF, v >> 16) * (2.0f / 65535.0f) - 1.0f;
@@ -95,7 +104,8 @@ float4 traced(uint which, uint i) {
 // added up. `way`: how the likeliest moving one goes, `near`: how near.
 struct Found {
     float3 sum;
-    float4 undo;
+    float3 undo;
+    float4 glow;
     float weight;
     float4 around;
     float3 way;
@@ -132,7 +142,9 @@ void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, fl
     const float fit = curved ? exp(-out1 * out1) * same * same : exp(-out1 * out1 * 4.0f) * pow(same, 12.0f);
     const float w = share * fit + share * 1e-7f / (1.0f + out1 * out1);
     r.sum += light.rgb * w;
-    r.undo += traced(which, count * 3u + i) * w;
+    const float4 own = traced(which, count * 3u + i);
+    r.undo += own.rgb * w;
+    r.glow += unpackGlow(asuint(own.w)) * w;
     r.weight += w;
     r.around += traced(which, count * 4u + i) * w;
     if (fit * share > r.best) {
@@ -146,7 +158,8 @@ void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, fl
 // the light comes off the things around it (`w`: how much).
 struct Light {
     float3 all;
-    float4 undo;
+    float3 undo;
+    float4 glow;  // the light of the things that glow; w: how much it glows itself
     float4 around;
 };
 
@@ -160,6 +173,7 @@ Light lightOf(uint which, float3 p, float3 n) {
     for (uint round = 0u; round < 2u; round++) {
         r.sum = 0.0f;
         r.undo = 0.0f;
+        r.glow = 0.0f;
         r.weight = 0.0f;
         r.around = 0.0f;
         r.way = 0.0f;
@@ -190,7 +204,8 @@ Light lightOf(uint which, float3 p, float3 n) {
     }
     Light l;
     l.all = (r.weight > 0.0f) ? r.sum / r.weight : 1.0f;
-    l.undo = (r.weight > 0.0f) ? r.undo / r.weight : float4(1.0f, 1.0f, 1.0f, 0.0f);
+    l.undo = (r.weight > 0.0f) ? r.undo / r.weight : 1.0f;
+    l.glow = (r.weight > 0.0f) ? r.glow / r.weight : 0.0f;
     l.around = (r.weight > 0.0f) ? r.around / r.weight : 0.0f;
     return l;
 }
@@ -231,8 +246,16 @@ float3 toned(float3 colour, float3 factor, float4 around) {
 
 // In a dark place all of one colour (Dark Star, Miracle Matter's), things are
 // lit by that: what is white there is not, and what is turned away is dark.
-float3 roomed(float3 lit, float3 colour, float3 factor, float share) {
-    const float light = dot(factor, float3(0.299f, 0.587f, 0.114f));
+// What glows in it lights them in its own colour, over that.
+// `wall`: the room itself, drawn in its colour already, as whatever is as dark as it.
+float3 roomed(float3 lit, float3 colour, float3 factor, float4 glow, bool wall) {
+    const float3 as_wall = 1.0f - (1.0f - colour) * exp(-(colour + 0.13f) * glow.rgb);
+    if (wall) {
+        return lerp(lit, as_wall, gLight.room.w);
+    }
+    const float share = 1.0f - saturate(glow.w);
+    const float3 grey = float3(0.299f, 0.587f, 0.114f);
+    const float light = max(dot(factor, grey) - dot(glow.rgb, grey), 0.0f);
     // (A strong colour of its own does not go under in another.)
     const float high = max(colour.r, max(colour.g, colour.b));
     const float strong = saturate((high - min(colour.r, min(colour.g, colour.b))) / max(high, 1e-3f) * 1.6f - 0.6f);
@@ -240,7 +263,10 @@ float3 roomed(float3 lit, float3 colour, float3 factor, float share) {
     const float3 tint = lerp(gLight.room.rgb, 0.95f, 0.85f * strong * saturate(1.6f - met * 1.6f));
     const float3 there = colour * tint * lerp(0.5f, 1.15f, smoothstep(0.1f, 1.0f, light));
     // (Its brightest side keeps a little of its own colour.)
-    return lerp(lit, lerp(there, lit, 0.18f + 0.2f * smoothstep(0.95f, 1.5f, light)), gLight.room.w * share);
+    const float3 room = lerp(there, lit, 0.18f + 0.2f * smoothstep(0.95f, 1.5f, light)) * lerp(1.0f, 0.35f, saturate(dot(glow.rgb, grey)));
+    const float3 over = colour * glow.rgb * 1.3f;
+    const float3 all = lerp(as_wall, 1.0f - (1.0f - saturate(room)) * exp(-over), smoothstep(0.12f, 0.28f, high));
+    return lerp(lit, all, gLight.room.w * share);
 }
 
 float4 PSMain(in float4 pos : SV_Position
@@ -273,6 +299,11 @@ float4 PSMain(in float4 pos : SV_Position
         discard;
         return 0.0f;
     }
+#ifdef PT_SAMPLES
+    const bool wall = gDepth.Load(c, s) >= 1.0f;
+#else
+    const bool wall = gDepth.Load(int3(c, 0)) >= 1.0f;
+#endif
     const float2 middle = float2(c) + 0.5f;
     const float3 p = worldAt(middle, depth);
     const float3 across = worldAt(middle + float2(1.0f, 0.0f), depth + slope(c, int2(1, 0), depth, s)) - p;
@@ -283,6 +314,7 @@ float4 PSMain(in float4 pos : SV_Position
         const Light other = lightOf(1u, p, n);
         found.all = lerp(found.all, other.all, gLight.times.z);
         found.undo = lerp(found.undo, other.undo, gLight.times.z);
+        found.glow = lerp(found.glow, other.glow, gLight.times.z);
         found.around = lerp(found.around, other.around, gLight.times.z);
     }
     const float3 factor = found.all;
@@ -294,6 +326,6 @@ float4 PSMain(in float4 pos : SV_Position
 #else
     const float3 colour = gPicture.Load(int3(c, 0)).rgb;
 #endif
-    const float3 plain = min(colour * lerp(1.0f, found.undo.rgb, gLight.times.w), 1.0f), by = lerp(1.0f, max(factor, 0.0f), gLight.times.w);
-    return float4(roomed(toned(plain, by, found.around), plain, by, 1.0f - saturate(found.undo.w)), 1.0f);
+    const float3 plain = min(colour * lerp(1.0f, found.undo, gLight.times.w), 1.0f), by = lerp(1.0f, max(factor, 0.0f), gLight.times.w);
+    return float4(roomed(toned(plain, by, found.around), plain, by, found.glow * float4(gLight.times.www, 1.0f), wall), 1.0f);
 }

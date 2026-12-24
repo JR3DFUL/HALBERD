@@ -2037,12 +2037,13 @@ void Capturer::join_far(bool in_level, uint32_t level) {
         for (int k = 0; k < 3; k++) out[k] = mix(std::min(c[k], c[(k + 1) % 3]), std::max(c[k], c[(k + 1) % 3]));
         return out[0] + out[1] + out[2];
     };
+    const bool walls = place_.walls.value_or(false);  // (a room that is drawn as a backdrop)
     // (Mostly they are the ones of the frame before.)
     uint64_t seen = f.triangles.size() / 16;
     size_t left = 0;
     for (FarTriangle& t : far_numbers_) {
         t.key = edges(f.triangles[t.at], t.edges);
-        t.lit = in_level && far_lit_.count(t.key) != 0;
+        t.lit = in_level && (walls || far_lit_.count(t.key) != 0);
         if (!t.lit) seen += t.key, left++;
     }
     if (in_level && left != 0 && seen != far_seen_) {
@@ -2131,6 +2132,7 @@ void Capturer::find_place() {
         if (l.sea) place_.sea = l.sea;
         if (l.gems) place_.gems = l.gems;
         if (l.snow) place_.snow = l.snow;
+        if (l.walls) place_.walls = l.walls;
         if (l.sky_color) place_.sky_color = l.sky_color;
         if (l.sun_color) place_.sun_color = l.sun_color;
     };
@@ -2143,8 +2145,8 @@ void Capturer::finish() {
     f.number = ++number_;
     const uint32_t world = rd32(rdram_, 0x800BE500), level = rd32(rdram_, 0x800BE504);  // (from 0)
     const uint32_t state = rd32(rdram_, 0x800BE4F0);
-    join_far(state == 15, world << 8 | level);
     find_place();
+    join_far(state == 15, world << 8 | level);
     gems_ = place_.gems.value_or(false);
     clouds_ = place_.clouds.value_or(false);
     sea_ = place_.sea.value_or(false);

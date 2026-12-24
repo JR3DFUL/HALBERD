@@ -120,8 +120,10 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
         return;
     }
 
+    float3 glowing = 0.0f;
     if (s.hit) {
-        result.yzw += float3(unpackTwo(gAux[idx].w).y, unpackTwo(gAux[n + idx].x)) * glow;
+        glowing = float3(unpackTwo(gAux[idx].w).y, unpackTwo(gAux[n + idx].x)) * glow;
+        result.yzw += glowing;
     }
 
     // Apart from each other: a thing the game lights from below (over lava) is
@@ -144,7 +146,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     }
     const float there = !s.hit ? -1.0f : s.moving ? 1.0f : 0.0f;
     const uint mode = gParams.debug.x;
-    gOutput[n * 3u + idx] = float4(undo, (s.hit && glows(s.material)) ? 1.0f : 0.0f);
+    gOutput[n * 3u + idx] = float4(undo, asfloat(packGlow(glowing, s.hit && glows(s.material))));
     gOutput[n * 4u + idx] = around;
     if (mode != 0u) {
         gOutput[idx] = float4(debugView(mode, s, result, factor * undo, idx, id), there);

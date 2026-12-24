@@ -191,18 +191,18 @@ effect_light = 1.5
 # (Miracle Matter's forms that glow, and what they throw.)
 [model.10081]
 name = "Miracle Matter, electric"
-light = 3.0
-color = "#ffff90"
+light = 3.8
+color = "#ffe050"
 
 [model.100e9]
 name = "Its sparks"
-light = 1.5
-color = "#ffff90"
+light = 2.5
+color = "#ffe050"
 
 [model.100b7]
 name = "Its bolts"
-light = 1.5
-color = "#ffff90"
+light = 2.5
+color = "#ffe050"
 
 [model.10078]
 name = "Miracle Matter, fire"
@@ -214,18 +214,18 @@ light = 2.0
 
 [model.10080]
 name = "Miracle Matter, ice"
-light = 0.4
-color = "#a0d8ff"
+light = 2.0
+color = "#60b0ff"
 
 [model.100b5]
 name = "Its ice"
-light = 0.5
-color = "#a0d8ff"
+light = 1.5
+color = "#60b0ff"
 
 [model.100b6]
 name = "Its ice"
-light = 0.5
-color = "#a0d8ff"
+light = 1.5
+color = "#60b0ff"
 
 [model.3000b]
 name = "Pop Star (planet select)"
@@ -265,6 +265,7 @@ snow = true
 # (Miracle Matter's room: the colour of the bright parts of its walls. Its backdrop is found to be only blue.)
 [level.6-4]
 sky_color = "#20044c"
+walls = true
 
 [level.title]
 sky_color = "#e69ec2"
