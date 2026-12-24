@@ -309,8 +309,10 @@ void around_planet_move(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
 void around_rumble(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (static_cast<uint32_t>(ctx->r4) < 4) original(rdram, ctx);
 }
+void around_matrix(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);  // below
 // (Kirby's colours are kirby_draw.cpp's; mods in C++ bring their own.)
 constexpr Wrap kWraps[] = {
+    {"renderPrepareModelMatrix", nullptr, around_matrix},  // an object's matrix goes into the list
     {"func_800BDE0C", nullptr, halberd::japanese_around_hud},  // the HUD (japanese.cpp)
     {"func_80154D60_ovl6", nullptr, around_cutscene},  // a cutscene plays
     {"alCSPPlay", nullptr, halberd::sound_packs::around_play},  // a song starts, its volume, and its end (sound_packs.cpp)
@@ -412,6 +414,39 @@ void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
         ctx->r7 = bits_of(aspect * widen);
     }
     g_func_HS64_PerspectiveF(rdram, ctx);
+}
+
+// What always faces the camera (trees, flowers, stars): the game works out
+// where it is on the screen by itself and puts that into the RSP (G_MW_MATRIX,
+// renderPrepareModelMatrix), instead of a matrix the RSP multiplies by the
+// camera's. RT64 divides the camera out of it again, which leaves the column
+// for perspective at 0 or, by rounding, next to it. RT64 takes matrices apart
+// for its in-between frames, and with anything in that column it works out a
+// perspective that throws the object off the screen: 1-3's trees by the
+// drawbridge went and came as the camera moved.
+// So those are mixed as they are (gEXMatrixGroup without decomposing), and
+// what comes after them as before. RT64 begins each frame with the latter.
+void around_matrix(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const auto word = [&](uint32_t a) -> uint32_t& { return *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC)); };
+    const uint32_t list = static_cast<uint32_t>(ctx->r4);  // Gfx**
+    const uint32_t from = word(list);
+    static std::unordered_map<uint32_t, bool> plain;  // by list: what is drawn next is mixed as it is
+    original(rdram, ctx);
+    if (halberd::settings().refresh_rate == halberd::RefreshMode::Original) return plain.clear();
+    uint32_t to = word(list);
+    bool own = false;
+    for (uint32_t a = from; a < to && to - from < 0x1000 && !own; a += 8) own = (word(a) & 0xFFFF0000) == 0xDB000000;
+    bool& now = plain[list];
+    if (std::exchange(now, own) == own) return;
+    // (RT64's own choices: all "auto", but no mixing of vertices and texture coordinates.)
+    constexpr uint32_t kDecompose = 1u << 2, kAuto = 2u << 3 | 2u << 5 | 2u << 7 | 2u << 9 | 2u << 11 | 2u << 15 | 1u << 17 | 2u << 24;
+    for (const uint32_t w : {0xE0525464u, 0x10000064u,                                         // gEXEnable
+                             0x6400000Cu, 0xFFFFFFFFu, own ? kAuto : kAuto | kDecompose, 0u,  // gEXMatrixGroup, G_EX_ID_AUTO
+                             0xE0525464u, 0x20000000u}) {                                      // gEXDisable
+        word(to) = w;
+        to += 4;
+    }
+    word(list) = to;
 }
 
 // The star a stage opens and closes with, and the bosses' (func_800BB98C):
