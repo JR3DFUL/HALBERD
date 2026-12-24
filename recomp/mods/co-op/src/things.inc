@@ -76,6 +76,7 @@ Thing g_things[kThings];
 ThingsOf g_things_of[halberd::online::kSeats];
 uint16_t g_says = 0;  // kSayThings sent
 uint32_t g_room_ran = 0, g_room_updates = 0;  // of this room's moving pieces; of the room
+bool g_room_behind = false;                   // they are still on their way to where they are on another PC (who comes later)
 void pieces_pace(uint8_t* rdram, const recomp_context* ctx, uint32_t& ran, uint32_t updates, uint32_t most);  // ("moving pieces")
 std::deque<ThingHit> g_piece_hits[kSlots];  // for what is in no list (a boss's pieces), by slot
 void piece_hit(uint32_t slot, uint8_t result, float damage) {

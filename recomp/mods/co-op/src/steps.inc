@@ -33,7 +33,12 @@ constexpr int kMuchLonger = 45;  // updates: less apart and the first PC leads
 constexpr uint32_t kProcessesOf[] = {0x800DE510, 0x800DE6D0, 0x800DE890, 0x800DEA50, 0x800DEC10};  // gEntityGObjProcessArray and those after it
 constexpr uint32_t kCallsOf[] = {0x800DEF90, 0x800DF150, 0x800DF310};  // functions of an object, by slot
 constexpr uint32_t kKeeps = 0x800E93A0, kKept = 32;  // f32/s32 [kKept][kSlots]: what kinds of enemies keep for themselves
-using Kept = std::array<uint32_t, kKept>;
+constexpr uint32_t kTheirs = 0x800D7098, kTheirsWords = 48;  // D_800D7098, D_800D70D8, D_800D7118: what a boss's parts keep together
+constexpr uint32_t kHealths = 16, kHealthsEnd = 19;          // of those: his health and such ("one boss for the PCs")
+using Kept = std::array<uint32_t, kKept + kTheirsWords>;
+using Theirs = std::array<uint32_t, kTheirsWords>;
+// (Slots differ from PC to PC: one with a step is told as that, one of what they made not.)
+constexpr uint32_t kStepSlot = 0xFFFE5A00, kOwnSlot = 0xFFFE5AFF, kSlotsFrom = 10;
 struct Began {  // how a move did
     std::array<uint32_t, 3> state{}, calls{};
     uint32_t entry = 0;  // 0: not with a process of its own
@@ -46,8 +51,10 @@ struct Step {
     uint32_t move = 0, before = 0;
     int age = 0;                  // updates in the move
     uint32_t entry = 0, process = 0;  // its process began anew with that, since it was looked at
+    uint32_t assigned = 0;        // the last its first process began anew with
     bool jumped = false;          // it went to a move by the table since; then:
     Luck::Numbers jump_luck;
+    std::array<uint32_t, 3> jump_state{}, jump_calls{};  // (some set the one after theirs at once)
     Kept kept{}, jump_kept{}, their_kept{};  // as its move began
     int their_kept_of = -1;       // (which move that is)
     Began began, theirs;
@@ -58,6 +65,7 @@ struct Step {
     Luck::Numbers due_luck;
     int waits = 0, waited = 0;    // updates it waits yet; has waited in this move
     int apart = 0;                // updates in another move than the leader's, or in another place in it
+    bool over = false;            // a boss, or part of one, that is to begin the leader's move
     int all = 0;                  // and since it was in step
     int aim_pc = -1, aim_pad = 0, aim_for = 0;  // the Kirby it goes for, updates until it looks again
     // the leader's
@@ -73,6 +81,9 @@ std::array<std::pair<uint32_t, uint32_t>, kSlots> g_loop_of{};  // by slot: its 
 bool in_ram(uint32_t a) { return a != 0 && halberd::game_ram(a); }
 bool g_step_round = false;  // a run more is on
 bool g_step_quiet = false;
+int g_step_entrance = 0;     // runs the entrances here have had
+Theirs g_theirs_said{};      // what the leader of the bosses said with its last kSaySteps
+int g_theirs_of = -1;        // (its PC)
 recomp_func_t* g_run_update = nullptr;   // omGUpdateObj(GObj*), as the hooks get it
 recomp_func_t* g_run_process = nullptr;  // omGDispatchProc(GObjProcess*)
 
@@ -112,7 +123,7 @@ void around_new_process(uint8_t* rdram, recomp_context* ctx, recomp_func_t* orig
     for (Step& s : g_steps) {
         if (s.slot != slot || s.gobj != gobj) continue;
         for (uint32_t k = 0; k < std::size(kProcessesOf); k++) {
-            if (word(rdram, kProcessesOf[k] + 4 * slot) == proc) s.entry = entry, s.process = k;
+            if (word(rdram, kProcessesOf[k] + 4 * slot) == proc) s.entry = entry, s.process = k, s.assigned = k == 0 ? entry : s.assigned;
         }
     }
 }
@@ -120,9 +131,38 @@ void around_sound(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) 
     if (g_step_round && g_step_quiet) return void(ctx->r2 = 0);
     original(rdram, ctx);
 }
+bool slot_like(uint8_t* rdram, uint32_t v) { return v >= kSlotsFrom && v < kSlots && step_of(rdram, v) < kSteps; }
+uint32_t keep_told(uint8_t* rdram, uint32_t v) {
+    if (!slot_like(rdram, v)) return v;
+    const uint32_t i = step_of(rdram, v);
+    return g_steps[i].slot == v ? kStepSlot | i : kOwnSlot;
+}
+void keep_taken(uint8_t* rdram, uint32_t at, uint32_t v) {
+    uint32_t& own = word(rdram, at);
+    if ((v & 0xFFFFFF00) == kStepSlot) {
+        const uint32_t i = v & 0xFF;
+        if (i < kSteps && g_steps[i].slot != 0) own = g_steps[i].slot;
+        return;
+    }
+    if (v >= 0x80000000 && v < 0x81000000) return;  // (where something is in memory)
+    if (v >= kSlotsFrom && v < kSlots && slot_like(rdram, own)) return;
+    own = v;
+}
+Theirs theirs_now(uint8_t* rdram) {
+    Theirs t;
+    for (uint32_t n = 0; n < kTheirsWords; n++) t[n] = keep_told(rdram, word(rdram, kTheirs + 4 * n));
+    return t;
+}
+template <typename From> void theirs_taken(uint8_t* rdram, From from) {
+    for (uint32_t n = 0; n < kTheirsWords; n++, ++from) {
+        if (n < kHealths || n >= kHealthsEnd) keep_taken(rdram, kTheirs + 4 * n, *from);
+    }
+}
 Kept keeps(uint8_t* rdram, uint32_t slot) {
     Kept k;
-    for (uint32_t n = 0; n < kKept; n++) k[n] = word(rdram, kKeeps + 4 * kSlots * n + 4 * slot);
+    for (uint32_t n = 0; n < kKept; n++) k[n] = keep_told(rdram, word(rdram, kKeeps + 4 * kSlots * n + 4 * slot));
+    const Theirs t = theirs_now(rdram);
+    std::copy(t.begin(), t.end(), k.begin() + kKept);
     return k;
 }
 // utilFuncTableJump(which, count, table): in an object's process, by its state: it goes to that move.
@@ -136,6 +176,7 @@ void around_table_jump(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origi
             s.jumped = true;
             s.jump_luck = {word(rdram, kRandomSeed), half(rdram, kSoftSeed)};
             s.jump_kept = keeps(rdram, slot);
+            for (int k = 0; k < 3; k++) s.jump_state[k] = word(rdram, kMoveOf[k] + 4 * slot), s.jump_calls[k] = word(rdram, kCallsOf[k] + 4 * slot);
         }
     }
     original(rdram, ctx);
@@ -175,9 +216,12 @@ void step_look(uint8_t* rdram, Step& s) {  // after each of its updates
         s.start = s.jumped ? s.jump_luck : s.now;
         s.kept = s.jumped ? s.jump_kept : keeps(rdram, s.slot);
         luck_of(s.slot).made = 0;
-        s.began.entry = s.entry != 0 ? s.entry : s.jumped && gobj == s.gobj ? loop : 0, s.began.process = s.entry != 0 ? s.process : 0;
+        s.began.entry = s.entry != 0 ? s.entry : !s.jumped ? 0 : gobj == s.gobj ? loop : s.assigned, s.began.process = s.entry != 0 ? s.process : 0;
         if (++s.began.number == 0) s.began.number = 2;
-        for (int k = 0; k < 3; k++) s.began.state[k] = word(rdram, kMoveOf[k] + 4 * s.slot), s.began.calls[k] = word(rdram, kCallsOf[k] + 4 * s.slot);
+        for (int k = 0; k < 3; k++) {
+            s.began.state[k] = s.jumped ? s.jump_state[k] : word(rdram, kMoveOf[k] + 4 * s.slot);
+            s.began.calls[k] = s.jumped ? s.jump_calls[k] : word(rdram, kCallsOf[k] + 4 * s.slot);
+        }
     } else {
         s.age++;
     }
@@ -188,12 +232,12 @@ void step_look(uint8_t* rdram, Step& s) {  // after each of its updates
     s.past[s.age % s.past.size()] = s.now;
 }
 
-// It and what it made once more, as omUpdateAll does. (kBosses: every boss and part of one.)
-constexpr uint32_t kBosses = ~0u;
 bool of_boss_fight(uint8_t* rdram, uint32_t i) {
     return i < kSteps && i != kGuarder && g_steps[i].slot != 0 && (i >= kPartsFrom || boss_like(rdram, g_steps[i].slot));
 }
-void step_round(uint8_t* rdram, const recomp_context* ctx, uint32_t which, bool particles) {
+// Those of `which` and what they made once more, as omUpdateAll does.
+using Which = std::array<bool, kSteps + 1>;  // (the last: none)
+void step_round(uint8_t* rdram, const recomp_context* ctx, const Which& which, bool particles) {
     if (g_run_update == nullptr || g_run_process == nullptr) return;
     // (Beyond a few in an update, the particles go on too: all they let out would be about at once.)
     constexpr uint32_t kParticlesRun = static_cast<uint32_t>(-6), kGeneratorsRun = static_cast<uint32_t>(-7);
@@ -201,7 +245,7 @@ void step_round(uint8_t* rdram, const recomp_context* ctx, uint32_t which, bool 
         if (!in_ram(gobj)) return false;
         const uint32_t slot = word(rdram, gobj + kGObjObjId);
         if (particles && (slot == kParticlesRun || slot == kGeneratorsRun)) return true;
-        return slot < kSlots && word(rdram, kGObjOf + 4 * slot) == gobj && (which == kBosses ? of_boss_fight(rdram, step_of(rdram, slot)) : step_of(rdram, slot) == which);
+        return slot < kSlots && word(rdram, kGObjOf + 4 * slot) == gobj && which[step_of(rdram, slot)];
     };
     const auto run = [&](recomp_func_t* original, uint32_t what, uint32_t gobj, uint32_t next) {
         recomp_context c = *ctx;
@@ -243,20 +287,18 @@ bool step_begin(uint8_t* rdram, const recomp_context* ctx, Step& s) {
     const uint32_t process = word(rdram, kProcessesOf[b.process] + 4 * s.slot);
     if (!in_ram(process) || word(rdram, process + kProcGObj) != s.gobj) return false;
     const auto known = [&](uint32_t f) { return halberd::game_function_here(rdram, f); };
+    if (std::any_of(b.state.begin(), b.state.end(), [](uint32_t v) { return v >= 0x100 && v != ~0u; })) return false;  // (which of a table)
     if (!known(b.entry) || !std::all_of(b.calls.begin(), b.calls.end(), [&](uint32_t f) { return f == 0 || known(f); })) return false;
     const bool boss = boss_like(rdram, s.slot);
     if (boss && s.their_kept_of != b.number && s.apart < 40) return false;  // (that is on its way)
     s.begun = b.number;
-    for (uint32_t n = 0; n < kKept && boss && s.their_kept_of == b.number; n++) {
-        // (What is where in memory, and which slot something is in, is each PC's own.)
-        uint32_t& own = word(rdram, kKeeps + 4 * kSlots * n + 4 * s.slot);
-        const uint32_t v = s.their_kept[n];
-        if (v >= 0x80240000 && v < 0x81000000) continue;
-        if (own != 0 && own < kSlots && word(rdram, kGObjOf + 4 * own) != 0 && (step_of(rdram, own) < kSteps || own == word(rdram, kParentOf + 4 * s.slot))) continue;
-        own = v;
+    if (boss && s.their_kept_of == b.number) {
+        for (uint32_t n = 0; n < kKept; n++) keep_taken(rdram, kKeeps + 4 * kSlots * n + 4 * s.slot, s.their_kept[n]);
+        theirs_taken(rdram, s.their_kept.begin() + kKept);
     }
     for (int k = 0; k < 3; k++) word(rdram, kMoveOf[k] + 4 * s.slot) = b.state[k], word(rdram, kCallsOf[k] + 4 * s.slot) = b.calls[k];
     call(rdram, ctx, g_assign_process, process, b.entry);
+    if (b.process == 0) s.assigned = b.entry;
     step_luck(s, s.their_start);
     luck_of(s.slot).made = 0;
     s.move = step_move(rdram, s.slot), s.before = 0;
@@ -366,11 +408,14 @@ void step_place(uint8_t* rdram, Step& s, float by) {  // (where a boss is; an en
 bool step_entered(uint32_t i) {
     const Step& s = g_steps[i];
     const bool bar = g_boss_bars != 0 || s.leader < 0 || g_bars_of[s.leader] == 0;
-    return s.theirs.number <= 1 || (s.began.number >= 2 && bar) || (i >= kPartsFrom && s.age >= 600);
+    // (Its next moves too, for what they make. Some wait for a hit first.)
+    const bool far_in = s.began.number >= std::min<int>(s.theirs.number, 10) || g_step_entrance > 1500;
+    return s.theirs.number <= 1 || (s.began.number >= 2 && bar && far_in) || (i >= kPartsFrom && s.age >= 600);
 }
 bool step_comes(const Step& s) { return s.had < 90 && s.their_had > s.had + kMuchLonger; }
 void steps_enter(uint8_t* rdram, const recomp_context* ctx) {
     constexpr int kAtOnce = 120;
+    if (g_room_behind) return;  // (Pix's crystals wait for the lift)
     const auto left = [&] {
         for (uint32_t i = 0; i < kSteps; i++) {
             const Step& s = g_steps[i];
@@ -379,13 +424,64 @@ void steps_enter(uint8_t* rdram, const recomp_context* ctx) {
         return false;
     };
     g_step_quiet = true;
-    for (int n = 0; n < kAtOnce && left(); n++) {
-        step_round(rdram, ctx, kBosses, n >= 4);
+    for (int n = 0; n < kAtOnce && left(); n++, g_step_entrance++) {
+        Which bosses{};
+        for (uint32_t i = 0; i < kSteps; i++) bosses[i] = of_boss_fight(rdram, i) && !(g_steps[i].leader >= 0 && g_steps[i].theirs.number <= 1 && g_steps[i].age >= g_steps[i].their_age);
+        step_round(rdram, ctx, bosses, n >= 4);
         for (uint32_t i = 0; i < kSteps; i++) {
-            if (of_boss_fight(rdram, i) && word(rdram, kGObjOf + 4 * g_steps[i].slot) == g_steps[i].gobj) step_look(rdram, g_steps[i]);
+            if (bosses[i] && word(rdram, kGObjOf + 4 * g_steps[i].slot) == g_steps[i].gobj) step_look(rdram, g_steps[i]);
         }
     }
     g_step_quiet = false;
+}
+
+// A boss's parts go by each other: those out of step begin the leader's moves in
+// the order they began there, and go on together to where the leader is.
+void steps_over(uint8_t* rdram, const recomp_context* ctx) {
+    constexpr int kMost = 3600;  // (two minutes in one move)
+    int left = -1;
+    for (uint32_t i = 0; i < kSteps; i++) {
+        Step& s = g_steps[i];
+        s.over = s.over && s.slot != 0 && s.leader >= 0 && word(rdram, kGObjOf + 4 * s.slot) == s.gobj && s.their_age <= kMost;
+        if (s.over) left = std::max(left, s.their_age);
+    }
+    if (left < 0) return;
+    const auto from = std::chrono::steady_clock::now();
+    const int in_all = left;
+    Which on{};
+    int leader = -1;
+    g_step_quiet = true;
+    for (; left >= 0; left--) {
+        for (uint32_t i = 0; i < kSteps; i++) {
+            Step& s = g_steps[i];
+            if (!s.over || s.their_age != left) continue;
+            s.over = false;
+            if (!step_begin(rdram, ctx, s)) continue;
+            on[i] = true, leader = s.leader;
+            if (g_trace) {
+                fprintf(stdout, "[halberd] co-op trace: %u begins the leader's move (%d in it)\n", i, s.their_age);
+                fflush(stdout);
+            }
+        }
+        if (left == 0 || leader < 0) continue;
+        step_round(rdram, ctx, on, true);
+        for (uint32_t i = 0; i < kSteps; i++) {
+            Step& s = g_steps[i];
+            if (!on[i]) continue;
+            if (word(rdram, kGObjOf + 4 * s.slot) == s.gobj) step_look(rdram, s);
+            else on[i] = false;
+        }
+    }
+    g_step_quiet = false;
+    if (leader < 0) return;
+    for (uint32_t i = 0; i < kSteps; i++) {
+        if (on[i] && g_steps[i].move == g_steps[i].their_move) step_place(rdram, g_steps[i], 1.0f);
+    }
+    if (g_theirs_of == leader) theirs_taken(rdram, g_theirs_said.begin());
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: %d updates of a boss in %.1f ms\n", in_all, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+        fflush(stdout);
+    }
 }
 
 // What the leader said last, against what is here.
@@ -397,9 +493,11 @@ void step_follow(uint8_t* rdram, const recomp_context* ctx, uint32_t i) {
     const bool news = std::exchange(s.news, false), same = s.move == s.their_move;
     const auto there = [&] { return word(rdram, kGObjOf + 4 * s.slot) == s.gobj; };
     const auto run = [&](int runs, const auto& until) {
+        Which it{};
+        it[i] = true;
         g_step_quiet = true;
         for (int n = 0; n < runs && s.all < kMost && there() && !until(); n++, s.all++) {
-            step_round(rdram, ctx, i, n >= 4);
+            step_round(rdram, ctx, it, n >= 4);
             if (there()) step_look(rdram, s);
         }
         g_step_quiet = false;
@@ -426,7 +524,9 @@ void step_follow(uint8_t* rdram, const recomp_context* ctx, uint32_t i) {
     }
     // (Some have one move all the fight: that one ran on from its beginning here as there.)
     const bool only = same && s.began.number <= 1 && s.theirs.number <= 1;
-    if (!only && news && (comes || s.apart > 12) && step_begin(rdram, ctx, s)) {
+    if (!only && news && (comes || s.apart > 12) && of_boss_fight(rdram, i) && s.begun != s.theirs.number && s.theirs.entry != 0) {
+        s.over = true;  // (steps_over)
+    } else if (!only && news && (comes || s.apart > 12) && step_begin(rdram, ctx, s)) {
         if (g_trace) {
             fprintf(stdout, "[halberd] co-op trace: %u begins the leader's move (%d in it)\n", i, s.their_age);
             fflush(stdout);
@@ -449,6 +549,7 @@ void step_kept_hear(Reads& in, int pc) {
 }
 void steps_hear(Reads& in, int pc) {
     const int me = halberd::online::session_me();
+    bool leads = false;  // a boss here
     for (uint32_t n = in.u8(); n > 0 && in.ok; n--) {
         const uint32_t i = in.u8(), life = in.u8();
         const int had = static_cast<int>(in.u16());
@@ -482,7 +583,12 @@ void steps_hear(Reads& in, int pc) {
         s.aim_pc = aim_pc < halberd::online::kSeats ? aim_pc : -1, s.aim_pad = std::clamp(aim_pad, 0, kPlayers - 1);
         s.news = true, s.placed = placed != 0, s.angle = angle, s.node = node, s.along = along, s.facing = placed == 2 ? -1.0f : 1.0f;
         for (int k = 0; k < 3; k++) s.pos[k] = pos[k];
+        if (placed != 0) leads = true;
     }
+    if (in.u8() == 0 || !in.ok) return;
+    Theirs t;
+    for (uint32_t& v : t) v = in.u32();
+    if (in.ok && leads) g_theirs_said = t, g_theirs_of = pc;
 }
 
 // Test aid: HALBERD_STEP_TRACE=1: where each is, several times a second.
@@ -501,9 +607,9 @@ void steps_trace(uint8_t* rdram) {
             snprintf(item, sizeof(item), " %u:%.0f,%.0f,%.0f", half(rdram, kThingKind + 2 * c), word_float(rdram, kPosX + 4 * c), word_float(rdram, kPosY + 4 * c), word_float(rdram, kPosZ + 4 * c));
             line += item;
         }
-        fprintf(stdout, "[halberd] step: %lld %06X %u.%u %s move %u/%08X age %d at %.0f,%.0f,%.0f hp %.0f %s aim %d.%d%s |%s # %X %X %X by %X.%u bar %.0f\n", ms, g_things_room, i, i < kThings ? g_things[i].life : 0u, boss_like(rdram, s.slot) || i == kGuarder ? "boss" : "enemy",
+        fprintf(stdout, "[halberd] step: %lld %06X %u.%u %s move %u/%08X age %d at %.0f,%.0f,%.0f hp %.0f %s aim %d.%d%s |%s # %X %X %X by %X.%u bar %.0f rail %d.%.2f\n", ms, g_things_room, i, i < kThings ? g_things[i].life : 0u, boss_like(rdram, s.slot) || i == kGuarder ? "boss" : "enemy",
                 word(rdram, kMoveOf[0] + 4 * s.slot), s.move, s.age, word_float(rdram, kPosX + 4 * s.slot), word_float(rdram, kPosY + 4 * s.slot), word_float(rdram, kPosZ + 4 * s.slot), word_float(rdram, kHpOfSlot + 4 * s.slot),
-                s.leader < 0 ? "leads" : "follows", s.aim_pc, s.aim_pad, s.waits > 0 ? " waits" : s.all > 0 ? " runs" : "", line.c_str(), word(rdram, kMoveOf[0] + 4 * s.slot), word(rdram, kMoveOf[1] + 4 * s.slot), word(rdram, kMoveOf[2] + 4 * s.slot), s.began.entry, s.began.number, word_float(rdram, kBossHp));
+                s.leader < 0 ? "leads" : "follows", s.aim_pc, s.aim_pad, s.waits > 0 ? " waits" : s.all > 0 ? " runs" : "", line.c_str(), word(rdram, kMoveOf[0] + 4 * s.slot), word(rdram, kMoveOf[1] + 4 * s.slot), word(rdram, kMoveOf[2] + 4 * s.slot), s.began.entry, s.began.number, word_float(rdram, kBossHp), static_cast<int>(word(rdram, kRailNode + 4 * s.slot)), word_float(rdram, kRailProgress + 4 * s.slot));
     }
     fflush(stdout);
 }
@@ -529,7 +635,7 @@ void step_parts(uint8_t* rdram, std::array<uint32_t, kSteps - kPartsFrom>& parts
 // Once an update (others_frame), before the level's.
 void steps_frame(uint8_t* rdram, const recomp_context* ctx) {
     static uint32_t room = ~0u, updates = 0;
-    if (std::exchange(room, things_on(rdram) ? g_things_room : ~0u) != room) g_steps = {};
+    if (std::exchange(room, things_on(rdram) ? g_things_room : ~0u) != room) g_steps = {}, g_step_entrance = 0;
     if (room == ~0u) return;
     static bool paused = false;
     if (static_cast<int32_t>(word(rdram, kPauseObj)) > 0) {
@@ -573,6 +679,7 @@ void steps_frame(uint8_t* rdram, const recomp_context* ctx) {
             step_follow(rdram, ctx, i);
             if (word(rdram, kGObjOf + 4 * s.slot) == s.gobj && s.move == s.their_move && std::abs(s.their_age - s.age) <= 4) step_place(rdram, s, 0.2f);
         }
+        steps_over(rdram, ctx);
     }
     steps_trace(rdram);
     if (g_steps_off || g_others.empty()) return;
@@ -592,15 +699,17 @@ void steps_frame(uint8_t* rdram, const recomp_context* ctx) {
     std::vector<uint32_t> say;  // the bosses first; of the others some each time
     static uint32_t from = 0;
     from = (from + 16) % kSteps;
+    size_t size = 4 * kTheirsWords;  // (one packet)
     for (const bool bosses : {true, false}) {
         for (uint32_t k = 0; k < kSteps; k++) {
             const uint32_t i = (k + from) % kSteps;
-            if (g_steps[i].slot != 0 && g_steps[i].leader < 0 && (i == kGuarder || boss_like(rdram, g_steps[i].slot)) == bosses && say.size() < 16) say.push_back(i);
+            if (g_steps[i].slot != 0 && g_steps[i].leader < 0 && (i == kGuarder || boss_like(rdram, g_steps[i].slot)) == bosses && size < 1100) say.push_back(i), size += bosses ? 77 : 55;
         }
     }
     if (say.empty()) return;
     Bytes b;
     b.u8(kSaySteps).u8(static_cast<uint32_t>(say.size()));
+    bool bosses = false;
     for (const uint32_t i : say) {
         const Step& s = g_steps[i];
         const bool placed = i == kGuarder || boss_like(rdram, s.slot);
@@ -613,6 +722,11 @@ void steps_frame(uint8_t* rdram, const recomp_context* ctx) {
         if (!placed) continue;
         for (const uint32_t p : kPosOf) b.real(word_float(rdram, p + 4 * s.slot));
         b.real(word_float(rdram, kAngleY + 4 * s.slot)).u16(word(rdram, kRailNode + 4 * s.slot)).real(word_float(rdram, kRailProgress + 4 * s.slot));
+        bosses = true;
+    }
+    b.u8(bosses ? 1 : 0);
+    if (bosses) {
+        for (const uint32_t v : theirs_now(rdram)) b.u32(v);
     }
     halberd::visitors::post(b.data);
 }

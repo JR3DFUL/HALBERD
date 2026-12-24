@@ -280,4 +280,5 @@ void pieces_pace(uint8_t* rdram, const recomp_context* ctx, uint32_t& ran, uint3
     }
     g_pieces_more = std::move(moved);
     ran += 1 + more;
+    g_room_behind = most > ran + 1 && updates < kComing;
 }
