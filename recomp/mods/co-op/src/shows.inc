@@ -362,6 +362,7 @@ void stand_anims(uint8_t* rdram, const recomp_context* ctx, const Stand& st) {
     constexpr uint32_t kLeft = 0x4000;  // for the game's own
     for (uint32_t k = 0; k < st.is.of.anim_count; k++) {
         const auto [anim, time] = st.is.of.anims[k];
+        if (const float from = std::bit_cast<float>(time); !(from >= 0.0f && from < 10000.0f)) continue;  // (the game reads on until it is there)
         const uint32_t size = file_size(rdram, anim, halberd::rom_files::kAnimations);
         if (size != 0 && pool_room(rdram, 2) >= size + 0x20 + kLeft) call(rdram, ctx, g_anim_set, anim, time);
     }
