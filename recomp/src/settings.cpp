@@ -149,9 +149,9 @@ bloom_threshold = 72
 depth_of_field_on = true
 depth_of_field = 50
 edge_bevel_on = false
-edge_bevel = 50
+edge_bevel = 65
 # How wide the bevel is.
-edge_bevel_width = 35
+edge_bevel_width = 40
 motion_blur_on = true
 motion_blur = 10
 
