@@ -358,6 +358,16 @@ uint32_t file_size(uint8_t* rdram, uint32_t id, halberd::rom_files::Kind kind) {
 }
 bool file_there(uint8_t* rdram, uint32_t id, halberd::rom_files::Kind kind) { return file_size(rdram, id, kind) != 0; }
 
+// How to draw a model that another PC says is drawn that way: with one of the
+// game's own (D_800D4F10, gDrawFuncList) that is loaded here, which go by the
+// model, or else as the model says (its file's third word).
+uint32_t draw_for(uint8_t* rdram, uint32_t model, uint32_t draw) {
+    constexpr uint32_t kDrawList = 0x800D4F10, kOfTheGame = 0x20;
+    if (draw >= kOfTheGame && draw < kDraws && halberd::game_function_here(rdram, word(rdram, kDrawList + 4 * draw))) return draw;
+    const uint32_t files = word(rdram, word(rdram, halberd::rom_files::kTable + 4 * (model >> 16)));
+    return halberd::rom_files::be32(recomp::get_rom(), size_t(word(rdram, files + 8 * (model & 0xFFFF))) + 8);
+}
+
 // Whether an animation (a number from another PC) is one for this model. The
 // file: where its list is, 1: of materials, how many words of it are addresses,
 // and which. The list has one for each part of the model or 0, of materials that
@@ -418,7 +428,9 @@ void stand_made(uint8_t* rdram, const recomp_context* ctx, Stand& st) {
     const uint32_t saved = word(rdram, kOmCurrentObj);
     word(rdram, kOmCurrentObj) = word(rdram, kGObjOf + 4 * st.slot);
     const MadeOf& m = st.is.of;
-    call(rdram, ctx, g_set_model, m.model, m.draw, m.link);
+    const uint32_t draw = draw_for(rdram, m.model, m.draw);
+    if (g_trace && draw != m.draw) fprintf(stdout, "[halberd] co-op trace: shows: %X is drawn as %X, not %X\n", m.model, draw, m.draw), fflush(stdout);
+    call(rdram, ctx, g_set_model, m.model, draw, m.link);
     stand_anims(rdram, ctx, st);
     word(rdram, kOmCurrentObj) = saved;
     if (const uint32_t model = word(rdram, kModelOf + 4 * st.slot); halberd::game_ram(model)) word(rdram, model - 4)++;  // (kept until the room's end)
