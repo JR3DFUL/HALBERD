@@ -34,7 +34,7 @@ struct Other {
 std::vector<Other> others();
 bool in_my_room(int pc);
 bool goes_there(int pc);       // it is in the room this PC's game is going into, or in
-bool comes_along(int pc);      // it is elsewhere, and will be brought to where this one is (the bounds: one room)
+bool comes_along(int pc);      // it is elsewhere, and will be brought to where this one is (the bounds: one room, or one stage as it begins)
 int room_owner();  // the first PC of those in this one's room (this one, alone)
 // A run of Boss Battles begins, and asks for its chance number: that of who is in
 // one already, so that all have the same bosses in the same order.
