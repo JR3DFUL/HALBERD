@@ -302,6 +302,9 @@ namespace halberd {
     void japanese_hud_again();  // all of the HUD is to be drawn anew
     void japanese_bind(recomp_func_t* boss_health);
 
+    // ------------------------------------------------------------ texture_seams.cpp
+    void around_model_load(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+
     // ------------------------------------------------------------ mods/co-op (hud.inc)
     uint32_t long_hud_width();    // the columns of the HUD's Side by Side picture (rows of 1024); 0: there is none
     uint32_t long_hud_picture();  // where it is

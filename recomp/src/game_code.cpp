@@ -315,6 +315,7 @@ void around_matrix(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original)
 // (Kirby's colours are kirby_draw.cpp's; mods in C++ bring their own.)
 constexpr Wrap kWraps[] = {
     {"renderPrepareModelMatrix", nullptr, around_matrix},  // an object's matrix goes into the list
+    {"func_800A9250", nullptr, halberd::around_model_load},  // a model file is loaded (texture_seams.cpp)
     {"func_800BDE0C", nullptr, halberd::japanese_around_hud},  // the HUD (japanese.cpp)
     {"func_80154D60_ovl6", nullptr, around_cutscene},  // a cutscene plays
     {"alCSPPlay", nullptr, halberd::sound_packs::around_play},  // a song starts, its volume, and its end (sound_packs.cpp)
