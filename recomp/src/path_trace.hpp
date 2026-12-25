@@ -143,14 +143,13 @@ struct Frame {
     std::vector<Shining> backdrop;     // drawn without depth, behind the rest
     std::vector<Shining> far_side;     // of these, the ones that hide what is behind them; strength 1: lit
     std::vector<Shining> see_through;  // triangles that leave no depth of their own
-    std::vector<Shining> floors;       // of these, the level's own, where most of it is such (Dark Star)
-    std::vector<Shining> pools;        // and those that lie flat, in any level: water
+    std::vector<Shining> level_glass;  // of these, the level's own
     std::vector<Glow> glows;           // the strongest first, kMostGlows at most
     float clip_from_world[16] = {};    // column-major: clip = M * (x, y, z, 1), the main view
     float prev_clip_from_world[16] = {};  // the frame before's (this one's after a frame without a scene)
     float camera_pos[3] = {};          // world space
-    float looked_at = 0.0f;            // on the planet and the level select: how far from the camera what is chosen is (0: not known)
-    float prev_looked_at = 0.0f;       // in the frame before
+    float looked_at[3] = {};           // how far from the camera the first Kirby is, or what is chosen (0: neither); the nearest and the farthest of the Kirbys and bosses
+    float prev_looked_at[3] = {};      // in the frame before
     float viewport[4] = {};            // N64 viewport: scale x, y and translate x, y, framebuffer pixels
     uint16_t fb_width = 320, fb_height = 240;  // the game's framebuffer as the VI shows it
     float sun_dir[3] = {0.3f, 0.8f, 0.5f};  // world space, toward the sun, unit

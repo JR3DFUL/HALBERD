@@ -423,6 +423,50 @@ void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
     g_func_HS64_PerspectiveF(rdram, ctx);
 }
 
+// A level may be two objects: what is behind Kirby's way (kind 0x24) and what
+// is before it (0x25, func_800F81A4), which meet there. In Dark Star's second
+// room the floor behind goes up and down a little and the one before does not:
+// at more than the N64's resolution there is a crack between them. This finds,
+// for a part before that does not move, the one behind at the same place that does.
+uint32_t moving_twin(uint8_t* rdram, uint32_t part) {
+    constexpr uint32_t kKind = 0x800DD710, kGObjOf = 0x800DE350, kSlots = 0x70, kBehind = 0x24, kBefore = 0x25;
+    constexpr uint32_t kGObj = 0x04, kNext = 0x08, kChild = 0x10, kPlace = 0x1C, kAnimation = 0x6C, kRoot = 0x3C;
+    const auto word = [&](uint32_t a) { return *reinterpret_cast<const uint32_t*>(rdram + (a & 0x00FFFFFC)); };
+    const uint32_t slot = word(word(part + kGObj));
+    if (slot >= kSlots || word(kKind + 4 * slot) != kBefore || word(part + kAnimation) != 0) return 0;
+    for (uint32_t s = 0; s < kSlots; s++) {
+        if (word(kKind + 4 * s) != kBehind) continue;
+        uint32_t todo[32] = {word(word(kGObjOf + 4 * s) + kRoot)}, count = 1;
+        for (uint32_t seen = 0; count > 0 && seen < 256; seen++) {
+            const uint32_t at = todo[--count];
+            if (at < 0x80000400 || at >= 0x80800000) continue;
+            if (word(at + kAnimation) != 0 && word(at + kPlace) == word(part + kPlace) && word(at + kPlace + 4) == word(part + kPlace + 4) &&
+                word(at + kPlace + 8) == word(part + kPlace + 8)) {
+                return at;
+            }
+            for (const uint32_t next : {word(at + kNext), word(at + kChild)}) {
+                if (next != 0 && count < 32) todo[count++] = next;
+            }
+        }
+    }
+    return 0;
+}
+
+// HALBERD's own pieces of a frame's lists, one after another and round again
+// (physical, after co-op's spare pools): several frames' worth.
+namespace ring {
+
+constexpr uint32_t kBase = 0x00A30000, kEnd = 0x00A3E000;
+constexpr uint32_t kLists = kBase + 0x80;  // (before that, what never changes)
+uint32_t g_cursor = kLists;
+
+uint32_t take(uint32_t bytes) {
+    if (g_cursor + bytes > kEnd) g_cursor = kLists;
+    return std::exchange(g_cursor, g_cursor + bytes);
+}
+
+}  // namespace ring
+
 // What always faces the camera (trees, flowers, stars): the game works out
 // where it is on the screen by itself and puts that into the RSP (G_MW_MATRIX,
 // renderPrepareModelMatrix), instead of a matrix the RSP multiplies by the
@@ -431,29 +475,104 @@ void hook_logic_perspective(uint8_t* rdram, recomp_context* ctx) {
 // for its in-between frames, and with anything in that column it works out a
 // perspective that throws the object off the screen: 1-3's trees by the
 // drawbridge went and came as the camera moved.
-// So those are mixed as they are (gEXMatrixGroup without decomposing), and
-// what comes after them as before. RT64 begins each frame with the latter.
+// So those are mixed as they are (gEXMatrixGroup without decomposing).
+//
+// And RT64 has to be told what is what. By itself it takes, for each thing
+// drawn, the nearest one of last frame's that looked the same, however far
+// away: as one Kirby's spikes went in and another's came out, the one flew
+// across the room to become the other, for as long as the pictures between two
+// frames last. So each part has a number (the group's id): it is only mixed
+// with itself. An object gets others as it comes, is another one than before,
+// or has jumped.
+namespace parts {
+
+constexpr uint32_t kAutoId = 0xFFFFFFFF;
+constexpr uint32_t kPlain = ring::kBase + 0x50;  // the list for what has no number
+
+uint32_t& word(uint8_t* rdram, uint32_t a) { return *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC)); }
+
+// `at`: 40 bytes for a list that says how what follows is mixed.
+void put_group(uint8_t* rdram, uint32_t at, uint32_t id, bool as_it_is) {
+    // (All "auto", but no mixing of vertices and texture coordinates.)
+    constexpr uint32_t kDecompose = 1u << 2, kAny = 1u << 17, kAuto = 2u << 3 | 2u << 5 | 2u << 7 | 2u << 9 | 2u << 11 | 2u << 15 | 2u << 24;
+    for (const uint32_t w : {0xE0525464u, 0x10000064u,  // gEXEnable
+                             0x6400000Cu, id, kAuto | (as_it_is ? 0u : kDecompose) | (id == kAutoId ? kAny : 0u), 0u,  // gEXMatrixGroup
+                             0xE0525464u, 0x20000000u,  // gEXDisable
+                             0xDF000000u, 0u}) {
+        word(rdram, at) = w;
+        at += 4;
+    }
+}
+
+void call(uint8_t* rdram, uint32_t list, uint32_t group) {
+    uint32_t& to = word(rdram, list);
+    word(rdram, to) = 0xDE000000, word(rdram, to + 4) = 0x80000000 | group;
+    to += 8;
+}
+
+// Something that is drawn, and where: another one when it was not there in the
+// last picture, or far from here.
+struct Seen {
+    uint32_t what = 0, frame = 0, number = 0;
+    float at[3] = {};
+    uint32_t now(uint32_t is, uint32_t of, const float (&here)[3]) {
+        constexpr float kJump = 80.0f;  // in a frame (Kirby is about 30 wide)
+        static uint32_t last = 0;
+        if (number != 0 && frame == of && what == is) return number;
+        float far = 0.0f;
+        for (int k = 0; k < 3; k++) far = std::max(far, std::fabs(here[k] - at[k]));
+        if (number == 0 || what != is || of - frame > 1 || !(far <= kJump)) number = ++last;
+        what = is, frame = of;
+        std::copy_n(here, 3, at);
+        return number;
+    }
+};
+
+// A part's number, by what it draws, whose it is, and where both are.
+// `matrix`: its own, in the memory.
+uint32_t number_of(uint8_t* rdram, uint32_t part, uint32_t matrix) {
+    constexpr uint32_t kSlots = 0x70, kKind = 0x800DD710, kModel = 0x800E02D0, kPlaces[3] = {0x800E25D0, 0x800E2790, 0x800E2950}, kDrawnFrame = 0x8003DCA8;
+    constexpr uint32_t kGObj = 0x04, kDraws = 0x50;  // DObj.gobj, .data
+    static Seen objects[kSlots];
+    static std::unordered_map<uint32_t, Seen> seen;
+    const uint32_t gobj = word(rdram, part + kGObj), slot = word(rdram, gobj), frame = word(rdram, kDrawnFrame);
+    float at[3] = {};
+    uint32_t object = 0;
+    if (slot < kSlots) {
+        for (int k = 0; k < 3; k++) std::memcpy(&at[k], &word(rdram, kPlaces[k] + 4 * slot), 4);
+        object = objects[slot].now(gobj ^ word(rdram, kModel + 4 * slot) * 31 ^ word(rdram, kKind + 4 * slot) << 24, frame, at);
+    }
+    for (int k = 0; k < 3; k++) at[k] = matrix != 0 ? float(*reinterpret_cast<const int16_t*>(rdram + (((matrix & 0x00FFFFFF) + 0x18 + 2 * k) ^ 2))) : 0.0f;
+    if (seen.size() > 4096) seen.clear();
+    const uint32_t own = seen[part].now(gobj ^ word(rdram, part + kDraws) * 31, frame, at);
+    const uint32_t id = object * 0x9E3779B1u ^ own * 0x85EBCA77u;
+    return std::clamp(id ^ id >> 15, 1u, kAutoId - 1);
+}
+
+}  // namespace parts
+
 void around_matrix(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    const auto word = [&](uint32_t a) -> uint32_t& { return *reinterpret_cast<uint32_t*>(rdram + (a & 0x00FFFFFC)); };
+    const auto word = [&](uint32_t a) -> uint32_t& { return parts::word(rdram, a); };
     const uint32_t list = static_cast<uint32_t>(ctx->r4);  // Gfx**
     const uint32_t from = word(list);
-    static std::unordered_map<uint32_t, bool> plain;  // by list: what is drawn next is mixed as it is
+    constexpr uint32_t kScale = 0x40;  // DObj.scale.v
+    const uint32_t part = static_cast<uint32_t>(ctx->r5), twin = moving_twin(rdram, part);
+    uint32_t own_scale[3];
+    for (uint32_t k = 0; k < 3 && twin != 0; k++) own_scale[k] = std::exchange(word(part + kScale + 4 * k), word(twin + kScale + 4 * k));
     original(rdram, ctx);
-    if (halberd::settings().refresh_rate == halberd::RefreshMode::Original) return plain.clear();
-    uint32_t to = word(list);
-    bool own = false;
-    for (uint32_t a = from; a < to && to - from < 0x1000 && !own; a += 8) own = (word(a) & 0xFFFF0000) == 0xDB000000;
-    bool& now = plain[list];
-    if (std::exchange(now, own) == own) return;
-    // (RT64's own choices: all "auto", but no mixing of vertices and texture coordinates.)
-    constexpr uint32_t kDecompose = 1u << 2, kAuto = 2u << 3 | 2u << 5 | 2u << 7 | 2u << 9 | 2u << 11 | 2u << 15 | 1u << 17 | 2u << 24;
-    for (const uint32_t w : {0xE0525464u, 0x10000064u,                                         // gEXEnable
-                             0x6400000Cu, 0xFFFFFFFFu, own ? kAuto : kAuto | kDecompose, 0u,  // gEXMatrixGroup, G_EX_ID_AUTO
-                             0xE0525464u, 0x20000000u}) {                                      // gEXDisable
-        word(to) = w;
-        to += 4;
+    for (uint32_t k = 0; k < 3 && twin != 0; k++) word(part + kScale + 4 * k) = own_scale[k];
+    if (halberd::settings().refresh_rate == halberd::RefreshMode::Original) return;
+    const uint32_t to = word(list);
+    if (to == from) return;
+    bool as_it_is = false;
+    uint32_t matrix = 0;
+    for (uint32_t a = from; a < to && to - from < 0x1000 && !as_it_is; a += 8) {
+        as_it_is = (word(a) & 0xFFFF0000) == 0xDB000000;
+        if (matrix == 0 && word(a) >> 24 == 0xDA && halberd::game_ram(word(a + 4))) matrix = word(a + 4);
     }
-    word(list) = to;
+    const uint32_t group = ring::take(40);
+    parts::put_group(rdram, group, parts::number_of(rdram, part, matrix), as_it_is);
+    parts::call(rdram, list, group);
 }
 
 // The star a stage opens and closes with, and the bosses' (func_800BB98C):
@@ -520,8 +639,7 @@ void around_wipe(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
 // its tile's wrap (pieces_of, recentre).
 namespace sky {
 
-constexpr uint32_t kRingBase = 0x00A30000, kRingEnd = 0x00A3E000;  // physical, after co-op's spare pools
-constexpr uint32_t kVp = kRingBase, kProj = kRingBase + 0x10, kLists = kRingBase + 0x80;
+constexpr uint32_t kVp = ring::kBase, kProj = ring::kBase + 0x10;
 constexpr uint32_t kF3dex2Text = 0x00039E90, kF3dex2Data = 0x00041FF0;  // gspF3DEX2_fifo
 constexpr uint32_t kS2dex2Text = 0x0003C3B0, kS2dex2Data = 0x00042800;  // gspS2DEX2_fifo
 constexpr float kMargin = 32.0f;     // pixels drawn past the sky's rect on each side
@@ -537,7 +655,6 @@ struct Layer {
 };
 std::unordered_map<uint32_t, Layer> g_layers;  // by SPObj
 uint32_t g_draws = 0;
-uint32_t g_cursor = kLists;
 
 // RT64 draws in-between frames (rt64_context.cpp keeps the original rate in
 // cutscenes).
@@ -655,8 +772,8 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
     // matrix.
     uint32_t need = 0;
     for (int r = 0; r < nruns; r++) need += (runs[r].end - runs[r].start) + runs[r].quads * 80 + 512;
-    if (need > (kRingEnd - kLists) / 4) return;
-    if (g_cursor + need > kRingEnd) g_cursor = kLists;
+    if (need > (ring::kEnd - ring::kLists) / 4) return;
+    ring::g_cursor = ring::take(need);  // (as much of it as there is room for, used up below)
     put_constants(rdram);
 
     int next_layer = 0;
@@ -677,7 +794,7 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
         next_layer = li + 1;
         const Info& lay = info[li];
 
-        uint32_t at = g_cursor;
+        uint32_t at = ring::g_cursor;
         auto put = [&](uint32_t w0, uint32_t w1) {
             word(rdram, at) = w0;
             word(rdram, at + 4) = w1;
@@ -763,7 +880,7 @@ void convert(uint8_t* rdram, uint32_t from, uint32_t to, const Info* info, int l
         if (run.rendermode != 0xFFFFFFFF) put(0x0B000000, run.rendermode);
         put(0xDF000000, 0);
         if (!fits || at > verts) continue;  // drawn as the game made it
-        g_cursor = (vtx + 7) & ~7u;
+        ring::g_cursor = (vtx + 7) & ~7u;
         // The game's run calls the list instead.
         word(rdram, run.start) = 0xDE000000;
         word(rdram, run.start + 4) = list;
@@ -945,9 +1062,7 @@ int16_t& half(uint8_t* rdram, uint32_t a) {
 // A list of ours: `first` (a command of the game's, replaced by the call),
 // then two more; from the sky's ring.
 uint32_t list3(uint8_t* rdram, const uint32_t (&cmds)[6]) {
-    if (sky::g_cursor + 32 > sky::kRingEnd) sky::g_cursor = sky::kLists;
-    const uint32_t at = sky::g_cursor;
-    sky::g_cursor += 32;
+    const uint32_t at = ring::take(32);
     for (int i = 0; i < 6; i++) word(rdram, at + 4 * i) = cmds[i];
     word(rdram, at + 24) = 0xDF000000;
     word(rdram, at + 28) = 0;
@@ -1054,6 +1169,11 @@ void around_draw(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
 } // namespace particles
 
 void around_particles(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    // (They are no part of the object before them.)
+    if (halberd::settings().refresh_rate != halberd::RefreshMode::Original && ctx->r6 != 0) {
+        parts::put_group(rdram, parts::kPlain, parts::kAutoId, false);
+        parts::call(rdram, static_cast<uint32_t>(ctx->r6), parts::kPlain);
+    }
     particles::around_draw(rdram, ctx, original);
 }
 

@@ -471,7 +471,8 @@ private:
     void finish();
     std::string level_name() const;
     void find_place();
-    float looked_at(const Frame& f, bool planets) const;
+    float chosen_planet(const float* m) const;
+    void find_focus(const Frame& f, uint32_t state, float (&at)[3]) const;
     void join_far(bool in_level, uint32_t level);
 
     uint32_t resolve(uint32_t a) const { return (seg_[(a >> 24) & 0xF] + (a & 0x00FFFFFF)) & 0x00FFFFFF; }
@@ -579,7 +580,6 @@ private:
     const Glassy* glassy_of(int slot);
     const Glassy* glassy_ = nullptr;
     bool see_through_ = false;
-    uint32_t level_solid_ = 0, level_glass_ = 0;  // the level's triangles, solid and see-through
     bool faded_ = false;       // solid but for its rim
     bool plain_ = false;       // has its corners' colours alone
     bool water_ = false;       // drawn as the game draws its pools: where it lies flat it is water
@@ -625,7 +625,7 @@ private:
     std::vector<float> load_pos_, prev_load_pos_;
     float prev_clip_[16] = {};  // the last frame's clip_from_world
     bool prev_clip_set_ = false;
-    float looked_at_ = 0.0f;  // the last frame's (Frame::looked_at)
+    float looked_at_[3] = {};  // the last frame's (Frame::looked_at)
     uint64_t material_hash_ = 0;  // the drawn material's key in materials_
     uint32_t lit_from_ = UINT32_MAX, lit_shade_ = 0, lit_result_ = 0;  // lit_material()'s last answer
     std::unordered_map<uint64_t, uint32_t> materials_;
@@ -662,9 +662,7 @@ void Capturer::reset_frame() {
     f.mirrors.clear();
     f.see_through.clear();
     f.backdrop.clear();
-    f.floors.clear();
-    f.pools.clear();
-    level_solid_ = level_glass_ = 0;
+    f.level_glass.clear();
     f.far_side.clear();
     far_numbers_.clear();
     triangles_ = 0;
@@ -1220,15 +1218,9 @@ void Capturer::triangle(int ia, int ib, int ic) {
         else m.push_back({number, 1, strength, color});
     }
     if (object_.level && cv.perspective && valid && see_through_) {
-        level_glass_++;
-        const auto add = [&](std::vector<Shining>& m) {
-            if (!m.empty() && m.back().first + m.back().count == number) m.back().count++;
-            else m.push_back({number, 1, 1.0f});
-        };
-        add(frame_->floors);
-        if (flat(v)) add(frame_->pools);
-    } else if (object_.level && cv.perspective && valid && scene_ok_) {
-        level_solid_++;
+        std::vector<Shining>& m = frame_->level_glass;
+        if (!m.empty() && m.back().first + m.back().count == number) m.back().count++;
+        else m.push_back({number, 1, 1.0f});
     }
     if (behind && cv.perspective && !holes) {
         std::vector<Shining>& m = frame_->far_side;
@@ -1558,7 +1550,7 @@ void Capturer::object_drawn(uint32_t model) {
         if ((rd32(rdram_, kModelAt + 4 * s) & 0x00FFFFFF) != model) continue;
         const uint32_t job = rd32(rdram_, kJob + 4 * s), id = rd32(rdram_, kModelId + 4 * s);
         if (job == 0xFFFFFFFF) continue;
-        object_.level = job == 0x24;
+        object_.level = job == 0x24 || job == 0x25;  // (the part of it behind Kirby's way and the one before it: they meet there)
         object_.figure = id >> 16 <= 4;
         object_.slot = s + 1;
         if (color_light_ > 0.0f && object_.level) material_valid_ = false;
@@ -2044,16 +2036,49 @@ void find_dome(Frame& f) {
     }
 }
 
-// How far from the camera what is chosen is. The level select's notebook lies
-// at the origin. On the planet select it is the planet, and on the way to
-// another one moves from this to that as they come and go in the picture.
-float Capturer::looked_at(const Frame& f, bool planets) const {
+// How far from the camera the first Kirby is, in the picture or not far beside
+// it, and the nearest and the farthest of all Kirbys and bosses in it (some
+// stand far behind). Without Kirby, what is chosen: the level select's notebook
+// lies at the origin.
+void Capturer::find_focus(const Frame& f, uint32_t state, float (&at)[3]) const {
+    constexpr uint32_t kJob = 0x800DD710, kGObj = 0x800DE350, kModelId = 0x800E02D0, kPlaces[3] = {0x800E25D0, 0x800E2790, 0x800E2950};  // by slot
+    constexpr uint32_t kSlots = 0x70, kKirbyJob = 0x12, kBossJob = 0x19, kPlanets = 11, kLevels = 12;
+    const float* m = f.clip_from_world;
+    if (state == kPlanets || state == kLevels) {
+        std::fill_n(at, 3, state == kPlanets ? chosen_planet(m) : m[15]);
+        return;
+    }
+    std::fill_n(at, 3, 0.0f);
+    for (uint32_t s = 0; s < kSlots; s++) {
+        const uint32_t job = rd32(rdram_, kJob + 4 * s);
+        if (s == 0 && job != kKirbyJob) return;
+        if (s != 0 && ((job != kKirbyJob && job != kBossJob) || rd32(rdram_, kGObj + 4 * s) == 0 || rd32(rdram_, kModelId + 4 * s) == 0xFFFFFFFF)) continue;
+        float place[4] = {0.0f, 0.0f, 0.0f, 1.0f}, clip[4] = {};
+        for (int k = 0; k < 3; k++) {
+            const uint32_t w = rd32(rdram_, kPlaces[k] + 4 * s);
+            std::memcpy(&place[k], &w, 4);
+        }
+        for (int c = 0; c < 4; c++) {
+            for (int r = 0; r < 4; r++) clip[r] += m[c * 4 + r] * place[c];
+        }
+        const float w = clip[3];
+        const bool seen = std::isfinite(clip[0] + clip[1] + w) && w > 1.0f && std::fabs(clip[0]) < w * 1.3f && std::fabs(clip[1]) < w * 1.3f;
+        if (s == 0) {
+            if (!seen) return;
+            std::fill_n(at, 3, w);
+        } else if (seen) {
+            at[1] = std::min(at[1], w), at[2] = std::max(at[2], w);
+        }
+    }
+}
+
+// How far the planet is, on the way to another one from this to that as they
+// come and go in the picture.
+float Capturer::chosen_planet(const float* m) const {
     constexpr uint32_t kModelId = 0x800E02D0, kPlaces[3] = {0x800E25D0, 0x800E2790, 0x800E2950};  // by slot
     constexpr uint32_t kChosen = 0x800D6B98, kChooser = 0x8015C718, kNext = 0x800E9E20;  // (func_80158428_ovl4)
     constexpr uint32_t kSlots = 0x70, kModels[7] = {0x3000B, 0x3000C, 0x3000D, 0x3000E, 0x3000F, 0x30010, 0x30012};
     constexpr uint32_t kDarkened = 0x30011;  // Ripple Star, before it is saved
-    const float* m = f.clip_from_world;
-    if (!planets) return m[15];
     struct Seen {
         float distance = 0.0f, off = 0.0f;  // its distance, and how far from the middle of the picture (squared)
     };
@@ -2239,7 +2264,7 @@ void Capturer::finish() {
     f.color_image = task_cimg_ & 0x3FFFFFF;
     if (main_view < 0) {
         prev_clip_set_ = false;
-        looked_at_ = 0.0f;
+        looked_at_[0] = 0.0f;
         f.vertices.clear();
         f.triangles.clear();
         return;
@@ -2264,9 +2289,9 @@ void Capturer::finish() {
             f.camera_pos[2] = hz / hw;
         }
     }
-    f.looked_at = state == 11 || state == 12 ? looked_at(f, state == 11) : 0.0f;
-    f.prev_looked_at = looked_at_ > 0.0f ? looked_at_ : f.looked_at;
-    looked_at_ = f.looked_at;
+    find_focus(f, state, f.looked_at);
+    std::copy_n(looked_at_[0] > 0.0f && f.looked_at[0] > 0.0f ? looked_at_ : f.looked_at, 3, f.prev_looked_at);
+    std::copy_n(f.looked_at, 3, looked_at_);
     if (vw.sun_count > 0) {
         float s[3] = {vw.sun[0], vw.sun[1], vw.sun[2]};
         normalize3(s);
@@ -2316,8 +2341,6 @@ void Capturer::finish() {
         f.sky_found = true;
     }
     if (place_.sun_color) std::copy(place_.sun_color->begin(), place_.sun_color->end(), f.sun_color);
-
-    if (level_glass_ <= level_solid_ * 2) f.floors.clear();
 
     // Only the main view's triangles stay.
     if (vw.scene_tris != f.triangles.size()) {

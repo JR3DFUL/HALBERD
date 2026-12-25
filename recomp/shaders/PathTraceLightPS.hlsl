@@ -225,6 +225,12 @@ Light lightOf(uint which, float3 p, float3 n) {
 }
 
 float3 toned(float3 colour, float3 factor, float4 around) {
+    const float3 glow = around.rgb / max(max(around.r, max(around.g, around.b)), 1e-3f);
+    // Among yellow walls and sand (2-1), pink and white are not lilac, though
+    // the game has a bluish light for them there.
+    const float warm = saturate((glow.g - glow.b) * 4.0f) * smoothstep(0.95f, 0.8f, glow.g) * smoothstep(0.08f, 0.2f, around.w) *
+                       smoothstep(0.75f, 0.95f, colour.r / max(max(colour.r, max(colour.g, colour.b)), 1e-4f));
+    colour.b = lerp(colour.b, min(colour.b, colour.g + 0.05f * colour.r), warm);
     float light = max(dot(factor, float3(0.299f, 0.587f, 0.114f)), 1e-3f);
     float3 tint = factor / light;
     light = (light > 1.0f) ? 1.0f + (light - 1.0f) * gLight.look.x : light;
@@ -234,17 +240,20 @@ float3 toned(float3 colour, float3 factor, float4 around) {
     // (not a pure red's or green's: it would turn orange or yellow), further from it in the shade.
     float3 hue = pow(max(colour / high, 1e-4f), 1.25f + 1.25f * under * gLight.look.y);
     hue += (1.0f - hue) * hue * hue * over;
+    hue.b *= 1.0f - 0.1f * warm;
     // Pink, skin and white have a rosy shade, not a grey one, nor much of the
     // yellow that comes off a path; where the light has a clear colour, that.
     const float3 own = colour / high;
-    const float3 glow = around.rgb / max(max(around.r, max(around.g, around.b)), 1e-3f);
     const float clear_colour = smoothstep(0.1f, 0.6f, max(glow.g, glow.b) - glow.r) * around.w;
     const float rosy = smoothstep(0.8f, 1.0f, own.r) * smoothstep(0.35f, 0.65f, own.b) * (1.0f - clear_colour);
     hue *= lerp(1.0f, float3(1.0f, 0.74f, 0.9f), rosy * saturate((1.15f - light) * 2.2f * gLight.look.y));
-    tint.b = lerp(tint.b, max(tint.b, 1.0f), 0.7f * rosy * smoothstep(0.6f, 0.85f, tint.b));
+    tint.b = lerp(tint.b, max(tint.b, 1.0f), 0.7f * rosy * (1.0f - warm) * smoothstep(0.6f, 0.85f, tint.b));
     // The strongest: brighter up to where it is full, darker less than the light is.
     const float knee = 0.9f, rest = 1.0f - knee;
-    float bright = high * ((light > 1.0f) ? light : pow(light, 0.55f));
+    // (A full green alone, as the cactus enemy's, has no weaker parts to go
+    // deeper and would seem to glow: there the strongest does.)
+    const float alone = smoothstep(0.6f, 0.9f, colour.g - max(colour.r, colour.b));
+    float bright = high * ((light > 1.0f) ? light : pow(light, 0.55f + 0.2f * alone)) * (1.0f - 0.15f * alone);
     bright = (bright > max(knee, high)) ? max(high, 1.0f - rest * exp((knee - bright) / rest)) : bright;
     // The light's own colour: half of it on the surface's, and what comes off
     // the things around it laid over that, from whatever side it comes and as

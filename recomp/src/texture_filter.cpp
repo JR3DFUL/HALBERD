@@ -252,37 +252,54 @@ void halberd::solid_bodies_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_dat
     undo.clear();
     constexpr uint32_t kSeeThrough = 0x005049D8, kCutout = 0x00553078;  // render modes: (AA_ZB_XLU_SURF, AA_ZB_TEX_EDGE)
     constexpr uint32_t kJob = 0x800DD710, kModelAt = 0x800DF4D0, kSlots = 0x70;  // by slot
-    uint32_t mode_at = 0, prim = 0, combine[2] = {}, model = 0;
-    // By the command that sets a mode: whether bodies alone are drawn with it.
-    // (In 2-3's cave a fish's body, the water and the falling sand have one.)
-    std::unordered_map<uint32_t, bool> modes;
+    constexpr uint32_t kSetMode = 0xE200001C, kModeBits = ~7u;  // G_SETOTHERMODE_L: the render mode alone
+    constexpr uint8_t kSync = 0xE7;                              // G_RDPPIPESYNC: nothing to RT64, a place for a command
+    uint32_t mode = 0, prim = 0, combine[2] = {}, model = 0;
+    uint32_t sync = 0;    // the last one since something was drawn
+    uint32_t before = 0;  // while bodies are drawn: the one their mode goes to
+    std::vector<std::pair<uint32_t, uint32_t>> modes;  // where, which
     const auto is_body = [&] {
-        if ((rd32(rdram, mode_at) & ~7u) != kSeeThrough || (prim & 0xFF) != 0xFF || combine[0] != kBodyCombine[0] || combine[1] != kBodyCombine[1]) return false;
+        if ((mode & kModeBits) != kSeeThrough || (prim & 0xFF) != 0xFF || combine[0] != kBodyCombine[0] || combine[1] != kBodyCombine[1]) return false;
         for (uint32_t s = 0; s < kSlots; s++) {
             const uint32_t job = rd32(rdram, kJob + 4 * s);
             if ((rd32(rdram, kModelAt + 4 * s) & 0x00FFFFFF) == model && job >= 0x17 && job <= 0x19) return true;  // (enemies, bosses)
         }
         return false;
     };
+    // A body's mode is set just before it, and what was set just after it: the
+    // command that set it may be for others too (2-3's water and a fish).
     walk(rdram, dl, ucode_data, [&](uint32_t here, uint8_t op, uint32_t w0, uint32_t w1, bool s2dex) {
         if (op == kOpMoveWord && (w0 & 0x00FFFFFF) == 0x060010) {
             model = w1 & 0x00FFFFFF;  // (an object's model is its segment 4)
-        } else if (op == kOpSetOtherModeL || op == kOpRdpSetOtherMode) {
+        } else if (op == kSync) {
+            sync = here;
+        } else if (op == kOpRdpSetOtherMode) {
+            mode = w1, before = 0;
+        } else if (op == kOpSetOtherModeL) {
             const uint32_t len = (w0 & 0xFF) + 1, shift = 32 - ((w0 >> 8) & 0xFF) - len;
-            if (op == kOpRdpSetOtherMode || shift + len == 32) mode_at = op == kOpRdpSetOtherMode || shift <= 3 ? here + 4 : 0;
+            const uint32_t mask = static_cast<uint32_t>(((uint64_t{1} << len) - 1) << shift);
+            mode = (mode & ~mask) | (w1 & mask);
+            if ((mask & kModeBits) == kModeBits) before = 0;
         } else if (op == 0xFA) {
             prim = w1;
         } else if (op == 0xFC) {
             combine[0] = w0, combine[1] = w1;
-        } else if (draws_triangles(op, s2dex) && mode_at != 0) {
-            bool& bodies = modes.try_emplace(mode_at, true).first->second;
-            if (bodies) bodies = is_body();
+        } else if (draws_triangles(op, s2dex)) {
+            const bool body = is_body();
+            if (body && before == 0 && sync != 0) modes.emplace_back(before = sync, kCutout);
+            if (!body && before != 0) {
+                // (Without a place to set it back at, it is left as it is.)
+                if (sync != 0) modes.emplace_back(sync, mode & kModeBits);
+                else modes.pop_back();
+                before = 0;
+            }
+            sync = 0;
         }
     });
-    for (const auto& [at, bodies] : modes) {
-        const uint32_t word = rd32(rdram, at);
-        if (!bodies) continue;
-        undo.push_back({at, word, kCutout | (word & 7)});
-        wr32(rdram, at, kCutout | (word & 7));
+    for (const auto& [at, which] : modes) {
+        for (const auto& [address, word] : {std::pair{at, kSetMode}, std::pair{at + 4, which}}) {
+            undo.push_back({address, rd32(rdram, address), word});
+            wr32(rdram, address, word);
+        }
     }
 }
