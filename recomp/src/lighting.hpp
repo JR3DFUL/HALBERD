@@ -25,6 +25,7 @@ struct Texture {
     float waves = 0.0f;
     bool crystal = false;  // bends as a crystal does, face by face
     uint32_t color = 0;    // of its light, 0xFFBBGGRR; 0: its own
+    float halo = 0.0f;     // bloom around it where it is on a thing, in that colour
 };
 
 struct Model {

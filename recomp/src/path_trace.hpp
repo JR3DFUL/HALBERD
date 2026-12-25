@@ -105,6 +105,7 @@ constexpr float kNoDepth = 100.0f;
 struct Shining {
     uint32_t first, count;
     float strength;  // less than 0: of the halo around it (a model's `halo`), and kNoDepth less where it has left no depth
+    uint32_t color = 0;  // of the halo, 0xFFBBGGRR; 0: its own
 };
 
 // Water, ice and crystals, counted the same way, see-through or not.
@@ -137,6 +138,7 @@ struct Frame {
     std::vector<Material> materials;
     std::vector<Texture> textures;
     std::vector<Shining> shining;
+    std::vector<Shining> parts;  // the scene by its materials, a number each; less than 0: what the game shades as round (its characters)
     std::vector<Mirror> mirrors;
     std::vector<Shining> backdrop;     // drawn without depth, behind the rest
     std::vector<Shining> far_side;     // of these, the ones that hide what is behind them; strength 1: lit

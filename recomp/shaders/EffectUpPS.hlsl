@@ -14,7 +14,12 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         sum += gFirst.SampleLevel(gLinear, uv + float2((i & 1) ? t.x : -t.x, (i & 2) ? t.y : -t.y), 0.0f).rgb;
         sum += gFirst.SampleLevel(gLinear, uv + float2((i == 0) ? t.x * 2.0f : (i == 1) ? -t.x * 2.0f : 0.0f, (i == 2) ? t.y * 2.0f : (i == 3) ? -t.y * 2.0f : 0.0f), 0.0f).rgb;
     }
-    if (gPass.screen.w > 0.0f) {
+    if (gPass.screen.w < 0.0f) {
+        // (Blurred by the depth of field: how much of it is in the pixel. Where it is sharp, as below.)
+        const float4 part = gSecond.SampleLevel(gLinear, uv, 0.0f);
+        sum *= 1.0f + gPass.screen.w * lerp(smoothstep(0.4f, 0.9f, part.r), part.r, saturate(part.a * gEffect.focus.y - 0.5f));
+    }
+    else if (gPass.screen.w > 0.0f) {
         // (What has a halo. From a half-sized picture: spread a little, or its edge would be dotted.)
         float there = 0.0f;
         [unroll]

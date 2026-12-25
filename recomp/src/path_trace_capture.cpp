@@ -507,6 +507,8 @@ private:
         uint32_t tint = 0;     // over its solid parts' own (0: none)
         float halo = 0.0f;     // of bloom around it
         bool clear = false;    // and around its see-through parts
+        bool figure = false;   // a character, an item: a model of banks 1 to 4 (not a level's, 6 and 7)
+        uint32_t slot = 0;     // which object it is, from 1
     } object_;
     bool from_object_ = false;  // the vertices loaded are its model's
     struct GlowPart {  // parts of one thing: near each other, of one hue
@@ -656,6 +658,7 @@ void Capturer::reset_frame() {
     f.triangles.clear();
     f.loads.clear();
     f.shining.clear();
+    f.parts.clear();
     f.mirrors.clear();
     f.see_through.clear();
     f.backdrop.clear();
@@ -1194,13 +1197,22 @@ void Capturer::triangle(int ia, int ib, int ic) {
             m.push_back({number, 1, 1.0f});
         }
     }
-    if (v[0]->object && object_.halo > 0.0f && cv.perspective && valid && !away &&
+    if (scene_ok_ && cv.perspective && valid && !away) {
+        const float part = float(1 + material_ % 2039) * (v[0]->object && object_.figure && (geom_ & kGLighting) != 0 ? -1.0f : 1.0f);
+        std::vector<Shining>& m = frame_->parts;
+        if (!m.empty() && m.back().first + m.back().count == number && m.back().strength == part) m.back().count++;
+        else m.push_back({number, 1, part});
+    }
+    const bool by_texture = v[0]->object && emitter_ != nullptr && emitter_->halo > 0.0f;  // (else by the model)
+    const float halo = by_texture ? emitter_->halo : v[0]->object ? object_.halo : 0.0f;
+    if (halo > 0.0f && cv.perspective && valid && !away &&
         (!see_through_ || (object_.clear && (!tex_used_ || whole(texture_slot(mat_tile_, true))) && triangle_color(v).a > 0.3f))) {
         // (A body one sees through, as a crystal's, has no depth of its own. Rings and sparkles are no body.)
-        const float strength = -object_.halo - (see_through_ ? kNoDepth : 0.0f);
+        const float strength = -halo - (see_through_ ? kNoDepth : 0.0f);
+        const uint32_t color = by_texture ? emitter_->color : 0;
         std::vector<Shining>& m = frame_->shining;
-        if (!m.empty() && m.back().first + m.back().count == number && m.back().strength == strength) m.back().count++;
-        else m.push_back({number, 1, strength});
+        if (!m.empty() && m.back().first + m.back().count == number && m.back().strength == strength && m.back().color == color) m.back().count++;
+        else m.push_back({number, 1, strength, color});
     }
     if (object_.level && cv.perspective && valid && see_through_) {
         level_glass_++;
@@ -1520,7 +1532,7 @@ C4 Capturer::triangle_color(VtxSlot* const v[3]) {
 //
 // What gives off light, by what the game says it is drawing: an object sets
 // its model as segment 4, and the object lists have its kind.
-//   - stars to pick up, power stars, crystals, the enemy that is a flame,
+//   - what lighting.toml has: stars to pick up, power stars, crystals, the enemy that is a flame,
 //     Pix's three (each in its colour), and on the planet select Pop Star and Ripple Star;
 //   - what is see-through of Kirby's and his helpers' models and of what they
 //     throw: the flames, ice and sparks of the powers, bombs;
@@ -1541,12 +1553,13 @@ void Capturer::object_drawn(uint32_t model) {
         const uint32_t job = rd32(rdram_, kJob + 4 * s), id = rd32(rdram_, kModelId + 4 * s);
         if (job == 0xFFFFFFFF) continue;
         object_.level = job == 0x24;
+        object_.figure = id >> 16 >= 1 && id >> 16 <= 4;
+        object_.slot = s + 1;
         if (color_light_ > 0.0f && object_.level) material_valid_ = false;
         if (job >= 0x12 && job <= 0x1F && job != 0x17 && job != 0x19 && job != 0x1C) object_.shapes = 1.0f;  // (Kirby, helpers, what they throw, effects; not enemies, bosses, items)
         object_.body = job == 0x17 || job == 0x18 || job == 0x19 || job == 0x1C;  // (enemies, bosses, items)
         if (object_.body) material_valid_ = false;
         object_.sprites = id == kSpace;
-        if (job == 0x1F) object_.solid = 0.35f, object_.halo = 6.0f;  // (a power's star)
         if (const auto it = lighting_->models.find(id); it != lighting_->models.end()) {
             object_.solid = it->second.light;
             object_.shapes = it->second.effect_light.value_or(object_.shapes);

@@ -1,20 +1,22 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: edge bevel. Where two flat faces meet in an outward corner,
+// halberd-recomp: edge bevel. Where two flat faces meet in a corner,
 // the corner is rounded off: in a band to either side of it the picture of one
 // face goes over into what is as far around the corner on the other. At the
 // corner itself it is half of each, seen from either face, so no edge is left;
 // and as the way it faces turns there, it catches the light. From the depth
 // alone: the faces around a pixel are planes in it, and where two of them cross
-// is known exactly. Corners that are nearly flat stay (round things are made of
-// them), and so do outlines, where what is behind is no neighbour.
+// is known exactly. Corners that are nearly flat stay, and so do outlines, where what is behind is no neighbour.
+// What the game shades as round, its characters, is left out, and an inward
+// corner counts only within one material: a block does not go over into the grass
+// it stands on (gSecond: EffectPartsPS).
 // The picture there, and how near the corner it is (EffectBevelLayPS puts it on).
 
 #include "EffectCommon.hlsli"
 
-// The cosine of the turn from which on a corner counts, and is one in full (32, 43 degrees).
-static const float kBlunt = 0.85f, kSharp = 0.73f;
+// The cosine of the turn from which on a corner counts, and is one in full (19, 32 degrees).
+static const float kBlunt = 0.945f, kSharp = 0.85f;
 static const float kWidest = 4.0f;  // how much wider a band can be than set
 
 // How the depth goes on to one side of the pixel, along its own surface:
@@ -67,10 +69,11 @@ float2 onScreen(float3 place, out bool before) {
 
 // The band along a face, `way` from the corner: at least this many pixels wide
 // however flat the face is seen, or there is no room for one picture to go
-// over into the other.
-float band(float3 corner, float3 way, float reach) {
+// over into the other. `pixel`: how far one is along it.
+float band(float3 corner, float3 way, float reach, out float pixel) {
     bool a, b;
     const float across = distance(onScreen(corner, a), onScreen(corner + way * reach, b));
+    pixel = reach / max(across, 0.1f);
     return (a && b) ? reach * clamp(5.0f / max(across, 0.1f), 1.0f, kWidest) : reach;
 }
 
@@ -94,8 +97,8 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const float4 as_it_is = 0.0f;
     const int2 c = int2(pos.xy);
     const float depth = depthAt(c);
-    if (depth >= 1.0f) {
-        return as_it_is;
+    if (depth >= 1.0f || gSecond.Load(int3(c, 0)).r < 0.0f) {
+        return as_it_is;  // (what is round has no edges, only faces)
     }
     const float3 eye = gEffect.worldFromTarget[2].xyz / gEffect.worldFromTarget[2].w;
     float3 p;
@@ -110,7 +113,9 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     // far it is along this one to where they cross.
     float3 facing_of[2] = {n, n};
     float far_from[2] = {1e9f, 1e9f}, seen[2] = {0.0f, 0.0f};
+    float inward[2] = {1.0f, 1.0f};  // -1: it is
     float own_seen = 0.0f;
+    const float part_of = gSecond.Load(int3(c, 0)).r;
     [loop]
     for (int i = 0; i < 28; i++) {
         const float r = sqrt((float(i) + 0.5f) / 28.0f);
@@ -133,11 +138,16 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
             own_seen += (abs(dot(v, n)) < slack) ? 1.0f : 0.0f;
             continue;
         }
-        // A sharp outward corner: each lies behind the other's plane; and near.
-        if (turn > kBlunt || dot(v, n) > slack || dot(v, m) < -slack || dot(v, v) > reach * reach * 36.0f) {
+        if (turn > kBlunt || dot(v, v) > reach * reach * 36.0f) {
             continue;
         }
-        const float off = max(dot(v, m), 0.0f) / sqrt(max(1.0f - turn * turn, 1e-3f));
+        // An outward corner: each lies behind the other's plane. An inward one: before it.
+        const bool outer = dot(v, n) <= slack && dot(v, m) >= -slack, inner = dot(v, n) >= -slack && dot(v, m) <= slack;
+        if (!outer && !(inner && part_of > 0.0f && gSecond.Load(int3(c + d, 0)).r == part_of)) {
+            continue;
+        }
+        const float side = outer ? 1.0f : -1.0f;
+        const float off = max(dot(v, m) * side, 0.0f) / sqrt(max(1.0f - turn * turn, 1e-3f));
         if (off > reach * kWidest) {
             continue;
         }
@@ -148,6 +158,7 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         if (off < far_from[k]) {
             far_from[k] = off;
             facing_of[k] = m;
+            inward[k] = side;
         }
         seen[k] += 1.0f;
     }
@@ -171,10 +182,11 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         // Along this face to the corner, and as far again along the other.
         const float3 edge = normalize(cross(n, m));
         float3 to = cross(edge, n), on = cross(edge, m);
-        to = (dot(to, m) < 0.0f) ? -to : to;
-        on = (dot(on, n) > 0.0f) ? -on : on;
+        to = (dot(to, m) * inward[k] < 0.0f) ? -to : to;
+        on = (dot(on, n) * inward[k] > 0.0f) ? -on : on;
         const float3 corner = p + to * far_from[k];
-        const float mine = band(corner, -to, reach), others = band(corner, on, reach);
+        float own_pixel, pixel;
+        const float mine = band(corner, -to, reach, own_pixel), others = band(corner, on, reach, pixel);
         const float near = saturate(1.0f - far_from[k] / mine);
         if (near <= 0.0f) {
             continue;
@@ -184,9 +196,10 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         [unroll]
         for (int part = 0; part < 4 && !there; part++) {
             // (Less far where that is not seen: a thin face, the other end of it.)
-            const float far = max((1.0f - near) * others * (1.0f - 0.3f * float(part)), size * 1.2f);
+            // (And past the corner's own pixels, which may still have this face's picture.)
+            const float far = max((1.0f - near) * others * (1.0f - 0.3f * float(part)), pixel * 1.6f);
             float3 found;
-            if (seenAt(corner + on * far, max(size * 3.0f, others * 0.06f), found)) {
+            if (seenAt(corner + on * far, max(max(size, pixel) * 3.0f, others * 0.06f), found)) {
                 its = found;
                 there = true;
             }
@@ -202,7 +215,7 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         // It faces halfway between the two at the corner.
         const float3 rounded = normalize(n * (1.0f - share) + m * share);
         const float usual = lerp(pow(saturate(dot(n, half_way)), 20.0f), pow(saturate(dot(m, half_way)), 20.0f), share);
-        shine = max(shine, (pow(saturate(dot(rounded, half_way)), 20.0f) - usual) * smoothstep(0.75f, 0.5f, dot(n, m)));
+        shine = max(shine, (pow(saturate(dot(rounded, half_way)), 20.0f) - usual) * smoothstep(0.75f, 0.5f, dot(n, m)) * max(inward[k], 0.0f));
     }
     if (lost > most) {
         return as_it_is;  // (what the pixels around it have, then)

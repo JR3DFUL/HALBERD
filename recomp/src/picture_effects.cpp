@@ -61,6 +61,7 @@
 #include "halberd_shaders/EffectGlowPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectHalfMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectHalfPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectHaloPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMirrorMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMirrorPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionLayPS.hlsl.spirv.h"
@@ -71,6 +72,8 @@
 #include "halberd_shaders/EffectOcclusionLayPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectOcclusionMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectOcclusionPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectPartsMSPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectPartsPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectUpPS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceLightVS.hlsl.spirv.h"
 #if defined(_WIN32)
@@ -93,6 +96,7 @@
 #include "halberd_shaders/EffectGlowPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectHalfMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectHalfPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectHaloPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMirrorMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMirrorPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionLayPS.hlsl.dxil.h"
@@ -103,6 +107,8 @@
 #include "halberd_shaders/EffectOcclusionLayPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectOcclusionMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectOcclusionPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectPartsMSPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectPartsPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectUpPS.hlsl.dxil.h"
 #include "halberd_shaders/PathTraceLightVS.hlsl.dxil.h"
 #endif
@@ -126,6 +132,7 @@
 #include "halberd_shaders/EffectGlowPS.hlsl.metal.h"
 #include "halberd_shaders/EffectHalfMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectHalfPS.hlsl.metal.h"
+#include "halberd_shaders/EffectHaloPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMirrorMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMirrorPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionLayPS.hlsl.metal.h"
@@ -136,6 +143,8 @@
 #include "halberd_shaders/EffectOcclusionLayPS.hlsl.metal.h"
 #include "halberd_shaders/EffectOcclusionMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectOcclusionPS.hlsl.metal.h"
+#include "halberd_shaders/EffectPartsMSPS.hlsl.metal.h"
+#include "halberd_shaders/EffectPartsPS.hlsl.metal.h"
 #include "halberd_shaders/EffectUpPS.hlsl.metal.h"
 #include "halberd_shaders/PathTraceLightVS.hlsl.metal.h"
 #endif
@@ -192,7 +201,7 @@ struct Blob {
     Blob { name##BlobSPIRV, FX_DXIL(name), FX_METAL(name), sizeof(name##BlobSPIRV), FX_DXIL_SIZE(name), FX_METAL_SIZE(name) }
 
 enum Pass {
-    kOcclusion, kOcclusionLay, kBevel, kBevelLay, kMotion, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kHalf, kGlow, kMirror, kBright, kDown, kUp, kUpLay, kPassCount
+    kOcclusion, kOcclusionLay, kParts, kBevel, kBevelLay, kMotion, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kHalf, kGlow, kHalo, kMirror, kBright, kDown, kUp, kUpLay, kPassCount
 };
 
 struct Image {
@@ -221,7 +230,7 @@ struct State {
     std::unique_ptr<plume::RenderBuffer> constants;  // upload heap
     std::vector<std::unique_ptr<plume::RenderDescriptorSet>> sets;  // one for each pass of a picture
     size_t used = 0;
-    Image occlusion, bevel, copy, motion, focus, blur, half, glow, bloom[kMips];
+    Image occlusion, parts, bevel, copy, motion, focus, blur, half, glow, halo, halo_blur, bloom[kMips];
     bool half_made = false;  // of this picture
 
     // How long each effect takes, for the log.
@@ -265,6 +274,7 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
         {kOcclusion, many ? FX_BLOB(EffectOcclusionMSPS) : FX_BLOB(EffectOcclusionPS), false, plume::RenderFormat::R8_UNORM, B::ONE, B::ZERO},
         {kOcclusionLay, many ? FX_BLOB(EffectOcclusionLayMSPS) : FX_BLOB(EffectOcclusionLayPS), true, format, B::DEST_COLOR, B::ZERO},
         {kBevel, many ? FX_BLOB(EffectBevelMSPS) : FX_BLOB(EffectBevelPS), false, kColour, B::ONE, B::ZERO},
+        {kParts, many ? FX_BLOB(EffectPartsMSPS) : FX_BLOB(EffectPartsPS), false, kColour, B::ONE, B::ZERO},
         {kBevelLay, many ? FX_BLOB(EffectBevelLayMSPS) : FX_BLOB(EffectBevelLayPS), true, format, B::ONE, B::SRC_ALPHA},
         {kMotion, many ? FX_BLOB(EffectMotionMSPS) : FX_BLOB(EffectMotionPS), false, plume::RenderFormat::R16G16_FLOAT, B::ONE, B::ZERO},
         {kCopy, many ? FX_BLOB(EffectCopyMSPS) : FX_BLOB(EffectCopyPS), false, kColour, B::ONE, B::ZERO},
@@ -275,6 +285,7 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
         {kBlurLay, FX_BLOB(EffectBlurLayPS), true, format, B::SRC_ALPHA, B::INV_SRC_ALPHA},
         {kHalf, many ? FX_BLOB(EffectHalfMSPS) : FX_BLOB(EffectHalfPS), false, kColour, B::ONE, B::ZERO},
         {kGlow, many ? FX_BLOB(EffectGlowMSPS) : FX_BLOB(EffectGlowPS), false, kColour, B::ONE, B::ZERO},
+        {kHalo, FX_BLOB(EffectHaloPS), false, kColour, B::ONE, B::ZERO},
         {kMirror, many ? FX_BLOB(EffectMirrorMSPS) : FX_BLOB(EffectMirrorPS), true, format, B::SRC_ALPHA, B::INV_SRC_ALPHA},
         {kBright, many ? FX_BLOB(EffectBrightMSPS) : FX_BLOB(EffectBrightPS), false, kColour, B::ONE, B::ZERO},
         {kDown, FX_BLOB(EffectDownPS), false, kColour, B::ONE, B::ZERO},
@@ -283,7 +294,7 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
     };
     for (const Kind& k : kinds) {
         const std::unique_ptr<plume::RenderShader> pixel = shader(k.blob, "PSMain");
-        plume::RenderShader* vertex = k.pass == kMotion || k.pass == kGlow || k.pass == kMirror || k.pass == kBehind ? scene.get() : whole.get();
+        plume::RenderShader* vertex = k.pass == kMotion || k.pass == kGlow || k.pass == kParts || k.pass == kMirror || k.pass == kBehind ? scene.get() : whole.get();
         if (pixel == nullptr || vertex == nullptr) return false;
         plume::RenderGraphicsPipelineDesc desc;
         desc.pipelineLayout = s.layout.get();
@@ -410,7 +421,7 @@ public:
         if (first != nullptr) set->setTexture(3, first->texture.get(), Layout::SHADER_READ, first->view.get());
         if (second != nullptr) set->setTexture(4, second->texture.get(), Layout::SHADER_READ, second->view.get());
         set->setSampler(5, s_.sampler.get());
-        if (pass == kMotion || pass == kGlow || pass == kMirror || pass == kBehind) {
+        if (pass == kMotion || pass == kGlow || pass == kParts || pass == kMirror || pass == kBehind) {
             const RT64::WorkloadQueue& queue = *p_.queue;
             const RT64::OutputBuffers& out = queue.workloads[queue.gameFrames[queue.curFrameIndex].workloads[0]].outputBuffers;
             const plume::RenderBufferStructuredView view(16);
@@ -446,10 +457,17 @@ public:
     }
 
     // Those that give off light, half as large.
-    void draw_shining(Image& to, const halberd::pt::Frame* frame) {
+    void draw_shining(Image& to, const std::vector<halberd::pt::Shining>* list) {
         begin(kGlow, &to, nullptr, nullptr, {}, true);
         p_.list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
-        if (frame != nullptr) half_triangles(frame->shining);
+        if (list != nullptr) half_triangles(*list);
+    }
+
+    // Which material each pixel is of, for the bevel.
+    void draw_parts(Image& to, const halberd::pt::Frame* frame) {
+        begin(kParts, &to, nullptr, nullptr, {}, false);
+        p_.list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
+        if (frame != nullptr) half_triangles(frame->parts, 1.0f);
     }
 
     // Those without depth behind the rest, into the half-sized picture of
@@ -493,17 +511,19 @@ private:
         p_.list->setIndexBuffer(&p_.queue->framebufferRenderer->indexBufferView);
     }
 
-    void half_triangles(const std::vector<halberd::pt::Shining>& list) {
+    void half_triangles(const std::vector<halberd::pt::Shining>& list, float size = 0.5f) {
         if (p_.solid->empty()) return;
         const RT64::FramebufferRenderer& r = *p_.queue->framebufferRenderer;
         const RT64::InstanceDrawCall& call = r.instanceDrawCallVector[p_.solid->front()];
         if (call.type != RT64::InstanceDrawCall::Type::IndexedTriangles) return;
-        p_.list->setViewports(plume::RenderViewport(-p_.rect[0] * 0.5f, -p_.rect[1] * 0.5f, p_.width * 0.5f, p_.height * 0.5f));
+        p_.list->setViewports(size == 1.0f ? plume::RenderViewport(0.0f, 0.0f, p_.width, p_.height) : plume::RenderViewport(-p_.rect[0] * size, -p_.rect[1] * size, p_.width * size, p_.height * size));
         p_.list->setIndexBuffer(&r.indexBufferView);
         for (const halberd::pt::Shining& t : list) {
             if ((t.first + t.count) * 3 * sizeof(uint32_t) > r.indexBufferView.size) break;
             PassConstants c;
             c.size[0] = t.strength;
+            for (int k = 0; k < 3; k++) c.more[k] = float(t.color >> (8 * k) & 0xFF) / 255.0f;
+            c.more[3] = t.color != 0 ? 1.0f : 0.0f;
             c.screen[0] = call.triangles.screenScale.x, c.screen[1] = call.triangles.screenScale.y;
             c.screen[2] = call.triangles.screenOffset.x, c.screen[3] = call.triangles.screenOffset.y;
             p_.list->setGraphicsPushConstants(0, &c);
@@ -738,7 +758,9 @@ void halberd::effects::scene_drawn(const tap::Picture& p) {
         c.more[0] = a.bevel * 1.5f;
         c.more[1] = float(std::clamp(halberd::settings().edge_bevel_width, 1, 100)) * 0.16f;  // in the world (Kirby is about 30 wide)
         size_image(s, s.bevel, s.copy.width, s.copy.height, kColour);
-        paint.draw(kBevel, &s.bevel, &s.copy, nullptr, c);
+        size_image(s, s.parts, s.copy.width, s.copy.height, kColour);
+        paint.draw_parts(s.parts, halberd::pt::frame_of(p.workload).get());
+        paint.draw(kBevel, &s.bevel, &s.copy, &s.parts, c);
         paint.draw(kBevelLay, nullptr, &s.bevel, &s.copy, c);
         mark(s, p, "edge bevel");
     }
@@ -755,7 +777,7 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
     const Amounts a = amounts();
     const bool motion = a.motion > 0.0f && p.moving && !p.solid->empty();
     const std::shared_ptr<const halberd::pt::Frame> frame = halberd::pt::enabled() || a.bloom + a.field > 0.0f ? halberd::pt::frame_of(p.workload) : nullptr;
-    const bool field = a.field > 0.0f && looked_at(p).distance > 0.0f;
+    const bool field = a.field > 0.0f && frame != nullptr && looked_at(p).distance > 0.0f;
     const bool mirrors = halberd::pt::enabled() && frame != nullptr && !frame->mirrors.empty() && !p.solid->empty();
     if ((!motion && !mirrors && !field && a.bloom <= 0.0f) || !ready(p)) return;
     State& s = *g_state;
@@ -794,7 +816,15 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
     }
     if (a.bloom > 0.0f && s.half_made) {
         size_image(s, s.glow, width / 2, height / 2, kColour);
-        paint.draw_shining(s.glow, frame.get());
+        paint.draw_shining(s.glow, frame != nullptr ? &frame->shining : nullptr);
+        // What has a halo is left out of it as blurred as the picture has it there.
+        const bool blurred = field && std::any_of(frame->shining.begin(), frame->shining.end(), [](const halberd::pt::Shining& t) { return t.strength < 0.0f; });
+        if (blurred) {
+            size_image(s, s.halo, width / 2, height / 2, kColour);
+            size_image(s, s.halo_blur, width / 2, height / 2, kColour);
+            paint.draw(kHalo, &s.halo, &s.glow, &s.focus, {});
+            paint.draw(kBlur, &s.halo_blur, &s.halo, nullptr, {});
+        }
         int mips = 0;
         uint32_t mw = width, mh = height;
         while (mips < kMips && std::min(mw, mh) >= 8) {
@@ -808,8 +838,8 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
         for (int i = mips - 1; i > 0; i--) paint.draw(kUp, &s.bloom[i - 1], &s.bloom[i], nullptr, c);
         c.screen[0] = p.rect[0], c.screen[1] = p.rect[1];
         c.screen[2] = a.bloom * 4.0f / ((1.0f - std::pow(0.85f, float(mips))) / 0.15f);
-        c.screen[3] = 0.9f;
-        paint.draw(kUpLay, nullptr, &s.bloom[0], &s.glow, c);
+        c.screen[3] = blurred ? -0.9f : 0.9f;
+        paint.draw(kUpLay, nullptr, &s.bloom[0], blurred ? &s.halo_blur : &s.glow, c);
         mark(s, p, "bloom");
     }
     paint.set_color(false);

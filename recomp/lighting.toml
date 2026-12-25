@@ -237,6 +237,19 @@ shine = 0.35
 name = "Yellow metal (2-4)"
 shine = 0.35
 
+# (An enemy's ice, as it blows it around itself.)
+[texture.c32e5873b4ea603e]
+name = "Ice around an enemy, small"
+lamp = 1.2
+color = "#4090ff"
+halo = 6.0
+
+[texture.fcd84854f10f1b53]
+name = "Ice around an enemy"
+lamp = 1.2
+color = "#4090ff"
+halo = 6.0
+
 # Models.
 
 [model.100cb]
@@ -246,6 +259,16 @@ halo = 6.0
 
 [model.100d2]
 name = "Blue star"
+light = 0.35
+halo = 6.0
+
+[model.100d4]
+name = "Power's star"
+light = 0.35
+halo = 6.0
+
+[model.100d5]
+name = "Star of two powers"
 light = 0.35
 halo = 6.0
 

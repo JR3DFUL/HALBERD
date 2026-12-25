@@ -103,6 +103,7 @@ These keys work only in a `[level]` section:
 | `bend` | 0 to 1 | How much is visible through the surface, moved out of place |
 | `waves` | 0 to 4 | Movement of the surface. HALBERD's water has 1. |
 | `crystal` | `true`, `false` | Each face moves what is behind it in a different direction. |
+| `halo` | 0 to 20 | Bloom around the parts of an object with this texture, in `color`. Works only together with `light` or `lamp`. |
 
 ## Keys of model
 

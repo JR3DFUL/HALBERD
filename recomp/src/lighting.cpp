@@ -181,6 +181,7 @@ private:
             else if (name == "bend") number(node, 0.0f, 1.0f, to.bend);
             else if (name == "waves") number(node, 0.0f, 4.0f, to.waves);
             else if (name == "crystal") yes(node, to.crystal);
+            else if (name == "halo") number(node, 0.0f, 20.0f, to.halo);
             else if (name == "color") color(node, to.color);
             else if (name != "name") wrong(node, "\"" + std::string(name) + "\" is not known");
         }
