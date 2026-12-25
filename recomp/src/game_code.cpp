@@ -519,9 +519,9 @@ struct Seen {
         constexpr float kJump = 80.0f;  // in a frame (Kirby is about 30 wide)
         static uint32_t last = 0;
         if (number != 0 && frame == of && what == is) return number;
-        float far = 0.0f;
-        for (int k = 0; k < 3; k++) far = std::max(far, std::fabs(here[k] - at[k]));
-        if (number == 0 || what != is || of - frame > 1 || !(far <= kJump)) number = ++last;
+        float away = 0.0f;
+        for (int k = 0; k < 3; k++) away = std::max(away, std::fabs(here[k] - at[k]));
+        if (number == 0 || what != is || of - frame > 1 || !(away <= kJump)) number = ++last;
         what = is, frame = of;
         std::copy_n(here, 3, at);
         return number;

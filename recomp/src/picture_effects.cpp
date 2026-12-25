@@ -628,8 +628,8 @@ struct Focus {
     float distance = 0.0f, nearest = 0.0f, farthest = 0.0f, sharp = 0.0f;
     float strength = 0.0f;
     bool planet = false;  // a planet, with all that is around it
-    // Whether something from `near` to `far` is sharp, all of it (outOfFocus, EffectCommon.hlsli).
-    bool all_sharp(float near, float far) const { return nearest - near < near * sharp && far - farthest < far * sharp; }
+    // Whether something from `from` to `to` is sharp, all of it (outOfFocus, EffectCommon.hlsli).
+    bool all_sharp(float from, float to) const { return nearest - from < from * sharp && to - farthest < to * sharp; }
 };
 Focus g_focus;  // of the picture being drawn
 
