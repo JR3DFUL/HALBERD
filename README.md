@@ -64,6 +64,7 @@ D-pad or left stick, A, X and Start. Esc, or Back on a controller, opens the men
   screen filters (CRT, LCD, ScaleFX, xBRZ) from RetroArch slang presets. **Filters Folder**
   in Esc > Display opens them; add your own to its `texture` and `screen` folders.
 - **Effects:** ambient occlusion, bloom, depth of field, and motion blur.
+- **Edge Bevel and Mesh Blend (experimental):** soft edges, and objects that blend into the surface they touch.
 - **Path tracing (experimental):** sun and sky shadows, bounced light, light from stars, flames, lava and
   lamps, and reflections on water, ice and crystals, on any GPU.
 - **Japanese version:** its title, text, HUD and rice ball in the USA game, from your own
