@@ -43,6 +43,7 @@ struct Look {
 struct Level {
     std::array<std::optional<float>, 6> look;  // over the general one, in Look's order
     std::optional<bool> clouds, gems, sea, snow, walls;
+    std::optional<float> one_color;            // how much of the light has the sky's colour alone; unset: as dark places are found to
     std::optional<float> color_light;          // that what has a strong colour in its textures gives off
     std::optional<std::array<float, 3>> sky_color, sun_color;
 };

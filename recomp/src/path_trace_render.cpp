@@ -616,7 +616,7 @@ void aim_sun(Scene& s, SunAim& aim) {
     }
     std::memcpy(s.sun_color, aim.sun_color, sizeof(s.sun_color));
     std::memcpy(s.sky_color, aim.sky_color, sizeof(s.sky_color));
-    s.walled = walled_in(s.sky_color);
+    s.walled = f.one_color >= 0.0f ? f.one_color : walled_in(s.sky_color);
     turned(aim.turn, s.sun);
     s.sun_reach = std::exp2(aim.set ? aim.reach : kFarthest);
     s.fill = aim.fill;

@@ -150,6 +150,7 @@ struct Frame {
     float sun_dir[3] = {0.3f, 0.8f, 0.5f};  // world space, toward the sun, unit
     float sun_color[3] = {1.0f, 0.95f, 0.85f};   // the hue of the game's own light (its directional light)
     float sky_color[3] = {0.5f, 0.5f, 0.5f};   // the hue of the backdrop (2D drawn behind the scene), gamma
+    float one_color = -1.0f;                     // how much of the light has the sky's colour alone, under 0: to be found out
     bool snow = false;                           // white ground is snow
     lighting::Look look;
     bool sky_found = false;                      // sky_color is the backdrop's (else the default)

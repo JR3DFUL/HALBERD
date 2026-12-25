@@ -88,6 +88,7 @@ These keys work only in a `[level]` section:
 | `gems` | `true`, `false` | Bright rocks without a texture are gems. |
 | `sea` | `true`, `false` | Flat blue surfaces without a texture are water. |
 | `snow` | `true`, `false` | White ground is snow. |
+| `one_color` | 0 to 1 | How much of the light has only the color of the sky. Without it, HALBERD finds dark places of one color, such as Dark Star. |
 | `color_light` | 0 to 20 | Light that the strong colors in the textures of the level give off. Gray parts of a texture do not. |
 | `walls` | `true`, `false` | The background is the walls of the room, and lights shine on it. |
 

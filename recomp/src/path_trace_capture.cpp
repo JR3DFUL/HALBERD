@@ -2145,6 +2145,7 @@ void Capturer::find_place() {
         if (l.gems) place_.gems = l.gems;
         if (l.snow) place_.snow = l.snow;
         if (l.walls) place_.walls = l.walls;
+        if (l.one_color) place_.one_color = l.one_color;
         if (l.color_light) place_.color_light = l.color_light;
         if (l.sky_color) place_.sky_color = l.sky_color;
         if (l.sun_color) place_.sun_color = l.sun_color;
@@ -2165,6 +2166,7 @@ void Capturer::finish() {
     clouds_ = place_.clouds.value_or(false);
     sea_ = place_.sea.value_or(false);
     f.snow = place_.snow.value_or(false);
+    f.one_color = place_.one_color.value_or(-1.0f);
     float* const look[6] = {&f.look.sun, &f.look.sky, &f.look.bounce, &f.look.bounce_color, &f.look.highlights, &f.look.shade_color};
     for (size_t k = 0; k < 6; k++) *look[k] = place_.look[k].value_or(1.0f);
     if (state != 15) find_dome(f);  // (not in a level: a cutscene)
