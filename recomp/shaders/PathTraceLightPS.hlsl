@@ -108,7 +108,7 @@ struct Found {
     float3 sum;
     float3 undo;
     float4 glow;
-    float colours;
+    float colours, fits, shares;
     float weight;
     float4 around;
     float3 way;
@@ -149,7 +149,13 @@ void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, fl
     r.undo += own.rgb * w;
     float colours;
     r.glow += unpackGlow(asuint(own.w), colours) * w;
-    r.colours += colours * w;
+    // (What another surface has is no use here, not even for want of its own: at
+    // a character's edge, the floor behind it glows, not the character. So it is
+    // looked at more closely, too: feet are next to the floor.)
+    const float exact = fit * exp(-out1 * out1 * 150.0f);
+    r.colours += colours * share * exact;
+    r.fits += share * exact;
+    r.shares += share;
     r.weight += w;
     r.around += traced(which, count * 4u + i) * w;
     if (fit * share > r.best) {
@@ -180,7 +186,7 @@ Light lightOf(uint which, float3 p, float3 n) {
         r.sum = 0.0f;
         r.undo = 0.0f;
         r.glow = 0.0f;
-        r.colours = 0.0f;
+        r.colours = r.fits = r.shares = 0.0f;
         r.weight = 0.0f;
         r.around = 0.0f;
         r.way = 0.0f;
@@ -213,7 +219,7 @@ Light lightOf(uint which, float3 p, float3 n) {
     l.all = (r.weight > 0.0f) ? r.sum / r.weight : 1.0f;
     l.undo = (r.weight > 0.0f) ? r.undo / r.weight : 1.0f;
     l.glow = (r.weight > 0.0f) ? r.glow / r.weight : 0.0f;
-    l.colours = (r.weight > 0.0f) ? r.colours / r.weight : 0.0f;
+    l.colours = r.colours / max(r.fits, 1e-6f) * smoothstep(0.05f, 0.3f, r.fits / max(r.shares, 1e-6f));
     l.around = (r.weight > 0.0f) ? r.around / r.weight : 0.0f;
     return l;
 }
