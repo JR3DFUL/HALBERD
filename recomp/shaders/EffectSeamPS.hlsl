@@ -1,78 +1,60 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: mesh blend, first: the lines where a piece goes into another one
-// (a block into the ground, an arm into its body). There: which way the other
-// one is, one pixel on (zw); xy is how far the line is, 0 so far (EffectNearestPS).
+// halberd-recomp: edge bevel or mesh blend (more.x: 1 or 0), first, at half the size:
+// the lines where two faces meet at a corner, or a piece goes into another one
+// (a block into the ground, an arm into its body). How much of a line it is
+// comes and goes little by little as the camera moves.
 
 #include "EffectCommon.hlsli"
 #include "EffectFaces.hlsli"
 
-// Two pieces of the level, or two limbs of one thing (EffectBlendPS: of one
-// colour). Nothing goes over into the ground it stands on.
-bool pair(float3 a, float3 b) {
-    if (a.r == 0.0f || b.r == 0.0f || a.g != b.g) {
-        return false;
+float line_between(int2 c, float4 one, int2 q, float4 two, bool bevel) {
+    if (one.r == 0.0f || two.r == 0.0f || all(one.rgb == two.rgb) || (bevel && min(one.r, two.r) < 0.0f)) {
+        return 0.0f;
     }
-    return (a.g > 0.0f) ? (a.b != b.b) : any(a != b);
-}
-
-// Which way the surface at a pixel faces, seen a few pixels away from the line:
-// right at it the depth of either surface goes on in the other. False where the
-// piece is too thin to tell, or not flat.
-bool away(int2 c, int2 way, float3 part, float3 eye, out float3 n) {
-    n = 0.0f;
-    [loop]
-    for (int far = 5; far > 2; far--) {
-        const int2 q = c + way * far;
-        const float d = depthAt(q);
-        if (d < 1.0f && all(gFirst.Load(int3(q, 0)).rgb == part)) {
-            float3 o;
-            float size, bent;
-            n = facing(q, d, eye, o, size, bent);
-            if (bent < 0.3f) {
-                return true;
-            }
-        }
+    const bool same = one.r == two.r && one.g == two.g;
+    // Nothing goes over into the ground it stands on, only a limb into its own body.
+    if (!bevel && ((max(one.g, two.g) >= 4096.0f) ? (floor(one.g / 4096.0f) != floor(two.g / 4096.0f) || one.g == two.g) : same)) {
+        return 0.0f;
     }
-    return false;
+    const Face a = faceAt(gFirst, c), b = faceAt(gFirst, q);
+    const float3 v = worldAt(float2(q) + 0.5f, b.z) - worldAt(float2(c) + 0.5f, a.z);
+    const bool inward = dot(b.n - a.n, v) < 0.0f;
+    if (bevel ? (inward && !same) : !inward) {
+        return 0.0f;
+    }
+    // Where the two planes cross, on the way from the one pixel to the other: for
+    // faces that touch it is between them, for one before the other not.
+    const float3 off = planeOf(a, c) - planeOf(b, q);
+    const float here = depthOf(off, c), there = depthOf(off, q);
+    const float at = here / ((abs(here - there) > 1e-12f) ? here - there : 1e-12f);
+    const float turn = dot(a.n, b.n);
+    float much = 1.0f - smoothstep(0.75f, 1.75f, abs(at - 0.5f));
+    much *= 1.0f - smoothstep(0.6f, 1.6f, length(v) / max(gPass.more.y, 3.0f));
+    return much * (bevel ? smoothstep(0.945f, 0.85f, turn) : smoothstep(0.98f, 0.9f, turn));
 }
 
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
-    const int2 c = int2(pos.xy);
-    const float3 part = gFirst.Load(int3(c, 0)).rgb;
-    const float depth = depthAt(c);
-    if (part.r == 0.0f || depth >= 1.0f) {
-        return 0.0f;
+    const int2 m = middle(int2(pos.xy));
+    float4 v[9];
+    [unroll]
+    for (int k = 0; k < 9; k++) {
+        v[k] = gFirst.Load(int3(m + int2(k % 3, k / 3), 0));
     }
-    const float3 eye = gEffect.worldFromTarget[2].xyz / gEffect.worldFromTarget[2].w;
-    const int2 around[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
-    const float3 p = worldAt(float2(c) + 0.5f, depth);
-    const float size = distance(worldAt(float2(c) + float2(1.5f, 0.5f), depth), p);  // (of a pixel)
-    [loop]
+    float4 best = 0.0f;
+    [unroll]
     for (int i = 0; i < 4; i++) {
-        const int2 q = c + around[i];
-        if (any(q < int2(gEffect.rect.xy)) || any(q >= int2(gEffect.rect.zw)) || !pair(part, gFirst.Load(int3(q, 0)).rgb)) {
-            continue;
+        const int2 d = int2(i & 1, i >> 1);
+        const int at = d.y * 3 + d.x;
+        const float right = line_between(m + d, v[at], m + d + int2(1, 0), v[at + 1], gPass.more.x > 0.0f);
+        if (right > best.w) {
+            best = float4(float2(d), 1.0f, right);
         }
-        const float qd = depthAt(q);
-        if (qd >= 1.0f) {
-            continue;
-        }
-        const float3 v = worldAt(float2(q) + 0.5f, qd) - p;
-        const float close = max(gPass.more.y * 0.2f, size * 4.0f);
-        if (length(v) > close * 6.0f) {
-            continue;
-        }
-        float3 n, m;
-        if (!away(c, -around[i], part, eye, n) || !away(q, around[i], gFirst.Load(int3(q, 0)).rgb, eye, m)) {
-            continue;
-        }
-        // They touch (each is on the other's surface, however flat that is seen), and
-        // face each other: it is no edge of one before the other, and no flat pattern.
-        if (max(abs(dot(v, n)), abs(dot(v, m))) < close && dot(n, m) < 0.95f && dot(m - n, v) < 0.0f) {
-            return float4(0.0f, 0.0f, float2(around[i]));
+        const float below = line_between(m + d, v[at], m + d + int2(0, 1), v[at + 3], gPass.more.x > 0.0f);
+        if (below > best.w) {
+            best = float4(float2(d), 2.0f, below);
         }
     }
-    return 0.0f;
+    return (best.w > 0.02f) ? best : 0.0f;
 }

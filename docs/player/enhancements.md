@@ -25,7 +25,7 @@ performance than the other effects.
 
 1. Open **Display**.
 2. Turn on **All Effects**.
-3. Turn on **Path Tracing (Experimental)**.
+3. Turn on **Path Tracing** in **Experimental**.
 
 ## Add filters
 

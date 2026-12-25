@@ -1,20 +1,42 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: the surfaces in the depth: where each pixel is and which way it faces.
+// halberd-recomp: the faces of the scene, pixel by pixel, as EffectPartsPS has them
+// from the triangles themselves: exact, however steeply they are seen. For
+// the edge bevel and the mesh blend.
 
-// How the depth goes on to one side of the pixel, along its own surface:
-// depth is linear across a flat one. `bent`: how far from a line that is.
-float slope(int2 c, int2 d, float centre, inout float bent) {
-    const float a1 = depthAt(c - d), a2 = depthAt(c - d * 2), b1 = depthAt(c + d), b2 = depthAt(c + d * 2);
-    const float a = abs(2.0f * a1 - a2 - centre), b = abs(2.0f * b1 - b2 - centre);
-    const float by = (a < b) ? centre - a1 : b1 - centre;
-    bent = max(bent, min(a, b) / (abs(by) + 2e-7f));
-    return by;
+struct Face {
+    float part;   // its material, from 1 on; less than 0: the game shades it as round; 0: none
+    float piece;  // which thing it is of (0: the level) and by which matrix it is drawn, a limb's
+    float3 n;     // which way it faces
+    float z;      // its depth in the middle of the pixel
+};
+
+float packNormal(float3 n) {
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    const float2 o = (n.z >= 0.0f) ? n.xy : (1.0f - abs(n.yx)) * float2(n.x >= 0.0f ? 1.0f : -1.0f, n.y >= 0.0f ? 1.0f : -1.0f);
+    const float2 q = round(saturate(o * 0.5f + 0.5f) * 4095.0f);
+    return q.x * 4096.0f + q.y;
 }
 
-float4 mul4(float4 m[4], float4 v) {
-    return m[0] * v.x + m[1] * v.y + m[2] * v.z + m[3] * v.w;
+float3 unpackNormal(float v) {
+    const float x = floor(v / 4096.0f);
+    const float2 o = float2(x, v - x * 4096.0f) / 4095.0f * 2.0f - 1.0f;
+    float3 n = float3(o, 1.0f - abs(o.x) - abs(o.y));
+    const float t = saturate(-n.z);
+    n.x += (n.x >= 0.0f) ? -t : t;
+    n.y += (n.y >= 0.0f) ? -t : t;
+    return normalize(n);
+}
+
+Face faceAt(Texture2D<float4> parts, int2 c) {
+    const float4 v = parts.Load(int3(c, 0));
+    Face f;
+    f.part = v.r;
+    f.piece = v.g;
+    f.n = unpackNormal(v.b);
+    f.z = v.a;
+    return f;
 }
 
 float3 worldAt(float2 at, float depth) {
@@ -22,14 +44,41 @@ float3 worldAt(float2 at, float depth) {
     return h.xyz / h.w;
 }
 
-// Where the surface at a pixel is, and which way it faces; `bent`: that it is not flat there.
-float3 facing(int2 c, float depth, float3 eye, out float3 p, out float size, out float bent) {
-    bent = 0.0f;
-    const float2 at = float2(c) + 0.5f;
-    p = worldAt(at, depth);
-    const float3 across = worldAt(at + float2(1.0f, 0.0f), depth + slope(c, int2(1, 0), depth, bent)) - p;
-    const float3 down = worldAt(at + float2(0.0f, 1.0f), depth + slope(c, int2(0, 1), depth, bent)) - p;
-    size = min(length(across), length(down));
-    const float3 n = normalize(cross(across, down));
-    return (dot(n, eye - p) < 0.0f) ? -n : n;
+float2 onScreen(float3 place) {
+    const float4 h = gEffect.clipFromWorld[0] * place.x + gEffect.clipFromWorld[1] * place.y + gEffect.clipFromWorld[2] * place.z + gEffect.clipFromWorld[3];
+    const float w = max(h.w, 1e-3f);
+    return float2(gEffect.fromClip[0].x + gEffect.fromClip[0].y * h.x / w, gEffect.fromClip[0].z + gEffect.fromClip[0].w * h.y / w);
+}
+
+// The depth of a face's plane all over the picture: x * at.x + y * at.y + z.
+float3 planeOf(Face f, int2 c) {
+    const float3 p = worldAt(float2(c) + 0.5f, f.z);
+    const float4 w = float4(f.n, -dot(f.n, p));
+    const float down = dot(w, gEffect.worldFromTarget[2]);
+    const float2 way = -float2(dot(w, gEffect.worldFromTarget[0]), dot(w, gEffect.worldFromTarget[1])) / ((abs(down) > 1e-12f) ? down : 1e-12f);
+    return float3(way, f.z - dot(way, float2(c) + 0.5f));
+}
+
+float depthOf(float3 plane, int2 c) {
+    return dot(plane, float3(float2(c) + 0.5f, 1.0f));
+}
+
+// Whether two pixels are of one surface. The bevel goes by face; a limb is
+// one surface whatever it is painted with.
+bool sameSurface(Face a, Face b, bool bevel) {
+    if (a.part == 0.0f || b.part == 0.0f || a.piece != b.piece) {
+        return false;
+    }
+    return (a.piece >= 4096.0f || a.part == b.part) && dot(a.n, b.n) > (bevel ? 0.96f : 0.4f);
+}
+
+// A line between two faces, as found at half the size (EffectSeamPS): xy: how far
+// the pixel before it is from the middle of the four; z: the one past it is to
+// the right (1) or below (2), 0: no line; w: how much of a line it is.
+int2 middle(int2 cell) {
+    return cell * 2;
+}
+
+int2 past(float side) {
+    return (side < 1.5f) ? int2(1, 0) : int2(0, 1);
 }

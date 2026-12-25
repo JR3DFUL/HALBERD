@@ -7,8 +7,8 @@
 //     over it depth-aware (EffectOcclusion*);
 //   - mesh blend: where a piece goes into another one (a block into the ground,
 //     an arm into its body), the two go over into each other;
-//   - edge bevel: corners rounded off, from the
-//     depth too (EffectBevel);
+//   - edge bevel: corners rounded off the same way, face into face, with some
+//     light on them (EffectParts, EffectSeam, EffectNearest, EffectBlend*);
 //   - motion blur: the solid scene's triangles once more, from RT64's own
 //     vertices, with how far each went since the last picture; each thing
 //     then trails behind itself (EffectMotion*). RT64 knows the ways only
@@ -46,10 +46,6 @@
 
 #include "halberd_shaders/EffectBehindMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBehindPS.hlsl.spirv.h"
-#include "halberd_shaders/EffectBevelLayMSPS.hlsl.spirv.h"
-#include "halberd_shaders/EffectBevelLayPS.hlsl.spirv.h"
-#include "halberd_shaders/EffectBevelMSPS.hlsl.spirv.h"
-#include "halberd_shaders/EffectBevelPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBlendLayPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBlendMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBlendPS.hlsl.spirv.h"
@@ -80,17 +76,12 @@
 #include "halberd_shaders/EffectNearestPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectPartsMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectPartsPS.hlsl.spirv.h"
-#include "halberd_shaders/EffectSeamMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectSeamPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectUpPS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceLightVS.hlsl.spirv.h"
 #if defined(_WIN32)
 #include "halberd_shaders/EffectBehindMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBehindPS.hlsl.dxil.h"
-#include "halberd_shaders/EffectBevelLayMSPS.hlsl.dxil.h"
-#include "halberd_shaders/EffectBevelLayPS.hlsl.dxil.h"
-#include "halberd_shaders/EffectBevelMSPS.hlsl.dxil.h"
-#include "halberd_shaders/EffectBevelPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBlendLayPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBlendMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBlendPS.hlsl.dxil.h"
@@ -121,7 +112,6 @@
 #include "halberd_shaders/EffectNearestPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectPartsMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectPartsPS.hlsl.dxil.h"
-#include "halberd_shaders/EffectSeamMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectSeamPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectUpPS.hlsl.dxil.h"
 #include "halberd_shaders/PathTraceLightVS.hlsl.dxil.h"
@@ -129,10 +119,6 @@
 #if defined(__APPLE__)
 #include "halberd_shaders/EffectBehindMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBehindPS.hlsl.metal.h"
-#include "halberd_shaders/EffectBevelLayMSPS.hlsl.metal.h"
-#include "halberd_shaders/EffectBevelLayPS.hlsl.metal.h"
-#include "halberd_shaders/EffectBevelMSPS.hlsl.metal.h"
-#include "halberd_shaders/EffectBevelPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBlendLayPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBlendMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBlendPS.hlsl.metal.h"
@@ -163,7 +149,6 @@
 #include "halberd_shaders/EffectNearestPS.hlsl.metal.h"
 #include "halberd_shaders/EffectPartsMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectPartsPS.hlsl.metal.h"
-#include "halberd_shaders/EffectSeamMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectSeamPS.hlsl.metal.h"
 #include "halberd_shaders/EffectUpPS.hlsl.metal.h"
 #include "halberd_shaders/PathTraceLightVS.hlsl.metal.h"
@@ -221,7 +206,7 @@ struct Blob {
     Blob { name##BlobSPIRV, FX_DXIL(name), FX_METAL(name), sizeof(name##BlobSPIRV), FX_DXIL_SIZE(name), FX_METAL_SIZE(name) }
 
 enum Pass {
-    kOcclusion, kOcclusionLay, kParts, kSeam, kNearest, kBlend, kBlendLay, kBevel, kBevelLay, kMotion, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kHalf, kGlow, kHalo, kMirror, kBright, kDown, kUp, kUpLay, kPassCount
+    kOcclusion, kOcclusionLay, kParts, kSeam, kNearest, kBlend, kBlendLay, kMotion, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kHalf, kGlow, kHalo, kMirror, kBright, kDown, kUp, kUpLay, kPassCount
 };
 
 struct Image {
@@ -250,7 +235,7 @@ struct State {
     std::unique_ptr<plume::RenderBuffer> constants;  // upload heap
     std::vector<std::unique_ptr<plume::RenderDescriptorSet>> sets;  // one for each pass of a picture
     size_t used = 0;
-    Image occlusion, parts, seam[2], blend, bevel, copy, motion, focus, blur, half, glow, halo, halo_blur, bloom[kMips];
+    Image occlusion, parts, seam[2], blend, copy, motion, focus, blur, half, glow, halo, halo_blur, bloom[kMips];
     bool half_made = false;  // of this picture
 
     // How long each effect takes, for the log.
@@ -269,6 +254,7 @@ State* g_state = nullptr;
 bool g_failed = false;
 
 constexpr plume::RenderFormat kColour = plume::RenderFormat::R16G16B16A16_FLOAT;
+constexpr plume::RenderFormat kFaces = plume::RenderFormat::R32G32B32A32_FLOAT;  // (a depth, whole numbers)
 
 bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMultisampling& samples) {
     if (s.passes[0] != nullptr && s.format == format && s.samples == samples.sampleCount) return true;
@@ -293,13 +279,11 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
     const Kind kinds[] = {
         {kOcclusion, many ? FX_BLOB(EffectOcclusionMSPS) : FX_BLOB(EffectOcclusionPS), false, plume::RenderFormat::R8_UNORM, B::ONE, B::ZERO},
         {kOcclusionLay, many ? FX_BLOB(EffectOcclusionLayMSPS) : FX_BLOB(EffectOcclusionLayPS), true, format, B::DEST_COLOR, B::ZERO},
-        {kBevel, many ? FX_BLOB(EffectBevelMSPS) : FX_BLOB(EffectBevelPS), false, kColour, B::ONE, B::ZERO},
-        {kParts, many ? FX_BLOB(EffectPartsMSPS) : FX_BLOB(EffectPartsPS), false, kColour, B::ONE, B::ZERO},
-        {kSeam, many ? FX_BLOB(EffectSeamMSPS) : FX_BLOB(EffectSeamPS), false, kColour, B::ONE, B::ZERO},
+        {kParts, many ? FX_BLOB(EffectPartsMSPS) : FX_BLOB(EffectPartsPS), false, kFaces, B::ONE, B::ZERO},
+        {kSeam, FX_BLOB(EffectSeamPS), false, kColour, B::ONE, B::ZERO},
         {kNearest, FX_BLOB(EffectNearestPS), false, kColour, B::ONE, B::ZERO},
         {kBlend, many ? FX_BLOB(EffectBlendMSPS) : FX_BLOB(EffectBlendPS), false, kColour, B::ONE, B::ZERO},
         {kBlendLay, FX_BLOB(EffectBlendLayPS), true, format, B::SRC_ALPHA, B::INV_SRC_ALPHA},
-        {kBevelLay, many ? FX_BLOB(EffectBevelLayMSPS) : FX_BLOB(EffectBevelLayPS), true, format, B::ONE, B::SRC_ALPHA},
         {kMotion, many ? FX_BLOB(EffectMotionMSPS) : FX_BLOB(EffectMotionPS), false, plume::RenderFormat::R16G16_FLOAT, B::ONE, B::ZERO},
         {kCopy, many ? FX_BLOB(EffectCopyMSPS) : FX_BLOB(EffectCopyPS), false, kColour, B::ONE, B::ZERO},
         {kMotionLay, FX_BLOB(EffectMotionLayPS), true, format, B::ONE, B::ZERO},
@@ -330,7 +314,7 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
             desc.multisampling = samples;
             desc.depthTargetFormat = RT64::RenderTarget::depthBufferFormat();
             desc.depthEnabled = true;
-            desc.depthFunction = k.pass == kOcclusionLay || k.pass == kBevelLay || k.pass == kBlendLay ? plume::RenderComparisonFunction::GREATER : plume::RenderComparisonFunction::ALWAYS;
+            desc.depthFunction = k.pass == kOcclusionLay || k.pass == kBlendLay ? plume::RenderComparisonFunction::GREATER : plume::RenderComparisonFunction::ALWAYS;
         }
         plume::RenderBlendDesc& blend = desc.renderTargetBlend[0];
         blend.blendEnabled = k.onto || k.dst != B::ZERO;
@@ -777,36 +761,38 @@ void halberd::effects::scene_drawn(const tap::Picture& p) {
         mark(s, p, "ambient occlusion");
     }
     if (a.bevel + a.blend > 0.0f) {
-        size_image(s, s.parts, uint32_t(std::ceil(p.width)), uint32_t(std::ceil(p.height)), kColour);
+        const uint32_t w = uint32_t(std::ceil(p.width)), h = uint32_t(std::ceil(p.height));
+        size_image(s, s.parts, w, h, kFaces);
+        for (Image& i : s.seam) size_image(s, i, (w + 1) / 2, (h + 1) / 2, kColour);
+        size_image(s, s.blend, w, h, kColour);
         paint.draw_parts(s.parts, halberd::pt::frame_of(p.workload).get());
-    }
-    if (a.blend > 0.0f) {
-        PassConstants c;
-        c.more[1] = float(std::clamp(halberd::settings().mesh_blend_width, 1, 100)) * 0.15f;  // in the world (Kirby is about 30 wide)
-        for (Image& i : s.seam) size_image(s, i, s.parts.width, s.parts.height, kColour);
-        size_image(s, s.blend, s.parts.width, s.parts.height, kColour);
-        paint.draw(kSeam, &s.seam[0], &s.parts, nullptr, c);
-        int now = 0;
-        // (As far as a tenth of the picture's height.)
-        for (int step = 1 << int(std::log2(std::max(p.rect[3] - p.rect[1], 20.0f) * 0.05f)); step > 0; step /= 2, now ^= 1) {
-            c.more[0] = float(step);
-            paint.draw(kNearest, &s.seam[now ^ 1], &s.seam[now], &s.parts, c);
+        // How many pixels wide something of the world is as far off as what is looked at.
+        const float* m = p.clip_from_world;
+        const float up = std::sqrt(m[1] * m[1] + m[5] * m[5] + m[9] * m[9]), tall = p.rect[3] - p.rect[1], at = looked_at(p).distance;
+        const float pixels = at > 0.0f ? up * tall * 0.5f / at : tall / 200.0f;
+        // `reach`: how wide to either side, in the world (Kirby is about 30 wide).
+        const auto lines = [&](bool bevel, float amount, float reach) {
+            PassConstants c;
+            c.more[0] = bevel ? 1.0f : 0.0f, c.more[1] = reach, c.more[3] = amount;
+            paint.draw(kSeam, &s.seam[0], &s.parts, nullptr, c);
+            int now = 0;
+            // As wide as it is three times nearer than that, but no more than a sixth of the picture.
+            c.screen[0] = std::clamp(reach * pixels * 3.0f, 8.0f, std::max(tall / 6.0f, 8.0f));
+            for (int step = 1 << int(std::log2(c.screen[0] * 0.5f)); step > 0; step /= 2, now ^= 1) {
+                c.more[2] = float(step);
+                paint.draw(kNearest, &s.seam[now ^ 1], &s.seam[now], &s.parts, c);
+            }
+            paint.draw(kBlend, &s.blend, &s.seam[now], &s.parts, c, true);
+            paint.draw(kBlendLay, nullptr, &s.blend, &s.parts, c);
+        };
+        if (a.blend > 0.0f) {
+            lines(false, a.blend, float(std::clamp(halberd::settings().mesh_blend_width, 1, 100)) * 0.15f);
+            mark(s, p, "mesh blend");
         }
-        c.more[0] = a.blend;
-        paint.draw(kBlend, &s.blend, &s.seam[now], &s.parts, c, true);
-        paint.draw(kBlendLay, nullptr, &s.blend, nullptr, c);
-        mark(s, p, "mesh blend");
-    }
-    if (a.bevel > 0.0f) {
-        size_image(s, s.copy, uint32_t(std::ceil(p.width)), uint32_t(std::ceil(p.height)), kColour);
-        paint.draw(kCopy, &s.copy, nullptr, nullptr, {}, true);
-        PassConstants c;
-        c.more[0] = a.bevel * 1.5f;
-        c.more[1] = float(std::clamp(halberd::settings().edge_bevel_width, 1, 100)) * 0.16f;  // in the world (Kirby is about 30 wide)
-        size_image(s, s.bevel, s.copy.width, s.copy.height, kColour);
-        paint.draw(kBevel, &s.bevel, &s.copy, &s.parts, c);
-        paint.draw(kBevelLay, nullptr, &s.bevel, &s.copy, c);
-        mark(s, p, "edge bevel");
+        if (a.bevel > 0.0f) {
+            lines(true, a.bevel * 1.5f, float(std::clamp(halberd::settings().edge_bevel_width, 1, 100)) * 0.12f);
+            mark(s, p, "edge bevel");
+        }
     }
     if (a.bloom > 0.0f) {
         size_image(s, s.half, width, height, kColour);

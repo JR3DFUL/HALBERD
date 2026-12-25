@@ -149,14 +149,14 @@ bloom_threshold = 72
 depth_of_field_on = true
 depth_of_field = 50
 edge_bevel_on = false
-edge_bevel = 65
+edge_bevel = 50
 # How wide the bevel is.
-edge_bevel_width = 40
+edge_bevel_width = 25
 # Where a piece goes into another one (a block into the ground), the two
 # blend into each other, and how wide that is.
 mesh_blend_on = false
 mesh_blend = 100
-mesh_blend_width = 40
+mesh_blend_width = 25
 motion_blur_on = true
 motion_blur = 10
 

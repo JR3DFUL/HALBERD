@@ -869,41 +869,47 @@ void texture_rows(halberd::Settings& s) {
 
 void sub_row(const char* label, bool on = true, int depth = 1);
 
+// An effect: its switch, then how strong it is.
+void effect_row(const char* name, halberd::Effect& e, bool all) {
+    sub_row(name, all && e.on);
+    ImGui::PushID(name);
+    tick_box("##on", &e.on);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::BeginDisabled(!e.on);
+    ImGui::SliderInt("##amount", &e.amount, 1, 100, "%d%%");
+    ImGui::EndDisabled();
+    ImGui::PopID();
+}
+
 void effect_rows(halberd::Settings& s) {
     row("All Effects");
     tick_box("##effects", &s.effects);
     ImGui::BeginDisabled(!s.effects);
-    // Its switch, then how strong it is.
-    const auto effect = [&](const char* name, halberd::Effect& e) {
-        sub_row(name, s.effects && e.on);
-        ImGui::PushID(name);
-        tick_box("##on", &e.on);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        ImGui::BeginDisabled(!e.on);
-        ImGui::SliderInt("##amount", &e.amount, 1, 100, "%d%%");
-        ImGui::EndDisabled();
-        ImGui::PopID();
-    };
-    effect("Ambient Occlusion", s.ambient_occlusion);
-    effect("Bloom", s.bloom);
+    effect_row("Ambient Occlusion", s.ambient_occlusion, s.effects);
+    effect_row("Bloom", s.bloom, s.effects);
     sub_row("Bloom Threshold", s.effects && s.bloom.on, 2);
     ImGui::BeginDisabled(!s.bloom.on);
     ImGui::SliderInt("##threshold", &s.bloom_threshold, 0, 100, "%d%%");
     ImGui::EndDisabled();
-    effect("Depth of Field", s.depth_of_field);
-    effect("Edge Bevel (Experimental)", s.edge_bevel);
+    effect_row("Depth of Field", s.depth_of_field, s.effects);
+    effect_row("Motion Blur", s.motion_blur, s.effects);
+    ImGui::EndDisabled();
+}
+
+void experimental_rows(halberd::Settings& s) {
+    ImGui::BeginDisabled(!s.effects);
+    effect_row("Edge Bevel", s.edge_bevel, s.effects);
     sub_row("Bevel Width", s.effects && s.edge_bevel.on, 2);
     ImGui::BeginDisabled(!s.edge_bevel.on);
     ImGui::SliderInt("##bevelwidth", &s.edge_bevel_width, 1, 100, "%d%%");
     ImGui::EndDisabled();
-    effect("Mesh Blend (Experimental)", s.mesh_blend);
+    effect_row("Mesh Blend", s.mesh_blend, s.effects);
     sub_row("Blend Width", s.effects && s.mesh_blend.on, 2);
     ImGui::BeginDisabled(!s.mesh_blend.on);
     ImGui::SliderInt("##blendwidth", &s.mesh_blend_width, 1, 100, "%d%%");
     ImGui::EndDisabled();
-    effect("Motion Blur", s.motion_blur);
-    sub_row("Path Tracing (Experimental)", s.effects && s.path_tracing);
+    sub_row("Path Tracing", s.effects && s.path_tracing);
     tick_box("##rt", &s.path_tracing);
     ImGui::EndDisabled();
 }
@@ -947,6 +953,10 @@ void page_display(halberd::Settings& s) {
     section("Effects");
     if (Rows rows{"##effects"}) {
         effect_rows(s);
+    }
+    section("Experimental");
+    if (Rows rows{"##experimental"}) {
+        experimental_rows(s);
     }
     section("Advanced");
     std::string info;
