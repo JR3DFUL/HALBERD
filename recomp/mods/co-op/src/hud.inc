@@ -499,7 +499,18 @@ void draw_long_hud(uint8_t* rdram, const recomp_context* ctx, const HudPlayers& 
 void draw_split_hud(uint8_t* rdram, const recomp_context* ctx) {
     g_long_hud = 0;
     if (g_hud_picture == nullptr) return;
-    const HudPlayers h = hud_players(rdram);
+    HudPlayers h = hud_players(rdram);
+    // Side by Side: one who is down or between two rooms keeps the part, with
+    // the health it was last seen with, until it drops out.
+    static HudPlayers last;
+    for (int p = 0; g_options.side_by_side && p < kPlayers; p++) {
+        if (h.present[p]) {
+            last.hp[p] = h.hp[p], last.power[p] = h.power[p];
+        } else if ((g.played >> p & 1) != 0) {
+            h.present[p] = true, h.count++;
+            h.hp[p] = last.hp[p], h.power[p] = last.hp[p] > 0 ? last.power[p] : 0;
+        }
+    }
     if (h.count < 2) {
         if (g.hud_split != 0) restore_hud(rdram, ctx);
         return;

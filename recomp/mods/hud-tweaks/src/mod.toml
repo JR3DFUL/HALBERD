@@ -58,7 +58,7 @@ id = "span"
 name = "Span Width"
 description = "Fills the picture's width with the HUD's edges, and keeps the HUD's shape in widescreen."
 type = "Bool"
-default = false
+default = true
 
 [[manifest.config_options]]
 id = "crystal_tracker"

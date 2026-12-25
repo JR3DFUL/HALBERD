@@ -51,7 +51,7 @@
                 "type" : "Number"
             },
             {
-                "default" : false,
+                "default" : true,
                 "description" : "Fills the picture's width with the HUD's edges, and keeps the HUD's shape in widescreen.",
                 "id" : "span",
                 "name" : "Span Width",

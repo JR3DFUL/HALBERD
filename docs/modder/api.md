@@ -40,6 +40,7 @@ Call these only in a `HOOK_RETURN` function. They return what the game's functio
 | `u32 halberd_random(void)` | Yes | A random number |
 | `f32 halberd_widescreen_factor(void)` | Yes | The width of the picture compared to 4:3. 1 at 4:3. |
 | `f32 halberd_picture_cut(void)` | Yes | How many of the lines 10 to 230 the picture leaves out at the top, and at the bottom. 0 without Remove Black Border. |
+| `f32 halberd_picture_scale(void)` | Yes | How many lines of the picture show one line of the game: 1 at the original resolution, 6 at 1440p. |
 | `u32 halberd_hud_width(void)` | Yes | The width in pixels of the co-op HUD with HUD Layout set to Side by Side. 0 while that HUD is not used. |
 | `u16* halberd_hud_picture(void)` | Yes | The picture of that HUD: RGBA5551, 48 rows, 1024 pixels from one row to the next. |
 | `void halberd_set_full_health(s32 health)` | Yes | Sets the most health of a Kirby for co-op, 1 to 6. Does not change `gKirbyHp`. |

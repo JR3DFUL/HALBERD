@@ -1775,6 +1775,7 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
         } else {
             g.k[0].hp_seen = -1.0f, g.k[0].meal = 0.0f;
         }
+        if (g_options.side_by_side) draw_split_hud(rdram, ctx);  // (the others may be down)
         return;
     }
     die_together(rdram);

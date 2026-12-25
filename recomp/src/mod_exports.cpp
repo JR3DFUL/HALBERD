@@ -12,6 +12,7 @@
 #include "librecomp/helpers.hpp"
 #include "librecomp/mods.hpp"
 #include "librecomp/overlays.hpp"
+#include "ultramodern/ultramodern.hpp"
 
 #include "halberd.hpp"
 #include "online.hpp"
@@ -38,6 +39,10 @@ void picture_width(uint8_t*, recomp_context* ctx) {
 void picture_cut(uint8_t*, recomp_context* ctx) {
     // (border_zoom.cpp: 16/15 as large, the lines from 10 to 230 on kBorderCropRows.)
     ctx->f0.fl = halberd::settings().remove_black_border ? 110.0f - float(halberd::kBorderCropRows) / 2.0f * 15.0f / 16.0f : 0.0f;
+}
+
+void picture_scale(uint8_t*, recomp_context* ctx) {
+    ctx->f0.fl = ultramodern::get_resolution_scale();
 }
 
 void hud_width(uint8_t*, recomp_context* ctx) {
@@ -92,6 +97,7 @@ void halberd::register_mod_exports() {
     register_base_export("halberd_random", random_number);
     register_base_export("halberd_widescreen_factor", picture_width);
     register_base_export("halberd_picture_cut", picture_cut);
+    register_base_export("halberd_picture_scale", picture_scale);
     register_base_export("halberd_hud_width", hud_width);
     register_base_export("halberd_hud_picture", hud_picture);
     register_base_export("halberd_set_full_health", set_full_health);

@@ -59,20 +59,67 @@ extern u16 D_800ED510[];  // the HUD, RGBA5551
 #define OURS 0x4855
 
 static GObj* hud_object;
-static s32 paused, drawn_now, moved;  // (paused: this update and the next)
+static s32 paused, drawn_now, moved, new_hud;  // (paused: this update and the next)
 
 static void draw_hud(s32 pass);
-// The options, or how the HUD is without them (Co-Op's Side by Side is drawn
-// here with this mod off too).
-#define BOTTOM_MIDDLE 1
-static s32 shown(void) { return !halberd_mod_on() || recomp_get_config_u32("show") != 0; }
-static s32 spans(void) { return halberd_mod_on() && recomp_get_config_u32("span") != 0; }
-static u32 place(void) { return halberd_mod_on() ? recomp_get_config_u32("position") : BOTTOM_MIDDLE; }
-static f32 size_of(void) { return halberd_mod_on() ? (f32)recomp_get_config_double("size") / 100.0f : 1.0f; }
+// What of its picture is seen: columns and lines.
+#define LEFT 10
+#define RIGHT 310
+#define FIRST 2
+#define LINES 42
 
-static s32 changed(void) {
-    if (hud_object == 0 || (gGameState != IN_LEVEL && gGameState != BOSS_BATTLES)) return 0;
-    return !shown() || halberd_hud_width() != 0 || place() >= 3 || size_of() < 1.0f || (spans() && halberd_widescreen_factor() > 1.0f);
+// How the HUD is in this update, from the options; without them (this mod off)
+// it is the game's, but for Co-Op's long one, which is always drawn here.
+#define BOTTOM_MIDDLE 1
+static struct {
+    s32 changed;            // it is drawn here
+    s32 shown, span, sharp;
+    u32 position, row;      // row: its picture's, in pixels
+    const u16* picture;
+    s32 end;                // the column after its last
+    f32 fit;                // as large as there is room for: on the way there while its picture changes
+    f32 size, all, w, h, left, top;  // in the picture, whose middle is 0
+    s32 from, to;           // the lines the level is seen in: all that the HUD does not cover from side to side
+} look = {.fit = 1.0f};
+
+static void lay_out(void) {
+    const s32 on = halberd_mod_on();
+    const u32 long_one = halberd_hud_width();
+    const f32 wide = halberd_widescreen_factor(), cut = halberd_picture_cut();
+    f32 fit = 1.0f, pixel;
+    s32 over = 2;  // lines of the level behind the HUD's edge
+    look.shown = !on || recomp_get_config_u32("show") != 0;
+    look.span = !on || recomp_get_config_u32("span") != 0;
+    look.position = on ? recomp_get_config_u32("position") : BOTTOM_MIDDLE;
+    look.size = on ? (f32)recomp_get_config_double("size") / 100.0f : 1.0f;
+    look.changed = hud_object != 0 && (gGameState == IN_LEVEL || gGameState == BOSS_BATTLES) &&
+                  (long_one != 0 || (on && (!look.shown || look.position >= 3 || look.size < 1.0f || (look.span && wide > 1.0f))));
+    look.from = TOP, look.to = END;
+    if (!look.changed) {
+        look.fit = 1.0f;
+        return;
+    }
+    // Its picture: the game's, or Co-Op's long one, which keeps its shape.
+    look.picture = long_one != 0 ? halberd_hud_picture() : D_800ED510;
+    look.row = long_one != 0 ? 1024 : 320;
+    look.end = long_one != 0 ? (s32)long_one - 10 : RIGHT;
+    look.all = (RIGHT - LEFT) * (wide > 1.0f ? wide : 1.0f);
+    if (long_one != 0 && look.end - LEFT > look.all) fit = look.all / (look.end - LEFT);
+    if (new_hud || (look.fit - fit < 0.004f && fit - look.fit < 0.004f)) look.fit = fit;
+    else look.fit += (fit - look.fit) * 0.25f, over = 10;  // (a frame can be drawn between two of these)
+    new_hud = 0;
+    look.size *= look.fit;
+    // Span Width: it keeps its shape, and its first and last column go on to the sides.
+    look.w = (look.span || long_one != 0 ? look.end - LEFT : look.all) * look.size, look.h = LINES * look.size;
+    look.left = look.position % 3 == 0 ? -look.all / 2 : look.position % 3 == 1 ? -look.w / 2 : look.all / 2 - look.w;
+    look.top = look.position < 3 ? HALF - cut - look.h : cut - HALF;
+    // The game's own HUD is copied as it is, not smoothed, and so is this one where
+    // its pixels are whole ones of the screen, or enough of them to look alike.
+    pixel = look.size * halberd_picture_scale();
+    look.sharp = pixel >= 3.0f || (pixel >= 0.99f && pixel - (s32)(pixel + 0.01f) < 0.01f);
+    if (!look.shown || (hud_object->picture != 0 && (FLAGS(hud_object->picture) & NOT_DRAWN) != 0) || (!look.span && look.w < look.all - 0.5f)) return;
+    if (look.position < 3) look.to = MIN(END, (s32)(TOP + HALF + look.top) + over);
+    else look.from = MAX(TOP, (s32)(TOP + HALF + look.top + look.h) + 1 - over);
 }
 
 // The HUD is there from func_800BCEEC on. The pause menu (func_800BCA5C) and
@@ -81,22 +128,22 @@ static s32 changed(void) {
 extern u32 D_800E9AA0[];
 extern u32 utilRectBoundLry;
 static s32 pause_fade;
-HOOK("func_800BCEEC") void on_hud(GObj* gobj) { hud_object = gobj; }
-HOOK("func_800BE098") void on_new_hud(void) { hud_object = 0, paused = 0, pause_fade = 0; }
+HOOK("func_800BCEEC") void on_hud(GObj* gobj) { hud_object = gobj, new_hud = 1, lay_out(); }
+HOOK("func_800BE098") void on_new_hud(void) { hud_object = 0, paused = 0, pause_fade = 0, lay_out(); }
 HOOK("draw_pause_bg") void on_pause(GObj* gobj) {
     if (D_800E9AA0[gobj->number] != 0) paused = 2;
 }
 HOOK_RETURN("draw_pause_bg") void after_pause(void) {
     u32* const last = gDisplayListHeads[0] - 2;  // (its rectangle)
-    if (paused == 2 && changed() && last[0] >> 24 == 0xF6 && (last[0] & 0xFFF) == LEVEL_END * 4) last[0] += (END - LEVEL_END) * 4;
+    if (paused == 2 && look.changed && last[0] >> 24 == 0xF6 && (last[0] & 0xFFF) == LEVEL_END * 4) last[0] += (END - LEVEL_END) * 4;
 }
 HOOK("utilSetRectColorFullScreen") void on_other_fade(void) { pause_fade = 0; }
 HOOK_RETURN("utilSetRectBoundsAndColor") void after_fade_set(void) {
-    pause_fade = utilRectBoundLry == LEVEL_END && changed();
+    pause_fade = utilRectBoundLry == LEVEL_END && look.changed;
     if (pause_fade) utilRectBoundLry = END;
 }
 HOOK_RETURN("utilDrawRectGfx") void after_fade(void) {
-    if (pause_fade && changed() && shown()) draw_hud(1);  // (see-through things' pass, as the fade is)
+    if (pause_fade && look.changed && look.shown) draw_hud(1);  // (see-through things' pass, as the fade is)
 }
 
 // ---------------------------------------------------------------- the level
@@ -104,12 +151,12 @@ HOOK_RETURN("utilDrawRectGfx") void after_fade(void) {
 HOOK("func_80007C00") void on_viewport(Viewport* v) { v->scale[3] = 0; }
 
 static void fit(Viewport* v) {
-    const s32 ours = v->scale[3] == OURS, more = changed();
-    if (v->scale[0] != 600 || v->trans[0] != 640 || ours == more) return;
+    const s32 ours = v->scale[3] == OURS;
+    if (v->scale[0] != 600 || v->trans[0] != 640 || (!ours && !look.changed)) return;
     if (!ours && (v->scale[1] != LEVEL_HALF * 4 || v->trans[1] != (TOP + LEVEL_HALF) * 4)) return;
-    v->scale[1] = (more ? HALF : LEVEL_HALF) * 4;
-    v->trans[1] = (TOP + (more ? HALF : LEVEL_HALF)) * 4;
-    v->scale[3] = more ? OURS : 0;
+    v->scale[1] = look.changed ? (look.to - look.from) * 2 : LEVEL_HALF * 4;
+    v->trans[1] = look.changed ? (look.from + look.to) * 2 : (TOP + LEVEL_HALF) * 4;
+    v->scale[3] = look.changed ? OURS : 0;
 }
 static s32 is_ours(const Camera* c) { return c->viewport.scale[3] == OURS; }
 
@@ -124,9 +171,10 @@ HOOK_RETURN("func_8009E8F4") void after_effects(void) { moved = 0; }
 static f32 (*projection)[4];
 static void move(void) {
     s32 i;
+    const f32 half = (look.to - look.from) / 2.0f, down = (look.from + look.to) / 2.0f - (TOP + LEVEL_HALF);
     if (!moved || projection == 0) return;
     for (i = 0; i < 4; i++) {
-        projection[i][1] = (projection[i][1] * LEVEL_HALF + projection[i][3] * (HALF - LEVEL_HALF)) / HALF;
+        projection[i][1] = (projection[i][1] * LEVEL_HALF + projection[i][3] * down) / half;
     }
 }
 HOOK("HS64_PerspectiveF") void on_perspective(f32 (*m)[4]) { projection = m; }
@@ -146,9 +194,10 @@ HOOK("func_80100790") void on_sky(GObj* gobj) {
 HOOK("func_80000510") void on_update(void) {
     s32 i;
     paused -= paused > 0;
+    lay_out();
     for (i = 0; i < 32; i++) {
         f32* const frame = D_8012BB98[i];
-        if ((skies >> i & 1) != 0 && frame[1] == LEVEL_END - TOP) frame[5] = changed() ? END : LEVEL_END;
+        if ((skies >> i & 1) != 0 && frame[1] == LEVEL_END - TOP) frame[5] = look.changed ? look.to : LEVEL_END;
     }
 }
 
@@ -160,7 +209,7 @@ HOOK("func_801121E0") void on_planes(void) {
     fovy = 0.0f;
     if (!is_ours(c)) return;
     fovy = c->fovy;
-    c->fovy = fovy * (END - TOP - LEVEL_HALF) / LEVEL_HALF;
+    c->fovy = fovy * MAX(LEVEL_HALF, look.to - (TOP + LEVEL_HALF)) / LEVEL_HALF;
 }
 HOOK_RETURN("func_801121E0") void after_planes(void) {
     if (fovy != 0.0f) D_800D799C->camera->fovy = fovy;
@@ -168,11 +217,6 @@ HOOK_RETURN("func_801121E0") void after_planes(void) {
 
 // ---------------------------------------------------------------- the HUD
 
-// What of its picture is seen: columns and lines.
-#define LEFT 10
-#define RIGHT 310
-#define FIRST 2
-#define LINES 42
 #define UNIT 32  // of the model, a pixel
 
 typedef struct {
@@ -201,28 +245,15 @@ static u32* cmd(u32* g, u32 a, u32 b) {
 static u32 huds;
 
 static void draw_hud(s32 pass) {
-    // Its place: the middle of the picture is 0, a wide one's sides further off.
-    const u32 position = place(), long_one = halberd_hud_width();
-    const f32 wide = halberd_widescreen_factor(), all = (RIGHT - LEFT) * (wide > 1.0f ? wide : 1.0f);
-    // Its picture: the game's, or Co-Op's long one, which keeps its shape and is
-    // as large as the picture has room for.
-    const u16* const from_picture = long_one != 0 ? halberd_hud_picture() : D_800ED510;
-    const u32 row = long_one != 0 ? 1024 : 320;
-    const s32 end = long_one != 0 ? (s32)long_one - 10 : RIGHT;
-    const f32 fit = long_one != 0 && end - LEFT > all ? all / (end - LEFT) : 1.0f;
-    // Span Width: it keeps its shape, and its first and last column go on to the sides.
-    const s32 span = spans();
-    const f32 size = size_of() * fit, h = LINES * size, w = (span || long_one != 0 ? end - LEFT : all) * size;
-    const f32 left = position % 3 == 0 ? -all / 2 : position % 3 == 1 ? -w / 2 : all / 2 - w;
-    const f32 cut = halberd_picture_cut(), top = position < 3 ? HALF - cut - h : cut - HALF;
-#define STRIP 4  // lines of the picture at a time, with one more on either side for the filter
-#define STRIPS ((LINES + STRIP - 1) / STRIP)
+    // The lines of the picture at a time: smoothed, with one more on either side.
+    const s32 sharp = look.sharp, more = !sharp, strip = sharp ? 6 : 4, strips = (LINES + strip - 1) / strip;
+    const s32 end = look.end, stop = sharp ? end : end - 1;  // (smoothed: from the first column to the last)
 #define PART 300  // and columns
-    const s32 parts = (end - 1 - LEFT + PART - 1) / PART;
+    const s32 parts = (stop - LEFT + PART - 1) / PART;
     s32* const m = (s32*)(OWN_MEMORY + huds++ % OWN_HUDS * OWN_SIZE);  // (128 bytes; four parts: 10904 in all)
     Viewport* const view = (Viewport*)(m + 32);
     Vertex* const v = (Vertex*)(view + 1);
-    u32* const list = (u32*)(v + parts * STRIPS * 8);
+    u32* const list = (u32*)(v + parts * strips * 8);
     u32* g = list;
     s32 i, k, n;
     for (i = 0; i < 32; i++) m[i] = 0;
@@ -246,30 +277,30 @@ static void draw_hud(s32 pass) {
     g = cmd(g, 0xE3000D01, 0);
     g = cmd(g, 0xE3000F00, 0);
     g = cmd(g, 0xE3001001, 0);
-    g = cmd(g, 0xE3001201, 0x00002000);     // filtered
+    g = cmd(g, 0xE3001201, sharp ? 0 : 0x00002000);  // filtered
     g = cmd(g, 0xE3001402, 0x00000C00);
     g = cmd(g, 0xE2001E01, 0);
     g = cmd(g, 0xE200001C, 0x0F0A4000);     // opaque
     g = cmd(g, 0xFCFFFFFF, 0xFFFCF279);     // the texture as it is
     for (n = 0; n < parts; n++) {
-        const s32 first = LEFT + n * PART, last = MIN(first + PART, end - 1);
-        const f32 scale = w / (end - 1 - LEFT), x0 = left + (first - LEFT) * scale, x1 = left + (last - LEFT) * scale;
-        const f32 across[4] = {-all / 2, x0, x1, all / 2};
-        for (k = 0; k < STRIPS; k++) {
-            const s32 done = k * STRIP, more = MIN(STRIP, LINES - done), from = FIRST + done, lines = from - 1, columns = first - 2;
-            const u32 at = columns * 4 << 12 | lines * 4, to = MIN(columns + 303, 1023) * 4 << 12 | (lines + STRIP + 1) * 4;
-            Vertex* const corners = &v[(n * STRIPS + k) * 8];
+        const s32 first = LEFT + n * PART, last = MIN(first + PART, stop);
+        const f32 scale = look.w / (stop - LEFT), x0 = look.left + (first - LEFT) * scale, x1 = look.left + (last - LEFT) * scale;
+        const f32 across[4] = {-look.all / 2, x0, x1, look.all / 2};
+        for (k = 0; k < strips; k++) {
+            const s32 done = k * strip, lines = MIN(strip, LINES - done), from = FIRST + done, columns = first - 2;
+            const u32 at = columns * 4 << 12 | (from - more) * 4, to = MIN(columns + 303, 1023) * 4 << 12 | (from + strip + more - 1) * 4;
+            Vertex* const corners = &v[(n * strips + k) * 8];
             for (i = 0; i < 8; i++) {
                 Vertex* const c = &corners[i];
                 c->x = (s16)(across[i & 3] * UNIT);
-                c->y = (s16)((top + (done + (i >> 2) * more) * size) * UNIT);
+                c->y = (s16)((look.top + (done + (i >> 2) * lines) * look.size) * UNIT);
                 c->z = 0, c->flag = 0;
-                c->s = ((i & 3) < 2 ? first : last) * 32;
-                c->t = (from + (i >> 2) * more) * 32;
+                c->s = (i & 3) < 2 ? first * 32 : last * 32 - (last == end);  // (not into the column after it)
+                c->t = (from + (i >> 2) * lines) * 32;
                 c->color = 0xFFFFFFFF;
             }
             g = cmd(g, 0xE7000000, 0);
-            g = cmd(g, 0xFD100000 | (row - 1), (u32)from_picture);
+            g = cmd(g, 0xFD100000 | (look.row - 1), (u32)look.picture);
             g = cmd(g, 0xF5100000 | 76 << 9, 0x07000000);
             g = cmd(g, 0xE6000000, 0);
             g = cmd(g, 0xF4000000 | at, 0x07000000 | to);
@@ -277,9 +308,9 @@ static void draw_hud(s32 pass) {
             g = cmd(g, 0xF5100000 | 76 << 9, 0x00080200);
             g = cmd(g, 0xF2000000 | at, to);
             g = cmd(g, 0x01008010, (u32)corners);
-            if (span && n == 0) g = cmd(g, 0x06000208, 0x00020A08);
+            if (look.span && n == 0) g = cmd(g, 0x06000208, 0x00020A08);
             g = cmd(g, 0x0602040A, 0x00040C0A);
-            if (span && n == parts - 1) g = cmd(g, 0x0604060C, 0x00060E0C);
+            if (look.span && n == parts - 1) g = cmd(g, 0x0604060C, 0x00060E0C);
         }
     }
     g = cmd(g, 0xE7000000, 0);
@@ -297,8 +328,8 @@ HOOK("func_800ADD14") void on_pictures(GObj* camera) {
 }
 HOOK("func_800AD1A0") void on_picture(GObj* gobj) {
     hidden = 0;
-    if (gobj != hud_object || gobj->picture == 0 || !changed()) return;
-    drawn_now = (FLAGS(gobj->picture) & NOT_DRAWN) == 0 && (paused || shown());
+    if (gobj != hud_object || gobj->picture == 0 || !look.changed) return;
+    drawn_now = (FLAGS(gobj->picture) & NOT_DRAWN) == 0 && (paused || look.shown);
     if ((FLAGS(gobj->picture) & NOT_DRAWN) != 0) return;
     hidden = gobj->picture;
     FLAGS(hidden) |= NOT_DRAWN;
