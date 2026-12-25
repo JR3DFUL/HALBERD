@@ -24,7 +24,7 @@ light = 3.5
 
 [texture.96593d053ff35365]
 name = "Star lamps (1-3, 5-4)"
-lamp = 0.9
+lamp = 0.6
 
 [texture.7ea0b24b8f5d620c]
 name = "Hot ground (5-4)"

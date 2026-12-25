@@ -513,7 +513,7 @@ private:
     std::vector<GlowPart> glow_parts_;
     std::unordered_map<uint64_t, uint32_t> glow_materials_;
 
-    void backdrop_triangle(const float xy[6], VtxSlot* const v[3]);
+    void backdrop_triangle(const float xy[6], VtxSlot* const v[3], bool layer);
     uint32_t lit_material();
     std::shared_ptr<Frame> take_frame();
 
@@ -1210,7 +1210,10 @@ void Capturer::triangle(int ia, int ib, int ic) {
         }
     }
     // (A room's walls without depth may come after its first things.)
-    if (tri_kind_ == 1 && valid && !away && (!scene_started_ || (behind && cv.perspective && object_.level))) backdrop_triangle(xy, v);
+    // With a Frame Rate over the game's own, the rectangles of its sky's layers
+    // come as triangles (game_code.cpp, convert()): the same as in backdrop_rect().
+    const bool layer = !scene_started_ && !cv.perspective && tex_on_ && (geom_ & (kGZBuffer | kGLighting)) == 0 && !object_.level && !v[0]->object;
+    if (valid && !away && (layer || (tri_kind_ == 1 && (!scene_started_ || (behind && cv.perspective && object_.level))))) backdrop_triangle(xy, v, layer);
 
     if (cv.perspective && v[0]->object && ((om_h_ >> 20) & 3) < 2) {
         if (tri_kind_ == 2 && object_.shapes > 0.0f && (om_l_ & kZModeMask) != kZModeDec) {
@@ -1623,7 +1626,7 @@ void Capturer::finish_glows(int main_view) {
 
 // A triangle drawn before the scene, not into it (a level's backdrop drawn
 // in 3D): its colour, by its area on screen.
-void Capturer::backdrop_triangle(const float xy[6], VtxSlot* const v[3]) {
+void Capturer::backdrop_triangle(const float xy[6], VtxSlot* const v[3], bool layer) {
     // The triangle cut to the frame.
     float poly[2][16];
     int n = 3;
@@ -1658,7 +1661,15 @@ void Capturer::backdrop_triangle(const float xy[6], VtxSlot* const v[3]) {
     }
     area = std::fabs(area) * 0.5f;
     if (!(area > 0.0f)) return;
-    if (((om_h_ >> 20) & 3) >= 2) return;
+    const uint32_t cycle = (om_h_ >> 20) & 3;
+    if (cycle == 3 || (cycle == 2 && !layer)) return;
+    if (layer) {
+        const float* m = texture_mean(texture_slot(tex_tile_, cycle != 2));
+        const float w = area * m[3];
+        for (int k = 0; k < 3; k++) backdrop_.sum[k] += m[k] * w;
+        backdrop_.area += w;
+        return;
+    }
     const C4 c = triangle_color(v);
     backdrop_.sum[0] += c.r * area;
     backdrop_.sum[1] += c.g * area;

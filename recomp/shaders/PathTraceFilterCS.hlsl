@@ -123,6 +123,10 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     float3 glowing = 0.0f;
     if (s.hit) {
         glowing = float3(unpackTwo(gAux[idx].w).y, unpackTwo(gAux[n + idx].x)) * glow;
+        // Lamps light the shade: where it is as bright as day they are hardly
+        // seen, and many of them are not many times as bright as one.
+        const float day = luminance(totalLight(s, result, id));
+        glowing *= lerp(1.0f, 0.2f, smoothstep(0.45f, 0.95f, day)) / (1.0f + 0.5f * max(glowing.r, max(glowing.g, glowing.b)));
         result.yzw += glowing;
     }
 

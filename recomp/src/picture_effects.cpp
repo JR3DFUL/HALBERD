@@ -44,6 +44,8 @@
 
 #include "halberd_shaders/EffectBehindMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBehindPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectBevelLayMSPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectBevelLayPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBevelMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBevelPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBlurLayPS.hlsl.spirv.h"
@@ -74,6 +76,8 @@
 #if defined(_WIN32)
 #include "halberd_shaders/EffectBehindMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBehindPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectBevelLayMSPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectBevelLayPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBevelMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBevelPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBlurLayPS.hlsl.dxil.h"
@@ -105,6 +109,8 @@
 #if defined(__APPLE__)
 #include "halberd_shaders/EffectBehindMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBehindPS.hlsl.metal.h"
+#include "halberd_shaders/EffectBevelLayMSPS.hlsl.metal.h"
+#include "halberd_shaders/EffectBevelLayPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBevelMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBevelPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBlurLayPS.hlsl.metal.h"
@@ -186,7 +192,7 @@ struct Blob {
     Blob { name##BlobSPIRV, FX_DXIL(name), FX_METAL(name), sizeof(name##BlobSPIRV), FX_DXIL_SIZE(name), FX_METAL_SIZE(name) }
 
 enum Pass {
-    kOcclusion, kOcclusionLay, kBevel, kMotion, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kHalf, kGlow, kMirror, kBright, kDown, kUp, kUpLay, kPassCount
+    kOcclusion, kOcclusionLay, kBevel, kBevelLay, kMotion, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kHalf, kGlow, kMirror, kBright, kDown, kUp, kUpLay, kPassCount
 };
 
 struct Image {
@@ -215,7 +221,7 @@ struct State {
     std::unique_ptr<plume::RenderBuffer> constants;  // upload heap
     std::vector<std::unique_ptr<plume::RenderDescriptorSet>> sets;  // one for each pass of a picture
     size_t used = 0;
-    Image occlusion, copy, motion, focus, blur, half, glow, bloom[kMips];
+    Image occlusion, bevel, copy, motion, focus, blur, half, glow, bloom[kMips];
     bool half_made = false;  // of this picture
 
     // How long each effect takes, for the log.
@@ -258,7 +264,8 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
     const Kind kinds[] = {
         {kOcclusion, many ? FX_BLOB(EffectOcclusionMSPS) : FX_BLOB(EffectOcclusionPS), false, plume::RenderFormat::R8_UNORM, B::ONE, B::ZERO},
         {kOcclusionLay, many ? FX_BLOB(EffectOcclusionLayMSPS) : FX_BLOB(EffectOcclusionLayPS), true, format, B::DEST_COLOR, B::ZERO},
-        {kBevel, many ? FX_BLOB(EffectBevelMSPS) : FX_BLOB(EffectBevelPS), true, format, B::ONE, B::SRC_ALPHA},
+        {kBevel, many ? FX_BLOB(EffectBevelMSPS) : FX_BLOB(EffectBevelPS), false, kColour, B::ONE, B::ZERO},
+        {kBevelLay, many ? FX_BLOB(EffectBevelLayMSPS) : FX_BLOB(EffectBevelLayPS), true, format, B::ONE, B::SRC_ALPHA},
         {kMotion, many ? FX_BLOB(EffectMotionMSPS) : FX_BLOB(EffectMotionPS), false, plume::RenderFormat::R16G16_FLOAT, B::ONE, B::ZERO},
         {kCopy, many ? FX_BLOB(EffectCopyMSPS) : FX_BLOB(EffectCopyPS), false, kColour, B::ONE, B::ZERO},
         {kMotionLay, FX_BLOB(EffectMotionLayPS), true, format, B::ONE, B::ZERO},
@@ -288,7 +295,7 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
             desc.multisampling = samples;
             desc.depthTargetFormat = RT64::RenderTarget::depthBufferFormat();
             desc.depthEnabled = true;
-            desc.depthFunction = k.pass == kOcclusionLay || k.pass == kBevel ? plume::RenderComparisonFunction::GREATER : plume::RenderComparisonFunction::ALWAYS;
+            desc.depthFunction = k.pass == kOcclusionLay || k.pass == kBevelLay ? plume::RenderComparisonFunction::GREATER : plume::RenderComparisonFunction::ALWAYS;
         }
         plume::RenderBlendDesc& blend = desc.renderTargetBlend[0];
         blend.blendEnabled = k.onto || k.dst != B::ZERO;
@@ -730,7 +737,9 @@ void halberd::effects::scene_drawn(const tap::Picture& p) {
         PassConstants c;
         c.more[0] = a.bevel * 1.5f;
         c.more[1] = float(std::clamp(halberd::settings().edge_bevel_width, 1, 100)) * 0.16f;  // in the world (Kirby is about 30 wide)
-        paint.draw(kBevel, nullptr, &s.copy, nullptr, c);
+        size_image(s, s.bevel, s.copy.width, s.copy.height, kColour);
+        paint.draw(kBevel, &s.bevel, nullptr, nullptr, c);
+        paint.draw(kBevelLay, nullptr, &s.bevel, &s.copy, c);
         mark(s, p, "edge bevel");
     }
     if (a.bloom > 0.0f) {

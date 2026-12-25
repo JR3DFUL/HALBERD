@@ -1,16 +1,19 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: edge bevel. Where two faces meet in an outward corner, the
-// way they face goes from one to the other over a little distance, as if the
-// corner was rounded off, and the picture there is lit by that: what the
-// rounded corner gets more or less of a light from above, and its shine.
-// From the depth alone: the faces around a pixel are planes in it, and where
-// two of them cross is known exactly. Corners
-// that are nearly flat stay (round things are made of them), and so do
-// outlines, where what is behind is no neighbour.
+// halberd-recomp: edge bevel. Where two flat faces meet in a sharp outward
+// corner, the way they face goes from one to the other over a little distance,
+// as if the corner was rounded off, and catches the light: how much brighter
+// the picture is there, and its shine. EffectBevelLayPS smooths that and puts
+// it on. From the depth alone: the faces around a pixel are planes in it, and
+// where two of them cross is known exactly. Corners that are not sharp stay
+// (round things are made of them), and so do outlines, where what is behind is
+// no neighbour.
 
 #include "EffectCommon.hlsli"
+
+// The cosine of the turn from which on a corner counts, and is one in full (50, 70 degrees).
+static const float kBlunt = 0.64f, kSharp = 0.34f;
 
 // How the depth goes on to one side of the pixel, along its own surface:
 // depth is linear across a flat one. `bent`: how far from a line that is.
@@ -39,17 +42,10 @@ float3 facing(int2 c, float depth, float3 eye, out float3 p, out float size, out
     return (dot(n, eye - p) < 0.0f) ? -n : n;
 }
 
-float4 PSMain(in float4 pos : SV_Position
-#ifdef PT_SAMPLES
-    , in uint s : SV_SampleIndex
-#endif
-    ) : SV_TARGET {
-#ifndef PT_SAMPLES
-    const uint s = 0u;
-#endif
-    const float4 as_it_is = float4(0.0f, 0.0f, 0.0f, 1.0f);
+float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
+    const float4 as_it_is = 0.0f;
     const int2 c = int2(pos.xy);
-    const float depth = depthAt(c, s);
+    const float depth = depthAt(c);
     if (depth >= 1.0f) {
         return as_it_is;
     }
@@ -62,11 +58,10 @@ float4 PSMain(in float4 pos : SV_Position
     if (pixels < 1.0f || bent > 0.4f) {
         return as_it_is;  // (too far off to see)
     }
-    // The faces it meets, two at most (the corner of a box has three): how far
-    // it is along this one to where they cross, and what they look like.
-    float3 facing_of[2] = {n, n}, colour_of[2] = {(float3)0.0f, (float3)0.0f};
+    // The faces it meets, two at most (the corner of a box has three), and how
+    // far it is along this one to where they cross.
+    float3 facing_of[2] = {n, n};
     float far_from[2] = {1e9f, 1e9f}, seen[2] = {0.0f, 0.0f};
-    float3 own_colour = 0.0f;
     float own_seen = 0.0f;
     [loop]
     for (int i = 0; i < 28; i++) {
@@ -86,16 +81,12 @@ float4 PSMain(in float4 pos : SV_Position
         const float turn = dot(n, m);
         const float3 v = q - p;
         const float slack = reach * 0.03f;
-        const float3 there = gFirst.Load(int3(clamp(c + d, int2(gEffect.rect.xy), int2(gEffect.rect.zw) - 1), 0)).rgb;
-        if (turn > 0.95f) {
-            if (abs(dot(v, n)) < slack) {
-                own_colour += there;
-                own_seen += 1.0f;
-            }
+        if (turn > 0.98f) {
+            own_seen += (abs(dot(v, n)) < slack) ? 1.0f : 0.0f;
             continue;
         }
-        // An outward corner: each lies behind the other's plane; and near.
-        if (turn > 0.8f || dot(v, n) > slack || dot(v, m) < -slack || dot(v, v) > reach * reach * 9.0f) {
+        // A sharp outward corner: each lies behind the other's plane; and near.
+        if (turn > kBlunt || dot(v, n) > slack || dot(v, m) < -slack || dot(v, v) > reach * reach * 9.0f) {
             continue;
         }
         const float off = max(dot(v, m), 0.0f) / sqrt(max(1.0f - turn * turn, 1e-3f));
@@ -110,7 +101,6 @@ float4 PSMain(in float4 pos : SV_Position
             far_from[k] = off;
             facing_of[k] = m;
         }
-        colour_of[k] += there;
         seen[k] += 1.0f;
     }
     if (seen[0] + seen[1] <= 0.0f || own_seen < 2.0f) {
@@ -122,36 +112,23 @@ float4 PSMain(in float4 pos : SV_Position
     const float3 light = normalize(float3(0.0f, 0.85f, 0.0f) + view * 0.5f - right * 0.35f);
     const float3 half_way = normalize(light + view);
     // Around the corner the surface turns evenly, half way at the corner
-    // itself, where the other face's half takes over: there both are the
-    // same, so no crease is left.
-    float share[2];
-    float3 rounded = n;
-    const float3 color = gFirst.Load(int3(c, 0)).rgb;
-    const float3 own = (own_colour + color) / (own_seen + 1.0f);
-    float3 shade = own;
-    float lit = saturate(dot(n, light)), shone = pow(saturate(dot(n, half_way)), 24.0f);
+    // itself, where the other face's half takes over. What it gets there is the
+    // same from either side.
+    float gain = 0.0f, shine = 0.0f;
     [unroll]
     for (int k = 0; k < 2; k++) {
+        if (seen[k] <= 0.0f) {
+            continue;
+        }
         const float near = saturate(1.0f - far_from[k] / reach);
-        const float3 its = colour_of[k] / max(seen[k], 1.0f);
-        // (A face of some size; and where the game shades both alike, the thing is meant to be round.)
-        const float told = abs(luminance(its) - luminance(own)) / max(max(luminance(its), luminance(own)), 0.02f);
-        const float sure = smoothstep(1.0f, 5.0f, seen[k]) * smoothstep(1.0f, 5.0f, own_seen) * smoothstep(0.02f, 0.1f, told);
-        share[k] = (seen[k] > 0.0f) ? 0.5f * near * sure * smoothstep(0.8f, 0.6f, dot(n, facing_of[k])) : 0.0f;
-        const float part = share[k] / (1.0f - share[k] + 1e-4f);
-        rounded += facing_of[k] * part;
-        shade = lerp(shade, its, share[k]);
-        lit = lerp(lit, saturate(dot(facing_of[k], light)), share[k]);
-        shone = lerp(shone, pow(saturate(dot(facing_of[k], half_way)), 24.0f), share[k]);
+        const float round_off = near * near * (3.0f - 2.0f * near);  // (no edge of its own where it begins)
+        const float sharp = smoothstep(kBlunt, kSharp, dot(n, facing_of[k])) * saturate(seen[k] * 0.5f) * saturate(own_seen * 0.25f);
+        const float3 middle = normalize(n + facing_of[k]);
+        const float3 rounded = normalize(lerp(n, middle, round_off));
+        const float caught = saturate(dot(middle, light) * 0.6f + 0.4f);
+        gain = max(gain, round_off * sharp * (0.12f + 0.3f * caught));
+        shine = max(shine, pow(saturate(dot(rounded, half_way)), 12.0f) * round_off * sharp);
     }
-    rounded = normalize(rounded);
     const float strength = gPass.more.x * smoothstep(1.0f, 3.0f, pixels);
-    const float more = (saturate(dot(rounded, light)) - lit) * 1.1f;
-    const float shine = max(pow(saturate(dot(rounded, half_way)), 24.0f) - shone, 0.0f);
-    // From one face's shading to the other's, with the surface's own pattern on it.
-    const float even = clamp(luminance(shade) / max(luminance(own), 0.02f), 0.3f, 3.0f);
-    const float3 result = color * even * (1.0f + more) + (color * even * 0.45f + 0.1f) * shine * 0.6f;
-    const float3 change = (result - color) * min(strength, 1.0f) + color * more * max(strength - 1.0f, 0.0f);
-    const float keep = saturate(1.0f + min(min(change.r / max(color.r, 1e-3f), change.g / max(color.g, 1e-3f)), min(change.b / max(color.b, 1e-3f), 0.0f)));
-    return float4(max(change + color * (1.0f - keep), 0.0f), keep);
+    return float4(gain * strength, shine * strength, 1.0f, 1.0f);
 }
