@@ -326,6 +326,8 @@ void bind(const std::function<recomp_func_t*(uint32_t vram)>& game_function) {
         {g_let_go, 0x8016BD24},
         {g_path_move, 0x800F98EC},
         {g_path_point, 0x800F9020},
+        {g_wall_hit, 0x80103AA0},
+        {g_warp_hit, 0x80104AB4},
         {g_model_set, 0x800A9760},
         {g_seqp_new, 0x800296C0},
         {g_seqp_bank, 0x8002CEC0},

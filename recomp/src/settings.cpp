@@ -149,7 +149,7 @@ bloom = 25
 # takes in more of the picture.
 bloom_threshold = 72
 depth_of_field_on = true
-depth_of_field = 50
+depth_of_field = 25
 edge_bevel_on = false
 edge_bevel = 100
 # How wide the bevel is.

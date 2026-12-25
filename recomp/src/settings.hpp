@@ -130,7 +130,7 @@ struct Settings {
     bool experimental = false;           // the same for edge bevel, mesh blend and path tracing
     bool path_tracing = false;           // path_trace_*.cpp
     // Effects (picture_effects.cpp), percent.
-    Effect ambient_occlusion{false, 25}, bloom{true, 25}, depth_of_field{true, 50}, motion_blur{true, 10}, edge_bevel{false, 100}, mesh_blend{false, 100};
+    Effect ambient_occlusion{false, 25}, bloom{true, 25}, depth_of_field{true, 25}, motion_blur{true, 10}, edge_bevel{false, 100}, mesh_blend{false, 100};
     int bloom_threshold = 72;
     int edge_bevel_width = 25;
     int mesh_blend_width = 25;

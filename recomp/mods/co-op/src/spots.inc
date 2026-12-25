@@ -10,7 +10,8 @@
 // of the lead (step_out): at its scene place's side (kScenePlaces, where a
 // scene draws it) along the lead's piece of path (func_800F98EC moves a
 // slot along it, func_800F9020 gives a point of it), at the lead's height
-// above the path. In its first windows it is put there after each
+// above the path. A wall, a closed door or a door's way out between the two
+// (open_between) rules a side out. In its first windows it is put there after each
 // catch_up (run_object), so it is there from its first drawn frame. When
 // the lead's scene ends (a new room's walk out of its door: the partners
 // hidden, drawn beside the lead) it is put there and drawn from where its
@@ -22,7 +23,11 @@
 
 recomp_func_t* g_path_move = nullptr;   // func_800F98EC(slot, distance): along its path (returns nonzero at its end)
 recomp_func_t* g_path_point = nullptr;  // func_800F9020(Vector*, node, progress): the path's point there
+recomp_func_t* g_wall_hit = nullptr;    // func_80103AA0(from, to, normal, 5 results): a wall there, the room's or a moving piece's
+recomp_func_t* g_warp_hit = nullptr;    // func_80104AB4(from, to, 1, 8, result): the plane a Kirby leaves the room through
 constexpr uint32_t kPathPoint = 0x80EFFEC0;  // (the Vector func_800F9020 writes)
+constexpr uint32_t kWayFrom = 0x80EFFEA0, kWayTo = 0x80EFFEB0;  // the two Vectors of open_between
+constexpr float kBodyMiddle = 14.0f, kBodyHalf = 14.0f;         // a Kirby's middle above its feet, and half its width
 constexpr float kSpotRise = 20.0f;      // the path's height there against the lead's, at most
 constexpr int kGlideFrames = 10;
 constexpr int kSpotWatch = 20;          // frames after it is put there in which a fall (kSpotDrop below) takes it back
@@ -67,6 +72,24 @@ bool path_from(uint8_t* rdram, const recomp_context* ctx, uint32_t slot, uint32_
     return r == 0 && node_ok(rdram, out.node) && path_point(rdram, ctx, out.node, out.progress, out.pos);
 }
 
+// Nothing between a Kirby at `from` and one at `to` (feet): no wall, no
+// closed door, not the plane behind a door that takes a Kirby back a room.
+bool open_between(uint8_t* rdram, const recomp_context* ctx, const float from[3], const float to[3]) {
+    if (g_wall_hit == nullptr || g_warp_hit == nullptr) return true;
+    float d[2] = {to[0] - from[0], to[2] - from[2]};
+    if (!unit(d[0], d[1])) return true;
+    const float a[3] = {from[0], from[1] + kBodyMiddle, from[2]};
+    const float b[3] = {to[0] + d[0] * kBodyHalf, to[1] + kBodyMiddle, to[2] + d[1] * kBodyHalf};
+    for (uint32_t k = 0; k < 3; k++) {
+        word(rdram, kWayFrom + 4 * k) = float_bits(a[k]);
+        word(rdram, kWayTo + 4 * k) = float_bits(b[k]);
+    }
+    recomp_context c = *ctx;  // (their results are left out: no address for each, in the fifth argument on)
+    c.r29 = ADD32(c.r29, -0x20);
+    for (uint32_t k = 0x10; k < 0x20; k += 4) word(rdram, static_cast<uint32_t>(c.r29) + k) = 0;
+    return call(rdram, &c, g_wall_hit, kWayFrom, kWayTo) == 0 && call(rdram, &c, g_warp_hit, kWayFrom, kWayTo, 1, 8) == 0;
+}
+
 // The spot `want` along the picture's left (negative: its right) from the
 // lead, on the lead's path, as partner i's slot finds it.
 bool spot_at(uint8_t* rdram, const recomp_context* ctx, int i, float want, PathAt& out) {
@@ -87,7 +110,10 @@ bool spot_at(uint8_t* rdram, const recomp_context* ctx, int i, float want, PathA
         got = left(out);
         if (got * want <= 0.0f) return false;
     }
-    return std::fabs(got - want) <= 4.0f && std::fabs(out.pos[1] - base[1]) <= kSpotRise;
+    if (std::fabs(got - want) > 4.0f || std::fabs(out.pos[1] - base[1]) > kSpotRise) return false;
+    const float lead[3] = {word_float(rdram, kPosX), word_float(rdram, kPosY), word_float(rdram, kPosZ)};
+    const float there[3] = {out.pos[0], lead[1] + (out.pos[1] - base[1]), out.pos[2]};
+    return open_between(rdram, ctx, lead, there);
 }
 
 // Partner i at `at` (its x and z; y the lead's above the path), at rest.
@@ -258,9 +284,15 @@ void spot_fresh(uint8_t* rdram, const recomp_context* ctx, int i) {
     if (!s.pending || lead_in_scene(rdram) || goal_room(rdram)) return;
     const bool placed = spot_place(rdram, ctx, i);
     if (g.k[i].fresh_windows == 0) {
-        s.pending = false;
+        s.pending = !placed && in_air(rdram, 0);  // (falling in with the lead, down a shaft: once they stand, spot_frame)
         spot_trace(i, placed, "as it starts");
     }
+}
+
+// Partner i falls in with the lead: it takes its spot when they land (no
+// walking out of the lead yet).
+bool spot_waits(int i) {
+    return g_spot[i].pending;
 }
 
 // The lead's scene is over (scene_frame): partner i shows again.
@@ -299,7 +331,7 @@ void spot_make_room(uint8_t* rdram, const recomp_context* ctx) {
         if (!playing(rdram, i) || held(i) || g.k[i].ret.active || g.k[i].fresh_windows > 0 || !(from_him(i) < kHisRoom - 6.0f)) return;
         for (size_t k = 0; k < std::size(kPlaces); k++) {
             PathAt at;
-            if (taken[k] || !path_from(rdram, ctx, 0, node, progress, kPlaces[k], at)) continue;
+            if (taken[k] || !path_from(rdram, ctx, 0, node, progress, kPlaces[k], at) || !open_between(rdram, ctx, base, at.pos)) continue;
             taken[k] = true;
             const uint32_t slot = kSlotOf[i];
             const float from[3] = {word_float(rdram, kPosX + 4 * slot), word_float(rdram, kPosZ + 4 * slot), word_float(rdram, kPosY + 4 * slot)};
@@ -355,6 +387,7 @@ void spot_frame(uint8_t* rdram, const recomp_context* ctx) {
             held(i) || goal_room(rdram)) {
             return;
         }
+        if (!s.after_scene && in_air(rdram, 0) && k.stacked && !g.people[std::max(0, k.person)].own && !g.people[lead_person()].own) return;
         s.pending = false;
         const float from[2] = {word_float(rdram, kPosX), word_float(rdram, kPosZ)}, from_y = word_float(rdram, kPosY);
         if (s.after_scene && g_scene_dy[i] != 0.0f) {  // a ladder: on it with the lead, climbing as it climbed in, drawn from its copy

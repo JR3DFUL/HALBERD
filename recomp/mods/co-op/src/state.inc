@@ -690,6 +690,7 @@ void update_pads() {
 void gulp_clear_mouth(uint8_t* rdram, int i);  // ("gulp")
 void spot_new(int i);  // ("spots", below)
 void spot_fresh(uint8_t* rdram, const recomp_context* ctx, int i);
+bool spot_waits(int i);
 void spot_scene_over(int i);
 void spot_frame(uint8_t* rdram, const recomp_context* ctx);
 void spot_glide(int i, uint8_t* rdram, uint32_t dobj);
