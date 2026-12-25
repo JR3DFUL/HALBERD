@@ -1894,7 +1894,7 @@ void control_label(int control, float height) {
     };
     static constexpr const char* kTakeOut = "Take Out Ability";  // (to throw it, or a mouthful)
     static constexpr Label kLabels[halberd::kControlCount] = {
-        {"n64_a", "Jump, Fly"}, {"n64_b", "Inhale, Attack"}, {"n64_z", "Not Used"}, {"n64_start", "Start, Pause"},
+        {"n64_a", "Jump, Fly"}, {"n64_b", "Inhale, Attack"}, {"n64_z", "Run"}, {"n64_start", "Start, Pause"},
         {"n64_l", kTakeOut}, {"n64_r", kTakeOut},
         {"n64_dup", "Door, Climb"}, {"n64_ddown", "Duck, Swallow"}, {"n64_dleft", "Walk Left"}, {"n64_dright", "Walk Right"},
         {"n64_cup", kTakeOut}, {"n64_cdown", kTakeOut}, {"n64_cleft", kTakeOut}, {"n64_cright", kTakeOut},
@@ -1909,7 +1909,9 @@ void control_label(int control, float height) {
                   ImGui::GetColorU32(kCream));
         return;
     }
-    const Label& l = kLabels[control];
+    Label l = kLabels[control];
+    constexpr const char* kTweaks = "halberd_kirby_tweaks";  // (Z: mods/kirby-tweaks)
+    if (control == 2 && halberd::included_mod_on(kTweaks) && halberd::mod_flag(kTweaks, "always_run", false)) l.text = "Walk";
     const ImVec2 p = ImGui::GetCursorScreenPos();
     const float middle = p.y + height * 0.5f, size = height * 1.08f;
     ImGui::Dummy(ImVec2(size, height));
@@ -1984,7 +1986,6 @@ void buttons_table(halberd::Settings& s, halberd::PlayerInput& player, bool pad)
         stop_waiting();
     }
 
-    hint("+ adds one more to a button. Right-click or Backspace empties it.");
     if (ImGui::Button("Reset to Defaults")) {
         stop_waiting();
         const halberd::PlayerInput& d = halberd::default_settings().players[g_rebind.player];

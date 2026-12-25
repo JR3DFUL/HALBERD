@@ -3,7 +3,7 @@ id = "halberd_kirby_tweaks"
 version = "1.1.0"
 display_name = "Kirby Tweaks"
 short_description = "Speed, running and maximum health."
-description = "Kirby's speed along the path, running without a double tap or with a button, and his maximum health."
+description = "Kirby's speed along the path, running without a double tap, and his maximum health."
 authors = ["HALBERD"]
 game_id = "kirby64"
 minimum_recomp_version = "0.3.1"
@@ -29,14 +29,7 @@ default = 1.5
 [[manifest.config_options]]
 id = "always_run"
 name = "Always Run"
-description = "Kirby runs without a double tap."
-type = "Bool"
-default = false
-
-[[manifest.config_options]]
-id = "run_button"
-name = "Run Button"
-description = "Hold Z to run. With Always Run, hold Z to walk."
+description = "Kirby runs without a double tap, and walks while Z is held."
 type = "Bool"
 default = false
 
