@@ -290,30 +290,37 @@ halo = 6.0
 
 [model.100d1]
 name = "1-Up"
+light = 0.2
 halo = 4.0
 
 [model.100c5]
 name = "Maxim Tomato"
+light = 0.2
 halo = 4.0
 
 [model.100c6]
 name = "Invincibility candy"
+light = 0.2
 halo = 4.0
 
 [model.100c7]
 name = "Sandwich"
+light = 0.2
 halo = 4.0
 
 [model.100c8]
 name = "Cake"
+light = 0.2
 halo = 4.0
 
 [model.100c9]
 name = "Meat"
+light = 0.2
 halo = 4.0
 
 [model.100ca]
 name = "Ice cream"
+light = 0.2
 halo = 4.0
 
 [model.10071]

@@ -250,11 +250,13 @@ float3 toned(float3 colour, float3 factor, float4 around) {
     tint.b = lerp(tint.b, max(tint.b, 1.0f), 0.7f * rosy * (1.0f - warm) * smoothstep(0.6f, 0.85f, tint.b));
     // The strongest: brighter up to where it is full, darker less than the light is.
     const float knee = 0.9f, rest = 1.0f - knee;
-    // (A full green alone, as the cactus enemy's, has no weaker parts to go
-    // deeper and would seem to glow: there the strongest does.)
+    // (A full green alone, as the cactus enemies', has no weaker parts to go
+    // deeper and would seem to glow: there the strongest does, the more the
+    // brighter it is, and it takes the light's whole colour.)
     const float alone = smoothstep(0.6f, 0.9f, colour.g - max(colour.r, colour.b));
-    float bright = high * ((light > 1.0f) ? light : pow(light, 0.55f + 0.2f * alone)) * (1.0f - 0.15f * alone);
+    float bright = high * ((light > 1.0f) ? light : pow(light, 0.55f + 0.2f * alone));
     bright = (bright > max(knee, high)) ? max(high, 1.0f - rest * exp((knee - bright) / rest)) : bright;
+    bright /= 1.0f + 0.7f * alone * bright;
     // The light's own colour: half of it on the surface's, and what comes off
     // the things around it laid over that, from whatever side it comes and as
     // much as there is of it (multiplied alone, it would only turn a pink thing
@@ -264,7 +266,7 @@ float3 toned(float3 colour, float3 factor, float4 around) {
     const float clash = rosy * saturate((glow.g - max(glow.r, glow.b)) * 3.0f);
     const float laid = (1.0f - 0.7f * clash) * colourful * around.w * around.w * 0.8f * gLight.look.y;
     // (A little brighter half way: pink and green mixed are dull.)
-    return saturate(lerp(hue * bright * lerp(1.0f, tint, 0.5f - 0.4f * clash), glow * bright, saturate(laid)) * (1.0f + 0.6f * laid * (1.0f - laid)));
+    return saturate(lerp(hue * bright * lerp(1.0f, tint, max(0.5f - 0.4f * clash, alone)), glow * bright, saturate(laid)) * (1.0f + 0.6f * laid * (1.0f - laid)));
 }
 
 // toned() lets a light's colour only half through: that is right for the sun,
