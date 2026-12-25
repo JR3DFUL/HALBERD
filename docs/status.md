@@ -44,6 +44,11 @@ These parts are not fully tested:
 - Enemies and other players can be in a different place for a moment on each computer.
 - Spitting and food between computers are not fully tested.
 
+### HUD Tweaks
+
+- With the HUD off, smaller or at the top, some rooms show a black edge at the bottom of the picture. The game has no
+  scenery there. An example is stage 5-1 with the snowman.
+
 ### Reports
 
 Known bugs are in the [issues](https://github.com/JR3DFUL/HALBERD/issues). [Report a
