@@ -734,8 +734,12 @@ void halberd::kirby_draw::colour_slot(uint8_t* rdram, uint32_t slot, bool own, i
 }
 
 void halberd::kirby_draw::own_model(uint8_t* rdram, uint32_t slot) {
-    uint32_t& model = word(rdram, kModelOf + 4 * slot);
-    if (is_copy(model) && g.slot_model[slot] != 0) model = g.slot_model[slot];
+    word(rdram, kModelOf + 4 * slot) = model_of(rdram, slot);
+}
+
+uint32_t halberd::kirby_draw::model_of(uint8_t* rdram, uint32_t slot) {
+    const uint32_t model = word(rdram, kModelOf + 4 * slot);
+    return is_copy(model) && g.slot_model[slot] != 0 ? g.slot_model[slot] : model;
 }
 
 void halberd::kirby_draw::slots_traded(uint32_t a, uint32_t b) {

@@ -42,8 +42,6 @@ typedef struct {
 extern GObj* omCurrentCamera;
 extern GObj* D_800D799C;  // the level's camera
 extern u32* gDisplayListHeads[];
-extern u32 gDynamicBuffer1[];
-void* mlAlloc(void* buffer, u32 size, u32 alignment);
 
 extern u32 gGameState;
 extern u16 D_800ED510[];  // the HUD, RGBA5551
@@ -194,6 +192,14 @@ static u32* cmd(u32* g, u32 a, u32 b) {
     return g + 2;
 }
 
+// What is drawn with, above the 4 MB the game knows of: its own memory for a
+// frame's drawing has little to spare in the Boss Battles. A HUD each time, as
+// the frames before may still be drawn.
+#define OWN_MEMORY 0x80700000
+#define OWN_SIZE 0x4000
+#define OWN_HUDS 8
+static u32 huds;
+
 static void draw_hud(s32 pass) {
     // Its place: the middle of the picture is 0, a wide one's sides further off.
     const u32 position = place(), long_one = halberd_hud_width();
@@ -213,10 +219,10 @@ static void draw_hud(s32 pass) {
 #define STRIPS ((LINES + STRIP - 1) / STRIP)
 #define PART 300  // and columns
     const s32 parts = (end - 1 - LEFT + PART - 1) / PART;
-    s32* const m = mlAlloc(gDynamicBuffer1, 128, 8);
-    Viewport* const view = mlAlloc(gDynamicBuffer1, sizeof(Viewport), 8);
-    Vertex* const v = mlAlloc(gDynamicBuffer1, parts * STRIPS * 8 * sizeof(Vertex), 8);
-    u32* const list = mlAlloc(gDynamicBuffer1, (25 + parts * STRIPS * 14) * 8, 8);
+    s32* const m = (s32*)(OWN_MEMORY + huds++ % OWN_HUDS * OWN_SIZE);  // (128 bytes; four parts: 10904 in all)
+    Viewport* const view = (Viewport*)(m + 32);
+    Vertex* const v = (Vertex*)(view + 1);
+    u32* const list = (u32*)(v + parts * STRIPS * 8);
     u32* g = list;
     s32 i, k, n;
     for (i = 0; i < 32; i++) m[i] = 0;
