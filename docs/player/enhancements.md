@@ -95,7 +95,7 @@ shows the HUD in its original place.
 | --- | --- | --- | --- |
 | Crystal Tracker | On, Off | On | Shows the three crystal shards of the level under the lives. |
 | HUD Position | Bottom Left, Bottom Middle, Bottom Right, Top Left, Top Middle, Top Right | Bottom Middle | Sets where the HUD is. |
-| HUD Size | 50% to 100%, in steps of 5 | 100% | Sets the size of the HUD. At 100% it is as wide as the picture. |
+| HUD Size | 25% to 100%, in steps of 5 | 100% | Sets the size of the HUD. At 100% it is as wide as the picture. |
 | HUD Style | 1 to 5 | The setting in the save file | Changes the Display setting of the game, which is part of the save file. Not available while the game is shared online. |
 | Show HUD | On, Off | On | Shows or hides the HUD. |
 
