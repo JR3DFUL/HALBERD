@@ -12,7 +12,7 @@ This page lists the changes from the original game and how to turn each one on o
 | No black frame | Display > Remove Black Border | Off |
 | Sharp distant textures | Display > Sharp Distant Textures | Off |
 | Texture and screen filters | Display > Texture Filter, Screen Filter | Off |
-| Effects | Display > All Effects | Off |
+| Effects | Display > Post-Processing, Experimental | Off |
 
 [Settings](settings.md) lists the values of each setting. Sharp Distant Textures is on by default. The other changes are
 off by default.
@@ -24,8 +24,8 @@ and reflections on water, ice and crystals. It works on any supported graphics c
 performance than the other effects.
 
 1. Open **Display**.
-2. Turn on **All Effects**.
-3. Turn on **Path Tracing** in **Experimental**.
+2. Turn on **Experimental** in **Effects**.
+3. Turn on **Path Tracing**.
 
 ## Add filters
 

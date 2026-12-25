@@ -61,23 +61,17 @@ after a restart, and the **Restart** button at the bottom of the menu is highlig
 
 ## Effects
 
-An effect is on only if All Effects is also on.
+Effects has two groups, Post-Processing and Experimental. An effect is on only if its group is also on.
 
 | Setting | Values | Default | Effect |
 | --- | --- | --- | --- |
-| All Effects | On, Off | Off | Turns the effects below on or off together. |
+| Post-Processing | On, Off | Off | Turns the effects from Ambient Occlusion to Motion Blur on or off together. |
 | Ambient Occlusion | On, Off, 1% to 100% | Off, 25% | Darkens corners and gaps. |
 | Bloom | On, Off, 1% to 100% | On, 25% | Adds a glow around bright areas. |
 | Bloom Threshold | 0% to 100% | 72% | Sets how bright an area must be to glow. 100% includes only areas that give off light. |
 | Depth of Field | On, Off, 1% to 100% | On, 50% | Blurs what is in front of and behind the area in focus. |
 | Motion Blur | On, Off, 1% to 100% | On, 10% | Blurs movement. Works only with a Frame Rate above the game's own. |
-
-## Experimental
-
-These effects can have visible faults. An effect is on only if All Effects is also on.
-
-| Setting | Values | Default | Effect |
-| --- | --- | --- | --- |
+| Experimental | On, Off | Off | Turns the effects below on or off together. These effects can have visible faults. |
 | Edge Bevel | On, Off, 1% to 100% | Off, 50% | Rounds off sharp edges of the scenery. |
 | Bevel Width | 1% to 100% | 25% | Sets how wide the rounded edge is. |
 | Mesh Blend | On, Off, 1% to 100% | Off, 100% | Fades objects into the surface they go into. |

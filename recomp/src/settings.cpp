@@ -131,9 +131,11 @@ display_buffering = "triple"
 # Show the frame rate in the top left corner: pictures shown per second,
 # and the game's own frames per second.
 show_fps = false
-# All the effects below, path tracing included: false turns them off and
-# keeps how each is set.
+# Post-Processing: ambient occlusion, bloom, depth of field and motion blur.
+# false turns them all off and keeps how each is set.
 effects = false
+# The same for the experimental ones: edge bevel, mesh blend, path tracing.
+experimental = false
 # Path tracing: ray traced sun and sky shadows and bounce light on top of
 # the game's picture (any GPU; HALBERD's own, RT64 has none yet).
 path_tracing = false
@@ -765,6 +767,8 @@ private:
         get_enum(g, "display_buffering", s_.display_buffering, kBufferingNames);
         get_bool(g, "show_fps", s_.show_fps);
         get_bool(g, "effects", s_.effects);
+        s_.experimental = s_.effects;  // (older files: one switch for both)
+        get_bool(g, "experimental", s_.experimental);
         get_bool(g, "path_tracing", s_.path_tracing);
         known_.insert("graphics.tilt_shift");  // (older files)
         get_effect("ambient_occlusion", s_.ambient_occlusion);
@@ -1313,6 +1317,7 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
         quoted(enum_name(kBufferingNames, b.display_buffering)));
     add(a.show_fps != b.show_fps, "graphics", "show_fps", boolean(b.show_fps));
     add(a.effects != b.effects, "graphics", "effects", boolean(b.effects));
+    add(a.experimental != b.experimental || a.effects != b.effects, "graphics", "experimental", boolean(b.experimental));  // (an older file has none)
     add(a.path_tracing != b.path_tracing, "graphics", "path_tracing", boolean(b.path_tracing));
     add(a.ambient_occlusion.on != b.ambient_occlusion.on, "graphics", "ambient_occlusion_on", boolean(b.ambient_occlusion.on));
     add(a.ambient_occlusion.amount != b.ambient_occlusion.amount, "graphics", "ambient_occlusion", std::to_string(b.ambient_occlusion.amount));

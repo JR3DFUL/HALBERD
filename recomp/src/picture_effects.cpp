@@ -387,8 +387,9 @@ struct Amounts {
 };
 Amounts amounts() {
     const halberd::Settings& s = halberd::settings();
-    auto part = [&](const halberd::Effect& e) { return !s.effects || !e.on ? 0.0f : float(std::clamp(e.amount, 0, 100)) / 100.0f; };
-    return {part(s.bloom), part(s.depth_of_field), part(s.ambient_occlusion), part(s.motion_blur), part(s.edge_bevel), part(s.mesh_blend)};
+    auto part = [](bool all, const halberd::Effect& e) { return !all || !e.on ? 0.0f : float(std::clamp(e.amount, 0, 100)) / 100.0f; };
+    return {part(s.effects, s.bloom), part(s.effects, s.depth_of_field), part(s.effects, s.ambient_occlusion), part(s.effects, s.motion_blur),
+            part(s.experimental, s.edge_bevel), part(s.experimental, s.mesh_blend)};
 }
 
 // Draws one pass: into `to`, or onto the picture.

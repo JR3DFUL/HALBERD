@@ -883,7 +883,7 @@ void effect_row(const char* name, halberd::Effect& e, bool all) {
 }
 
 void effect_rows(halberd::Settings& s) {
-    row("All Effects");
+    row("Post-Processing");
     tick_box("##effects", &s.effects);
     ImGui::BeginDisabled(!s.effects);
     effect_row("Ambient Occlusion", s.ambient_occlusion, s.effects);
@@ -898,18 +898,20 @@ void effect_rows(halberd::Settings& s) {
 }
 
 void experimental_rows(halberd::Settings& s) {
-    ImGui::BeginDisabled(!s.effects);
-    effect_row("Edge Bevel", s.edge_bevel, s.effects);
-    sub_row("Bevel Width", s.effects && s.edge_bevel.on, 2);
+    row("Experimental");
+    tick_box("##experimental", &s.experimental);
+    ImGui::BeginDisabled(!s.experimental);
+    effect_row("Edge Bevel", s.edge_bevel, s.experimental);
+    sub_row("Bevel Width", s.experimental && s.edge_bevel.on, 2);
     ImGui::BeginDisabled(!s.edge_bevel.on);
     ImGui::SliderInt("##bevelwidth", &s.edge_bevel_width, 1, 100, "%d%%");
     ImGui::EndDisabled();
-    effect_row("Mesh Blend", s.mesh_blend, s.effects);
-    sub_row("Blend Width", s.effects && s.mesh_blend.on, 2);
+    effect_row("Mesh Blend", s.mesh_blend, s.experimental);
+    sub_row("Blend Width", s.experimental && s.mesh_blend.on, 2);
     ImGui::BeginDisabled(!s.mesh_blend.on);
     ImGui::SliderInt("##blendwidth", &s.mesh_blend_width, 1, 100, "%d%%");
     ImGui::EndDisabled();
-    sub_row("Path Tracing", s.effects && s.path_tracing);
+    sub_row("Path Tracing", s.experimental && s.path_tracing);
     tick_box("##rt", &s.path_tracing);
     ImGui::EndDisabled();
 }
@@ -953,9 +955,6 @@ void page_display(halberd::Settings& s) {
     section("Effects");
     if (Rows rows{"##effects"}) {
         effect_rows(s);
-    }
-    section("Experimental");
-    if (Rows rows{"##experimental"}) {
         experimental_rows(s);
     }
     section("Advanced");

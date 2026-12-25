@@ -51,7 +51,7 @@
 #include "settings.hpp"
 
 bool halberd::pt::enabled() {
-    return settings().effects && settings().path_tracing;
+    return settings().experimental && settings().path_tracing;
 }
 
 namespace {
