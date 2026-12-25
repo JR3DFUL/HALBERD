@@ -39,18 +39,23 @@
                 "type" : "Enum"
             },
             {
-                "default" : "1",
+                "default" : 1,
                 "description" : "The game's own Display setting, which each save file has.",
                 "id" : "style",
+                "max" : 5,
+                "min" : 1,
                 "name" : "HUD Style",
-                "options" : [
-                    "1",
-                    "2",
-                    "3",
-                    "4",
-                    "5"
-                ],
-                "type" : "Enum"
+                "percent" : false,
+                "precision" : 0,
+                "step" : 1,
+                "type" : "Number"
+            },
+            {
+                "default" : false,
+                "description" : "Fills the picture's width with the HUD's edges, and keeps the HUD's shape in widescreen.",
+                "id" : "span",
+                "name" : "Span Width",
+                "type" : "Bool"
             },
             {
                 "default" : true,

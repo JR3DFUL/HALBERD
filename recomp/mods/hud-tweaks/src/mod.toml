@@ -45,9 +45,20 @@ default = "Bottom Middle"
 id = "style"
 name = "HUD Style"
 description = "The game's own Display setting, which each save file has."
-type = "Enum"
-options = ["1", "2", "3", "4", "5"]
-default = "1"
+type = "Number"
+min = 1
+max = 5
+step = 1
+precision = 0
+percent = false
+default = 1
+
+[[manifest.config_options]]
+id = "span"
+name = "Span Width"
+description = "Fills the picture's width with the HUD's edges, and keeps the HUD's shape in widescreen."
+type = "Bool"
+default = false
 
 [[manifest.config_options]]
 id = "crystal_tracker"

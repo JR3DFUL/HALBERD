@@ -88,8 +88,8 @@ See [Co-op](co-op.md).
 
 ### HUD Tweaks
 
-Changes the HUD in levels. Where the HUD does not cover the picture, more of the level is visible. The pause menu always
-shows the HUD in its original place.
+Changes the HUD in levels. Where the HUD does not cover the picture, more of the level is visible. The HUD keeps its place
+and size in the pause menu. The pause menu shows the HUD even with Show HUD off.
 
 | Option | Values | Default | Effect |
 | --- | --- | --- | --- |
@@ -98,6 +98,7 @@ shows the HUD in its original place.
 | HUD Size | 25% to 100%, in steps of 5 | 100% | Sets the size of the HUD. At 100% it is as wide as the picture. |
 | HUD Style | 1 to 5 | The setting in the save file | Changes the Display setting of the game, which is part of the save file. Not available while the game is shared online. |
 | Show HUD | On, Off | On | Shows or hides the HUD. |
+| Span Width | On, Off | Off | Fills the width of the picture with the edges of the HUD. The HUD keeps its original shape in widescreen. |
 
 ### Kirby Colors
 
