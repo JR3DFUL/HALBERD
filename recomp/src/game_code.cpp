@@ -91,6 +91,7 @@
 #include "picture_packs.hpp"
 #include "settings.hpp"
 #include "sound_packs.hpp"
+#include "game_audio.hpp"
 
 #if defined(__linux__)
 #include <unistd.h>
@@ -244,6 +245,7 @@ void hook_update(uint8_t* rdram, recomp_context* ctx) {
     halberd::japanese_frame(rdram);
     halberd::model_packs::frame(rdram);
     halberd::sound_packs::frame(rdram, ctx);
+    halberd::game_audio::frame(rdram, ctx);
     halberd::kirby_looks_frame(rdram);
     for (const halberd::NativeMod& m : halberd::native_mods()) {
         if (m.update != nullptr) m.update(rdram);
@@ -318,6 +320,7 @@ constexpr Wrap kWraps[] = {
     {"alCSPPlay", nullptr, halberd::sound_packs::around_play},  // a song starts, its volume, and its end (sound_packs.cpp)
     {"alCSPSetVol", nullptr, halberd::sound_packs::around_volume},
     {"func_8002D180", nullptr, halberd::sound_packs::around_stop},
+    {"func_80023360", nullptr, halberd::game_audio::around_effects_volume},  // the volume of all sound effects (game_audio.cpp)
     {"func_80159A54_ovl4", halberd::visitors::pick_world, nullptr},  // HALBERD_WARP
     {"func_8015531C_ovl4", halberd::visitors::pick_level, nullptr},
     {"func_80100790", nullptr, around_sky_layers},  // the level's sky (widescreen)
@@ -1923,6 +1926,7 @@ bool build(std::vector<uint8_t>&& rom, Built& out) {
     g_func_800A2C80 = only_func_at(0x800A2C80);
     g_func_HS64_PerspectiveF = only_func_at(0x8001B008);
     halberd::sound_packs::bind(only_func_at(0x8002CF00));  // alCSPSetVol
+    halberd::game_audio::bind(only_func_at(0x80023360), only_func_at(0x800B8FC8), only_func_at(0x800B891C));  // saveSetFileChecksum
     halberd::japanese_bind(only_func_at(0x800BD208));
     halberd::visitors::bind(only_func_at(0x800A5744), only_func_at(0x800A5A14), only_func_at(0x800B9C50));
     for (const halberd::NativeMod& m : halberd::native_mods()) {

@@ -385,6 +385,11 @@ namespace halberd {
     // Output volume, 0.0 (mute) to 1.0 (full); any thread.
     void audio_set_volume(float volume);
     int audio_output_rate();  // 0: no device
+    // The output device, by name; "" is the system's default, as is one that
+    // is not there. The main thread or the menu's.
+    void audio_set_device(const std::string& name);
+    std::vector<std::string> audio_devices();
+    void audio_handle_event(const union SDL_Event& event);  // devices come and go
 
     // ------------------------------------------------------------ rsp_ucode.cpp
     bool have_audio_microcode();

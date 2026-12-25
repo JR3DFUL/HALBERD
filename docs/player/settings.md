@@ -10,10 +10,11 @@ after a restart, and the **Restart** button at the bottom of the menu is highlig
 | Page | Contents |
 | --- | --- |
 | Display | The settings below |
+| Audio | [Volume and output](#audio) |
 | Add-Ons | [Asset packs, cheats, mods and ROM hacks](mods.md) |
 | Controls | [Keyboard and controller bindings](controls.md) |
 | Online | [Online play](online.md) |
-| General | [Sound, menu, data folder](#general) |
+| General | [Menu, data folder](#general) |
 
 ## Screen
 
@@ -82,11 +83,20 @@ These settings need a restart.
 | Buffering | Double, Triple | Triple | Double has less input delay. Triple has a steadier frame rate. |
 | Color Precision | Automatic, Standard, High Precision | Automatic | Sets the precision of the colors HALBERD calculates with. |
 
+## Audio
+
+| Setting | Values | Default | Effect |
+| --- | --- | --- | --- |
+| Master Volume | 0% to 100% | 100% | Sets the volume of all sound. |
+| Music | 0% to 100% | 100% | Sets the volume of the music. |
+| Sound Effects | 0% to 100% | 100% | Sets the volume of the sound effects. |
+| Output Device | System Default and the connected devices | System Default | Sets where the sound plays. While the device is not connected, the system default plays. |
+| Sound Mode | Stereo, Mono | Stereo | Changes the Sound setting of the game, which is part of the save file. Not available while the game is shared online. |
+
 ## General
 
 | Setting | Values | Default | Effect |
 | --- | --- | --- | --- |
-| Volume | 0% to 100% | 100% | Sets the volume of the game. |
 | Menu Opacity | 25% to 100% | 75% | Sets how solid the menu's background is. |
 | Menu Pauses Game | On, Off | Off | Pauses the game while the menu is open. |
 | Menu Scale | 50% to 150% | 90% | Sets the size of the menu's text and buttons. |

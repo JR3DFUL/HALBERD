@@ -156,8 +156,13 @@ motion_blur_on = true
 motion_blur = 10
 
 [audio]
-# Volume in percent: 0 (mute) to 100 (full).
+# Volume in percent: 0 (mute) to 100 (full), of everything, of the music and
+# of the sound effects.
 volume = 100
+music_volume = 100
+effects_volume = 100
+# The name of the output device; "" is the system's default.
+device = ""
 
 [online]
 # Your name, as others in a room see it, and how many players join on this PC
@@ -812,6 +817,9 @@ private:
 
     void audio() {
         get_double("audio", "volume", s_.volume, 0.0, 100.0);
+        get_double("audio", "music_volume", s_.music_volume, 0.0, 100.0);
+        get_double("audio", "effects_volume", s_.effects_volume, 0.0, 100.0);
+        get_string("audio", "device", s_.audio_device);
         get_string("online", "name", s_.online_name);
         get_int("online", "players", s_.online_players, 1, 4);
         get_enum("online", "hud", s_.online_hud, kHudNames);
@@ -1319,6 +1327,9 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(keys_text(a.hotkey_menu) != keys_text(b.hotkey_menu), "hotkeys", "menu", keys_text(b.hotkey_menu));
     add(a.menu_pad != b.menu_pad, "hotkeys", "menu_pad", pad_list(b.menu_pad));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
+    add(a.music_volume != b.music_volume, "audio", "music_volume", fmt_double(b.music_volume));
+    add(a.effects_volume != b.effects_volume, "audio", "effects_volume", fmt_double(b.effects_volume));
+    add(a.audio_device != b.audio_device, "audio", "device", toml_string(b.audio_device));
     add(a.online_name != b.online_name, "online", "name", toml_string(b.online_name));
     add(a.online_players != b.online_players, "online", "players", std::to_string(b.online_players));
     add(a.online_hud != b.online_hud, "online", "hud", quoted(enum_name(kHudNames, b.online_hud)));

@@ -31,6 +31,7 @@
 #include "librecomp/mods.hpp"
 
 #include "asset_dump.hpp"
+#include "game_audio.hpp"
 #include "asset_packs.hpp"
 #include "model_packs.hpp"
 #include "visitors.hpp"
@@ -1432,15 +1433,61 @@ void page_assets() {
     if (const std::string result = ha::dump_result(); progress < 0 && !result.empty()) hint(result.c_str());
 }
 
+void apply_audio(const halberd::Settings& s) {
+    halberd::audio_set_volume(static_cast<float>(s.volume / 100.0));
+    halberd::game_audio::set_levels(static_cast<float>(s.music_volume / 100.0), static_cast<float>(s.effects_volume / 100.0));
+}
+
 void page_audio(halberd::Settings& s) {
-    section("Sound");
-    if (Rows rows{"##sound"}) {
-        float volume = static_cast<float>(s.volume);
-        row("Volume");
-        if (ImGui::SliderFloat("##volume", &volume, 0.0f, 100.0f, "%.0f%%")) {
-            s.volume = std::round(volume);
-            halberd::audio_set_volume(static_cast<float>(s.volume / 100.0));
+    using halberd::game_audio::Sound;
+    section("Volume");
+    if (Rows rows{"##volume"}) {
+        const auto level = [&](const char* label, const char* id, double& value) {
+            float percent = static_cast<float>(value);
+            row(label);
+            if (ImGui::SliderFloat(id, &percent, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) {
+                value = std::round(percent);
+                apply_audio(s);
+            }
+        };
+        level("Master Volume", "##master", s.volume);
+        level("Music", "##music", s.music_volume);
+        level("Sound Effects", "##effects", s.effects_volume);
+    }
+    section("Output");
+    if (Rows rows{"##output"}) {
+        row("Output Device");
+        static std::vector<std::string> devices;
+        const char* const now = s.audio_device.empty() ? "System Default" : s.audio_device.c_str();
+        if (ImGui::BeginCombo("##device", now)) {
+            if (ImGui::IsWindowAppearing()) devices = halberd::audio_devices();
+            const auto choice = [&](const char* label, const std::string& name) {
+                const bool selected = s.audio_device == name;
+                if (ImGui::Selectable(label, selected) && !selected) {
+                    s.audio_device = name;
+                    halberd::audio_set_device(name);
+                }
+                if (selected) ImGui::SetItemDefaultFocus();
+            };
+            choice("System Default", "");
+            for (size_t i = 0; i < devices.size(); i++) {
+                ImGui::PushID(int(i));
+                choice(devices[i].c_str(), devices[i]);
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
         }
+        row("Sound Mode");
+        const Sound sound = halberd::game_audio::sound();
+        const bool shared = halberd::online::shared_game();
+        ImGui::BeginDisabled(sound == Sound::Unknown || shared);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, std::max(1.0f, std::round(ImGui::GetFontSize() / 12.0f)));
+        if (ImGui::RadioButton("Stereo", sound == Sound::Stereo)) halberd::game_audio::set_sound(Sound::Stereo), g_settings_changes.fetch_add(1);
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Mono", sound == Sound::Mono)) halberd::game_audio::set_sound(Sound::Mono), g_settings_changes.fetch_add(1);
+        ImGui::PopStyleVar();
+        ImGui::EndDisabled();
+        if (shared) note_row("Not while the game is shared online.");
     }
 }
 
@@ -2370,7 +2417,6 @@ void page_online(halberd::Settings& s) {
 }
 
 void page_general(halberd::Settings& s) {
-    page_audio(s);
     section("Menu");
     if (Rows rows{"##menu"}) {
         row("Menu Opacity");
@@ -2432,7 +2478,8 @@ void page_general(halberd::Settings& s) {
         if (ImGui::Button("Reset")) {
             reset_settings(s);
             halberd::mod_options_changed();
-            halberd::audio_set_volume(static_cast<float>(s.volume / 100.0));
+            apply_audio(s);
+            halberd::audio_set_device(s.audio_device);
             halberd::input_reassign_ports();
             mark(halberd::kMenuChangeGraphics | halberd::kMenuChangeMsaa | halberd::kMenuChangeVsync);
             ImGui::CloseCurrentPopup();
@@ -2509,7 +2556,7 @@ struct FrameState {
 };
 FrameState g_frame;
 
-constexpr int kTabCount = 5;
+constexpr int kTabCount = 6;
 
 std::atomic<bool> g_save_soon{false};
 
@@ -2909,7 +2956,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         // game's L / R). Page Up / Down stay ImGui's own scrolling keys.
         const bool typing = io.WantTextInput;
         // (In another's online game the Add-Ons are the host's.)
-        const auto tab_off = [](int tab) { return tab == 1 && halberd::online::in_session() && halberd::online::session_me() != 0; };
+        const auto tab_off = [](int tab) { return tab == 2 && halberd::online::in_session() && halberd::online::session_me() != 0; };
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1) || (!typing && ImGui::IsKeyPressed(ImGuiKey_A))) {
             g_frame.requested_tab = (g_frame.tab + kTabCount - 1) % kTabCount;
             if (tab_off(g_frame.requested_tab)) g_frame.requested_tab--;
@@ -2918,7 +2965,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
             g_frame.requested_tab = (g_frame.tab + 1) % kTabCount;
             if (tab_off(g_frame.requested_tab)) g_frame.requested_tab++;
         }
-        static const char* const kTabs[kTabCount] = {"Display", "Add-Ons", "Controls", "Online", "General"};
+        static const char* const kTabs[kTabCount] = {"Display", "Audio", "Add-Ons", "Controls", "Online", "General"};
         halberd::Settings& s = settings_for_menu();
         take_caught(s);
         if (static halberd::Settings shown = s; !(shown == s)) {
@@ -2951,9 +2998,10 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
                     keep_place();
                     switch (i) {
                         case 0: page_display(s); break;
-                        case 1: page_add_ons(); break;
-                        case 2: page_controls(s); break;
-                        case 3: page_online(s); break;
+                        case 1: page_audio(s); break;
+                        case 2: page_add_ons(); break;
+                        case 3: page_controls(s); break;
+                        case 4: page_online(s); break;
                         default: page_general(s); break;
                     }
                     ImGui::EndChild();

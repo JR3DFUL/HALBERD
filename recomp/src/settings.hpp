@@ -134,7 +134,8 @@ struct Settings {
     int edge_bevel_width = 40;
 
     // [audio]
-    double volume = 100.0;  // percent
+    double volume = 100.0, music_volume = 100.0, effects_volume = 100.0;  // percent
+    std::string audio_device;                                              // its name, "" the system's default
 
     // [online]
     std::string online_name;  // what others see
