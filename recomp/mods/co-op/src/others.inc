@@ -78,9 +78,9 @@ int g_far_hurt[halberd::online::kSeats][kPlayers] = {};  // updates until that o
 Info other_info(uint8_t* rdram, uint32_t slot, int player);  // ("ride")
 void others_stacked(uint8_t* rdram);
 
-void hurt_other(const Other& o, float damage, const float from[3]) {
+void hurt_other(const Other& o, float damage, const float from[3], uint32_t reaction = React::kNone) {
     g_far_hurt[o.pc][o.pad] = 30;
-    halberd::visitors::tell(Bytes{}.u8(kSayHurt).u8(o.pc).u8(o.pad).real(damage).real(from[0]).real(from[1]).real(from[2]).data);
+    halberd::visitors::tell(Bytes{}.u8(kSayHurt).u8(o.pc).u8(o.pad).real(damage).real(from[0]).real(from[1]).real(from[2]).u8(static_cast<uint8_t>(reaction)).data);
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: others: PC %d's player %d is hit\n", o.pc + 1, o.pad + 1);
         fflush(stdout);
@@ -122,16 +122,16 @@ void hurt_others(uint8_t* rdram, recomp_context* ctx, const std::vector<Other>& 
                 if (call(rdram, ctx, g_overlap, kFarBody, kFfAttack, kFfContact) == 0) continue;
                 hit = true;
                 const float from[3] = {word_float(rdram, kPosX + 4 * owner), word_float(rdram, kPosY + 4 * owner), word_float(rdram, kPosZ + 4 * owner)};
-                hurt_other(o, kFfDamage, from);
+                hurt_other(o, kFfDamage, from, reaction_by(rdram, by, g_hit_from[l][i]));
             }
         }
     }
 }
 
 // The game's own hurt for Kirby i, by what comes from `from`.
-bool hurt_here(uint8_t* rdram, recomp_context* ctx, int i, float damage, const float from[3]) {
+bool hurt_here(uint8_t* rdram, recomp_context* ctx, int i, float damage, const float from[3], uint32_t reaction) {
     const uint32_t slot = kSlotOf[i];
-    if (g_hurt == nullptr || cannot_hurt(rdram, ctx, slot)) return false;
+    if (g_hurt == nullptr || reacting(i) || cannot_hurt(rdram, ctx, slot)) return false;
     uint32_t body = 0;
     const uint32_t bodies = std::min<uint32_t>(word(rdram, kBodies.count), kBodies.capacity);
     for (uint32_t b = 0; b < bodies && body == 0; b++) {
@@ -142,6 +142,7 @@ bool hurt_here(uint8_t* rdram, recomp_context* ctx, int i, float damage, const f
     for (uint32_t k = 0; k < 10; k++) word(rdram, kFfAttack + 4 * k) = 0;
     word(rdram, kFfAttack) = 0xFFFFFFFF;  // (no object: knocked away from the contact's place)
     word(rdram, kFfAttack + 8) = float_bits(damage);
+    word(rdram, kFfAttack + 0xC) = hit_kind_of(reaction);
     for (uint32_t k = 0; k < 9; k++) word(rdram, kFfContact + 4 * k) = 0;
     for (uint32_t k = 0; k < 3; k++) word(rdram, kFfContact + 0x18 + 4 * k) = float_bits(from[k]);
     const uint32_t current = word(rdram, kOmCurrentObj);
@@ -150,6 +151,7 @@ bool hurt_here(uint8_t* rdram, recomp_context* ctx, int i, float damage, const f
     const float before = health(rdram, i);
     call(rdram, ctx, g_hurt, kFfAttack, body, kFfContact);
     word(rdram, kOmCurrentObj) = current;
+    if (word(rdram, kHitResult + 4 * slot) != 0) react_to(rdram, i, reaction, kSlots);
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: others: player %d hit from another PC, health %.0f -> %.0f\n", g.k[i].person + 1, before, health(rdram, i));
         fflush(stdout);
@@ -593,7 +595,8 @@ void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, i
         const float damage = std::clamp(in.real(), 0.0f, 6.0f);
         float from[3];
         for (float& v : from) v = in.real();
-        if (in.ok && g_options.friendly_fire && other_plays(rdram, i) && !held(i)) hurt_here(rdram, ctx, i, damage, from);
+        const uint32_t reaction = in.u8();
+        if (in.ok && g_options.friendly_fire && other_plays(rdram, i) && !held(i)) hurt_here(rdram, ctx, i, damage, from, reaction);
         return;
     }
     const int theirs = in.u8();

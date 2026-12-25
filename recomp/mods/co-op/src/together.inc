@@ -90,6 +90,13 @@ bool cannot_hurt(uint8_t* rdram, recomp_context* ctx, uint32_t d) {
     return guarded;
 }
 
+// What the attack does to the Kirby it hits ("reactions", react.inc): its
+// owner's ability's, but for an air puff.
+bool reacting(int i);
+uint32_t reaction_by(uint8_t* rdram, uint32_t a, uint32_t template_of);
+uint32_t hit_kind_of(uint32_t reaction);
+void react_to(uint8_t* rdram, int i, uint32_t reaction, uint32_t by);
+
 // Once a frame (level_frame, before func_801114E0 clears the lists).
 void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
     if (!g_options.friendly_fire || g_overlap == nullptr || g_hurt == nullptr) return;
@@ -109,7 +116,7 @@ void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
             const uint32_t e = kBodies.entries + kHitStride * i;
             if (word(rdram, e) == d && !ability_attack(rdram, 0, i)) body = e;
         }
-        if (body == 0 || (word(rdram, body + 0x10) & 0x80000000u) != 0) continue;  // none, or guarded (its own attack)
+        if (body == 0 || (word(rdram, body + 0x10) & 0x80000000u) != 0 || reacting(place_of_slot(d))) continue;  // none, or guarded (its own attack)
         bool hit = false;
         for (int l = 0; l < 3 && !hit; l++) {
             const uint32_t count = std::min<uint32_t>(word(rdram, kHitLists[l]->count), kHitLists[l]->capacity);
@@ -122,8 +129,9 @@ void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
                     continue;
                 }
                 // The attack as an enemy's entry: id, (grab bits), damage,
-                // class, flags, immunities, then its shapes.
-                const uint32_t at[10] = {owner, 0, float_bits(kFfDamage), 0, 0, 0, 0,
+                // kind, flags, immunities, then its shapes.
+                const uint32_t reaction = reaction_by(rdram, a, g_hit_from[l][i]);
+                const uint32_t at[10] = {owner, 0, float_bits(kFfDamage), hit_kind_of(reaction), 0, 0, 0,
                                          word(rdram, e + 0x18), word(rdram, e + 0x1C), word(rdram, e + 0x20)};
                 for (uint32_t k = 0; k < 10; k++) word(rdram, kFfAttack + 4 * k) = at[k];
                 for (uint32_t k = 0; k < 9; k++) word(rdram, kFfContact + 4 * k) = 0;
@@ -142,6 +150,7 @@ void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
                 word(rdram, kHitResult + 4 * d) = 0;
                 call(rdram, ctx, g_hurt, kFfAttack, body, kFfContact);
                 word(rdram, kOmCurrentObj) = saved_current;
+                if (word(rdram, kHitResult + 4 * d) != 0) react_to(rdram, place_of_slot(d), reaction, a);
                 if (g_trace && word(rdram, kHitResult + 4 * d) != 0) {
                     fprintf(stdout, "[halberd] co-op trace: friendly fire: slot %02X's %s %08X (by %02X) hits %02X: result %X, health %.0f -> %.0f\n",
                             owner, l == 0 ? "body" : l == 1 ? "shot" : "effect", g_hit_from[l][i], a, d,

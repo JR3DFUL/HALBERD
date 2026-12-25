@@ -1415,6 +1415,7 @@ void respawn(uint8_t* rdram, recomp_context* ctx, int i) {
     g.hud_split = 0;  // the room's HUD picture is new
     g.hud_box.clear();
     end_return(rdram, ctx, i, false);  // (its sparkles went with the room)
+    react_forget(i), react_forget(0);
     g.share = {};
     g.goal_end = 0xFFFFFFFF;
     g.k[i].active = false;
@@ -1531,6 +1532,7 @@ void level_frame(uint8_t* rdram, recomp_context* ctx) {
     const bool in_level = level_played(rdram);
     star_test_aids(rdram, in_level);
     const bool p1 = word(rdram, kJobKind) == kKirbyJob;
+    react_frame(rdram, ctx, in_level && p1);
     if (g.stutter > 0) g.stutter--;
     if (g.final_down && word(rdram, kLevelEndKindAt) != 1) g.life_lost = true;
     if (!g_options.on || !in_level) {

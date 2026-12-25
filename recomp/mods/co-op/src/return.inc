@@ -982,6 +982,7 @@ void swap_roles(uint8_t* rdram, int i) {
         if (k.ret.active && k.ret.to >= 0) k.ret.to = k.ret.to == 0 ? i : k.ret.to == i ? 0 : k.ret.to;
     }
     std::swap(g.k[0].hp_seen, g.k[i].hp_seen);
+    react_traded(rdram, i);
     for_partners([&](int v) {  // a holder moves with its Kirby (the one held is never place i)
         Gulp& u = g.k[v].gulp;
         if (u.phase != Gulp::kNone) u.holder = u.holder == 0 ? i : u.holder == i ? 0 : u.holder;

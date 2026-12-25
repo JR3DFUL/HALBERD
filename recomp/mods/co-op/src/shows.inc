@@ -268,6 +268,9 @@ void say_shows(uint8_t* rdram) {
             if (word(rdram, kJobKind + 4 * slot) == kHelperJob) add(slot, lead_person(), word(rdram, kModelSpecOf + 4 * slot) == kPlainKirby);
         }
     }
+    for (int i = 0; i < kPlayers; i++) {
+        if (const uint32_t ice = react_ice(rdram, i); ice != 0) add(ice, g.k[i].person, false);
+    }
     for (uint32_t slot = 1; slot < kSlots; slot++) {
         const uint32_t job = word(rdram, kJobKind + 4 * slot);
         if (job == kShotJob || job == kEffectJob || job == kStarJob) add(slot, shown_by(rdram, slot), false);

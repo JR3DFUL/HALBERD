@@ -701,7 +701,6 @@ constexpr uint32_t kNoProcess = 0x800B1878;  // objSleepForever: sleeps for good
 constexpr uint32_t kObjFlags = 0x800DD8D0;   // D_800DD8D0, per slot
 constexpr uint32_t kNoUpdate = 8, kNoMove = 4;
 constexpr uint32_t kTurnY = 0x800E41D0, kTurnX = 0x800E4010, kTurnZ = 0x800E4390;  // gEntitiesAngle*Array
-constexpr uint32_t kScaleOf[3] = {0x800E4550, 0x800E4710, 0x800E48D0};  // gEntitiesScale*Array
 constexpr uint32_t kSpeeds[] = {0x800E64D0, 0x800E6690, 0x800E3210, 0x800E3750};  // across and up, and their changes
 constexpr uint32_t kGameLight = 0x800BE550, kGameAmbient = 0x800BE548;  // the lights every draw goes back to
 // The star's lights (the model is lit only): an ambient and a light in its

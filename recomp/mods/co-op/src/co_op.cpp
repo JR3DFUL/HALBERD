@@ -232,6 +232,7 @@ constexpr uint32_t kModelSpecOf = 0x800E02D0;  // D_800E02D0, per slot: the mode
 #include "hud.inc"
 #include "return.inc"
 #include "together.inc"
+#include "react.inc"
 #include "enemies.inc"
 #include "things.inc"
 #include "others.inc"
@@ -327,6 +328,9 @@ void bind(const std::function<recomp_func_t*(uint32_t vram)>& game_function) {
         {g_path_move, 0x800F98EC},
         {g_path_point, 0x800F9020},
         {g_wall_hit, 0x80103AA0},
+        {g_anim_speed, 0x800AED80},
+        {g_block_make, 0x801AE7E0},
+        {g_effect_at, 0x800A7F74},
         {g_warp_hit, 0x80104AB4},
         {g_model_set, 0x800A9760},
         {g_seqp_new, 0x800296C0},

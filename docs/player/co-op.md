@@ -51,7 +51,7 @@ Select the **Co-Op (Experimental)** row to show the options.
 | Boss Battles Mode | Permadeath, Players Die Together, Revive At Next Boss | Permadeath | Sets what happens to a player who goes down in the Boss Battles. Permadeath: the player is out until the run ends. Players Die Together: the run ends for all. Revive At Next Boss: the player comes back at the next boss. |
 | Boss Health | +0% to +200% per player, in steps of 25% | +100% | Adds health to a boss for each player after the first. |
 | Deaths Use Lives | On, Off | On | A player who goes down costs a life. |
-| Friendly Fire | On, Off | Off | Attacks with abilities and air puffs hurt other players. |
+| Friendly Fire | On, Off | Off | Attacks with abilities and air puffs hurt other players. Burn, Spark, Ice, Needle and Stone also have an effect on the player they hit. Burn: the player flashes red. Spark: the player shakes and flashes yellow. Ice: the player is frozen in a block. Needle: the player is stuck until the needles go in. Stone: the player is flat for a moment. |
 | HUD Layout | Compact, Side by Side | Side by Side | Compact: all players share the health bar and the ability box. Side by Side: each player has a health bar and an ability box at full size, and the HUD is scaled to fit the picture. |
 | Leave When Unplugged | On, Off | Off | A player whose controller is disconnected leaves. |
 | Piggyback Flight Exhaustion | +0% to +200% per rider, in steps of 25% | +100% | Makes a flying player tire faster for each player on their head. |
