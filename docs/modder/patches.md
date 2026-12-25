@@ -123,7 +123,7 @@ The included mods are in [`recomp/mods`](../../recomp/mods). The code of each is
 | --- | --- |
 | `back-to-main-menu` | Adding a button to a menu |
 | `kirby-tweaks` | Changing movement and health |
-| `crystal-tracker` | Drawing on the HUD |
+| `hud-tweaks` | Drawing on the HUD, and changing the view |
 | `boss-battles-extended` | Changing which level the game starts next |
 
 `co-op` is written in C++ and is part of the program. A mod cannot be made in the same way.

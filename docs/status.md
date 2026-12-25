@@ -1,6 +1,6 @@
 # Status
 
-This page lists partial features, planned features and known issues.
+This page lists partial features, the last test, planned features and known issues.
 
 ## Partial features
 
@@ -13,6 +13,14 @@ This page lists partial features, planned features and known issues.
 | macOS | No filter presets. Not every release has a macOS download. No reports from players yet. Intel Macs are not supported. | [Install](player/install.md) |
 | ROM hacks | Machine code in new places of the ROM does not always run. | [ROM hacks](modder/romhacks.md) |
 | RecompLauncher achievements | HALBERD supports them, but no list of achievements exists for the game. | |
+
+## Testing
+
+A script played all 205 parts of the released v0.3.4 on Linux on December 25, 2026: every stage and room, the bosses, the
+menus, the minigames, the cutscenes and both endings. All parts passed, without a crash or a freeze.
+
+The run used the default settings, one player and no graphics card. It does not cover co-op, online, mods, effects,
+Windows or macOS. It does not finish stages or beat bosses.
 
 ## Planned features
 

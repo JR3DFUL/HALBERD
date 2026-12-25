@@ -69,7 +69,7 @@ D-pad or left stick, A, X and Start. Esc, or Back on a controller, opens the men
   lamps, and reflections on water, ice and crystals, on any GPU.
 - **Japanese version:** its title, text, HUD and rice ball in the USA game, from your own
   Japanese ROM (Esc > Add-Ons > Asset Packs).
-- **Mods:** Back to Main Menu, Boss Battles Mode Extended, Co-Op, Crystal Tracker, Kirby Colors and
+- **Mods:** Back to Main Menu, Boss Battles Mode Extended, Co-Op, HUD Tweaks, Kirby Colors and
   Kirby Tweaks are included; add others to the `mods` folder ([making one](docs/modder/setup.md)).
 - **ROM hacks:** put a `.bps` patch for the USA version in the `romhacks` folder. Each has its own save.
 - **Asset packs:** textures, pictures, models, music, sounds, and lighting for path tracing; switch
@@ -106,7 +106,7 @@ Saves, settings and the log are in the data folder: Esc > General > Open the Dat
 ## Compatibility
 
 Tested on Linux with the USA dump: all stages, bosses, cutscenes and minigames, and both endings,
-run without crashes ([`recomp/COVERAGE.md`](recomp/COVERAGE.md)). Windows and macOS builds are
+run without crashes ([Status](docs/status.md#testing)). Windows and macOS builds are
 tested in CI, and the game has been played on Windows. Reports from other hardware
 are welcome. Known gaps are listed in [`recomp/README.md`](recomp/README.md).
 

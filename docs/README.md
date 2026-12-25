@@ -39,5 +39,4 @@ This page links to every page of the documentation.
 | --- | --- |
 | [Status](status.md) | Partial and planned features, known issues |
 | [Building and source files](../recomp/README.md) | How to build HALBERD |
-| [Coverage](../recomp/COVERAGE.md) | What was tested |
 | [Release notes](releases) | Changes in each release |

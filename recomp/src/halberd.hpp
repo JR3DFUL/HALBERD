@@ -299,6 +299,7 @@ namespace halberd {
     // Where in the USA game's ROM what is at `rom` is from (itself, if it is there).
     uint32_t japanese_origin(uint32_t rom);
     void japanese_around_hud(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+    void japanese_hud_again();  // all of the HUD is to be drawn anew
     void japanese_bind(recomp_func_t* boss_health);
 
     // ------------------------------------------------------------ rt64_context.cpp

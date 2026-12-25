@@ -1,0 +1,57 @@
+[manifest]
+id = "halberd_hud_tweaks"
+version = "1.0.0"
+display_name = "HUD Tweaks"
+short_description = "The HUD's size, place and style."
+description = "The HUD's size, place and style, or none, and the level's crystal shards on it. The level is shown behind it."
+authors = ["HALBERD"]
+game_id = "kirby64"
+minimum_recomp_version = "0.3.4"
+
+[inputs]
+elf_path = "build/mod.elf"
+mod_filename = "hud-tweaks"
+func_reference_syms_file = "../../../symbols/kirby.us.syms.toml"
+data_reference_syms_files = ["../../../symbols/kirby.us.data.syms.toml"]
+
+[[manifest.config_options]]
+id = "show"
+name = "Show HUD"
+description = "Shows the HUD in levels. The pause menu always has it."
+type = "Bool"
+default = true
+
+[[manifest.config_options]]
+id = "size"
+name = "HUD Size"
+description = "The size of the HUD. At 100% it is as wide as the picture."
+type = "Number"
+min = 50
+max = 100
+step = 5
+precision = 0
+percent = true
+default = 100
+
+[[manifest.config_options]]
+id = "position"
+name = "HUD Position"
+description = "Where the HUD is."
+type = "Enum"
+options = ["Bottom Left", "Bottom Middle", "Bottom Right", "Top Left", "Top Middle", "Top Right"]
+default = "Bottom Middle"
+
+[[manifest.config_options]]
+id = "style"
+name = "HUD Style"
+description = "The game's own Display setting, which each save file has."
+type = "Enum"
+options = ["1", "2", "3", "4", "5"]
+default = "1"
+
+[[manifest.config_options]]
+id = "crystal_tracker"
+name = "Crystal Tracker"
+description = "Shows the level's three crystal shards under the lives box."
+type = "Bool"
+default = true

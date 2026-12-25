@@ -15,7 +15,8 @@
 // (func_8017E21C_ovl5) puts it into the save file too and tells the audio
 // thread, which for mono gives both sides their mean. The same is done here,
 // but only that byte of the file is written: the rest of the game's variables
-// may be in the middle of a level.
+// may be in the middle of a level. The same for its other setting, the HUD's
+// style (saveHUDTheme).
 
 #include "game_audio.hpp"
 
@@ -23,6 +24,7 @@
 #include <atomic>
 #include <cmath>
 
+#include "halberd.hpp"
 #include "online.hpp"
 
 namespace {
@@ -33,12 +35,14 @@ constexpr uint32_t kEffects = 0x800978E0;  // the player: +0x40 its sounds, +0x5
 constexpr uint32_t kSounds = kEffects + 0x40, kEffectsVolume = kEffects + 0x5A;
 constexpr uint32_t kFull = 0x7F;
 constexpr uint32_t kSoundMode = 0x800D6BAC, kThreadMode = 0x8003F338;  // saveSoundMode, auSoundQuality
+constexpr uint32_t kHudStyle = 0x800D6BB0, kHudStyles = 5;                // saveHUDTheme
 constexpr uint32_t kFile = 0x800D6B88;                                  // saveCurrentFileNum
-constexpr uint32_t kFiles = 0x800ECA08, kFileSize = 0x58, kFileSound = 0x11, kFileWorld = 0;  // gSaveBuffer1.files
+constexpr uint32_t kFiles = 0x800ECA08, kFileSize = 0x58, kFileSound = 0x11, kFileHud = 0x12, kFileWorld = 0;  // gSaveBuffer1.files
 constexpr uint32_t kOptions = 0x8017E21C, kShown = 0x8018EDB9;  // the Options screen's code and what it shows
 
 std::atomic<float> g_music{1.0f}, g_effects{1.0f};
 std::atomic<Sound> g_sound{Sound::Unknown}, g_asked{Sound::Unknown};
+std::atomic<int> g_hud{-1}, g_hud_asked{-1};
 
 // The game's thread's.
 int g_wanted = -1;  // the effects' volume, as the game has set it
@@ -76,16 +80,21 @@ uint32_t file_in_use(uint8_t* rdram) {
     return file < 3 && word(rdram, at + kFileWorld) - 1 < 8 ? at : 0;
 }
 
+// A setting of the save file in use.
+void put_in_file(uint8_t* rdram, recomp_context* ctx, uint32_t setting, uint32_t value) {
+    const uint32_t file = word(rdram, kFile), at = file_in_use(rdram);
+    if (at == 0 || g_file_checksum == nullptr || g_write_file == nullptr) return;
+    byte(rdram, at + setting) = uint8_t(value);
+    call(rdram, ctx, g_file_checksum, file);
+    call(rdram, ctx, g_write_file, file);
+}
+
 void put_sound(uint8_t* rdram, recomp_context* ctx, Sound to) {
     const uint32_t mode = to == Sound::Stereo ? 1 : 0;
     word(rdram, kSoundMode) = mode;
     word(rdram, kThreadMode) = mode;
     if (options_open(rdram)) byte(rdram, kShown) = uint8_t(mode);
-    const uint32_t file = word(rdram, kFile), at = file_in_use(rdram);
-    if (at == 0 || g_file_checksum == nullptr || g_write_file == nullptr) return;
-    byte(rdram, at + kFileSound) = uint8_t(mode);
-    call(rdram, ctx, g_file_checksum, file);
-    call(rdram, ctx, g_write_file, file);
+    put_in_file(rdram, ctx, kFileSound, mode);
 }
 
 }  // namespace
@@ -103,6 +112,12 @@ halberd::game_audio::Sound halberd::game_audio::sound() {
 void halberd::game_audio::set_sound(Sound to) { g_asked = to; }
 bool halberd::game_audio::mono() { return g_sound == Sound::Mono; }
 
+int halberd::game_audio::hud_style() {
+    const int asked = g_hud_asked;
+    return asked >= 0 ? asked : g_hud.load();
+}
+void halberd::game_audio::set_hud_style(int to) { g_hud_asked = std::clamp(to, 0, int(kHudStyles) - 1); }
+
 void halberd::game_audio::bind(recomp_func_t* effects_volume, recomp_func_t* file_checksum, recomp_func_t* write_file) {
     g_effects_volume = effects_volume, g_file_checksum = file_checksum, g_write_file = write_file;
 }
@@ -115,6 +130,12 @@ void halberd::game_audio::frame(uint8_t* rdram, recomp_context* ctx) {
     if (const Sound asked = g_asked.exchange(Sound::Unknown); asked != Sound::Unknown && !online::shared_game()) {
         put_sound(rdram, ctx, asked);
     }
+    if (const int asked = g_hud_asked.exchange(-1); asked >= 0 && file_in_use(rdram) != 0 && !online::shared_game()) {
+        word(rdram, kHudStyle) = uint32_t(asked);
+        put_in_file(rdram, ctx, kFileHud, uint32_t(asked));
+        japanese_hud_again();
+    }
+    g_hud = file_in_use(rdram) != 0 && word(rdram, kHudStyle) < kHudStyles ? int(word(rdram, kHudStyle)) : -1;
     // The game tells its audio thread only once the file select is left: until
     // then all is stereo, whatever the file says. Without a file, the thread knows.
     const uint32_t mode = word(rdram, kSoundMode), at = file_in_use(rdram);

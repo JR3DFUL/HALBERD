@@ -1148,7 +1148,11 @@ void mod_option_rows(const std::string& id, bool on) {
         const bool* ticked = std::get_if<bool>(&value);
         sub_row(o.name.c_str(), on && (ticked == nullptr || *ticked));
         // (infinite flight: no exhaustion at all)
-        ImGui::BeginDisabled(!on || (id == "halberd_co_op" && o.id == "flight_exhaustion" && halberd::infinite_flight_now()));
+        // (the HUD's style: the game's own setting, in the save file)
+        const bool in_file = id == "halberd_hud_tweaks" && o.id == "style";
+        const int style = in_file ? halberd::game_audio::hud_style() : 0;
+        ImGui::BeginDisabled(!on || (id == "halberd_co_op" && o.id == "flight_exhaustion" && halberd::infinite_flight_now()) ||
+                             (in_file && (style < 0 || halberd::online::shared_game())));
         if (const auto* n = std::get_if<rc::ConfigOptionNumber>(&o.variant)) {
             const double* now = std::get_if<double>(&value);
             float v = static_cast<float>(now != nullptr ? *now : n->default_value);
@@ -1171,7 +1175,7 @@ void mod_option_rows(const std::string& id, bool on) {
             if (tick_box("##bool", &v)) changed = v;
         } else if (const auto* e = std::get_if<rc::ConfigOptionEnum>(&o.variant)) {
             const uint32_t* now = std::get_if<uint32_t>(&value);
-            const uint32_t v = now != nullptr ? *now : e->default_value;
+            const uint32_t v = in_file ? static_cast<uint32_t>(std::max(style, 0)) : now != nullptr ? *now : e->default_value;
             const auto at = e->find_option_from_value(v);
             if (ImGui::BeginCombo("##enum", at != e->options.end() ? at->name.c_str() : "")) {
                 for (const rc::ConfigOptionEnumOption& c : e->options) {
@@ -1188,7 +1192,9 @@ void mod_option_rows(const std::string& id, bool on) {
         }
         ImGui::EndDisabled();
         ImGui::PopID();
-        if (changed) {
+        if (changed && in_file) {
+            halberd::game_audio::set_hud_style(static_cast<int>(std::get<uint32_t>(*changed)));
+        } else if (changed) {
             halberd::change_option(id, o.id, *changed);
         }
     }

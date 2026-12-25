@@ -388,6 +388,8 @@ void halberd::japanese_around_hud(uint8_t* rdram, recomp_context* ctx, recomp_fu
     }
 }
 
+void halberd::japanese_hud_again() { g_hud_again = true; }
+
 void halberd::japanese_bind(recomp_func_t* boss_health) {
     g_boss_health = boss_health;
 }

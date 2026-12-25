@@ -48,6 +48,9 @@ IMPORT(s32, halberd_mod_on, (void))
 IMPORT(u32, halberd_random, (void))
 // How much wider than 4:3 the picture is (1 at 4:3).
 IMPORT(f32, halberd_widescreen_factor, (void))
+// How many of the picture's lines (10 to 230) are not seen at the top, and as
+// many at the bottom: some with Remove Black Border.
+IMPORT(f32, halberd_picture_cut, (void))
 // The most health a Kirby has, for co-op's revivals and sharing (6).
 IMPORT(void, halberd_set_full_health, (s32 health))
 
