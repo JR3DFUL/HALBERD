@@ -32,6 +32,7 @@ struct Model {
     std::optional<float> effect_light;   // of its see-through ones; unset: as for others of its kind
     uint32_t color = 0;
     uint32_t tint = 0;                   // its own colour is multiplied by, where it gives off light
+    float halo = 0.0f;                   // bloom around it, which keeps its shades as they are
 };
 
 // How it looks on the whole; 1: as HALBERD has it.

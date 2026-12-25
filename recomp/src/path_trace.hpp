@@ -101,7 +101,7 @@ struct Load {
 // (three of its faceIndices each).
 struct Shining {
     uint32_t first, count;
-    float strength;
+    float strength;  // less than 0: of the halo around it (a model's `halo`)
 };
 
 // Water, ice and crystals, counted the same way, see-through or not.

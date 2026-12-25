@@ -356,11 +356,71 @@ color = "#60b0ff"
 
 [model.3000b]
 name = "Pop Star (planet select)"
-light = 1.0
+halo = 3.0
+
+[model.3000c]
+name = "Rock Star"
+halo = 3.0
+
+[model.3000d]
+name = "Aqua Star"
+halo = 3.0
+
+[model.3000e]
+name = "Neo Star"
+halo = 3.0
+
+[model.3000f]
+name = "Shiver Star"
+halo = 3.0
 
 [model.30010]
-name = "Ripple Star (planet select)"
-light = 1.0
+name = "Ripple Star"
+halo = 3.0
+
+[model.30011]
+name = "Ripple Star, before it is saved"
+halo = 3.0
+
+[model.4002a]
+name = "Pop Star (cutscenes)"
+halo = 3.0
+
+[model.4005e]
+name = "Pop Star"
+halo = 3.0
+
+[model.4005b]
+name = "Rock Star"
+halo = 3.0
+
+[model.40065]
+name = "Aqua Star"
+halo = 3.0
+
+[model.40069]
+name = "Neo Star"
+halo = 3.0
+
+[model.4006e]
+name = "Shiver Star"
+halo = 3.0
+
+[model.40026]
+name = "Ripple Star"
+halo = 3.0
+
+[model.40072]
+name = "Ripple Star"
+halo = 3.0
+
+[model.40083]
+name = "Ripple Star"
+halo = 3.0
+
+[model.4007c]
+name = "Ripple Star"
+halo = 3.0
 
 # Levels.
 

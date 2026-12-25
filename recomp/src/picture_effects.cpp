@@ -685,7 +685,7 @@ bool ready(const Picture& p) {
     c.focus[1] = a.field * tall * 0.022f;
     c.focus[2] = focus.sharp;
     c.focus[3] = focus.farthest;
-    c.bloom[0] = 0.15f;
+    c.bloom[0] = focus.planet ? 10.0f : 0.15f;  // (the planet select's sky is all see-through: it is no light)
     c.bloom[1] = a.bloom;
     c.bloom[2] = a.motion;
     c.bloom[3] = tall * 0.05f;
@@ -808,7 +808,8 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
         for (int i = mips - 1; i > 0; i--) paint.draw(kUp, &s.bloom[i - 1], &s.bloom[i], nullptr, c);
         c.screen[0] = p.rect[0], c.screen[1] = p.rect[1];
         c.screen[2] = a.bloom * 4.0f / ((1.0f - std::pow(0.85f, float(mips))) / 0.15f);
-        paint.draw(kUpLay, nullptr, &s.bloom[0], nullptr, c);
+        c.screen[3] = 0.9f;
+        paint.draw(kUpLay, nullptr, &s.bloom[0], &s.glow, c);
         mark(s, p, "bloom");
     }
     paint.set_color(false);

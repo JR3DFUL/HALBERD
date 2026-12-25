@@ -196,6 +196,7 @@ private:
             else if (name == "effect_light") {
                 if (number(node, 0.0f, 20.0f, v)) to.effect_light = v;
             } else if (name == "tint") color(node, to.tint);
+            else if (name == "halo") number(node, 0.0f, 4.0f, to.halo);
             else if (name == "color") color(node, to.color);
             else if (name != "name") wrong(node, "\"" + std::string(name) + "\" is not known");
         }

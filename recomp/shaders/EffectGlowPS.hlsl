@@ -10,9 +10,11 @@ float4 PSMain(in float4 pos : SV_Position, in float4 now : TEXCOORD0, in float4 
     const int2 c = int2(pos.xy) * 2 + int2(gEffect.rect.xy);
     const float depth = depthAt(c);
     // (A sea of lava may be drawn as a backdrop, without depth.)
-    if ((depth < 1.0f) && (abs(pos.z - depth) > fwidth(pos.z) * 2.0f + 1e-6f)) {
+    // (What has a halo is there only where it left its depth: not in the clear corners of a cut-out picture.)
+    if (((depth < 1.0f) || (gPass.size.x < 0.0f)) && (abs(pos.z - depth) > fwidth(pos.z) * 2.0f + 1e-6f)) {
         discard;
     }
     const float3 sum = colorAt(c) + colorAt(c + int2(1, 0)) + colorAt(c + int2(0, 1)) + colorAt(c + int2(1, 1));
-    return float4(sum * 0.25f * gPass.size.x, 1.0f);
+    // (Less than 0: a halo. It keeps its own shades, for bloom is only laid around it: EffectUpPS.hlsl.)
+    return float4(sum * 0.25f * abs(gPass.size.x), (gPass.size.x < 0.0f) ? 1.0f : 0.0f);
 }

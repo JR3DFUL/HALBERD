@@ -504,6 +504,7 @@ private:
         bool body = false;     // it may have a picture of a ball for a body
         uint32_t color = 0;    // of its light (0: its own)
         uint32_t tint = 0;     // over its solid parts' own (0: none)
+        float halo = 0.0f;     // of bloom around it
     } object_;
     bool from_object_ = false;  // the vertices loaded are its model's
     struct GlowPart {  // parts of one thing: near each other, of one hue
@@ -1190,6 +1191,12 @@ void Capturer::triangle(int ia, int ib, int ic) {
             m.push_back({number, 1, 1.0f});
         }
     }
+    if (v[0]->object && object_.halo > 0.0f && cv.perspective) {
+        // (All of it, for bloom to stay off it; see-through parts leave no depth and so have none.)
+        std::vector<Shining>& m = frame_->shining;
+        if (!m.empty() && m.back().first + m.back().count == number && m.back().strength == -object_.halo) m.back().count++;
+        else m.push_back({number, 1, -object_.halo});
+    }
     if (object_.level && cv.perspective && valid && see_through_) {
         level_glass_++;
         std::vector<Shining>& m = frame_->floors;
@@ -1269,7 +1276,8 @@ void Capturer::triangle(int ia, int ib, int ic) {
     }
     if ((f.materials[mat_index].flags & kGlow) != 0) {
         // (A sea of lava is not as bright as a lamp.)
-        const float strength = emitter_ != nullptr && emitter_->light > 0.0f ? 0.28f : 1.0f;
+        // (Nor are the stars and clouds of space: bloom would lay a haze over all of it.)
+        const float strength = v[0]->object && object_.sprites ? 0.0f : emitter_ != nullptr && emitter_->light > 0.0f ? 0.28f : 1.0f;
         if (!f.shining.empty() && f.shining.back().first + f.shining.back().count == number && f.shining.back().strength == strength) {
             f.shining.back().count++;
         } else {
@@ -1528,6 +1536,7 @@ void Capturer::object_drawn(uint32_t model) {
             object_.shapes = it->second.effect_light.value_or(object_.shapes);
             object_.color = it->second.color;
             object_.tint = it->second.tint;
+            object_.halo = it->second.halo;
         }
         return;
     }
