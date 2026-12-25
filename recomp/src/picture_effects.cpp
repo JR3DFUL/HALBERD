@@ -758,8 +758,9 @@ void halberd::effects::scene_drawn(const tap::Picture& p) {
         PassConstants c;
         c.more[0] = reach(a.bevel, halberd::settings().edge_bevel_width, 12.0f), c.more[1] = reach(a.blend, halberd::settings().mesh_blend_width, 15.0f);
         c.more[3] = a.bevel, c.screen[1] = a.blend;
+        c.screen[2] = tall * 0.005f * std::min(float(halberd::settings().edge_bevel_width) / 25.0f, 1.0f);  // (far off, too)
         // As wide as it is twice nearer than that, but no more than a sixth of the picture.
-        c.screen[0] = std::clamp(std::max(c.more[0], c.more[1]) * pixels * 2.0f, 8.0f, std::max(tall / 6.0f, 8.0f));
+        c.screen[0] = std::clamp(std::max(std::max(c.more[0], c.more[1]) * pixels * 2.0f, c.screen[2] * 2.0f), 8.0f, std::max(tall / 6.0f, 8.0f));
         paint.draw(kSeam, &s.seam[0], &s.parts, nullptr, c);
         int now = 0;
         for (int step = 1 << int(std::log2(c.screen[0] * 0.25f)); step > 0; step /= 2, now ^= 1) {

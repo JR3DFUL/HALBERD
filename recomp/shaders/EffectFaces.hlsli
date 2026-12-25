@@ -82,6 +82,7 @@ bool sameSurface(Face a, Face b, bool bevel) {
 #define gBevelAmount gPass.more.w
 #define gBlendAmount gPass.screen.y
 #define gRange gPass.screen.x        // as far as a line is looked for, in pixels
+#define gThinnest gPass.screen.z     // the bevel is no less wide than this, in pixels
 
 static const int kCell = 4;          // the lines are looked for in cells of so many pixels
 static const int kFarthest = 508;    // pixels
@@ -142,10 +143,10 @@ Crossing crossingOf(Texture2D<float4> parts, Line l, int2 cell, int2 c, float re
     x.across = planeOf(x.a, before) - planeOf(b, x.past);
     x.across /= max(length(x.across.xy), 1e-12f);
     x.u = (dot(x.across.xy, float2(x.past - before)) < 0.0f) ? -x.across.xy : x.across.xy;
-    // Straight to it; or to its end, where it has one before that (it was found
-    // somewhere in a cell: only what is more than that along it counts).
+    // Straight to it; or to its end, where it has one before that (one pixel of
+    // it is known in a cell: the next one may be more than a cell off).
     const float2 to = float2(before - c);
-    const float along = max(abs(dot(to, float2(-x.u.y, x.u.x))) - float(kCell) * 0.7f, 0.0f), straight = abs(depthOf(x.across, c));
+    const float along = max(abs(dot(to, float2(-x.u.y, x.u.x))) - float(kCell) * 1.5f, 0.0f), straight = abs(depthOf(x.across, c));
     x.far = length(float2(straight, along));
     x.ending = lerp(1.0f, smoothstep(0.2f, 0.95f, straight / max(x.far, 1e-3f)), saturate(along / 3.0f));
     // As wide as it is in the world; less on a face seen from the side.
@@ -154,10 +155,23 @@ Crossing crossingOf(Texture2D<float4> parts, Line l, int2 cell, int2 c, float re
     const float2 from = onScreen(p);
     x.mine = full * clamp(abs(dot(onScreen(p + cross(edge, x.a.n) * reach) - from, x.u)) / full, least, 1.0f);
     x.its = full * clamp(abs(dot(onScreen(p + cross(edge, b.n) * reach) - from, x.u)) / full, least, 1.0f);
+    if (!l.blend) {
+        // (But no thinner than can be seen: the two sides have to meet at the edge.)
+        const float thinnest = min(gThinnest * 0.6f, full);
+        x.mine = max(x.mine, thinnest);
+        x.its = max(x.its, thinnest);
+    }
     return x;
 }
 
-// (An arm is small: less wide there.)
-float reachOf(Face own, float reach) {
-    return (own.piece >= 4096.0f) ? reach * 0.45f : reach;
+// (An arm is small: less wide there. The bevel is as wide as it can be seen,
+// far off too; `pixel`: how large one is there.)
+float reachOf(Face own, bool blend, float pixel) {
+    const float reach = (own.piece >= 4096.0f) ? 0.45f : 1.0f;
+    return blend ? gBlendReach * reach : max(gBevelReach, (gBevelReach > 0.0f) ? gThinnest * pixel : 0.0f) * reach;
+}
+
+float pixelAt(int2 c, Face own) {
+    const float2 at = float2(c) + 0.5f;
+    return max(distance(worldAt(at + float2(1.0f, 0.0f), own.z), worldAt(at, own.z)), 1e-6f);
 }

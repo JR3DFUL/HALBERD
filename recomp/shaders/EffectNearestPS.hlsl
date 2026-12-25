@@ -11,7 +11,8 @@
 
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const int2 c = int2(pos.xy), m = c * kCell;
-    const float range = min(gRange, float(kFarthest)), widest = max(gBevelReach, gBlendReach);
+    const float range = min(gRange, float(kFarthest));
+    float widest = 0.0f;
     float4 kept = 0.0f, far_off = range * range;
     Line lines[4];
     Face faces[4];
@@ -42,7 +43,9 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
                 here = worldAt(at, own.z);
                 if (own.part != 0.0f) {
                     // No farther than it can be seen from.
-                    const float seen = min(widest * 1.5f / max(distance(worldAt(at + float2(1.0f, 0.0f), own.z), here), 1e-6f) + 2.0f * kCell, range);
+                    const float pixel = pixelAt(m, own);
+                    widest = reachOf(own, false, pixel);
+                    const float seen = min(max(widest, gBlendReach) * 1.5f / pixel + 2.0f * kCell, range);
                     far_off = seen * seen;
                 }
             }
@@ -64,7 +67,7 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
             const bool2 mine = bool2(sameSurface(own, f[0], !l.blend), sameSurface(own, f[1], !l.blend));
             // The blend's are this face's own; the bevel's may be across the corner, of the same thing.
             if (own.part != 0.0f && !any(mine) &&
-                (l.blend || own.piece != f[0].piece || own.piece != f[1].piece || distance(worldAt(float2(m + l.way) + 0.5f, f[0].z), here) > gBevelReach * 1.5f)) {
+                (l.blend || own.piece != f[0].piece || own.piece != f[1].piece || distance(worldAt(float2(m + l.way) + 0.5f, f[0].z), here) > widest * 1.5f)) {
                 continue;
             }
             [unroll]
