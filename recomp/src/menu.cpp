@@ -897,6 +897,11 @@ void effect_rows(halberd::Settings& s) {
     ImGui::BeginDisabled(!s.edge_bevel.on);
     ImGui::SliderInt("##bevelwidth", &s.edge_bevel_width, 1, 100, "%d%%");
     ImGui::EndDisabled();
+    effect("Mesh Blend (Experimental)", s.mesh_blend);
+    sub_row("Blend Width", s.effects && s.mesh_blend.on, 2);
+    ImGui::BeginDisabled(!s.mesh_blend.on);
+    ImGui::SliderInt("##blendwidth", &s.mesh_blend_width, 1, 100, "%d%%");
+    ImGui::EndDisabled();
     effect("Motion Blur", s.motion_blur);
     sub_row("Path Tracing (Experimental)", s.effects && s.path_tracing);
     tick_box("##rt", &s.path_tracing);

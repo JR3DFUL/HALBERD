@@ -129,9 +129,10 @@ struct Settings {
     bool effects = false;                // all of these, path tracing too: off keeps them as they are set
     bool path_tracing = false;           // path_trace_*.cpp
     // Effects (picture_effects.cpp), percent.
-    Effect ambient_occlusion{false, 25}, bloom{true, 25}, depth_of_field{true, 50}, motion_blur{true, 10}, edge_bevel{false, 65};
+    Effect ambient_occlusion{false, 25}, bloom{true, 25}, depth_of_field{true, 50}, motion_blur{true, 10}, edge_bevel{false, 65}, mesh_blend{false, 100};
     int bloom_threshold = 72;
     int edge_bevel_width = 40;
+    int mesh_blend_width = 40;
 
     // [audio]
     double volume = 100.0, music_volume = 100.0, effects_volume = 100.0;  // percent

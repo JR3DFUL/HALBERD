@@ -138,7 +138,7 @@ struct Frame {
     std::vector<Material> materials;
     std::vector<Texture> textures;
     std::vector<Shining> shining;
-    std::vector<Shining> parts;  // the scene by its materials, a number each; less than 0: what the game shades as round (its characters)
+    std::vector<Shining> parts;  // the scene by its materials, a number each; less than 0: what the game shades as round (its characters); `color`: which thing (0: the level) and matrix
     std::vector<Mirror> mirrors;
     std::vector<Shining> backdrop;     // drawn without depth, behind the rest
     std::vector<Shining> far_side;     // of these, the ones that hide what is behind them; strength 1: lit

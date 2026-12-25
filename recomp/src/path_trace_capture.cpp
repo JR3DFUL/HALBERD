@@ -507,7 +507,7 @@ private:
         uint32_t tint = 0;     // over its solid parts' own (0: none)
         float halo = 0.0f;     // of bloom around it
         bool clear = false;    // and around its see-through parts
-        bool figure = false;   // a character, an item: a model of banks 1 to 4 (not a level's, 6 and 7)
+        bool figure = false;   // a character, an item: a model of banks 0 to 4 (not a level's, 6 and 7)
         uint32_t slot = 0;     // which object it is, from 1
     } object_;
     bool from_object_ = false;  // the vertices loaded are its model's
@@ -1200,8 +1200,10 @@ void Capturer::triangle(int ia, int ib, int ic) {
     if (scene_ok_ && cv.perspective && valid && !away) {
         const float part = float(1 + material_ % 2039) * (v[0]->object && object_.figure && (geom_ & kGLighting) != 0 ? -1.0f : 1.0f);
         std::vector<Shining>& m = frame_->parts;
-        if (!m.empty() && m.back().first + m.back().count == number && m.back().strength == part) m.back().count++;
-        else m.push_back({number, 1, part});
+        const uint32_t thing = v[0]->object && object_.figure ? object_.slot : 0;
+        const uint32_t piece = thing << 16 | (frame_->loads[v[0]->load].matrix % 2039);
+        if (!m.empty() && m.back().first + m.back().count == number && m.back().strength == part && m.back().color == piece) m.back().count++;
+        else m.push_back({number, 1, part, piece});
     }
     const bool by_texture = v[0]->object && emitter_ != nullptr && emitter_->halo > 0.0f;  // (else by the model)
     const float halo = by_texture ? emitter_->halo : v[0]->object ? object_.halo : 0.0f;
@@ -1553,7 +1555,7 @@ void Capturer::object_drawn(uint32_t model) {
         const uint32_t job = rd32(rdram_, kJob + 4 * s), id = rd32(rdram_, kModelId + 4 * s);
         if (job == 0xFFFFFFFF) continue;
         object_.level = job == 0x24;
-        object_.figure = id >> 16 >= 1 && id >> 16 <= 4;
+        object_.figure = id >> 16 <= 4;
         object_.slot = s + 1;
         if (color_light_ > 0.0f && object_.level) material_valid_ = false;
         if (job >= 0x12 && job <= 0x1F && job != 0x17 && job != 0x19 && job != 0x1C) object_.shapes = 1.0f;  // (Kirby, helpers, what they throw, effects; not enemies, bosses, items)
