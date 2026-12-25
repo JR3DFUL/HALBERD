@@ -16,7 +16,7 @@ This page lists partial features, the last test, planned features and known issu
 
 ## Testing
 
-A script played all 205 parts of the released v0.3.4 on Linux on December 25, 2026: every stage and room, the bosses, the
+A script played all 205 parts of the released v0.3.5 on Linux on December 25, 2026: every stage and room, the bosses, the
 menus, the minigames, the cutscenes and both endings. All parts passed, without a crash or a freeze.
 
 The run used the default settings, one player and no graphics card. It does not cover co-op, online, mods, effects,
