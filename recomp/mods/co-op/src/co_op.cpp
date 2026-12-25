@@ -262,6 +262,7 @@ void read_options(uint8_t*) {
         auto flag = [](const char* option, bool otherwise) { return static_cast<uint16_t>(halberd::mod_flag(kId, option, otherwise) ? 1 : 0); };
         auto choice = [](const char* option, uint32_t otherwise) { return static_cast<uint16_t>(halberd::mod_choice(kId, option, otherwise)); };
         g_options.on = halberd::included_mod_on(kId);
+        g_options.side_by_side = choice("hud_layout", d.side_by_side) != 0;
         own = {flag("deaths_use_lives", d.deaths_use_lives), choice("boss_battles", d.boss_battles), flag("leave_on_unplug", d.leave_on_unplug),
                flag("friendly_fire", d.friendly_fire),       choice("swallow_damage", d.swallow_damage), choice("swallow_steals", d.swallow_steals),
                percent("boss_health", d.boss_health),        percent("flight_exhaustion", d.flight_exhaustion)};
@@ -483,3 +484,7 @@ const halberd::AddNativeMod g_mod{{
 }};
 
 } // namespace
+
+uint32_t halberd::long_hud_width() { return g_options.on ? g_long_hud : 0; }
+uint32_t halberd::long_hud_picture() { return kLongHud; }
+void halberd::hud_drawn_anew() { g_hud_new = true; }

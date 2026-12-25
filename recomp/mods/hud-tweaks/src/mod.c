@@ -14,7 +14,8 @@
 //
 // The HUD is one 320 x 48 picture (D_800ED510), which the game copies to line
 // 182. In its place this draws it as a flat model over the picture: that can be
-// any size, and as far left and right as a wide picture goes.
+// any size, and as far left and right as a wide picture goes. Co-Op's HUD with a
+// part for each player (HUD Layout) is a longer picture, drawn the same way.
 
 #include "halberd_mod.h"
 
@@ -63,12 +64,17 @@ static GObj* hud_object;
 static s32 paused, drawn_now, moved;  // (paused: this update and the next)
 
 static void draw_hud(s32 pass);
+// The options, or how the HUD is without them (Co-Op's Side by Side is drawn
+// here with this mod off too).
+#define BOTTOM_MIDDLE 1
+static s32 shown(void) { return !halberd_mod_on() || recomp_get_config_u32("show") != 0; }
+static s32 spans(void) { return halberd_mod_on() && recomp_get_config_u32("span") != 0; }
+static u32 place(void) { return halberd_mod_on() ? recomp_get_config_u32("position") : BOTTOM_MIDDLE; }
+static f32 size_of(void) { return halberd_mod_on() ? (f32)recomp_get_config_double("size") / 100.0f : 1.0f; }
+
 static s32 changed(void) {
-    u32 position;
-    if (!halberd_mod_on() || hud_object == 0 || (gGameState != IN_LEVEL && gGameState != BOSS_BATTLES)) return 0;
-    if (recomp_get_config_u32("show") == 0) return 1;
-    position = recomp_get_config_u32("position");
-    return position >= 3 || recomp_get_config_u32("size") < 100 || (recomp_get_config_u32("span") != 0 && halberd_widescreen_factor() > 1.0f);
+    if (hud_object == 0 || (gGameState != IN_LEVEL && gGameState != BOSS_BATTLES)) return 0;
+    return !shown() || halberd_hud_width() != 0 || place() >= 3 || size_of() < 1.0f || (spans() && halberd_widescreen_factor() > 1.0f);
 }
 
 // The HUD is there from func_800BCEEC on. The pause menu (func_800BCA5C) and
@@ -92,7 +98,7 @@ HOOK_RETURN("utilSetRectBoundsAndColor") void after_fade_set(void) {
     if (pause_fade) utilRectBoundLry = END;
 }
 HOOK_RETURN("utilDrawRectGfx") void after_fade(void) {
-    if (pause_fade && changed() && recomp_get_config_u32("show") != 0) draw_hud(1);  // (see-through things' pass, as the fade is)
+    if (pause_fade && changed() && shown()) draw_hud(1);  // (see-through things' pass, as the fade is)
 }
 
 // ---------------------------------------------------------------- the level
@@ -190,23 +196,29 @@ static u32* cmd(u32* g, u32 a, u32 b) {
 
 static void draw_hud(s32 pass) {
     // Its place: the middle of the picture is 0, a wide one's sides further off.
-    const u32 position = recomp_get_config_u32("position");
-    const f32 size = recomp_get_config_double("size") / 100.0, wide = halberd_widescreen_factor();
-    const f32 all = (RIGHT - LEFT) * (wide > 1.0f ? wide : 1.0f), h = LINES * size;
+    const u32 position = place(), long_one = halberd_hud_width();
+    const f32 wide = halberd_widescreen_factor(), all = (RIGHT - LEFT) * (wide > 1.0f ? wide : 1.0f);
+    // Its picture: the game's, or Co-Op's long one, which keeps its shape and is
+    // as large as the picture has room for.
+    const u16* const from_picture = long_one != 0 ? halberd_hud_picture() : D_800ED510;
+    const u32 row = long_one != 0 ? 1024 : 320;
+    const s32 end = long_one != 0 ? (s32)long_one - 10 : RIGHT;
+    const f32 fit = long_one != 0 && end - LEFT > all ? all / (end - LEFT) : 1.0f;
     // Span Width: it keeps its shape, and its first and last column go on to the sides.
-    const s32 span = recomp_get_config_u32("span") != 0;
-    const f32 w = (span ? RIGHT - LEFT : all) * size;
+    const s32 span = spans();
+    const f32 size = size_of() * fit, h = LINES * size, w = (span || long_one != 0 ? end - LEFT : all) * size;
     const f32 left = position % 3 == 0 ? -all / 2 : position % 3 == 1 ? -w / 2 : all / 2 - w;
-    const f32 across[4] = {-all / 2, left, left + w, all / 2};
     const f32 cut = halberd_picture_cut(), top = position < 3 ? HALF - cut - h : cut - HALF;
 #define STRIP 4  // lines of the picture at a time, with one more on either side for the filter
 #define STRIPS ((LINES + STRIP - 1) / STRIP)
+#define PART 300  // and columns
+    const s32 parts = (end - 1 - LEFT + PART - 1) / PART;
     s32* const m = mlAlloc(gDynamicBuffer1, 128, 8);
     Viewport* const view = mlAlloc(gDynamicBuffer1, sizeof(Viewport), 8);
-    Vertex* const v = mlAlloc(gDynamicBuffer1, STRIPS * 8 * sizeof(Vertex), 8);
-    u32* const list = mlAlloc(gDynamicBuffer1, (25 + STRIPS * 14) * 8, 8);
+    Vertex* const v = mlAlloc(gDynamicBuffer1, parts * STRIPS * 8 * sizeof(Vertex), 8);
+    u32* const list = mlAlloc(gDynamicBuffer1, (25 + parts * STRIPS * 14) * 8, 8);
     u32* g = list;
-    s32 i, k;
+    s32 i, k, n;
     for (i = 0; i < 32; i++) m[i] = 0;
     // (Numbers that keep their size in the matrix's 16 bits after the point.)
     put(m, 0, 0, 4096.0f / ((RIGHT - LEFT) / 2 * UNIT));
@@ -233,30 +245,36 @@ static void draw_hud(s32 pass) {
     g = cmd(g, 0xE2001E01, 0);
     g = cmd(g, 0xE200001C, 0x0F0A4000);     // opaque
     g = cmd(g, 0xFCFFFFFF, 0xFFFCF279);     // the texture as it is
-    for (k = 0; k < STRIPS; k++) {
-        const s32 done = k * STRIP, more = MIN(STRIP, LINES - done), from = FIRST + done, lines = from - 1, columns = LEFT - 2, last = columns + 303;
-        const u32 at = columns * 4 << 12 | lines * 4, to = last * 4 << 12 | (lines + STRIP + 1) * 4;
-        for (i = 0; i < 8; i++) {
-            Vertex* const c = &v[k * 8 + i];
-            c->x = (s16)(across[i & 3] * UNIT);
-            c->y = (s16)((top + (done + (i >> 2) * more) * size) * UNIT);
-            c->z = 0, c->flag = 0;
-            c->s = ((i & 3) < 2 ? LEFT : RIGHT - 1) * 32;
-            c->t = (from + (i >> 2) * more) * 32;
-            c->color = 0xFFFFFFFF;
+    for (n = 0; n < parts; n++) {
+        const s32 first = LEFT + n * PART, last = MIN(first + PART, end - 1);
+        const f32 scale = w / (end - 1 - LEFT), x0 = left + (first - LEFT) * scale, x1 = left + (last - LEFT) * scale;
+        const f32 across[4] = {-all / 2, x0, x1, all / 2};
+        for (k = 0; k < STRIPS; k++) {
+            const s32 done = k * STRIP, more = MIN(STRIP, LINES - done), from = FIRST + done, lines = from - 1, columns = first - 2;
+            const u32 at = columns * 4 << 12 | lines * 4, to = MIN(columns + 303, 1023) * 4 << 12 | (lines + STRIP + 1) * 4;
+            Vertex* const corners = &v[(n * STRIPS + k) * 8];
+            for (i = 0; i < 8; i++) {
+                Vertex* const c = &corners[i];
+                c->x = (s16)(across[i & 3] * UNIT);
+                c->y = (s16)((top + (done + (i >> 2) * more) * size) * UNIT);
+                c->z = 0, c->flag = 0;
+                c->s = ((i & 3) < 2 ? first : last) * 32;
+                c->t = (from + (i >> 2) * more) * 32;
+                c->color = 0xFFFFFFFF;
+            }
+            g = cmd(g, 0xE7000000, 0);
+            g = cmd(g, 0xFD100000 | (row - 1), (u32)from_picture);
+            g = cmd(g, 0xF5100000 | 76 << 9, 0x07000000);
+            g = cmd(g, 0xE6000000, 0);
+            g = cmd(g, 0xF4000000 | at, 0x07000000 | to);
+            g = cmd(g, 0xE7000000, 0);
+            g = cmd(g, 0xF5100000 | 76 << 9, 0x00080200);
+            g = cmd(g, 0xF2000000 | at, to);
+            g = cmd(g, 0x01008010, (u32)corners);
+            if (span && n == 0) g = cmd(g, 0x06000208, 0x00020A08);
+            g = cmd(g, 0x0602040A, 0x00040C0A);
+            if (span && n == parts - 1) g = cmd(g, 0x0604060C, 0x00060E0C);
         }
-        g = cmd(g, 0xE7000000, 0);
-        g = cmd(g, 0xFD10013F, (u32)D_800ED510);
-        g = cmd(g, 0xF5100000 | 76 << 9, 0x07000000);
-        g = cmd(g, 0xE6000000, 0);
-        g = cmd(g, 0xF4000000 | at, 0x07000000 | to);
-        g = cmd(g, 0xE7000000, 0);
-        g = cmd(g, 0xF5100000 | 76 << 9, 0x00080200);
-        g = cmd(g, 0xF2000000 | at, to);
-        g = cmd(g, 0x01008010, (u32)&v[k * 8]);
-        if (span) g = cmd(g, 0x06000208, 0x00020A08);
-        g = cmd(g, 0x0602040A, 0x00040C0A);
-        if (span) g = cmd(g, 0x0604060C, 0x00060E0C);
     }
     g = cmd(g, 0xE7000000, 0);
     g = cmd(g, 0xD9000000, 0x00200405);  // depth, shade, culling, as models have them
@@ -274,7 +292,7 @@ HOOK("func_800ADD14") void on_pictures(GObj* camera) {
 HOOK("func_800AD1A0") void on_picture(GObj* gobj) {
     hidden = 0;
     if (gobj != hud_object || gobj->picture == 0 || !changed()) return;
-    drawn_now = (FLAGS(gobj->picture) & NOT_DRAWN) == 0 && (paused || recomp_get_config_u32("show") != 0);
+    drawn_now = (FLAGS(gobj->picture) & NOT_DRAWN) == 0 && (paused || shown());
     if ((FLAGS(gobj->picture) & NOT_DRAWN) != 0) return;
     hidden = gobj->picture;
     FLAGS(hidden) |= NOT_DRAWN;

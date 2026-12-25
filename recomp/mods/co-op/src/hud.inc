@@ -17,7 +17,8 @@
 // player's power in it, tinted in their colour. The point-star / boss row
 // and the lives stay the game's. Drawn every frame over what the game
 // draws, in the HUD theme's own pictures (see HudLook); draw_hp_segment and
-// func_800BDAA8 draw nothing of their own then.
+// func_800BDAA8 draw nothing of their own then. (With HUD Layout on Side by Side
+// the game's HUD stays as it is, and a longer one is made of it: draw_long_hud.)
 
 uint32_t hud_picture(uint8_t* rdram, const recomp_context* ctx, uint32_t ids, uint32_t index) {
     return static_cast<uint32_t>(call(rdram, ctx, g_hud_picture, word(rdram, ids + 4 * index))) + 0x10;
@@ -78,6 +79,9 @@ struct HudLook {
     float box_brightest = 0.0f;
 };
 HudLook g_look;
+
+// The game draws all of its HUD anew (another style): what was kept is of the old.
+bool g_hud_new = false;
 
 uint32_t hud_theme(uint8_t* rdram) {
     const uint32_t theme = word(rdram, kHudTheme);
@@ -229,6 +233,7 @@ void measure_box(uint8_t* rdram, const recomp_context* ctx, uint32_t theme) {
 // The ability box as the picture had it (kept while split), the bar's
 // colour beside the pips, and what the theme's pictures say.
 void keep_hud(uint8_t* rdram, const recomp_context* ctx) {
+    if (std::exchange(g_hud_new, false)) g.hud_box.clear();
     if (!g.hud_box.empty()) return;
     g.hud_box.resize(kBoxW * kBoxH);
     for (uint32_t y = 0; y < kBoxH; y++) {
@@ -394,13 +399,104 @@ HudPlayers hud_players(uint8_t* rdram) {
     return h;
 }
 
+// Side by Side: the HUD's picture up to its lives, a part with six pips and the
+// ability panels at full size for each player, and its end, as one long picture
+// for HUD Tweaks' drawing (halberd_hud_picture). Where a part starts and ends
+// in each theme's picture, the one goes on into the next. It is above the 4 MB
+// the game knows of.
+constexpr uint32_t kLongHud = 0x80780000, kLongRow = 1024, kHudRows = 48;
+constexpr struct {
+    uint32_t from, to;
+} kHudPart[5] = {{83, 300}, {78, 296}, {76, 292}, {78, 297}, {80, 296}};
+uint32_t g_long_hud = 0;  // its columns; 0: there is none
+
+// What it is made of: anew only when that changes.
+struct LongHudParts {
+    std::array<uint32_t, 1 + 4 * kPlayers> of{};  // the theme; each player's health, ability and color
+    std::vector<uint8_t> picture;                 // the game's HUD
+    uint32_t width = 0;
+} g_long_parts;
+
+bool long_hud_as_it_was(uint8_t* rdram, const HudPlayers& h) {
+    std::array<uint32_t, 1 + 4 * kPlayers> of{hud_theme(rdram)};
+    for (int player = 0; player < kPlayers; player++) {
+        const Rgb t = hud_colour(player);
+        const uint32_t at = 1 + 4 * static_cast<uint32_t>(player);
+        of[at] = h.present[player] ? 1 + static_cast<uint32_t>(h.hp[player]) : 0;
+        of[at + 1] = h.power[player];
+        of[at + 2] = rgba(t.r, t.g, t.b, 1);
+    }
+    const uint8_t* const picture = rdram + (kHudImage - 0x80000000);
+    LongHudParts& was = g_long_parts;
+    const size_t size = kHudRowBytes * kHudRows;
+    if (!g_hud_new && was.width != 0 && was.of == of && std::memcmp(was.picture.data(), picture, size) == 0) return true;
+    was.of = of;
+    was.picture.assign(picture, picture + size);
+    return false;
+}
+
+void draw_long_hud(uint8_t* rdram, const recomp_context* ctx, const HudPlayers& h) {
+    if (g.hud_split != 0) restore_hud(rdram, ctx);
+    if (long_hud_as_it_was(rdram, h)) {
+        g_long_hud = g_long_parts.width;
+        return;
+    }
+    keep_hud(rdram, ctx);
+    const uint32_t theme = hud_theme(rdram);
+    const auto part = kHudPart[theme];
+    const uint32_t empty = hud_picture(rdram, ctx, kHudPipIds, theme * 2);
+    const uint32_t full = hud_picture(rdram, ctx, kHudPipIds, theme * 2 + 1);
+    uint32_t width = 0;
+    auto px = [&](uint32_t x, uint32_t y) -> uint16_t& { return half(rdram, kLongHud + (y * kLongRow + x) * 2); };
+    auto copy = [&](uint32_t from, uint32_t to) {
+        for (uint32_t y = 0; y < kHudRows; y++) {
+            for (uint32_t x = from; x < to; x++) px(width + x - from, y) = hud_px(rdram, x, y);
+        }
+        width += to - from;
+    };
+    copy(0, part.from);
+    for (int player = 0; player < kPlayers; player++) {
+        if (!h.present[player]) continue;
+        const uint32_t left = width - part.from;
+        copy(part.from, part.to);
+        for (uint32_t c = 0; c < 120; c++) {
+            const bool filled = static_cast<int>(c / 20) < h.hp[player];
+            for (uint32_t r = 0; r < 26; r++) {
+                px(left + 90 + c, 4 + r) = filled ? pip_px(rdram, empty, full, player, true, r, c % 20, r, c % 20)
+                                                  : pic_px(rdram, empty, 20, r, c % 20);
+            }
+        }
+        for (uint32_t y = 0; y < kBoxH; y++) {
+            for (uint32_t x = 0; x < std::min(kBoxW, part.to - kBoxX); x++) {
+                const uint16_t p = g_look.box[y][x];
+                px(left + kBoxX + x, kBoxY + y) = g_look.inside[y][x] ? box_tint(p, player) : p;
+            }
+        }
+        const uint32_t power = h.power[player] > 37 ? 0 : h.power[player];
+        for (uint32_t panel = 0; panel < 2; panel++) {
+            const uint32_t icon = byte_at(rdram, kPowerIcons + power * 2 + panel);
+            if (icon == 0 || icon > 9) continue;
+            const uint32_t src = hud_picture(rdram, ctx, kHudIconIds, theme * 10 + icon);
+            for (uint32_t r = 0; r < kPanelH; r++) {
+                for (uint32_t c = 0; c < kPanelW; c++) {
+                    px(left + kPanelX[panel] + c, kPanelY + r) = panel_tint(pic_px(rdram, src, kPanelW, r, c), player);
+                }
+            }
+        }
+    }
+    copy(part.to, 320);
+    g_long_hud = g_long_parts.width = width;
+}
+
 void draw_split_hud(uint8_t* rdram, const recomp_context* ctx) {
+    g_long_hud = 0;
     if (g_hud_picture == nullptr) return;
     const HudPlayers h = hud_players(rdram);
     if (h.count < 2) {
         if (g.hud_split != 0) restore_hud(rdram, ctx);
         return;
     }
+    if (g_options.side_by_side) return draw_long_hud(rdram, ctx, h);
     if (h.count == 2) {
         // Rows by player, the first above, wherever they are (the lead's
         // health and power are the game's own).
@@ -428,13 +524,14 @@ void draw_split_hud(uint8_t* rdram, const recomp_context* ctx) {
 
 // The HUD back as the game draws it for one player.
 void restore_hud(uint8_t* rdram, const recomp_context* ctx) {
+    g_long_hud = 0;
+    if (g.hud_split == 0) return g.hud_box.clear();
     if (g.hud_box.size() == kBoxW * kBoxH) {
         for (uint32_t y = 0; y < kBoxH; y++) {
             for (uint32_t x = 0; x < kBoxW; x++) hud_px(rdram, kBoxX + x, kBoxY + y) = g.hud_box[y * kBoxW + x];
         }
     }
     g.hud_box.clear();
-    if (g.hud_split == 0) return;
     g.hud_split = 0;
     const int shown = static_cast<int>(word(rdram, kHudHpShown));
     for (int i = 0; i < 6 && g_draw_pip != nullptr; i++) {

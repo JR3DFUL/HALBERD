@@ -379,6 +379,7 @@ void halberd::japanese_around_hud(uint8_t* rdram, recomp_context* ctx, recomp_fu
     word(rdram, kLives) = word(rdram, kPower) = ~0u;
     const recomp_context saved = *ctx;
     original(rdram, ctx);
+    hud_drawn_anew();
     word(rdram, kAtOnce) = at_once;
     for (uint32_t i = 0; g_boss_health != nullptr && i < std::min(word(rdram, kBossShown), 30u); i++) {
         recomp_context call = saved;

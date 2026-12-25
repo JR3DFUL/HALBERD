@@ -51,6 +51,10 @@ IMPORT(f32, halberd_widescreen_factor, (void))
 // How many of the picture's lines (10 to 230) are not seen at the top, and as
 // many at the bottom: some with Remove Black Border.
 IMPORT(f32, halberd_picture_cut, (void))
+// Co-op's HUD with a part for each player (HUD Layout: Side by Side): its
+// columns, 0 while there is none, and its picture (RGBA5551, 48 rows of 1024).
+IMPORT(u32, halberd_hud_width, (void))
+IMPORT(u16*, halberd_hud_picture, (void))
 // The most health a Kirby has, for co-op's revivals and sharing (6).
 IMPORT(void, halberd_set_full_health, (s32 health))
 
