@@ -12,8 +12,19 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     [unroll]
     for (int i = 0; i < 4; i++) {
         sum += gFirst.SampleLevel(gLinear, uv + float2((i & 1) ? t.x : -t.x, (i & 2) ? t.y : -t.y), 0.0f).rgb;
-        sum += gFirst.SampleLevel(gLinear, uv + float2((i == 0) ? t.x * 2.0f : (i == 1) ? -t.x * 2.0f : 0.0f, (i == 2) ? t.y * 2.0f : (i == 3) ? -t.y * 2.0f : 0.0f), 0.0f).rgb;
     }
+    [branch]
+    if (gPass.more.x == 0.0f) {
+        [unroll]
+        for (int j = 0; j < 4; j++) {
+            sum += gFirst.SampleLevel(gLinear, uv + float2((j == 0) ? t.x * 2.0f : (j == 1) ? -t.x * 2.0f : 0.0f, (j == 2) ? t.y * 2.0f : (j == 3) ? -t.y * 2.0f : 0.0f), 0.0f).rgb;
+        }
+        sum /= 12.0f;
+    }
+    else {  // (onto the picture: it is smooth by now)
+        sum /= 8.0f;
+    }
+    [branch]
     if (gPass.screen.w != 0.0f) {
         // (How much of what has a halo is around here: half of it at its
         // outline, so the halo goes on over that and fades further in. Less
@@ -22,11 +33,11 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         const bool blurred = gPass.screen.w < 0.0f;
         float around = 0.0f;
         [unroll]
-        for (int k = 0; k < 16; k++) {
-            const float4 v = gSecond.SampleLevel(gLinear, uv + kRing[k & 7] * gPass.more.xy * ((k < 8) ? 1.0f : 0.5f), 0.0f);
+        for (int k = 0; k < 8; k++) {
+            const float4 v = gSecond.SampleLevel(gLinear, uv + kRing[k] * gPass.more.xy * ((k & 1) ? 0.55f : 1.0f), 0.0f);
             around += blurred ? v.r : v.a;
         }
-        sum *= 1.0f - abs(gPass.screen.w) * smoothstep(0.2f, 0.75f, around / 16.0f);
+        sum *= 1.0f - abs(gPass.screen.w) * smoothstep(0.2f, 0.75f, around * 0.125f);
     }
-    return float4(sum / 12.0f * gPass.screen.z, 1.0f);
+    return float4(sum * gPass.screen.z, 1.0f);
 }

@@ -81,3 +81,8 @@ float luminance(float3 c) {
 float grain(float2 p) {
     return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f))));
 }
+
+// From one place of a spiral to the next: turned by the golden angle.
+float2 turned(float2 way) {
+    return float2(way.x * -0.73736888f - way.y * 0.67549029f, way.x * 0.67549029f + way.y * -0.73736888f);
+}

@@ -13,10 +13,11 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const float2 own = gSecond.Load(int3(int2(pos.xy), 0)).xy;
     // The longest way around here.
     float2 way = own;
+    const float turn = grain(pos.xy) * 0.7853982f;
+    float2 around = float2(cos(turn), sin(turn));
     [unroll]
-    for (int k = 0; k < 8; k++) {
-        const float a = (float(k) + grain(pos.xy)) * 0.7853982f;
-        const float2 q = clamp(pos.xy + float2(cos(a), sin(a)) * gEffect.bloom.w * ((k & 1) ? 0.35f : 0.8f), low, high);
+    for (int k = 0; k < 8; k++, around = float2(around.x - around.y, around.x + around.y) * 0.70710678f) {
+        const float2 q = clamp(pos.xy + around * gEffect.bloom.w * ((k & 1) ? 0.35f : 0.8f), low, high);
         const float2 v = gSecond.Load(int3(int2(q), 0)).xy;
         way = (dot(v, v) > dot(way, way)) ? v : way;
     }
@@ -27,7 +28,7 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const float2 along = way / reach;
     float3 sum = gFirst.Load(int3(int2(pos.xy), 0)).rgb;
     float weight = 1.0f;
-    const int count = 14;
+    const int count = int(clamp(ceil(reach * 1.5f), 3.0f, 14.0f));  // (a short way needs fewer)
     const float shake = grain(pos.xy + 17.0f);
     [loop]
     for (int i = 0; i < count; i++) {

@@ -59,6 +59,9 @@ struct Picture {
     uint32_t game_width = 320;                 // of the game's framebuffer
     uint32_t color_image = 0;                  // its address
     float rect[4] = {};                        // the 3D area in it: left, top, right, bottom
+    float off = 0;                             // so far to the right and down the scene's triangles are drawn in it, in
+                                               // its pixels (picture_effects.cpp's smaller one: its depths are of one
+                                               // pixel of the larger one each, not of the middle of all)
     const std::array<Glass, 2>* glass = nullptr;   // see-through things that are not drawn yet, with depth of field
     std::function<void(size_t)> draw_glass;        // (draws the ones or the others)
     const std::vector<uint32_t>* solid = nullptr;  // the scene's draws (RT64's instanceDrawCallVector)

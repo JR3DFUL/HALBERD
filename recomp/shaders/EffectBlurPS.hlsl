@@ -19,11 +19,11 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     float weight = 1.0f;
     const int count = int(clamp(own * own * 3.0f, 12.0f, 40.0f));  // (a small disc needs fewer)
     const float turn = grain(pos.xy) * 6.2831853f;
+    float2 way = float2(cos(turn), sin(turn));
     [loop]
-    for (int i = 0; i < count; i++) {
+    for (int i = 0; i < count; i++, way = turned(way)) {
         const float r = sqrt((float(i) + 0.5f) / float(count)) * own;
-        const float a = turn + float(i) * 2.3999632f;
-        const float4 v = gFirst.SampleLevel(gLinear, (pos.xy + float2(cos(a), sin(a)) * r) * texel, 0.0f);
+        const float4 v = gFirst.SampleLevel(gLinear, (pos.xy + way * r) * texel, 0.0f);
         const float k = saturate(v.a * most - r * 0.5f + 0.5f) + 1e-4f;
         sum += v.rgb * k;
         weight += k;

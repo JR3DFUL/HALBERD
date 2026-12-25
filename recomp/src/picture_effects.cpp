@@ -37,6 +37,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -65,6 +66,7 @@
 #include "halberd_shaders/EffectGlassPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectGlowMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectGlowPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectGrowPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectHalfMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectHalfPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectHaloPS.hlsl.spirv.h"
@@ -82,6 +84,8 @@
 #include "halberd_shaders/EffectPartsMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectPartsPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectSeamPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectShrinkMSPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectShrinkPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectUnderMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectUnderPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectUpPS.hlsl.spirv.h"
@@ -107,6 +111,7 @@
 #include "halberd_shaders/EffectGlassPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectGlowMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectGlowPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectGrowPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectHalfMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectHalfPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectHaloPS.hlsl.dxil.h"
@@ -124,6 +129,8 @@
 #include "halberd_shaders/EffectPartsMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectPartsPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectSeamPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectShrinkMSPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectShrinkPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectUnderMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectUnderPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectUpPS.hlsl.dxil.h"
@@ -150,6 +157,7 @@
 #include "halberd_shaders/EffectGlassPS.hlsl.metal.h"
 #include "halberd_shaders/EffectGlowMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectGlowPS.hlsl.metal.h"
+#include "halberd_shaders/EffectGrowPS.hlsl.metal.h"
 #include "halberd_shaders/EffectHalfMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectHalfPS.hlsl.metal.h"
 #include "halberd_shaders/EffectHaloPS.hlsl.metal.h"
@@ -167,6 +175,8 @@
 #include "halberd_shaders/EffectPartsMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectPartsPS.hlsl.metal.h"
 #include "halberd_shaders/EffectSeamPS.hlsl.metal.h"
+#include "halberd_shaders/EffectShrinkMSPS.hlsl.metal.h"
+#include "halberd_shaders/EffectShrinkPS.hlsl.metal.h"
 #include "halberd_shaders/EffectUnderMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectUnderPS.hlsl.metal.h"
 #include "halberd_shaders/EffectUpPS.hlsl.metal.h"
@@ -225,7 +235,7 @@ struct Blob {
     Blob { name##BlobSPIRV, FX_DXIL(name), FX_METAL(name), sizeof(name##BlobSPIRV), FX_DXIL_SIZE(name), FX_METAL_SIZE(name) }
 
 enum Pass {
-    kOcclusion, kOcclusionLay, kParts, kSeam, kNearest, kEdges, kEdgesLay, kMotion, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kUnder, kGlass, kGlassBlur, kGlassLay, kHalf, kGlow, kHalo, kMirror, kBright, kDown, kUp, kUpLay, kPassCount
+    kOcclusion, kOcclusionLay, kParts, kSeam, kNearest, kEdges, kEdgesLay, kMotion, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kUnder, kGlass, kGlassBlur, kGlassLay, kHalf, kGlow, kHalo, kMirror, kBright, kDown, kUp, kUpLay, kShrink, kGrow, kPassCount
 };
 
 struct Image {
@@ -239,7 +249,7 @@ struct Image {
 constexpr int kMips = 6;
 
 constexpr uint32_t kMarks = 12;
-constexpr auto kTell = std::chrono::seconds(60);
+const auto kTell = std::chrono::seconds(std::getenv("HALBERD_STATS") != nullptr ? 10 : 60);  // (how often the times go to the log)
 struct State {
     float sky[4] = {};           // what water reflects past the picture
     float sky_seen = 0.0f;           // how much of a sky there is at all
@@ -257,6 +267,11 @@ struct State {
     size_t used = 0;
     Image occlusion, parts, seam[2], edges, copy, motion, focus, blur, under, glass[2], half, glow, halo, halo_blur, bloom[kMips];
     bool half_made = false;  // of this picture
+    // A supersampled picture at the size it is shown at (Shown).
+    std::unique_ptr<RT64::RenderTarget> shown_color, shown_depth;
+    std::unique_ptr<plume::RenderFramebuffer> shown_write, shown_read;  // the depth written, read
+    plume::RenderFormat large_format = plume::RenderFormat::UNKNOWN;
+    uint32_t large_samples = 0;
 
     // How long each effect takes, for the log.
     std::unique_ptr<plume::RenderQueryPool> queries;
@@ -276,15 +291,49 @@ bool g_failed = false;
 constexpr plume::RenderFormat kColour = plume::RenderFormat::R16G16B16A16_FLOAT;
 constexpr plume::RenderFormat kFaces = plume::RenderFormat::R32G32B32A32_FLOAT;  // (a depth, whole numbers)
 
+std::unique_ptr<plume::RenderShader> make_shader(const State& s, const Blob& b, const char* entry) {
+    const plume::RenderShaderFormat format = s.app->renderInterface->getCapabilities().shaderFormat;
+    const bool spirv = format == plume::RenderShaderFormat::SPIRV, dxil = format == plume::RenderShaderFormat::DXIL;
+    const void* data = spirv ? b.spirv : dxil ? b.dxil : b.metal;
+    const uint64_t size = spirv ? b.spirv_size : dxil ? b.dxil_size : b.metal_size;
+    return data != nullptr && size != 0 ? s.device->createShader(data, size, entry, format) : nullptr;
+}
+
+// From the supersampled picture (its `format`, its `samples`) to the shown one and back.
+bool make_shown_pipelines(State& s, plume::RenderFormat format, const plume::RenderMultisampling& samples) {
+    if (s.passes[kShrink] != nullptr && s.large_format == format && s.large_samples == samples.sampleCount) return true;
+    const std::unique_ptr<plume::RenderShader> whole = make_shader(s, FX_BLOB(PathTraceLightVS), "VSMain");
+    const std::unique_ptr<plume::RenderShader> shrink = make_shader(s, samples.sampleCount > 1 ? FX_BLOB(EffectShrinkMSPS) : FX_BLOB(EffectShrinkPS), "PSMain");
+    const std::unique_ptr<plume::RenderShader> grow = make_shader(s, FX_BLOB(EffectGrowPS), "PSMain");
+    if (whole == nullptr || shrink == nullptr || grow == nullptr) return false;
+    plume::RenderGraphicsPipelineDesc desc;
+    desc.pipelineLayout = s.layout.get();
+    desc.vertexShader = whole.get();
+    desc.renderTargetFormat[0] = format;
+    desc.renderTargetCount = 1;
+    desc.depthTargetFormat = RT64::RenderTarget::depthBufferFormat();
+    desc.depthEnabled = true;
+    desc.depthFunction = plume::RenderComparisonFunction::ALWAYS;
+    plume::RenderGraphicsPipelineDesc small = desc;
+    small.pixelShader = shrink.get();
+    small.depthWriteEnabled = true;
+    s.passes[kShrink] = s.device->createGraphicsPipeline(small);
+    desc.pixelShader = grow.get();
+    desc.multisampling = samples;
+    plume::RenderBlendDesc& blend = desc.renderTargetBlend[0];
+    blend.blendEnabled = true;
+    blend.srcBlend = plume::RenderBlend::ONE, blend.dstBlend = plume::RenderBlend::ZERO;
+    blend.blendOp = blend.blendOpAlpha = plume::RenderBlendOperation::ADD;
+    blend.srcBlendAlpha = plume::RenderBlend::ZERO, blend.dstBlendAlpha = plume::RenderBlend::ONE;  // (the game's coverage)
+    s.passes[kGrow] = s.device->createGraphicsPipeline(desc);
+    s.large_format = format;
+    s.large_samples = samples.sampleCount;
+    return s.passes[kShrink] != nullptr && s.passes[kGrow] != nullptr;
+}
+
 bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMultisampling& samples) {
     if (s.passes[0] != nullptr && s.format == format && s.samples == samples.sampleCount) return true;
-    const plume::RenderShaderFormat shader_format = s.app->renderInterface->getCapabilities().shaderFormat;
-    auto shader = [&](const Blob& b, const char* entry) -> std::unique_ptr<plume::RenderShader> {
-        const bool spirv = shader_format == plume::RenderShaderFormat::SPIRV, dxil = shader_format == plume::RenderShaderFormat::DXIL;
-        const void* data = spirv ? b.spirv : dxil ? b.dxil : b.metal;
-        const uint64_t size = spirv ? b.spirv_size : dxil ? b.dxil_size : b.metal_size;
-        return data != nullptr && size != 0 ? s.device->createShader(data, size, entry, shader_format) : nullptr;
-    };
+    const auto shader = [&](const Blob& b, const char* entry) { return make_shader(s, b, entry); };
     const bool many = samples.sampleCount > 1;
     const std::unique_ptr<plume::RenderShader> whole = shader(FX_BLOB(PathTraceLightVS), "VSMain");
     const std::unique_ptr<plume::RenderShader> scene = shader(FX_BLOB(EffectMotionVS), "VSMain");
@@ -428,8 +477,8 @@ public:
         color_readable_ = readable;
     }
 
-    // `reads`: the picture's own colour is read.
-    void begin(Pass pass, Image* to, Image* first, Image* second, PassConstants c, bool reads) {
+    // `reads`: the picture's own colour is read. `shown`: read in place of `first`.
+    void begin(Pass pass, Image* to, Image* first, Image* second, PassConstants c, bool reads, const RT64::RenderTarget* shown = nullptr) {
         if (first != nullptr) to_layout(p_, *first, Layout::SHADER_READ);
         if (second != nullptr) to_layout(p_, *second, Layout::SHADER_READ);
         set_color(reads);
@@ -443,7 +492,7 @@ public:
         } else {
             c.size[2] = p_.rect[2] - p_.rect[0], c.size[3] = p_.rect[3] - p_.rect[1];
             p_.list->setFramebuffer(p_.framebuffer);
-            p_.list->setViewports(plume::RenderViewport(0.0f, 0.0f, p_.width, p_.height));
+            p_.list->setViewports(plume::RenderViewport(p_.off, p_.off, p_.width, p_.height));
             p_.list->setScissors(area(p_));
         }
         if (s_.used == s_.sets.size()) s_.sets.push_back(s_.set_builder.create(s_.device));
@@ -452,6 +501,7 @@ public:
         if (reads) set->setTexture(1, p_.color->texture.get(), Layout::SHADER_READ, p_.color->textureView.get());
         set->setTexture(2, p_.depth->texture.get(), Layout::DEPTH_READ, p_.depth->textureView.get());
         if (first != nullptr) set->setTexture(3, first->texture.get(), Layout::SHADER_READ, first->view.get());
+        if (shown != nullptr) set->setTexture(3, shown->texture.get(), Layout::SHADER_READ, shown->textureView.get());
         if (second != nullptr) set->setTexture(4, second->texture.get(), Layout::SHADER_READ, second->view.get());
         set->setSampler(5, s_.sampler.get());
         if (pass == kMotion || pass == kGlow || pass == kParts || pass == kMirror || pass == kBehind) {
@@ -544,7 +594,7 @@ private:
 
     void begin_scene(Pass pass, Image& to) {
         begin(pass, &to, nullptr, nullptr, {}, false);
-        p_.list->setViewports(plume::RenderViewport(0.0f, 0.0f, p_.width, p_.height));
+        p_.list->setViewports(plume::RenderViewport(p_.off, p_.off, p_.width, p_.height));
         p_.list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
         p_.list->setIndexBuffer(&p_.queue->framebufferRenderer->indexBufferView);
     }
@@ -554,7 +604,8 @@ private:
         const RT64::FramebufferRenderer& r = *p_.queue->framebufferRenderer;
         const RT64::InstanceDrawCall& call = r.instanceDrawCallVector[p_.solid->front()];
         if (call.type != RT64::InstanceDrawCall::Type::IndexedTriangles) return;
-        p_.list->setViewports(size == 1.0f ? plume::RenderViewport(0.0f, 0.0f, p_.width, p_.height) : plume::RenderViewport(-p_.rect[0] * size, -p_.rect[1] * size, p_.width * size, p_.height * size));
+        const float left = size == 1.0f ? 0.0f : p_.rect[0], top = size == 1.0f ? 0.0f : p_.rect[1];
+        p_.list->setViewports(plume::RenderViewport((p_.off - left) * size, (p_.off - top) * size, p_.width * size, p_.height * size));
         p_.list->setIndexBuffer(&r.indexBufferView);
         for (const halberd::pt::Shining& t : list) {
             if ((t.first + t.count) * 3 * sizeof(uint32_t) > r.indexBufferView.size) break;
@@ -581,6 +632,95 @@ private:
     State& s_;
     const Picture& p_;
     bool color_readable_ = false;
+};
+
+// A supersampled picture's effects are done at the size it is shown at: on a
+// smaller picture, which then goes back onto it. More pixels would show
+// nothing more of them, and cost as many times more.
+class Shown {
+public:
+    explicit Shown(const Picture& large) : large_(large), small_(large) {
+        times_ = int(std::max(large.color->downsampleMultiplier, 1u));
+        if (times_ == 1 || g_failed || (g_state == nullptr && !make_state(large.app))) return;
+        State& s = *g_state;
+        if (!make_shown_pipelines(s, large.color->format, large.color->multisampling)) return;
+        const float k = float(times_);
+        const uint32_t w = uint32_t(std::ceil(large.width / k)), h = uint32_t(std::ceil(large.height / k));
+        if (s.shown_color == nullptr || s.shown_color->width != w || s.shown_color->height != h || s.shown_color->format != large.color->format) {
+            s.shown_write.reset(), s.shown_read.reset();
+            const plume::RenderMultisampling one;
+            RT64::RenderWorker* worker = large.app->workloadGraphicsWorker.get();
+            s.shown_color = std::make_unique<RT64::RenderTarget>(0, RT64::Framebuffer::Type::Color, one, large.color->usesHDR);
+            s.shown_depth = std::make_unique<RT64::RenderTarget>(0, RT64::Framebuffer::Type::Depth, one, false);
+            s.shown_color->setupColor(worker, w, h);
+            s.shown_depth->setupDepth(worker, w, h);
+            const plume::RenderTexture* color = s.shown_color->texture.get();
+            s.shown_write = s.device->createFramebuffer(plume::RenderFramebufferDesc(&color, 1, s.shown_depth->texture.get()));
+            s.shown_read = s.device->createFramebuffer(plume::RenderFramebufferDesc(&color, 1, s.shown_depth->texture.get(), true));
+        }
+        small_.color = s.shown_color.get(), small_.depth = s.shown_depth.get();
+        small_.framebuffer = s.shown_read.get();
+        small_.width /= k, small_.height /= k;
+        small_.scale_x /= k, small_.scale_y /= k;
+        small_.rect[0] = std::ceil(large.rect[0] / k), small_.rect[1] = std::ceil(large.rect[1] / k);
+        small_.rect[2] = std::floor(large.rect[2] / k), small_.rect[3] = std::floor(large.rect[3] / k);
+        // (EffectShrinkPS: the depth of the pixel right and down of the middle.)
+        const float off = (float(times_ / 2) + 0.5f - k * 0.5f);
+        small_.off = -off / k;
+        for (int r = 0; r < 4; r++) {
+            small_.world_from_target[12 + r] += off * (large.world_from_target[r] + large.world_from_target[4 + r]);
+            small_.world_from_target[r] *= k, small_.world_from_target[4 + r] *= k;
+        }
+        for (int i : {0, 2}) small_.target_from_clip[i] = (large.target_from_clip[i] - off) / k, small_.target_from_clip[i + 1] /= k;
+        small_.draw_glass = [this](size_t which) {
+            back();
+            large_.list->setFramebuffer(large_.framebuffer);
+            large_.draw_glass(which);
+            take();
+        };
+        ready_ = true;
+        take();
+    }
+    Shown(const Shown&) = delete;
+    Shown& operator=(const Shown&) = delete;
+
+    const Picture& picture() const { return ready_ ? small_ : large_; }
+
+    // The effects onto the large one.
+    void back() {
+        if (!ready_) return;
+        PassConstants c;
+        c.more[0] = float(times_);
+        Painter paint(*g_state, large_);
+        large_.list->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(small_.color->texture.get(), Layout::SHADER_READ));
+        paint.begin(kGrow, nullptr, nullptr, nullptr, c, false, small_.color);
+        large_.list->setScissors(plume::RenderRect(int32_t(small_.rect[0]) * times_, int32_t(small_.rect[1]) * times_, int32_t(small_.rect[2]) * times_, int32_t(small_.rect[3]) * times_));
+        large_.list->setIndexBuffer(nullptr);
+        large_.list->drawInstanced(3, 1, 0, 0);
+        large_.list->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(small_.color->texture.get(), Layout::COLOR_WRITE));
+    }
+
+private:
+    void take() {
+        PassConstants c;
+        c.more[0] = float(times_);
+        const plume::RenderTextureBarrier before[] = {{small_.color->texture.get(), Layout::COLOR_WRITE}, {small_.depth->texture.get(), Layout::DEPTH_WRITE}};
+        large_.list->barriers(plume::RenderBarrierStage::GRAPHICS, before, 2);
+        Painter paint(*g_state, large_);
+        paint.begin(kShrink, nullptr, nullptr, nullptr, c, true);
+        large_.list->setFramebuffer(g_state->shown_write.get());
+        large_.list->setViewports(plume::RenderViewport(0.0f, 0.0f, small_.width, small_.height));
+        large_.list->setScissors(plume::RenderRect(0, 0, int32_t(small_.color->width), int32_t(small_.color->height)));
+        large_.list->setIndexBuffer(nullptr);
+        large_.list->drawInstanced(3, 1, 0, 0);
+        paint.set_color(false);
+        large_.list->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(small_.depth->texture.get(), Layout::DEPTH_READ));
+    }
+
+    const Picture& large_;
+    Picture small_;
+    int times_ = 1;
+    bool ready_ = false;
 };
 
 void mark(State& s, const Picture& p, const char* what) {
@@ -723,15 +863,18 @@ bool halberd::effects::field() {
     return amounts().field * g_focus.strength > 0.01f;
 }
 
-void halberd::effects::scene_drawn(const tap::Picture& p) {
-    look(p);
+void halberd::effects::scene_drawn(const tap::Picture& large) {
+    look(large);
     if (g_state != nullptr) {
         g_state->used = 0;
         g_state->half_made = false;
-        start_timing(*g_state, p);
+        start_timing(*g_state, large);
     }
     const Amounts a = amounts();
-    if (a.occlusion + a.bloom + a.bevel + a.blend <= 0.0f || !ready(p)) return;
+    if (a.occlusion + a.bloom + a.bevel + a.blend <= 0.0f) return;
+    Shown shown(large);
+    const Picture& p = shown.picture();
+    if (!ready(p)) return;
     State& s = *g_state;
     Painter paint(s, p);
     mark(s, p, "");
@@ -779,15 +922,19 @@ void halberd::effects::scene_drawn(const tap::Picture& p) {
         s.half_made = true;
         mark(s, p, "half size");
     }
+    if (a.occlusion + a.bevel + a.blend > 0.0f) shown.back();
 }
 
-void halberd::effects::all_drawn(const tap::Picture& p) {
+void halberd::effects::all_drawn(const tap::Picture& large) {
     const Amounts a = amounts();
-    const bool motion = a.motion > 0.0f && p.moving && !p.solid->empty();
-    const std::shared_ptr<const halberd::pt::Frame> frame = halberd::pt::enabled() || a.bloom + a.field > 0.0f ? halberd::pt::frame_of(p.workload) : nullptr;
+    const bool motion = a.motion > 0.0f && large.moving && !large.solid->empty();
+    const std::shared_ptr<const halberd::pt::Frame> frame = halberd::pt::enabled() || a.bloom + a.field > 0.0f ? halberd::pt::frame_of(large.workload) : nullptr;
     const bool field = halberd::effects::field();
-    const bool mirrors = halberd::pt::enabled() && frame != nullptr && !frame->mirrors.empty() && !p.solid->empty();
-    if ((!motion && !mirrors && !field && a.bloom <= 0.0f) || !ready(p)) return;
+    const bool mirrors = halberd::pt::enabled() && frame != nullptr && !frame->mirrors.empty() && !large.solid->empty();
+    if (!motion && !mirrors && !field && a.bloom <= 0.0f) return;
+    Shown shown(large);
+    const Picture& p = shown.picture();
+    if (!ready(p)) return;
     State& s = *g_state;
     const uint32_t width = uint32_t(p.rect[2] - p.rect[0]), height = uint32_t(p.rect[3] - p.rect[1]);
     Painter paint(s, p);
@@ -848,7 +995,8 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
         size_image(s, s.glow, width / 2, height / 2, kColour);
         paint.draw_shining(s.glow, frame != nullptr ? &frame->shining : nullptr);
         // What has a halo is left out of it as blurred as the picture has it there.
-        const bool blurred = field && frame != nullptr && std::any_of(frame->shining.begin(), frame->shining.end(), [](const halberd::pt::Shining& t) { return t.strength < 0.0f; });
+        const bool halos = frame != nullptr && std::any_of(frame->shining.begin(), frame->shining.end(), [](const halberd::pt::Shining& t) { return t.strength < 0.0f; });
+        const bool blurred = field && halos;
         if (blurred) {
             size_image(s, s.halo, width / 2, height / 2, kColour);
             size_image(s, s.halo_blur, width / 2, height / 2, kColour);
@@ -868,12 +1016,13 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
         for (int i = mips - 1; i > 0; i--) paint.draw(kUp, &s.bloom[i - 1], &s.bloom[i], nullptr, c);
         c.screen[0] = p.rect[0], c.screen[1] = p.rect[1];
         c.screen[2] = a.bloom * 4.0f / ((1.0f - std::pow(0.85f, float(mips))) / 0.15f);
-        c.screen[3] = blurred ? -0.9f : 0.9f;
+        c.screen[3] = blurred ? -0.9f : halos ? 0.9f : 0.0f;
         c.more[0] = 0.012f * float(height) / float(width), c.more[1] = 0.012f;  // (how far the halo fades in)
         paint.draw(kUpLay, nullptr, &s.bloom[0], blurred ? &s.halo_blur : &s.glow, c);
         mark(s, p, "bloom");
     }
     paint.set_color(false);
+    shown.back();
     if (!s.timing) return;
     for (uint32_t i = s.marked; i < kMarks; i++) p.list->writeTimestamp(s.queries.get(), i);  // (all are read)
     s.timed = true;
