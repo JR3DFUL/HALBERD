@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -32,6 +33,13 @@ namespace halberd::tap {
 struct Triangles {
     uint32_t first, count;
 };
+// See-through things: the level's own, or all others. The level's are one though
+// the game draws the part of it behind Kirby's way before what is on it and the
+// part before it after: each blurred by itself, the line where they meet showed.
+struct Glass {
+    std::vector<Triangles> triangles;
+    float nearest = 1e9f, farthest = 0.0f;  // of them from the camera, about
+};
 
 // The picture as it stands. On RT64's workload
 // thread, while it records. Matrices are column-major (M * (x, y, z, 1)).
@@ -51,8 +59,8 @@ struct Picture {
     uint32_t game_width = 320;                 // of the game's framebuffer
     uint32_t color_image = 0;                  // its address
     float rect[4] = {};                        // the 3D area in it: left, top, right, bottom
-    const std::vector<Triangles>* sharp = nullptr;    // see-through things in focus: not drawn yet,
-    std::function<void()> draw_sharp;                 // this does, over the depth of field
+    const std::array<Glass, 2>* glass = nullptr;   // see-through things that are not drawn yet, with depth of field
+    std::function<void(size_t)> draw_glass;        // (draws the ones or the others)
     const std::vector<uint32_t>* solid = nullptr;  // the scene's draws (RT64's instanceDrawCallVector)
     bool again = false;                        // more of the scene, drawn over it with the depth cleared: only that
                                                // is in the depth (Kirby, going down over the fade to black)

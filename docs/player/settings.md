@@ -10,10 +10,11 @@ after a restart, and the **Restart** button at the bottom of the menu is highlig
 | Page | Contents |
 | --- | --- |
 | Display | The settings below |
+| Audio | [Volume and output](#audio) |
 | Add-Ons | [Asset packs, cheats, mods and ROM hacks](mods.md) |
 | Controls | [Keyboard and controller bindings](controls.md) |
 | Online | [Online play](online.md) |
-| General | [Sound, menu, data folder](#general) |
+| General | [Menu, data folder](#general) |
 
 ## Screen
 
@@ -60,17 +61,22 @@ after a restart, and the **Restart** button at the bottom of the menu is highlig
 
 ## Effects
 
-An effect is on only if All Effects is also on.
+Effects has two groups, Post-Processing and Experimental. An effect is on only if its group is also on.
 
 | Setting | Values | Default | Effect |
 | --- | --- | --- | --- |
-| All Effects | On, Off | Off | Turns the effects below on or off together. |
+| Post-Processing | On, Off | Off | Turns the effects from Ambient Occlusion to Motion Blur on or off together. |
 | Ambient Occlusion | On, Off, 1% to 100% | Off, 25% | Darkens corners and gaps. |
 | Bloom | On, Off, 1% to 100% | On, 25% | Adds a glow around bright areas. |
 | Bloom Threshold | 0% to 100% | 72% | Sets how bright an area must be to glow. 100% includes only areas that give off light. |
 | Depth of Field | On, Off, 1% to 100% | On, 50% | Blurs what is in front of and behind the area in focus. |
 | Motion Blur | On, Off, 1% to 100% | On, 10% | Blurs movement. Works only with a Frame Rate above the game's own. |
-| Path Tracing (Experimental) | On, Off | Off | Calculates shadows, bounced light and reflections. See [Path tracing](enhancements.md#path-tracing). |
+| Experimental | On, Off | Off | Turns the effects below on or off together. These effects can have visible faults. |
+| Edge Bevel | On, Off, 1% to 100% | Off, 50% | Rounds off sharp edges of the scenery. |
+| Bevel Width | 1% to 100% | 25% | Sets how wide the rounded edge is. |
+| Mesh Blend | On, Off, 1% to 100% | Off, 100% | Fades objects into the surface they go into. |
+| Blend Width | 1% to 100% | 25% | Sets how wide the fade is. |
+| Path Tracing | On, Off | Off | Calculates shadows, bounced light and reflections. See [Path tracing](enhancements.md#path-tracing). |
 
 ## Advanced
 
@@ -82,11 +88,20 @@ These settings need a restart.
 | Buffering | Double, Triple | Triple | Double has less input delay. Triple has a steadier frame rate. |
 | Color Precision | Automatic, Standard, High Precision | Automatic | Sets the precision of the colors HALBERD calculates with. |
 
+## Audio
+
+| Setting | Values | Default | Effect |
+| --- | --- | --- | --- |
+| Master Volume | 0% to 100% | 100% | Sets the volume of all sound. |
+| Music | 0% to 100% | 100% | Sets the volume of the music. |
+| Sound Effects | 0% to 100% | 100% | Sets the volume of the sound effects. |
+| Output Device | System Default and the connected devices | System Default | Sets where the sound plays. While the device is not connected, the system default plays. |
+| Sound Mode | Stereo, Mono | Stereo | Changes the Sound setting of the game, which is part of the save file. Not available while the game is shared online. |
+
 ## General
 
 | Setting | Values | Default | Effect |
 | --- | --- | --- | --- |
-| Volume | 0% to 100% | 100% | Sets the volume of the game. |
 | Menu Opacity | 25% to 100% | 75% | Sets how solid the menu's background is. |
 | Menu Pauses Game | On, Off | Off | Pauses the game while the menu is open. |
 | Menu Scale | 50% to 150% | 90% | Sets the size of the menu's text and buttons. |

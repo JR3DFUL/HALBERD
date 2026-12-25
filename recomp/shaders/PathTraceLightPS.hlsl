@@ -21,9 +21,10 @@ struct LightCB {
     float4 widths;              // how wide a traced pixel is at w = 1, for either moment; x to be lit up to; 1: a debug view, as it is
     float4 target;              // width, height; 1: some of the level's far side is lit too (gFar)
     float4 look;                // how pale highlights go, how much colour the shade has (lighting.toml)
+    float4 room;                // the colour of a dark place that is all of one, and how much it is one
 };
 ConstantBuffer<LightCB> gLight : register(b1);
-StructuredBuffer<float4> gFirst : register(t2);   // 5 x pixels: the light + what is there (-1 nothing, 0 still, 1 moving); place + which way it faces; how far it goes in one of the game's frames + 1 on a round thing; its colour over the game's shading of it; the light that comes off what is around it + how much of all its light that is
+StructuredBuffer<float4> gFirst : register(t2);   // 5 x pixels: the light + what is there (-1 nothing, 0 still, 1 moving); place + which way it faces; how far it goes in one of the game's frames + 1 on a round thing; its colour over the game's shading of it + the light of what glows (packGlow()); the light that comes off what is around it + how much of all its light that is
 StructuredBuffer<float4> gSecond : register(t3);
 #ifdef PT_SAMPLES
 Texture2DMS<float> gDepth : register(t4);
@@ -33,6 +34,17 @@ Texture2D<float> gDepth : register(t4);
 Texture2D<float4> gPicture : register(t5);
 #endif
 Texture2D<float> gFar : register(t6);  // the depth of what the game draws without any
+
+// (w: 1 where it glows itself; `colours`: the light of its strong colours.)
+float4 unpackGlow(uint v, out float colours) {
+    colours = 0.0f;
+    if ((v >> 30) != 0u) {
+        colours = float(v & 1023u) / 1023.0f * 20.0f;
+        return float4(0.0f, 0.0f, 0.0f, (colours > 0.0f) ? 0.0f : 1.0f);
+    }
+    const float3 q = float3(v & 1023u, (v >> 10) & 1023u, (v >> 20) & 1023u) / 1023.0f;
+    return float4(q * q * 4.0f, 0.0f);
+}
 
 float3 unpackNormal(uint v) {
     const float2 p = float2(v & 0xFFFF, v >> 16) * (2.0f / 65535.0f) - 1.0f;
@@ -95,6 +107,8 @@ float4 traced(uint which, uint i) {
 struct Found {
     float3 sum;
     float3 undo;
+    float4 glow;
+    float colours, fits, shares;
     float weight;
     float4 around;
     float3 way;
@@ -131,7 +145,17 @@ void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, fl
     const float fit = curved ? exp(-out1 * out1) * same * same : exp(-out1 * out1 * 4.0f) * pow(same, 12.0f);
     const float w = share * fit + share * 1e-7f / (1.0f + out1 * out1);
     r.sum += light.rgb * w;
-    r.undo += traced(which, count * 3u + i).rgb * w;
+    const float4 own = traced(which, count * 3u + i);
+    r.undo += own.rgb * w;
+    float colours;
+    r.glow += unpackGlow(asuint(own.w), colours) * w;
+    // (What another surface has is no use here, not even for want of its own: at
+    // a character's edge, the floor behind it glows, not the character. So it is
+    // looked at more closely, too: feet are next to the floor.)
+    const float exact = fit * exp(-out1 * out1 * 150.0f);
+    r.colours += colours * share * exact;
+    r.fits += share * exact;
+    r.shares += share;
     r.weight += w;
     r.around += traced(which, count * 4u + i) * w;
     if (fit * share > r.best) {
@@ -144,7 +168,10 @@ void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, fl
 // The light, what takes the game's own shading off the surface, and what of
 // the light comes off the things around it (`w`: how much).
 struct Light {
-    float3 all, undo;
+    float3 all;
+    float3 undo;
+    float4 glow;  // the light of the things that glow; w: how much it glows itself
+    float colours;
     float4 around;
 };
 
@@ -158,6 +185,8 @@ Light lightOf(uint which, float3 p, float3 n) {
     for (uint round = 0u; round < 2u; round++) {
         r.sum = 0.0f;
         r.undo = 0.0f;
+        r.glow = 0.0f;
+        r.colours = r.fits = r.shares = 0.0f;
         r.weight = 0.0f;
         r.around = 0.0f;
         r.way = 0.0f;
@@ -189,11 +218,19 @@ Light lightOf(uint which, float3 p, float3 n) {
     Light l;
     l.all = (r.weight > 0.0f) ? r.sum / r.weight : 1.0f;
     l.undo = (r.weight > 0.0f) ? r.undo / r.weight : 1.0f;
+    l.glow = (r.weight > 0.0f) ? r.glow / r.weight : 0.0f;
+    l.colours = r.colours / max(r.fits, 1e-6f) * smoothstep(0.05f, 0.3f, r.fits / max(r.shares, 1e-6f));
     l.around = (r.weight > 0.0f) ? r.around / r.weight : 0.0f;
     return l;
 }
 
 float3 toned(float3 colour, float3 factor, float4 around) {
+    const float3 glow = around.rgb / max(max(around.r, max(around.g, around.b)), 1e-3f);
+    // Among yellow walls and sand (2-1), pink and white are not lilac, though
+    // the game has a bluish light for them there.
+    const float warm = saturate((glow.g - glow.b) * 4.0f) * smoothstep(0.95f, 0.8f, glow.g) * smoothstep(0.08f, 0.2f, around.w) *
+                       smoothstep(0.75f, 0.95f, colour.r / max(max(colour.r, max(colour.g, colour.b)), 1e-4f));
+    colour.b = lerp(colour.b, min(colour.b, colour.g + 0.05f * colour.r), warm);
     float light = max(dot(factor, float3(0.299f, 0.587f, 0.114f)), 1e-3f);
     float3 tint = factor / light;
     light = (light > 1.0f) ? 1.0f + (light - 1.0f) * gLight.look.x : light;
@@ -203,18 +240,23 @@ float3 toned(float3 colour, float3 factor, float4 around) {
     // (not a pure red's or green's: it would turn orange or yellow), further from it in the shade.
     float3 hue = pow(max(colour / high, 1e-4f), 1.25f + 1.25f * under * gLight.look.y);
     hue += (1.0f - hue) * hue * hue * over;
+    hue.b *= 1.0f - 0.1f * warm;
     // Pink, skin and white have a rosy shade, not a grey one, nor much of the
     // yellow that comes off a path; where the light has a clear colour, that.
     const float3 own = colour / high;
-    const float3 glow = around.rgb / max(max(around.r, max(around.g, around.b)), 1e-3f);
     const float clear_colour = smoothstep(0.1f, 0.6f, max(glow.g, glow.b) - glow.r) * around.w;
     const float rosy = smoothstep(0.8f, 1.0f, own.r) * smoothstep(0.35f, 0.65f, own.b) * (1.0f - clear_colour);
     hue *= lerp(1.0f, float3(1.0f, 0.74f, 0.9f), rosy * saturate((1.15f - light) * 2.2f * gLight.look.y));
-    tint.b = lerp(tint.b, max(tint.b, 1.0f), 0.7f * rosy * smoothstep(0.6f, 0.85f, tint.b));
+    tint.b = lerp(tint.b, max(tint.b, 1.0f), 0.7f * rosy * (1.0f - warm) * smoothstep(0.6f, 0.85f, tint.b));
     // The strongest: brighter up to where it is full, darker less than the light is.
     const float knee = 0.9f, rest = 1.0f - knee;
-    float bright = high * ((light > 1.0f) ? light : pow(light, 0.55f));
+    // (A full green alone, as the cactus enemies', has no weaker parts to go
+    // deeper and would seem to glow: there the strongest does, the more the
+    // brighter it is, and it takes the light's whole colour.)
+    const float alone = smoothstep(0.6f, 0.9f, colour.g - max(colour.r, colour.b));
+    float bright = high * ((light > 1.0f) ? light : pow(light, 0.55f + 0.2f * alone));
     bright = (bright > max(knee, high)) ? max(high, 1.0f - rest * exp((knee - bright) / rest)) : bright;
+    bright /= 1.0f + 0.7f * alone * bright;
     // The light's own colour: half of it on the surface's, and what comes off
     // the things around it laid over that, from whatever side it comes and as
     // much as there is of it (multiplied alone, it would only turn a pink thing
@@ -224,7 +266,43 @@ float3 toned(float3 colour, float3 factor, float4 around) {
     const float clash = rosy * saturate((glow.g - max(glow.r, glow.b)) * 3.0f);
     const float laid = (1.0f - 0.7f * clash) * colourful * around.w * around.w * 0.8f * gLight.look.y;
     // (A little brighter half way: pink and green mixed are dull.)
-    return saturate(lerp(hue * bright * lerp(1.0f, tint, 0.5f - 0.4f * clash), glow * bright, saturate(laid)) * (1.0f + 0.6f * laid * (1.0f - laid)));
+    return saturate(lerp(hue * bright * lerp(1.0f, tint, max(0.5f - 0.4f * clash, alone)), glow * bright, saturate(laid)) * (1.0f + 0.6f * laid * (1.0f - laid)));
+}
+
+// toned() lets a light's colour only half through: that is right for the sun,
+// the sky and what comes off the ground, not for flames, sparks and lamps.
+// What they give has all of its colour, by how much of the light is theirs.
+float3 aglow(float3 lit, float3 colour, float3 factor, float3 glow) {
+    const float3 grey = float3(0.299f, 0.587f, 0.114f);
+    const float share = saturate(dot(glow, grey) / max(dot(factor, grey), 1e-3f));
+    const float3 there = colour * glow / max(max(glow.r, max(glow.g, glow.b)), 1e-3f);
+    const float3 as_bright = there * min(dot(lit, grey) / max(dot(there, grey), 1e-3f), 1.0f / max(max(there.r, max(there.g, there.b)), 1e-3f));
+    return lerp(lit, as_bright, 0.75f * share);
+}
+
+// In a dark place all of one colour (Dark Star, Miracle Matter's), things are
+// lit by that: what is white there is not, and what is turned away is dark.
+// What glows in it lights them in its own colour, over that.
+// `wall`: the room itself, drawn in its colour already, as whatever is as dark as it.
+float3 roomed(float3 lit, float3 colour, float3 factor, float4 glow, bool wall) {
+    const float3 as_wall = 1.0f - (1.0f - colour) * exp(-(colour + 0.13f) * glow.rgb);
+    if (wall) {
+        return lerp(lit, as_wall, gLight.room.w);
+    }
+    const float share = 1.0f - saturate(glow.w);
+    const float3 grey = float3(0.299f, 0.587f, 0.114f);
+    const float light = max(dot(factor, grey) - dot(glow.rgb, grey), 0.0f);
+    // (A strong colour of its own does not go under in another.)
+    const float high = max(colour.r, max(colour.g, colour.b));
+    const float strong = saturate((high - min(colour.r, min(colour.g, colour.b))) / max(high, 1e-3f) * 1.6f - 0.6f);
+    const float met = dot(colour, gLight.room.rgb) / max(dot(colour, float3(1.0f, 1.0f, 1.0f)), 1e-3f);
+    const float3 tint = lerp(gLight.room.rgb, 0.95f, 0.85f * strong * saturate(1.6f - met * 1.6f));
+    const float3 there = colour * tint * lerp(0.5f, 1.15f, smoothstep(0.1f, 1.0f, light));
+    // (Its brightest side keeps a little of its own colour.)
+    const float3 room = lerp(there, lit, 0.18f + 0.2f * smoothstep(0.95f, 1.5f, light)) * lerp(1.0f, 0.35f, saturate(dot(glow.rgb, grey)));
+    const float3 over = colour * glow.rgb * 1.3f;
+    const float3 all = lerp(as_wall, 1.0f - (1.0f - saturate(room)) * exp(-over), smoothstep(0.12f, 0.28f, high));
+    return lerp(lit, all, gLight.room.w * share);
 }
 
 float4 PSMain(in float4 pos : SV_Position
@@ -257,6 +335,11 @@ float4 PSMain(in float4 pos : SV_Position
         discard;
         return 0.0f;
     }
+#ifdef PT_SAMPLES
+    const bool wall = gDepth.Load(c, s) >= 1.0f;
+#else
+    const bool wall = gDepth.Load(int3(c, 0)) >= 1.0f;
+#endif
     const float2 middle = float2(c) + 0.5f;
     const float3 p = worldAt(middle, depth);
     const float3 across = worldAt(middle + float2(1.0f, 0.0f), depth + slope(c, int2(1, 0), depth, s)) - p;
@@ -267,6 +350,8 @@ float4 PSMain(in float4 pos : SV_Position
         const Light other = lightOf(1u, p, n);
         found.all = lerp(found.all, other.all, gLight.times.z);
         found.undo = lerp(found.undo, other.undo, gLight.times.z);
+        found.glow = lerp(found.glow, other.glow, gLight.times.z);
+        found.colours = lerp(found.colours, other.colours, gLight.times.z);
         found.around = lerp(found.around, other.around, gLight.times.z);
     }
     const float3 factor = found.all;
@@ -278,5 +363,11 @@ float4 PSMain(in float4 pos : SV_Position
 #else
     const float3 colour = gPicture.Load(int3(c, 0)).rgb;
 #endif
-    return float4(toned(min(colour * lerp(1.0f, found.undo, gLight.times.w), 1.0f), lerp(1.0f, max(factor, 0.0f), gLight.times.w), found.around), 1.0f);
+    const float3 plain = min(colour * lerp(1.0f, found.undo, gLight.times.w), 1.0f), lit = lerp(1.0f, max(factor, 0.0f), gLight.times.w);
+    // What has a strong colour gives off light, where that is in this material (kGlowColors): it is never dark.
+    const float high = max(plain.r, max(plain.g, plain.b));
+    const float strong = (found.colours > 0.0f) ? smoothstep(0.4f, 0.7f, (high - min(plain.r, min(plain.g, plain.b))) / max(high, 1e-3f)) : 0.0f;
+    const float3 by = lerp(lit, 1.0f + found.colours, strong * gLight.times.w);
+    found.around.w *= 1.0f - strong;
+    return float4(roomed(aglow(toned(plain, by, found.around), plain, by, found.glow.rgb), plain, by, found.glow * float4(gLight.times.www, 1.0f), wall), 1.0f);
 }

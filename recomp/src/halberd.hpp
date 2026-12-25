@@ -34,7 +34,7 @@ struct StepInput;
 }
 
 namespace halberd {
-    inline constexpr const char* kVersion = "0.3.3";
+    inline constexpr const char* kVersion = "0.3.4";
     extern const char* const kBuild;  // which source (cmake/build_id.cmake)
     inline constexpr const char* kModGameId = "kirby64";  // a mod.json's game_id
     inline constexpr const char* kExpectedRomSha1 = "6cea2d46b929a3bb347b060a77fccc83526fb855";
@@ -170,6 +170,8 @@ namespace halberd {
     void texture_filter_restore(uint8_t* rdram, const std::vector<FilterUndo>& undo);
     // Path tracing: enemies' see-through bodies as solid cut-outs (put back the same way).
     void solid_bodies_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, std::vector<FilterUndo>& undo);
+    // Above the N64's resolution: 2-3's sand see-through, without the noise (added to `undo`).
+    void smooth_sand_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, std::vector<FilterUndo>& undo);
 
     // ------------------------------------------------------------ cheats.cpp
     struct CheatInfo {
@@ -385,6 +387,11 @@ namespace halberd {
     // Output volume, 0.0 (mute) to 1.0 (full); any thread.
     void audio_set_volume(float volume);
     int audio_output_rate();  // 0: no device
+    // The output device, by name; "" is the system's default, as is one that
+    // is not there. The main thread or the menu's.
+    void audio_set_device(const std::string& name);
+    std::vector<std::string> audio_devices();
+    void audio_handle_event(const union SDL_Event& event);  // devices come and go
 
     // ------------------------------------------------------------ rsp_ucode.cpp
     bool have_audio_microcode();

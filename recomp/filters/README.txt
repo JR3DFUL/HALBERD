@@ -25,9 +25,11 @@ shaders/ - the shader files the presets use.
 
 More filters
 ------------
-This folder is replaced when HALBERD is updated. Put your own presets in
-the "filters" folder of HALBERD's data folder instead (Display > Filters
-Folder opens it): in its "texture" folder for the 2D Texture Filter list,
+HALBERD puts these filters into the "filters" folder of its data folder too
+(Display > Filters Folder opens it), each time it starts: a file that is
+missing comes back, one you changed stays as it is. The folder next to the
+program is replaced when HALBERD is updated, so put your own presets into the
+data folder's: in its "texture" folder for the 2D Texture Filter list,
 in its "screen" folder for the Screen Filter list. Any preset from libretro's
 collection works, e.g. copy folders of
 https://github.com/libretro/slang-shaders (with the "include" folder some

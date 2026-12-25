@@ -126,14 +126,18 @@ struct Settings {
     ColorFormat color_format = ColorFormat::Auto;
     Buffering display_buffering = Buffering::Triple;
     bool show_fps = false;
-    bool effects = false;                // all of these, path tracing too: off keeps them as they are set
+    bool effects = false;                // Post-Processing, all of it: off keeps the effects as they are set
+    bool experimental = false;           // the same for edge bevel, mesh blend and path tracing
     bool path_tracing = false;           // path_trace_*.cpp
     // Effects (picture_effects.cpp), percent.
-    Effect ambient_occlusion{false, 25}, bloom{true, 25}, depth_of_field{true, 50}, motion_blur{true, 10};
+    Effect ambient_occlusion{false, 25}, bloom{true, 25}, depth_of_field{true, 50}, motion_blur{true, 10}, edge_bevel{false, 50}, mesh_blend{false, 100};
     int bloom_threshold = 72;
+    int edge_bevel_width = 25;
+    int mesh_blend_width = 25;
 
     // [audio]
-    double volume = 100.0;  // percent
+    double volume = 100.0, music_volume = 100.0, effects_volume = 100.0;  // percent
+    std::string audio_device;                                              // its name, "" the system's default
 
     // [online]
     std::string online_name;  // what others see

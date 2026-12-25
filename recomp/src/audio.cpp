@@ -84,6 +84,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include <SDL2/SDL.h>
@@ -399,6 +400,68 @@ void log_line_locked(double now, uint32_t frames, bool accepted) {
 }
 
 
+// The device. Only one thread at a time opens or closes one; closing waits
+// for the callback, so not with g_out_mutex held.
+std::mutex g_device_mutex;
+bool g_audio_there = false;       // SDL's audio is up (audio_init)
+bool g_opened = false;            // one was open already
+std::string g_wanted_device;      // from the settings, "" the default
+std::string g_open_device;        // the one that is open, "" the default
+
+SDL_AudioDeviceID open_device(const char* name, bool first, SDL_AudioSpec& have) {
+    SDL_AudioSpec want{};
+    want.freq = first ? kWantedOutputRate : g_out_rate;  // (a pack's song is read at one rate)
+    want.format = AUDIO_F32SYS;
+    want.channels = kChannels;
+    want.samples = kDevicePeriodFrames;
+    want.callback = audio_callback;
+    // No SDL_AUDIO_ALLOW_SAMPLES_CHANGE: SDL's dummy driver (headless runs,
+    // CI) then picks 512 frames but sizes its mix buffer for the requested
+    // 480 and its thread writes past it (seen under valgrind; the renderer
+    // test aborted). With a fixed period SDL buffers internally and the
+    // callback always gets kDevicePeriodFrames.
+    return SDL_OpenAudioDevice(name, 0, &want, &have, first ? SDL_AUDIO_ALLOW_FREQUENCY_CHANGE : 0);
+}
+
+// Opens the device that is wanted, or else the default one.
+void reopen_locked() {
+    if (!g_audio_there) return;
+    SDL_AudioDeviceID old = 0;
+    {
+        std::lock_guard lock{g_out_mutex};
+        std::swap(old, g_device);
+    }
+    if (old != 0) SDL_CloseAudioDevice(old);
+    const bool first = !g_opened;
+    SDL_AudioSpec have{};
+    SDL_AudioDeviceID device = 0;
+    g_open_device = g_wanted_device;
+    if (!g_wanted_device.empty()) {
+        device = open_device(g_wanted_device.c_str(), first, have);
+        if (device == 0) {
+            fprintf(stdout, "[halberd] audio: \"%s\" is not there (%s); the default device plays\n", g_wanted_device.c_str(), SDL_GetError());
+            g_open_device.clear();
+        }
+    }
+    if (device == 0) device = open_device(nullptr, first, have);
+    if (device == 0) {
+        fprintf(stderr, "[halberd] no audio device (%s); nothing will be played\n", SDL_GetError());
+        return;
+    }
+    {
+        std::lock_guard ai_lock{g_ai_mutex};
+        std::lock_guard lock{g_out_mutex};
+        g_out_rate = have.freq;
+        reset_output_locked(g_ai_rate);
+        g_opened = true;
+        g_device = device;
+    }
+    SDL_PauseAudioDevice(device, 0);
+    fprintf(stdout, "[halberd] audio: SDL driver \"%s\", device \"%s\", %d Hz stereo, %d-frame period\n", SDL_GetCurrentAudioDriver(),
+            g_open_device.empty() ? "default" : g_open_device.c_str(), have.freq, have.samples);
+    fflush(stdout);
+}
+
 } // namespace
 
 // AI_LEN as the game reads it (kirby64.toml hooks auThreadMain's two loads).
@@ -419,10 +482,8 @@ extern "C" uint32_t halberd_ai_len_read(uint32_t retraces) {
 }
 
 void halberd::audio_init(bool have_audio_ucode) {
-    uint32_t ai_rate;
     {
         std::lock_guard lock{g_ai_mutex};
-        ai_rate = g_ai_rate;
         g_log = open_from_env("HALBERD_AUDIO_LOG", "w");
         if (g_log != nullptr) {
             g_log_t0 = std::chrono::steady_clock::now();
@@ -439,27 +500,7 @@ void halberd::audio_init(bool have_audio_ucode) {
         fprintf(stderr, "[halberd] SDL audio unavailable (%s); nothing will be played\n", SDL_GetError());
         return;
     }
-    SDL_AudioSpec want{}, have{};
-    want.freq = kWantedOutputRate;
-    want.format = AUDIO_F32SYS;
-    want.channels = kChannels;
-    want.samples = kDevicePeriodFrames;
-    want.callback = audio_callback;
-    // No SDL_AUDIO_ALLOW_SAMPLES_CHANGE: SDL's dummy driver (headless runs,
-    // CI) then picks 512 frames but sizes its mix buffer for the requested
-    // 480 and its thread writes past it (seen under valgrind; the renderer
-    // test aborted). With a fixed period SDL buffers internally and the
-    // callback always gets kDevicePeriodFrames.
-    g_device = SDL_OpenAudioDevice(nullptr, 0, &want, &have, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
-    if (g_device == 0) {
-        fprintf(stderr, "[halberd] no audio device (%s); nothing will be played\n", SDL_GetError());
-        return;
-    }
-    g_out_rate = have.freq;
-    reset_output_locked(ai_rate);
-    SDL_PauseAudioDevice(g_device, 0);
-    fprintf(stdout, "[halberd] audio: SDL driver \"%s\", %d Hz stereo, %d-frame period\n",
-            SDL_GetCurrentAudioDriver(), have.freq, have.samples);
+    g_audio_there = true;
 }
 
 const char* halberd::audio_mode_description() {
@@ -548,6 +589,42 @@ void halberd::audio_queue_samples(int16_t* data, size_t sample_count) {
 size_t halberd::audio_frames_remaining() {
     std::lock_guard lock{g_ai_mutex};
     return ai_len_bytes_locked(ai_now()) / (kChannels * sizeof(int16_t));
+}
+
+void halberd::audio_set_device(const std::string& name) {
+    std::lock_guard lock{g_device_mutex};
+    if (name == g_wanted_device && g_opened) return;
+    g_wanted_device = name;
+    reopen_locked();
+}
+
+std::vector<std::string> halberd::audio_devices() {
+    std::lock_guard lock{g_device_mutex};
+    std::vector<std::string> names;
+    if (!g_audio_there) return names;
+    for (int i = 0, n = SDL_GetNumAudioDevices(0); i < n; i++) {
+        const char* name = SDL_GetAudioDeviceName(i, 0);
+        if (name != nullptr && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+    }
+    return names;
+}
+
+void halberd::audio_handle_event(const SDL_Event& event) {
+    if (event.type != SDL_AUDIODEVICEREMOVED && event.type != SDL_AUDIODEVICEADDED) return;
+    if (event.adevice.iscapture != 0) return;
+    std::lock_guard lock{g_device_mutex};
+    if (event.type == SDL_AUDIODEVICEREMOVED && event.adevice.which == g_device) reopen_locked();
+    // (SDL forgets a device that is gone when it is asked for the list; until
+    // then the same one, back again, has another name.)
+    const int count = SDL_GetNumAudioDevices(0);
+    if (event.type != SDL_AUDIODEVICEADDED) return;
+    // The one that is wanted is back, or there is one at last.
+    bool back = g_device == 0;
+    for (int i = 0; i < count && !back; i++) {
+        const char* name = SDL_GetAudioDeviceName(i, 0);
+        back = name != nullptr && g_open_device != g_wanted_device && g_wanted_device == name;
+    }
+    if (back) reopen_locked();
 }
 
 int halberd::audio_output_rate() { return g_device != 0 ? g_out_rate : 0; }

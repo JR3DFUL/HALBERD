@@ -60,6 +60,7 @@ extern char** environ;
 #include "librecomp/game.hpp"
 #include "librecomp/rsp.hpp"
 
+#include "game_audio.hpp"
 #include "halberd.hpp"
 #include "menu.hpp"
 #include "online.hpp"
@@ -1141,6 +1142,7 @@ void update_gfx(void*) {
                 cursor_shown = true;
             }
         }
+        halberd::audio_handle_event(ev);
         halberd::input_handle_event(ev);
     }
 #if defined(_WIN32)
@@ -1440,7 +1442,9 @@ int main(int argc, char** argv) {
 
     halberd::input_init();
     halberd::audio_init(halberd::have_audio_microcode());
+    halberd::audio_set_device(settings.audio_device);
     halberd::audio_set_volume(static_cast<float>(settings.volume / 100.0));
+    halberd::game_audio::set_levels(static_cast<float>(settings.music_volume / 100.0), static_cast<float>(settings.effects_volume / 100.0));
     fprintf(stdout, "[halberd] audio: %s\n", halberd::audio_mode_description());
 
     ultramodern::renderer::set_graphics_config(graphics_config_from_settings(settings, start_fullscreen()));

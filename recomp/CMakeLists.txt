@@ -303,6 +303,7 @@ add_executable(halberd-recomp
     src/audio.cpp
     src/sound_files.cpp
     src/sound_packs.cpp
+    src/game_audio.cpp
     src/model_packs.cpp
     "${RT64_DIR}/src/contrib/stb/stb_vorbis.c"
     src/rsp_ucode.cpp
@@ -352,7 +353,7 @@ function(halberd_shader name)
     set(out "${CMAKE_BINARY_DIR}/halberd_shaders/${name}.hlsl")
     if (name MATCHES "^Effect")
         string(REPLACE "MSPS" "PS" common "${name}")
-        set(common "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EffectCommon.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${common}.hlsl")
+        set(common "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EffectCommon.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/EffectFaces.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${common}.hlsl")
     else()
         set(common "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PathTraceCommon.hlsli" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/PathTraceLightPS.hlsl")
     endif()
@@ -372,7 +373,7 @@ halberd_shader(PathTraceFarVS ${HALBERD_DXC_VS_OPTS})
 halberd_shader(PathTraceFarPS ${HALBERD_DXC_PS_OPTS})
 # The picture's effects (src/picture_effects.cpp).
 halberd_shader(EffectMotionVS ${HALBERD_DXC_VS_OPTS})
-foreach (pass Behind BehindMS BlurLay Blur Bright BrightMS Copy CopyMS Down Focus FocusMS Glow GlowMS Half HalfMS Mirror MirrorMS MotionLay Motion MotionMS OcclusionLay OcclusionLayMS Occlusion OcclusionMS Up)
+foreach (pass Behind BehindMS BlurLay Blur Bright BrightMS Copy CopyMS Down EdgesLay Edges EdgesMS Focus FocusMS Glass GlassMS GlassBlur GlassLay Glow GlowMS Half HalfMS Halo Mirror MirrorMS MotionLay Motion MotionMS OcclusionLay OcclusionLayMS Occlusion OcclusionMS Nearest Parts PartsMS Seam Under UnderMS Up)
     halberd_shader(Effect${pass}PS ${HALBERD_DXC_PS_OPTS})
 endforeach()
 # The screen filter's source image (src/shader_filters.cpp).

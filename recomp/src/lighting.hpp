@@ -25,12 +25,16 @@ struct Texture {
     float waves = 0.0f;
     bool crystal = false;  // bends as a crystal does, face by face
     uint32_t color = 0;    // of its light, 0xFFBBGGRR; 0: its own
+    float halo = 0.0f;     // bloom around it where it is on a thing, in that colour
 };
 
 struct Model {
     float light = 0.0f;                  // of its solid parts
     std::optional<float> effect_light;   // of its see-through ones; unset: as for others of its kind
     uint32_t color = 0;
+    uint32_t tint = 0;                   // its own colour is multiplied by, where it gives off light
+    float halo = 0.0f;                   // bloom around it, which keeps its shades as they are
+    bool clear = false;                  // around its see-through ones too: a crystal
 };
 
 // How it looks on the whole; 1: as HALBERD has it.
@@ -41,7 +45,9 @@ struct Look {
 
 struct Level {
     std::array<std::optional<float>, 6> look;  // over the general one, in Look's order
-    std::optional<bool> clouds, gems, sea, snow;
+    std::optional<bool> clouds, gems, sea, snow, walls;
+    std::optional<float> one_color;            // how much of the light has the sky's colour alone; unset: as dark places are found to
+    std::optional<float> color_light;          // that what has a strong colour in its textures gives off
     std::optional<std::array<float, 3>> sky_color, sun_color;
 };
 

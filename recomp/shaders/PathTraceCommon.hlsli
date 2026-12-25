@@ -24,6 +24,7 @@
 #define PT_TRI_MATERIAL  0x00FFFFFFu
 
 #define PT_MAT_LIT 4u                 // Material::flags kLit
+#define PT_MAT_GLOW_COLORS 16u        // kGlowColors
 #define PT_MAT_GLOW 32u               // kGlow
 #define PT_MAT_CLOUD 256u             // kCloud
 #define PT_MAT_FOG 128u               // kFog
@@ -49,7 +50,7 @@ struct Params {
     uint4 size;                   // internal width, height, frame index, history valid
     uint4 counts;                 // nodes, triangles, 1 bounce shadow rays + how the picture's textures are filtered (2 nearest, 4 as the N64), parity (current half of the ping-pong buffers)
     uint4 debug;                  // x: debug view; y: how much a new sample counts among the latest ones (of 65536)
-    float4 compose;               // light curve (exponent), how much less light comes from all around where the sun shines, -, largest factor
+    float4 compose;               // light curve (exponent), how much less light comes from all around where the sun shines, how much of the light is its surroundings' alone, largest factor
     float4 colour;                // how much of its hue bounced light keeps (1: all, more: deeper), how many glows, how strong they are, light a glowing surface has of its own
 };
 
@@ -306,6 +307,31 @@ float3 motion(uint tri, float u, float v) {
     const uint4 info = gTriInfo[tri];
     const float w = 1.0f - u - v;
     return (gVerts[info.x * 3 + 2].xyz * w + gVerts[info.y * 3 + 2].xyz * u + gVerts[info.z * 3 + 2].xyz * v);
+}
+
+// The light of the things that glow (0..4), in one number; on what glows
+// itself there is only the mark of it.
+// `colours`: how much its strong colours give off.
+uint packGlow(float3 light, bool itself, float colours) {
+    if (itself) {
+        return 1u << 30;
+    }
+    if (colours > 0.0f) {
+        return (1u << 30) | uint(saturate(colours / 20.0f) * 1023.0f + 0.5f);
+    }
+    const uint3 q = uint3(sqrt(saturate(light * 0.25f)) * 1023.0f + 0.5f);
+    return q.r | (q.g << 10) | (q.b << 20);
+}
+
+// Of a strong colour: 1, grey: 0.
+float strongColour(float3 c) {
+    const float high = max(c.r, max(c.g, c.b));
+    return smoothstep(0.4f, 0.7f, (high - min(c.r, min(c.g, c.b))) / max(high, 1e-3f));
+}
+
+// The light that the strong colours of a material's texture give off.
+float colourLight(uint material) {
+    return ((gMaterials[material * 2].y & PT_MAT_GLOW_COLORS) != 0u) ? asfloat(gMaterials[material * 2 + 1].z) : 0.0f;
 }
 
 bool glows(uint material) {

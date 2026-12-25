@@ -28,8 +28,8 @@
 //
 // G_BG_1CYC (the menus' pictures, logos and text) is RT64's own port of the
 // microcode's slicing: strips of a few rows, each as wide as the picture.
-// Drawn larger than the console's pixels with smoothing (upscale_2d "all", or a
-// texture filter), each strip is smoothed by itself and a line shows
+// Drawn larger than the console's pixels with smoothing (upscale_2d "all",
+// remove_black_border's zoom, or a texture filter), each strip is smoothed by itself and a line shows
 // between them. So then an unscaled 4- or 8-bit picture that needs several strips
 // is drawn here, as blocks whose textures reach kMargin texels under their
 // neighbours (build_bg_blocks).
@@ -284,8 +284,10 @@ struct BgScaled {
     bool flip;
 };
 
+// (With remove_black_border every picture is one the game scales, to RT64.)
 bool smoothed_2d() {
-    return halberd::settings().upscale_2d == halberd::Upscale2D::All || halberd::texture_filter_on();
+    const halberd::Settings& s = halberd::settings();
+    return s.upscale_2d == halberd::Upscale2D::All || (s.upscale_2d == halberd::Upscale2D::ScaledOnly && s.remove_black_border) || halberd::texture_filter_on();
 }
 
 // A picture with see-through texels (the credits' drawings), smoothed: the

@@ -14,6 +14,8 @@
 
 #include "sound_packs.hpp"
 
+#include "game_audio.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -307,6 +309,7 @@ std::shared_ptr<const Set> g_set;  // the game's thread's: in use
 int g_wanted = -1;                 // the song's volume, as the game has set it
 uint32_t g_song = 0;               // the one that plays, 0 none
 bool g_muted = false;              // the player's volume is 0 for a recording's sake
+float g_level = 1.0f;              // the menu's for music, as it is in the player's volume
 File g_playing;                    // instead of it, while g_track is there
 
 uint32_t& word(uint8_t* rdram, uint32_t address) { return *reinterpret_cast<uint32_t*>(rdram + (address & 0xFFFFFC)); }
@@ -417,6 +420,7 @@ void halberd::sound_packs::frame(uint8_t* rdram, recomp_context* ctx) {
         g_ready.reset();
     }
     const uint32_t player = word(rdram, kPlayer);
+    if (in_memory(player) && g_wanted >= 0 && g_level != game_audio::music_level()) set_volume(rdram, ctx, player);
     if (g_room == 0 || recomp::get_rom().size() < size_t(g_room) + kRoom || !in_memory(player) || !in_memory(word(rdram, kSongTable))) {
         std::lock_guard lock(g_mutex);  // (the game has not loaded its sounds yet)
         if (ready != nullptr && g_ready == nullptr) g_ready = std::move(ready);
@@ -457,9 +461,10 @@ void halberd::sound_packs::frame(uint8_t* rdram, recomp_context* ctx) {
 void halberd::sound_packs::around_volume(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
     if (uint32_t(ctx->r4) == word(rdram, kPlayer)) {
         g_wanted = int16_t(ctx->r5);
-        g_gain = float(std::max(0, g_wanted)) / kFull;
+        g_level = game_audio::music_level();
+        g_gain = float(std::max(0, g_wanted)) / kFull * g_level;
         g_muted = streaming();
-        if (g_muted) ctx->r5 = 0;
+        ctx->r5 = g_muted ? 0 : gpr(std::lround(float(g_wanted) * g_level));
     }
     original(rdram, ctx);
 }
@@ -479,13 +484,13 @@ void halberd::sound_packs::around_play(uint8_t* rdram, recomp_context* ctx, reco
     if (player == word(rdram, kPlayer)) {
         if (g_wanted < 0) {
             g_wanted = int16_t(word(rdram, player + kVolume) & 0xFFFF);
-            g_gain = float(std::max(0, g_wanted)) / kFull;
+            g_gain = float(std::max(0, g_wanted)) / kFull * game_audio::music_level();
         }
         g_song = snd::number_at(recomp::get_rom(), word(rdram, word(rdram, kSongId)));
         const File* const file = stream_of(g_song);
         if (file != nullptr) start_track(*file, g_song);
         else stop_track();
-        if (g_muted || file != nullptr) set_volume(rdram, ctx, player);
+        if (g_muted || file != nullptr || g_level != 1.0f || game_audio::music_level() != 1.0f) set_volume(rdram, ctx, player);
     }
     original(rdram, ctx);
 }
@@ -496,12 +501,16 @@ void halberd::sound_packs::mix(float* out, int frames) {
     Track& t = *g_track;
     const size_t ready = t.ready.load(std::memory_order_acquire), all = t.frames.load(std::memory_order_acquire);
     const float to = g_gain * kLevel;
+    const bool mono = game_audio::mono();
     for (int i = 0; i < frames; i++) {
         const bool last = all != 0 && t.at >= (t.loops ? t.loop_end : all);
         if (last && t.loops) t.at = t.loop_start;
         if (t.at >= ready) break;  // over, or not read yet
         t.gain += (to - t.gain) * 0.005f;  // (no clicks)
-        for (int c = 0; c < 2; c++) out[2 * i + c] += float(t.samples[t.at * 2 + size_t(c)]) * (1.0f / 32768.0f) * t.gain;
+        const float left = float(t.samples[t.at * 2]), right = float(t.samples[t.at * 2 + 1]), mean = (left + right) * 0.5f;
+        const float scale = (1.0f / 32768.0f) * t.gain;
+        out[2 * i] += (mono ? mean : left) * scale;
+        out[2 * i + 1] += (mono ? mean : right) * scale;
         t.at++;
     }
 }

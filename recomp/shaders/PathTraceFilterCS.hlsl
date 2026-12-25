@@ -120,8 +120,14 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
         return;
     }
 
+    float3 glowing = 0.0f;
     if (s.hit) {
-        result.yzw += float3(unpackTwo(gAux[idx].w).y, unpackTwo(gAux[n + idx].x)) * glow;
+        glowing = float3(unpackTwo(gAux[idx].w).y, unpackTwo(gAux[n + idx].x)) * glow;
+        // Lamps light the shade: where it is as bright as day they are hardly
+        // seen, and many of them are not many times as bright as one.
+        const float day = luminance(totalLight(s, result, id));
+        glowing *= lerp(1.0f, 0.2f, smoothstep(0.45f, 0.95f, day)) / (1.0f + 0.5f * max(glowing.r, max(glowing.g, glowing.b)));
+        result.yzw += glowing;
     }
 
     // Apart from each other: a thing the game lights from below (over lava) is
@@ -130,21 +136,32 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     float4 around = 0.0f;
     if (s.hit) {
         const float3 colour = gAux[pixelCount() + idx].yzw;
-        undo = colour;
+        // (What glows keeps the colour of the game's light on it, not how dark that is.)
+        undo = glows(s.material) ? min(colour.r, min(colour.g, colour.b)) : colour;
+        const uint4 more = gMaterials[s.material * 2 + 1];
+        if (glows(s.material) && (asfloat(more.z) <= 0.0f) && (more.w != 0u)) {
+            // (kDeeper; else a model's tint)
+            undo *= (more.w == 2u) ? 1.0f : (more.w == 1u) ? s.albedo.rgb / max(max(s.albedo.r, max(s.albedo.g, s.albedo.b)), 1e-3f) : unpackColor(more.w).rgb;
+        }
         const float3 light = totalLight(s, result, id);
         factor = shownLight(light);
+        const bool own_shades = glows(s.material) && (asfloat(more.z) <= 0.0f) && (more.w == 2u);  // (kOwnShades: as the game has it)
+        if (own_shades) {
+            factor = 1.0f;
+            undo = 1.0f;
+        }
         around = glows(s.material) ? 0.0f : float4(result.yzw, saturate(luminance(result.yzw) / max(luminance(light), 1e-3f)));
-        if (s.albedo.a > 0.0f) {
+        if ((s.albedo.a > 0.0f) && !own_shades) {
             // The game's fog over the surface stays as it is.
             const float3 fog = unpackColor(gMaterials[s.material * 2 + 1].y).rgb * s.albedo.a;
-            const float3 own = s.albedo.rgb / max(colour, 0.05f) * (1.0f - s.albedo.a);
+            const float3 own = s.albedo.rgb / max(undo, 0.05f) * (1.0f - s.albedo.a);
             factor = (own * factor * undo + fog) / max(own + fog, 1.0f / 255.0f);
             undo = 1.0f;
         }
     }
     const float there = !s.hit ? -1.0f : s.moving ? 1.0f : 0.0f;
     const uint mode = gParams.debug.x;
-    gOutput[n * 3u + idx] = float4(undo, 0.0f);
+    gOutput[n * 3u + idx] = float4(undo, asfloat(packGlow(glowing, s.hit && glows(s.material), s.hit ? colourLight(s.material) : 0.0f)));
     gOutput[n * 4u + idx] = around;
     if (mode != 0u) {
         gOutput[idx] = float4(debugView(mode, s, result, factor * undo, idx, id), there);

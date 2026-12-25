@@ -14,7 +14,7 @@ This page lists problems with their cause and fix, and what to include in a bug 
 
 | Problem | Cause | Fix |
 | --- | --- | --- |
-| The game is slow. | The graphics card cannot draw the picture in time. | Turn off Path Tracing, then All Effects, then Supersampling. Then lower Resolution. |
+| The game is slow. | The graphics card cannot draw the picture in time. | Turn off Experimental, then Post-Processing, then Supersampling. Then lower Resolution. |
 | The picture is black or has wrong colors. | A filter or asset pack does not work. | Turn off Screen Filter, Texture Filter and the asset packs. |
 | The picture looks stretched or cut off with a filter. | The filter is made for another resolution. | Set Resolution to 240p (Original), or select another filter. |
 | Motion Blur has no effect. | The frame rate is not above the game's own. | Set Frame Rate to a higher value. |

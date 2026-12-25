@@ -8,9 +8,8 @@
 // each draw, in the order of the workload's calls, so what is about to be
 // drawn is known, with the game's own render mode.
 //
-// See-through things in focus wait for the depth of field: the blur is of what
-// is behind them, and they are drawn over it (effects::in_focus). So do those
-// the game draws before an enemy's body, for the light (solid_bodies_apply).
+// See-through things have no place in the depth: they wait for what goes by it,
+// the light and the depth of field (which blurs each by its own distance).
 //
 // HALBERD_TAP_LOG=1 prints what the frames draw, each new kind of frame once:
 // S solid with depth, s solid without writing depth, D decal, X see-through with depth,
@@ -82,8 +81,7 @@ public:
         holding_ = kNo;
         storage_ = nullptr;
         unlit_.clear();
-        sharp_.clear();
-        sharp_triangles_.clear();
+        clear_glass();
         picture_.app = nullptr;
         own_->begin();
     }
@@ -221,9 +219,7 @@ private:
         bool perspective;
         uint32_t triangles;
         uint32_t faces = 0;     // its first in the workload's faceIndices
-        float distance = 0.0f, nearest = 0.0f, farthest = 0.0f;  // how far off it is (measure())
-        bool writes_depth = false;
-        bool body = false;      // an enemy's, solid out of turn (solid_bodies_apply)
+        bool writes_depth = false, reads_depth = false;
         bool lit = false;       // see-through, but flat on something solid and lit with it
     };
 
@@ -263,8 +259,7 @@ private:
                     draws_.push_back({f, p, kind_of(proj, call), proj.type == RT64::Projection::Type::Perspective, call.callDesc.triangleCount});
                     draws_.back().faces = call.meshDesc.faceIndicesStart;
                     draws_.back().writes_depth = call.callDesc.otherMode.zUpd();
-                    draws_.back().body = call.callDesc.otherMode.cvgXAlpha() && call.callDesc.colorCombiner.L == halberd::kBodyCombine[0] &&
-                                         call.callDesc.colorCombiner.H == halberd::kBodyCombine[1];
+                    draws_.back().reads_depth = call.callDesc.otherMode.zCmp();
                 }
             }
         }
@@ -273,7 +268,6 @@ private:
         // solid scene. What is over it starts after the last of its solid
         // things and decals.
         main_ = over_ = hud_ = ~0u;
-        solid_until_ = 0;
         solid_.clear();
         again_.clear();
         scene_done_ = false;
@@ -292,12 +286,14 @@ private:
                 if (d.pair == draws_[main_].pair && d.kind == kSolid && same_view(workload, d)) solid_.push_back(i);
                 if (d.pair == draws_[main_].pair && (d.kind == kSolid || d.kind == kSolidOver || d.kind == kDecal) && same_view(workload, d)) {
                     over_ = i + 1;
-                    if (!d.body) solid_until_ = over_;
                 }
             }
-            hud_ = uint32_t(draws_.size());
-            for (uint32_t i = over_; i < draws_.size() && hud_ == draws_.size(); i++) {
-                if (!draws_[i].perspective || draws_[i].pair != draws_[main_].pair) hud_ = i;
+            // (The game's 2D effects, a wind or stars, come between the part of
+            // a level behind Kirby's way and the one before it: rectangles that
+            // are not the HUD's yet.)
+            hud_ = over_;
+            for (uint32_t i = over_; i < draws_.size() && draws_[i].pair == draws_[main_].pair; i++) {
+                if (same_view(workload, draws_[i])) hud_ = i + 1;
             }
             workload_ = &workload;
             // More of the scene, in a later framebuffer of the picture.
@@ -307,12 +303,12 @@ private:
                 if (again_.empty() || draws_[again_[0]].pair == d.pair) again_.push_back(i);
             }
         }
-        // The level select's drawings are see-through things flat on the
-        // notebook: they are lit with it.
+        // What is see-through in the level select is drawn on the notebook, and
+        // lit with it (the crayon's shadow falls on it).
         uint32_t state;
         std::memcpy(&state, app_->core.RDRAM + 0xBE4F0, 4);
         for (uint32_t i = over_; state == 12 && main_ != ~0u && i < hud_; i++) {
-            if (draws_[i].kind != kGlass || !same_view(workload, draws_[i]) || !lies_on_solid(workload, draws_[i])) continue;
+            if (draws_[i].kind != kGlass || !same_view(workload, draws_[i])) continue;
             draws_[i].lit = true;
             over_ = i + 1;
         }
@@ -321,59 +317,15 @@ private:
         if (!trusted_) main_ = ~0u;
     }
 
-    // How far a draw's vertices are from the camera: on the whole, the nearest and the farthest.
-    static void measure(const RT64::Workload& workload, Draw& d) {
+    // How near and how far a draw's vertices are from the camera, about.
+    static void measure(const RT64::Workload& workload, const Draw& d, float& nearest, float& farthest) {
         const RT64::DrawData& data = workload.drawData;
         const uint32_t all = d.triangles * 3, step = std::max(all / 96, 1u);
-        float sum = 0.0f, nearest = 1e9f, farthest = 0.0f;
-        uint32_t count = 0;
-        for (uint32_t k = 0; k < all; k += step, count++) {
+        for (uint32_t k = 0; k < all; k += step) {
             if (d.faces + k >= data.faceIndices.size() || data.faceIndices[d.faces + k] >= data.posTransformed.size()) return;
             const float w = float(data.posTransformed[data.faceIndices[d.faces + k]].w);
-            sum += w, nearest = std::min(nearest, w), farthest = std::max(farthest, w);
+            nearest = std::min(nearest, w), farthest = std::max(farthest, w);
         }
-        if (count != 0) d.distance = sum / float(count), d.nearest = nearest, d.farthest = farthest;
-    }
-
-    // Whether each of a draw's triangles has its middle on one of the solid scene's.
-    bool lies_on_solid(const RT64::Workload& workload, const Draw& d) const {
-        constexpr uint32_t kMost = 16;  // triangles
-        constexpr float kNear = 0.006f;
-        const RT64::DrawData& data = workload.drawData;
-        const auto corners = [&](const Draw& of, uint32_t t, float (&at)[3][3]) {  // x, y, w
-            for (uint32_t k = 0; k < 3; k++) {
-                const size_t face = size_t(of.faces) + t * 3 + k;
-                if (face >= data.faceIndices.size() || data.faceIndices[face] >= data.posTransformed.size()) return false;
-                const auto& v = data.posTransformed[data.faceIndices[face]];
-                at[k][2] = float(v.w);
-                if (!(at[k][2] > 1.0f)) return false;
-                at[k][0] = float(v.x) / at[k][2], at[k][1] = float(v.y) / at[k][2];
-            }
-            return true;
-        };
-        if (d.triangles == 0 || d.triangles > kMost) return false;
-        for (uint32_t t = 0; t < d.triangles; t++) {
-            float own[3][3], at[3][3];
-            if (!corners(d, t, own)) return false;
-            float x = 0.0f, y = 0.0f, w = 0.0f;  // of its middle
-            for (const auto& c : own) x += c[0] * c[2], y += c[1] * c[2], w += c[2];
-            x /= w, y /= w, w /= 3.0f;
-            bool on = false;
-            for (size_t s = 0; s < solid_.size() && !on; s++) {
-                const Draw& solid = draws_[solid_[s]];
-                for (uint32_t u = 0; u < solid.triangles && !on; u++) {
-                    if (!corners(solid, u, at)) continue;
-                    const float area = (at[1][0] - at[0][0]) * (at[2][1] - at[0][1]) - (at[2][0] - at[0][0]) * (at[1][1] - at[0][1]);
-                    if (std::fabs(area) < 1e-9f) continue;
-                    const float b = ((x - at[0][0]) * (at[2][1] - at[0][1]) - (y - at[0][1]) * (at[2][0] - at[0][0])) / area;
-                    const float c = ((y - at[0][1]) * (at[1][0] - at[0][0]) - (x - at[0][0]) * (at[1][1] - at[0][1])) / area;
-                    if (b < 0.0f || c < 0.0f || b + c > 1.0f) continue;
-                    on = std::fabs(1.0f / ((1.0f - b - c) / at[0][2] + b / at[1][2] + c / at[2][2]) - w) < kNear * w;
-                }
-            }
-            if (!on) return false;
-        }
-        return true;
     }
 
     // Whether a draw is seen with the main view's camera.
@@ -438,23 +390,29 @@ private:
         if (waiting_ && !scene_done_ && index >= over_) hand_over();
         if (waiting_ && scene_done_ && index >= hud_) hand_over();
         Draw& d = draws_[index];
-        if (waiting_ && !scene_done_ && lighting_ && index >= solid_until_ && !d.lit && (d.kind == kGlass || d.kind == kGlassFlat) && d.pair == draws_[main_].pair) {
-            holding_ = kForLight;
-            return;
-        }
-        if (sharp(d)) holding_ = kForSharp;
+        if (waiting_ && !scene_done_ && lighting_ && !d.lit && (d.kind == kGlass || effect(d)) && d.pair == draws_[main_].pair) holding_ = kForLight;
+        else if (waits(d)) holding_ = kForField;
     }
 
-    // Whether a see-through thing is in focus: it waits for the depth of field.
-    bool sharp(Draw& d) {
-        if (!waiting_ || !scene_done_ || picture_.app == nullptr || (d.kind != kGlass && d.kind != kGlassFlat) || d.writes_depth ||
-            !same_view(*workload_, d)) {
-            return false;
-        }
-        measure(*workload_, d);
-        if (!halberd::effects::in_focus(picture_, d.distance, d.nearest, d.farthest)) return false;
-        sharp_triangles_.push_back({d.faces / 3, d.triangles});
-        return true;
+    // One of the game's 2D effects, which have a place in the depth.
+    static bool effect(const Draw& d) { return d.kind == kRect && d.reads_depth && !d.writes_depth; }
+
+    // Whether a draw waits for the depth of field.
+    bool waits(const Draw& d) const {
+        if (!waiting_ || !scene_done_ || picture_.app == nullptr || !halberd::effects::field()) return false;
+        return d.kind == kRect ? d.pair == draws_[main_].pair : (d.kind == kGlass || d.kind == kGlassFlat) && !d.writes_depth && same_view(*workload_, d);
+    }
+
+    // Puts one with those before it.
+    void wait(Held&& h) {
+        const Draw& d = draws_[h.index];
+        if (d.kind == kRect) return glass_held_[1].push_back(std::move(h));  // (sharp)
+        const size_t which = halberd::effects::of_level(picture_.workload, d.faces / 3, d.triangles) ? 0 : 1;
+        halberd::tap::Glass& g = glass_[which];
+        if (!g.triangles.empty() && g.triangles.back().first + g.triangles.back().count == d.faces / 3) g.triangles.back().count += d.triangles;
+        else g.triangles.push_back({d.faces / 3, d.triangles});
+        measure(*workload_, d, g.nearest, g.farthest);
+        glass_held_[which].push_back(std::move(h));
     }
 
     // The targets of the framebuffer being drawn.
@@ -474,8 +432,9 @@ private:
     }
 
     void hold(bool indexed, uint32_t count, uint32_t first, int32_t base) {
-        (holding_ == kForLight ? unlit_ : sharp_).push_back({raster_, pipeline_, sets_[3], viewport_, scissor_, indexed, indices_, vertices_, slots_,
-                                                            count, first, base, raster_.renderIndex});
+        Held h = {raster_, pipeline_, sets_[3], viewport_, scissor_, indexed, indices_, vertices_, slots_, count, first, base, raster_.renderIndex};
+        if (holding_ == kForLight) unlit_.push_back(std::move(h));
+        else wait(std::move(h));
     }
 
     void play(const Held& h) {
@@ -494,16 +453,23 @@ private:
         else own_->drawInstanced(h.count, 1, h.first, 0);
     }
 
-    // See-through things in focus, over the depth of field (Picture::draw_sharp).
-    void draw_sharp() {
-        for (const Held& h : sharp_) play(h);
-        sharp_.clear();
+    // Those that waited for the depth of field (Picture::draw_glass).
+    void draw_glass(size_t which) {
+        for (const Held& h : glass_held_[which]) play(h);
+        glass_held_[which].clear();
+    }
+    void draw_all_glass() {
+        for (size_t i = 0; i < glass_held_.size(); i++) draw_glass(i);
+    }
+    void clear_glass() {
+        for (halberd::tap::Glass& g : glass_) g = {};
+        for (std::vector<Held>& held : glass_held_) held.clear();
     }
 
     // See-through things that came before the last solid one.
     void draw_unlit() {
-        for (const Held& h : unlit_) {
-            if (sharp(draws_[h.index])) sharp_.push_back(h);
+        for (Held& h : unlit_) {
+            if (waits(draws_[h.index])) wait(std::move(h));
             else play(h);
         }
         unlit_.clear();
@@ -536,7 +502,7 @@ private:
         }
         Picture p = picture(solid_);
         if (!view(p, main_, solid_)) {
-            if (!sharp_.empty() || !unlit_.empty()) draw_unlit(), draw_sharp(), put_back();
+            if (!glass_held_[0].empty() || !glass_held_[1].empty() || !unlit_.empty()) draw_unlit(), draw_all_glass(), put_back();
             return;
         }
         const plume::RenderTextureLayout before = read_depth(p);
@@ -548,7 +514,7 @@ private:
             draw_unlit();
         } else {
             halberd::effects::all_drawn(p);
-            draw_sharp();  // (whatever is left)
+            draw_all_glass();  // (whatever is left)
         }
         leave_depth(p, before);
     }
@@ -607,8 +573,8 @@ private:
         p.game_width = pair.colorImage.width;
         p.color_image = pair.colorImage.address;
         p.solid = &solid;
-        p.sharp = &sharp_triangles_;
-        p.draw_sharp = [this] { draw_sharp(); };
+        p.glass = &glass_;
+        p.draw_glass = [this](size_t which) { draw_glass(which); };
         return p;
     }
 
@@ -751,11 +717,10 @@ private:
     // The see-through things that wait.
     bool lighting_ = false; // something is done between the scene and them (else none waits)
     bool trusted_ = false;  // draws_ is numbered as RT64's are
-    enum Holding { kNo, kForLight, kForSharp } holding_ = kNo;  // the draw to come is one
+    enum Holding { kNo, kForLight, kForField } holding_ = kNo;  // the draw to come is one
     std::vector<Held> unlit_;               // see-through things that wait for the light
-    uint32_t solid_until_ = 0;              // over_, but for enemies' bodies (Draw::body)
-    std::vector<Held> sharp_;               // see-through things that wait for the depth of field
-    std::vector<halberd::tap::Triangles> sharp_triangles_;
+    std::array<halberd::tap::Glass, 2> glass_;       // and for the depth of field: the level's, others,
+    std::array<std::vector<Held>, 2> glass_held_;    // the draws of each
     Picture picture_;                       // as it was with the solid scene (app null: not yet)
 };
 

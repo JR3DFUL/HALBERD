@@ -131,9 +131,11 @@ display_buffering = "triple"
 # Show the frame rate in the top left corner: pictures shown per second,
 # and the game's own frames per second.
 show_fps = false
-# All the effects below, path tracing included: false turns them off and
-# keeps how each is set.
+# Post-Processing: ambient occlusion, bloom, depth of field and motion blur.
+# false turns them all off and keeps how each is set.
 effects = false
+# The same for the experimental ones: edge bevel, mesh blend, path tracing.
+experimental = false
 # Path tracing: ray traced sun and sky shadows and bounce light on top of
 # the game's picture (any GPU; HALBERD's own, RT64 has none yet).
 path_tracing = false
@@ -148,12 +150,26 @@ bloom = 25
 bloom_threshold = 72
 depth_of_field_on = true
 depth_of_field = 50
+edge_bevel_on = false
+edge_bevel = 50
+# How wide the bevel is.
+edge_bevel_width = 25
+# Where a piece goes into another one (a block into the ground), the two
+# blend into each other, and how wide that is.
+mesh_blend_on = false
+mesh_blend = 100
+mesh_blend_width = 25
 motion_blur_on = true
 motion_blur = 10
 
 [audio]
-# Volume in percent: 0 (mute) to 100 (full).
+# Volume in percent: 0 (mute) to 100 (full), of everything, of the music and
+# of the sound effects.
 volume = 100
+music_volume = 100
+effects_volume = 100
+# The name of the output device; "" is the system's default.
+device = ""
 
 [online]
 # Your name, as others in a room see it, and how many players join on this PC
@@ -751,11 +767,17 @@ private:
         get_enum(g, "display_buffering", s_.display_buffering, kBufferingNames);
         get_bool(g, "show_fps", s_.show_fps);
         get_bool(g, "effects", s_.effects);
+        s_.experimental = s_.effects;  // (older files: one switch for both)
+        get_bool(g, "experimental", s_.experimental);
         get_bool(g, "path_tracing", s_.path_tracing);
         known_.insert("graphics.tilt_shift");  // (older files)
         get_effect("ambient_occlusion", s_.ambient_occlusion);
         get_effect("bloom", s_.bloom);
         get_int(g, "bloom_threshold", s_.bloom_threshold, 0, 100);
+        get_effect("edge_bevel", s_.edge_bevel);
+        get_int(g, "edge_bevel_width", s_.edge_bevel_width, 1, 100);
+        get_effect("mesh_blend", s_.mesh_blend);
+        get_int(g, "mesh_blend_width", s_.mesh_blend_width, 1, 100);
         get_effect("depth_of_field", s_.depth_of_field);
         get_effect("motion_blur", s_.motion_blur);
 
@@ -806,6 +828,9 @@ private:
 
     void audio() {
         get_double("audio", "volume", s_.volume, 0.0, 100.0);
+        get_double("audio", "music_volume", s_.music_volume, 0.0, 100.0);
+        get_double("audio", "effects_volume", s_.effects_volume, 0.0, 100.0);
+        get_string("audio", "device", s_.audio_device);
         get_string("online", "name", s_.online_name);
         get_int("online", "players", s_.online_players, 1, 4);
         get_enum("online", "hud", s_.online_hud, kHudNames);
@@ -1292,11 +1317,18 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
         quoted(enum_name(kBufferingNames, b.display_buffering)));
     add(a.show_fps != b.show_fps, "graphics", "show_fps", boolean(b.show_fps));
     add(a.effects != b.effects, "graphics", "effects", boolean(b.effects));
+    add(a.experimental != b.experimental || a.effects != b.effects, "graphics", "experimental", boolean(b.experimental));  // (an older file has none)
     add(a.path_tracing != b.path_tracing, "graphics", "path_tracing", boolean(b.path_tracing));
     add(a.ambient_occlusion.on != b.ambient_occlusion.on, "graphics", "ambient_occlusion_on", boolean(b.ambient_occlusion.on));
     add(a.ambient_occlusion.amount != b.ambient_occlusion.amount, "graphics", "ambient_occlusion", std::to_string(b.ambient_occlusion.amount));
     add(a.bloom.on != b.bloom.on, "graphics", "bloom_on", boolean(b.bloom.on));
     add(a.bloom.amount != b.bloom.amount, "graphics", "bloom", std::to_string(b.bloom.amount));
+    add(a.edge_bevel.on != b.edge_bevel.on, "graphics", "edge_bevel_on", boolean(b.edge_bevel.on));
+    add(a.edge_bevel.amount != b.edge_bevel.amount, "graphics", "edge_bevel", std::to_string(b.edge_bevel.amount));
+    add(a.edge_bevel_width != b.edge_bevel_width, "graphics", "edge_bevel_width", std::to_string(b.edge_bevel_width));
+    add(a.mesh_blend.on != b.mesh_blend.on, "graphics", "mesh_blend_on", boolean(b.mesh_blend.on));
+    add(a.mesh_blend.amount != b.mesh_blend.amount, "graphics", "mesh_blend", std::to_string(b.mesh_blend.amount));
+    add(a.mesh_blend_width != b.mesh_blend_width, "graphics", "mesh_blend_width", std::to_string(b.mesh_blend_width));
     add(a.bloom_threshold != b.bloom_threshold, "graphics", "bloom_threshold", std::to_string(b.bloom_threshold));
     add(a.depth_of_field.on != b.depth_of_field.on, "graphics", "depth_of_field_on", boolean(b.depth_of_field.on));
     add(a.depth_of_field.amount != b.depth_of_field.amount, "graphics", "depth_of_field", std::to_string(b.depth_of_field.amount));
@@ -1310,6 +1342,9 @@ std::vector<Change> setting_changes(const Settings& a, const Settings& b) {
     add(keys_text(a.hotkey_menu) != keys_text(b.hotkey_menu), "hotkeys", "menu", keys_text(b.hotkey_menu));
     add(a.menu_pad != b.menu_pad, "hotkeys", "menu_pad", pad_list(b.menu_pad));
     add(a.volume != b.volume, "audio", "volume", fmt_double(b.volume));
+    add(a.music_volume != b.music_volume, "audio", "music_volume", fmt_double(b.music_volume));
+    add(a.effects_volume != b.effects_volume, "audio", "effects_volume", fmt_double(b.effects_volume));
+    add(a.audio_device != b.audio_device, "audio", "device", toml_string(b.audio_device));
     add(a.online_name != b.online_name, "online", "name", toml_string(b.online_name));
     add(a.online_players != b.online_players, "online", "players", std::to_string(b.online_players));
     add(a.online_hud != b.online_hud, "online", "hud", quoted(enum_name(kHudNames, b.online_hud)));

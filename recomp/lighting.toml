@@ -24,7 +24,7 @@ light = 3.5
 
 [texture.96593d053ff35365]
 name = "Star lamps (1-3, 5-4)"
-lamp = 0.9
+lamp = 0.6
 
 [texture.7ea0b24b8f5d620c]
 name = "Hot ground (5-4)"
@@ -158,19 +158,170 @@ shine = 0.55
 bend = 0.6
 crystal = true
 
+# (2-4: the platform that rises and all else with the bright line that runs over it, eight pictures.)
+[texture.4b2a29720540e0c2]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.818d8e6ecaf995a5]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.977fb3ab27c49067]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.9fabaaaae753c9ab]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.c6659f88f1c3dbf4]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.deadca73f1c2db50]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.e3b3a520174b7677]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.f62d7f0d5b24a75c]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+# (Its crystals, beams and what glows round their ends, and its metals.)
+[texture.c8dfadaa5573e59a]
+name = "Yellow beam (2-4)"
+light = 2.5
+color = "#ffd040"
+
+[texture.c526077f741fa4df]
+name = "Beams' ends (2-4)"
+lamp = 0.8
+
+[texture.fc02bc849466006b]
+name = "Purple pad (2-4)"
+lamp = 1.5
+
+[texture.5ea6b9310cd27858]
+name = "Dark metal (2-4)"
+shine = 0.35
+
+[texture.16148f5b7e3db71e]
+name = "Blue metal (2-4)"
+shine = 0.35
+
+[texture.5237dcaf6869bdd4]
+name = "Pink metal (2-4)"
+shine = 0.35
+
+[texture.b7b901fac512bfae]
+name = "Orange metal (2-4)"
+shine = 0.35
+
+[texture.fb4e77ded946533a]
+name = "Green metal (2-4)"
+shine = 0.35
+
+[texture.fc2fd5bf3c2bf73c]
+name = "Yellow metal (2-4)"
+shine = 0.35
+
+# (An enemy's ice, as it blows it around itself.)
+[texture.c32e5873b4ea603e]
+name = "Ice around an enemy, small"
+lamp = 1.2
+color = "#4090ff"
+halo = 6.0
+
+[texture.fcd84854f10f1b53]
+name = "Ice around an enemy"
+lamp = 1.2
+color = "#4090ff"
+halo = 6.0
+
 # Models.
 
 [model.100cb]
-name = "Star"
+name = "Yellow star"
 light = 0.35
+halo = 6.0
 
 [model.100d2]
 name = "Blue star"
 light = 0.35
+halo = 6.0
+
+[model.100d4]
+name = "Power's star"
+light = 0.35
+halo = 6.0
+
+[model.100d5]
+name = "Star of two powers"
+light = 0.35
+halo = 6.0
 
 [model.100cc]
 name = "Crystal shard"
 light = 1.0
+halo = 6.0
+clear = true
+
+[model.100cf]
+name = "Green star"
+light = 0.35
+halo = 6.0
+
+[model.100d0]
+name = "Red star"
+light = 0.35
+halo = 6.0
+
+[model.100d1]
+name = "1-Up"
+light = 0.2
+halo = 4.0
+
+[model.100c5]
+name = "Maxim Tomato"
+light = 0.2
+halo = 4.0
+
+[model.100c6]
+name = "Invincibility candy"
+light = 0.2
+halo = 4.0
+
+[model.100c7]
+name = "Sandwich"
+light = 0.2
+halo = 4.0
+
+[model.100c8]
+name = "Cake"
+light = 0.2
+halo = 4.0
+
+[model.100c9]
+name = "Meat"
+light = 0.2
+halo = 4.0
+
+[model.100ca]
+name = "Ice cream"
+light = 0.2
+halo = 4.0
 
 [model.10071]
 name = "Pix"
@@ -188,15 +339,169 @@ light = 3.0
 name = "Sparks of another enemy"
 effect_light = 1.5
 
+# (2-4: the platform that rises, and the blocks and platforms of its other rooms.)
+[model.6002e]
+name = "Platform that rises (2-4)"
+light = 2.2
+color = "#7828ff"
+tint = "#a058ff"
+
+[model.6003a]
+name = "Crystal block (2-4)"
+light = 1.0
+color = "#a050ff"
+tint = "#b478ff"
+
+[model.6003b]
+name = "Crystal block (2-4)"
+light = 1.0
+color = "#a050ff"
+tint = "#b478ff"
+
+[model.6003c]
+name = "Crystal block (2-4)"
+light = 1.0
+color = "#a050ff"
+tint = "#b478ff"
+
+[model.6003d]
+name = "Crystal block (2-4)"
+light = 1.0
+color = "#a050ff"
+tint = "#b478ff"
+
+[model.6003e]
+name = "Crystal block (2-4)"
+light = 1.0
+color = "#a050ff"
+tint = "#b478ff"
+
+[model.6003f]
+name = "Crystal block (2-4)"
+light = 1.0
+color = "#a050ff"
+tint = "#b478ff"
+
+[model.60040]
+name = "Purple platform (2-4)"
+effect_light = 1.5
+color = "#9a40ff"
+
+# (Miracle Matter's forms that glow, and what they throw.)
+[model.10081]
+name = "Miracle Matter, electric"
+light = 3.8
+color = "#ffe050"
+
+[model.100e9]
+name = "Its sparks"
+light = 2.5
+color = "#ffe050"
+
+[model.100b7]
+name = "Its bolts"
+light = 2.5
+color = "#ffe050"
+
+[model.10078]
+name = "Miracle Matter, fire"
+light = 3.5
+
+[model.100b2]
+name = "Its flames"
+light = 2.0
+
+[model.10080]
+name = "Miracle Matter, ice"
+light = 2.0
+color = "#60b0ff"
+
+[model.100b5]
+name = "Its ice"
+light = 1.5
+color = "#60b0ff"
+
+[model.100b6]
+name = "Its ice"
+light = 1.5
+color = "#60b0ff"
+
 [model.3000b]
 name = "Pop Star (planet select)"
-light = 1.0
+light = 0.35
+halo = 3.0
+
+[model.3000c]
+name = "Rock Star"
+halo = 3.0
+
+[model.3000d]
+name = "Aqua Star"
+halo = 3.0
+clear = true
+
+[model.3000e]
+name = "Neo Star"
+halo = 3.0
+
+[model.3000f]
+name = "Shiver Star"
+halo = 3.0
 
 [model.30010]
-name = "Ripple Star (planet select)"
-light = 1.0
+name = "Ripple Star"
+halo = 3.0
+
+[model.30011]
+name = "Ripple Star, before it is saved"
+halo = 3.0
+
+[model.4002a]
+name = "Pop Star (cutscenes)"
+light = 0.35
+halo = 3.0
+
+[model.4005e]
+name = "Pop Star"
+light = 0.35
+halo = 3.0
+
+[model.4005b]
+name = "Rock Star"
+halo = 3.0
+
+[model.40065]
+name = "Aqua Star"
+halo = 3.0
+
+[model.40069]
+name = "Neo Star"
+halo = 3.0
+
+[model.4006e]
+name = "Shiver Star"
+halo = 3.0
+
+[model.40026]
+name = "Ripple Star"
+halo = 3.0
+
+[model.40072]
+name = "Ripple Star"
+halo = 3.0
+
+[model.40083]
+name = "Ripple Star"
+halo = 3.0
+
+[model.4007c]
+name = "Ripple Star"
+halo = 3.0
 
 # Levels.
+
+[level.2-3]
+sea = true
 
 [level.3-1]
 sea = true
@@ -220,8 +525,30 @@ snow = true
 [level.5-4]
 snow = true
 
+# (The game draws these two without a sky of their own: the light would be grey.
+# The lava cave has that of 4-4, the roof that of the city at night.)
+[level.4-5]
+sky_color = "#8a1f1a"
+sun_color = "#ffa080"
+one_color = 0.8
+
 [level.5-5]
 snow = true
+sky_color = "#4038d0"
+sun_color = "#90a0ff"
+one_color = 0.65
+
+# (Its walls' patterns light up. Not outside, its first room.)
+[level.2-4]
+color_light = 2.0
+
+[level.2-4-1]
+color_light = 0.0
+
+# (Miracle Matter's room: the colour of the bright parts of its walls. Its backdrop is found to be only blue.)
+[level.6-4]
+sky_color = "#20044c"
+walls = true
 
 [level.title]
 sky_color = "#e69ec2"

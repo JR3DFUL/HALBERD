@@ -42,10 +42,16 @@ enum MaterialFlags : uint32_t {
     kLit = 1u << 2,       // the game lights it (normals are real); else vertex colours are baked shading
     kNoShadow = 1u << 3,  // casts no shadow (translucent, decal)
     kGlow = 1u << 5,      // gives off light: never dark itself
+    kGlowColors = 1u << 4,  // what has a strong colour in its texture gives off light: `emission`
     kFog = 1u << 7,       // the game's fog is over it: `fog` by each vertex's alpha
     kCloud = 1u << 8,     // the sun goes through it and lights both its sides
     kRound = 1u << 6,     // a flat picture of a ball turned to the camera, with a ball's normals
 };
+
+// Material::emission_color of what glows in a deeper shade of its own colour.
+constexpr uint32_t kDeeper = 1;
+// Or all of the game's light on it, as it is: what has a halo besides.
+constexpr uint32_t kOwnShades = 2;
 
 struct Material {
     int32_t texture = -1;         // index into Frame::textures, -1: untextured
@@ -57,7 +63,7 @@ struct Material {
                                   // ignores the shade. 0xAABBGGRR
     uint32_t fog = 0;             // kFog: its colour, 0xAABBGGRR
     float emission = 0.0f;        // light it gives off to what is around it, times its colour (lava, a lamp)
-    uint32_t emission_color = 0;  // that colour, 0xAABBGGRR, 0: the surface's own
+    uint32_t emission_color = 0;  // that colour, 0xAABBGGRR, 0: the surface's own; kGlow without `emission`: over the surface's own
 };
 
 struct Vertex {
@@ -83,6 +89,7 @@ struct Triangle {
     uint32_t v[3];
     uint32_t material;
     Place place = Place::Scene;
+    bool turned = false;  // to the camera, by the game
 };
 
 // A vertex as the game loads it: where it is in its model, and which model
@@ -95,9 +102,11 @@ struct Load {
 
 // Triangles that give off light, by RT64's count of the frame's triangles
 // (three of its faceIndices each).
+constexpr float kNoDepth = 100.0f;
 struct Shining {
     uint32_t first, count;
-    float strength;
+    float strength;  // less than 0: of the halo around it (a model's `halo`), and kNoDepth less where it has left no depth
+    uint32_t color = 0;  // of the halo, 0xFFBBGGRR; 0: its own
 };
 
 // Water, ice and crystals, counted the same way, see-through or not.
@@ -130,21 +139,24 @@ struct Frame {
     std::vector<Material> materials;
     std::vector<Texture> textures;
     std::vector<Shining> shining;
+    std::vector<Shining> parts;  // the scene by its materials, a number each; less than 0: what the game shades as round (its characters); `color`: which thing (0: the level) and matrix, and 1 << 31: painted without depth
     std::vector<Mirror> mirrors;
     std::vector<Shining> backdrop;     // drawn without depth, behind the rest
     std::vector<Shining> far_side;     // of these, the ones that hide what is behind them; strength 1: lit
     std::vector<Shining> see_through;  // triangles that leave no depth of their own
+    std::vector<Shining> level_glass;  // of these, the level's own
     std::vector<Glow> glows;           // the strongest first, kMostGlows at most
     float clip_from_world[16] = {};    // column-major: clip = M * (x, y, z, 1), the main view
     float prev_clip_from_world[16] = {};  // the frame before's (this one's after a frame without a scene)
     float camera_pos[3] = {};          // world space
-    float looked_at = 0.0f;            // on the planet and the level select: how far from the camera what is chosen is (0: not known)
-    float prev_looked_at = 0.0f;       // in the frame before
+    float looked_at[3] = {};           // how far from the camera the first Kirby is, or what is chosen (0: neither); the nearest and the farthest of the Kirbys and bosses
+    float prev_looked_at[3] = {};      // in the frame before
     float viewport[4] = {};            // N64 viewport: scale x, y and translate x, y, framebuffer pixels
     uint16_t fb_width = 320, fb_height = 240;  // the game's framebuffer as the VI shows it
     float sun_dir[3] = {0.3f, 0.8f, 0.5f};  // world space, toward the sun, unit
     float sun_color[3] = {1.0f, 0.95f, 0.85f};   // the hue of the game's own light (its directional light)
     float sky_color[3] = {0.5f, 0.5f, 0.5f};   // the hue of the backdrop (2D drawn behind the scene), gamma
+    float one_color = -1.0f;                     // how much of the light has the sky's colour alone, under 0: to be found out
     bool snow = false;                           // white ground is snow
     lighting::Look look;
     bool sky_found = false;                      // sky_color is the backdrop's (else the default)

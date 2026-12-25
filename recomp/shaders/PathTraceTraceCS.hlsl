@@ -77,6 +77,8 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     float3 p = 0.0f;           // the primary hit, off the surface
     float3 ng = 0.0f;
     float3 origin0 = 0.0f;     // on it
+    float3 round_pos = 0.0f;   // on the round surface it stands for
+    float past = 0.0f;
     float3 prevPos = 0.0f;
     float3 factor = 1.0f;
     float3 way = 0.0f;
@@ -130,6 +132,25 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             const float offset = max(gParams.skyColor.w, h.t * 2e-4f);
             p = pos + ng * offset;
             origin0 = pos;
+            // Where the round surface is that its flat triangles stand for: from
+            // there a triangle at the edge of the shade is not in that of the
+            // next one (Hanika, "Hacking the Shadow Terminator"). `past`: a ray
+            // to a light that this triangle faces away from, but the round
+            // surface does not, starts behind the triangle.
+            round_pos = pos;
+            if (curved) {
+                const float3 v0 = gTris[h.tri * 3].xyz, e1 = gTris[h.tri * 3 + 1].xyz, e2 = gTris[h.tri * 3 + 2].xyz;
+                const float3 at_corner[3] = { v0, v0 + e1, v0 + e2 };
+                const float share[3] = { 1.0f - h.u - h.v, h.u, h.v };
+                const uint which[3] = { corners.x, corners.y, corners.z };
+                [unroll]
+                for (uint k = 0u; k < 3u; k++) {
+                    float3 cn = normalize(gVerts[which[k] * 3].xyz);
+                    cn = (dot(cn, ng) < 0.0f) ? -cn : cn;
+                    round_pos -= cn * (min(dot(pos - at_corner[k], cn), 0.0f) * share[k]);
+                }
+                past = max(length(e1), length(e2));
+            }
             {
                 const uint count = uint(gParams.colour.y);
                 float pick = each.one(0x5BD1E995u);
@@ -163,8 +184,9 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             const float phi = 6.28318530718f * disc.y;
             const float3 l = normalize(sunDir + (t * cos(phi) + b * sin(phi)) * r);
             const float3 sunSide = (s.twoSided && (dot(ng, sunDir) < 0.0f)) ? -ng : ng;
-            origin = pos + sunSide * offset + l * gTris[h.tri * 3 + 2].w;  // (a sprite's shadow is not on itself)
-            if ((sunCosine(s, sunDir) > 0.0f) && (dot(sunSide, l) > 0.0f)) {
+            const bool behind = curved && (dot(sunSide, l) <= 0.02f) && (dot(sunSide, l) > -0.3f);
+            origin = (curved ? round_pos : pos) + sunSide * offset + l * (gTris[h.tri * 3 + 2].w + (behind ? past : 0.0f));  // (a sprite's shadow is not on itself)
+            if ((sunCosine(s, sunDir) > 0.0f) && (behind || (dot(sunSide, l) > 0.0f))) {
                 dir = l;
                 tmax = sunFar;
                 kind = sunLimited ? PT_RAY_BLOCKER : PT_RAY_SHADOW;
@@ -184,7 +206,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             float3 bn = normalize(bt.normal);
             bn = (dot(bn, bg) < 0.0f) ? -bn : bn;
             const float gives = asfloat(gMaterials[bt.material * 2 + 1].z);
-            if (gives > 0.0f) {  // lava, a lamp
+            if ((gives > 0.0f) && ((colourLight(bt.material) <= 0.0f) || (strongColour(surfaceAlbedo(bt).rgb) > 0.5f))) {  // lava, a lamp
                 const uint own = gMaterials[bt.material * 2 + 1].w;
                 indirect = bounced((own != 0u) ? unpackColor(own).rgb : surfaceAlbedo(bt).rgb, 1.15f) * gives;
                 bounceLight = 0.0f;
@@ -221,6 +243,9 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
                 break;
             }
             origin = (dot(ng, glowWay) < 0.0f) ? p - ng * (2.0f * dot(p - origin0, ng)) : p;
+            if (curved && (dot(s.normal, glowWay) > 0.0f)) {
+                origin = round_pos + (p - origin0) + glowWay * ((dot(ng, glowWay) <= 0.02f && dot(ng, glowWay) > -0.3f) ? min(past, glowAway * 0.5f) : 0.0f);
+            }
             dir = glowWay;
             tmax = glowAway;
             kind = PT_RAY_SHADOW;

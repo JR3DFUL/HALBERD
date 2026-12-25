@@ -51,7 +51,7 @@
 #include "settings.hpp"
 
 bool halberd::pt::enabled() {
-    return settings().effects && settings().path_tracing;
+    return settings().experimental && settings().path_tracing;
 }
 
 namespace {
@@ -414,6 +414,7 @@ struct VtxSlot {
     bool lit;
     bool texgen;
     bool object;      // of an object's own model (segment 4), not the level's
+    bool turned;      // to the camera, by the game
     uint32_t load;     // Frame::loads
     uint32_t out;      // emitted vertex (lit ones are shared), valid for out_key
     uint32_t out_key;
@@ -445,6 +446,7 @@ struct CachedTexture {
     float mean[4] = {};  // average texel (colour weighted by alpha), once asked for
     bool mean_valid = false;
     int8_t solid = -1;  // mostly_solid(), -1: not known
+    int8_t whole = -1;  // whole()
     uint64_t id = 0, sum = 0;  // its name in lighting.toml, and its texels' sum
     uint64_t table = ~0ull;    // the lighting::Table the next two are from
     const halberd::lighting::Texture* lighting = nullptr;
@@ -470,7 +472,8 @@ private:
     void finish();
     std::string level_name() const;
     void find_place();
-    float looked_at(const Frame& f, bool planets) const;
+    float chosen_planet(const float* m) const;
+    void find_focus(const Frame& f, uint32_t state, float (&at)[3]) const;
     void join_far(bool in_level, uint32_t level);
 
     uint32_t resolve(uint32_t a) const { return (seg_[(a >> 24) & 0xF] + (a & 0x00FFFFFF)) & 0x00FFFFFF; }
@@ -478,7 +481,7 @@ private:
     void update_matrices();
     void update_lights();
     void triangle(int a, int b, int c);
-    bool vivid(VtxSlot* const v[3]);
+    bool vivid(VtxSlot* const v[3], float least = 0.45f);  // (its weakest part next to its strongest)
     void update_material();
     int current_view();
     int texture_slot(int tile_index, bool bake);
@@ -503,6 +506,11 @@ private:
         bool sprites = false;  // its sprites, themselves only (the stars in space)
         bool body = false;     // it may have a picture of a ball for a body
         uint32_t color = 0;    // of its light (0: its own)
+        uint32_t tint = 0;     // over its solid parts' own (0: none)
+        float halo = 0.0f;     // of bloom around it
+        bool clear = false;    // and around its see-through parts
+        bool figure = false;   // a character, an item: a model of banks 0 to 4 (not a level's, 6 and 7)
+        uint32_t slot = 0;     // which object it is, from 1
     } object_;
     bool from_object_ = false;  // the vertices loaded are its model's
     struct GlowPart {  // parts of one thing: near each other, of one hue
@@ -510,9 +518,9 @@ private:
         float pos[3], color[3], weight, area;
     };
     std::vector<GlowPart> glow_parts_;
-    std::unordered_map<uint32_t, uint32_t> glow_materials_;
+    std::unordered_map<uint64_t, uint32_t> glow_materials_;
 
-    void backdrop_triangle(const float xy[6], VtxSlot* const v[3]);
+    void backdrop_triangle(const float xy[6], VtxSlot* const v[3], bool layer);
     uint32_t lit_material();
     std::shared_ptr<Frame> take_frame();
 
@@ -526,6 +534,7 @@ private:
     M4 mv_ = identity(), proj_ = identity(), mvp_ = identity(), normal_m_ = identity();
     M4 world_ = identity();  // models to the world: the modelview, or what the game put in its place
     bool inserted_ = false;  // it wrote the combined matrix itself (pictures it turns to the camera)
+    bool turned_ = false;    // and what is drawn with it now is one
     M4 mv_stack_[32];
     int mv_sp_ = 0;
     bool mtx_dirty_ = true;
@@ -567,6 +576,7 @@ private:
     bool far_ = false;            // drawn without depth: Place::Far, where the scene goes on in it
     uint32_t triangles_ = 0;  // of the frame so far, as RT64 counts them
     bool mostly_solid(int slot);
+    bool whole(int slot);
     const halberd::lighting::Texture* lighting_of(int slot);
     const halberd::lighting::Texture* emitter_of(int slot);
     const Glassy* glassy_of(int slot);
@@ -576,6 +586,7 @@ private:
     bool plain_ = false;       // has its corners' colours alone
     bool water_ = false;       // drawn as the game draws its pools: where it lies flat it is water
     bool tex_used_ = false;    // a texture is part of the colour
+    float color_light_ = 0.0f;  // the strong colours in this level's textures give off light (2-4)
     bool gems_ = false;        // this level's bright untextured rocks are gems (4-2)
     bool clouds_ = false;      // this level is made of clouds (5-2)
     bool sea_ = false;         // what is flat, blue and has no texture is water in it (3-1)
@@ -616,7 +627,7 @@ private:
     std::vector<float> load_pos_, prev_load_pos_;
     float prev_clip_[16] = {};  // the last frame's clip_from_world
     bool prev_clip_set_ = false;
-    float looked_at_ = 0.0f;  // the last frame's (Frame::looked_at)
+    float looked_at_[3] = {};  // the last frame's (Frame::looked_at)
     uint64_t material_hash_ = 0;  // the drawn material's key in materials_
     uint32_t lit_from_ = UINT32_MAX, lit_shade_ = 0, lit_result_ = 0;  // lit_material()'s last answer
     std::unordered_map<uint64_t, uint32_t> materials_;
@@ -649,9 +660,11 @@ void Capturer::reset_frame() {
     f.triangles.clear();
     f.loads.clear();
     f.shining.clear();
+    f.parts.clear();
     f.mirrors.clear();
     f.see_through.clear();
     f.backdrop.clear();
+    f.level_glass.clear();
     f.far_side.clear();
     far_numbers_.clear();
     triangles_ = 0;
@@ -717,9 +730,11 @@ void Capturer::update_matrices() {
     if (mtx_dirty_) {
         mvp_ = mul(mv_, proj_);
         world_ = mv_;
+        turned_ = false;
     } else if (invert(proj_, back)) {
         world_ = mul(mvp_, back);
         inserted_ = false;
+        turned_ = true;
     }
     // Normals: the inverse transpose of the modelview's 3x3 (row vectors).
     const float(*m)[4] = world_.m;
@@ -800,6 +815,7 @@ void Capturer::load_vertices(uint32_t addr, int n, int v0) {
         v.load = pos_at / 3 + uint32_t(i);
         frame_->loads[v.load] = {{x, y, z}, matrix, prev != nullptr && uint32_t(i) < prev_n ? int32_t(prev_at + uint32_t(i)) : -1};
         v.object = from_object_;
+        v.turned = turned_;
         std::memcpy(v.prev, (prev != nullptr && uint32_t(i) < prev_n) ? prev + i * 3 : v.world, sizeof(v.prev));
         v.st[0] = float(int16_t(rd16(rdram_, a + 8))) * ss;
         v.st[1] = float(int16_t(rd16(rdram_, a + 10))) * ts;
@@ -1042,6 +1058,10 @@ void Capturer::update_material() {
         mat.emission = emitter_->light;
         mat.emission_color = emitter_->color;
     }
+    else if (color_light_ > 0.0f && object_.level && mat.texture >= 0 && scene_ok_ && (geom_ & kGLighting) == 0) {
+        mat.flags |= kGlowColors;
+        mat.emission = color_light_;
+    }
     // Water gives more of its colour to what is over it than a wall of that
     // colour would: light comes up through it, too.
     if (!scene_ok_ && (water_ || (glassy_ != nullptr && glassy_->waves > 0.0f))) mat.emission = kWaterLight;
@@ -1112,10 +1132,10 @@ inline float tex_shift(float c, int sh) {
 }
 
 // Bright and of one clear colour.
-bool Capturer::vivid(VtxSlot* const v[3]) {
+bool Capturer::vivid(VtxSlot* const v[3], float least) {
     const C4 c = triangle_color(v);
     const float high = std::max({c.r, c.g, c.b}), low = std::min({c.r, c.g, c.b});
-    return high > 0.3f && low < high * 0.45f;
+    return high > 0.3f && low < high * least;
 }
 
 bool flat(VtxSlot* const v[3]) {
@@ -1143,6 +1163,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
         xy[k * 2 + 1] = cv.vp[3] - cv.vp[1] * v[k]->clip[1] / w;
     }
     const Glassy* glassy = glassy_;
+    const bool pad = color_light_ > 0.0f && tri_kind_ == 0 && object_.level && !tex_used_ && (geom_ & kGLighting) == 0 && vivid(v, 0.55f);
     bool plain = false;  // a sea without a texture: its colour is all the sky there is in it
     const bool gem = gems_ && tri_kind_ == 0 && object_.level && !tex_used_ && (geom_ & kGLighting) == 0 && vivid(v);
     if (gem) {
@@ -1182,6 +1203,30 @@ void Capturer::triangle(int ia, int ib, int ic) {
     }
     const bool holes = (om_l_ & kAcMask) == kAcThreshold || (om_l_ & kCvgXAlpha) != 0;
     const bool far_side = far_ && behind && object_.level && !holes;
+    if ((scene_ok_ || far_side) && cv.perspective && valid && !away) {
+        const float part = float(1 + material_ % 2039) * (v[0]->object && object_.figure && (geom_ & kGLighting) != 0 ? -1.0f : 1.0f);
+        std::vector<Shining>& m = frame_->parts;
+        const uint32_t thing = v[0]->object && object_.figure ? object_.slot : 0;
+        const uint32_t piece = (far_side ? 1u << 31 : 0u) | thing << 16 | (frame_->loads[v[0]->load].matrix % 2039);
+        if (!m.empty() && m.back().first + m.back().count == number && m.back().strength == part && m.back().color == piece) m.back().count++;
+        else m.push_back({number, 1, part, piece});
+    }
+    const bool by_texture = v[0]->object && emitter_ != nullptr && emitter_->halo > 0.0f;  // (else by the model)
+    const float halo = by_texture ? emitter_->halo : v[0]->object ? object_.halo : 0.0f;
+    if (halo > 0.0f && cv.perspective && valid && !away &&
+        (!see_through_ || (object_.clear && (!tex_used_ || whole(texture_slot(mat_tile_, true))) && triangle_color(v).a > 0.3f))) {
+        // (A body one sees through, as a crystal's, has no depth of its own. Rings and sparkles are no body.)
+        const float strength = -halo - (see_through_ ? kNoDepth : 0.0f);
+        const uint32_t color = by_texture ? emitter_->color : 0;
+        std::vector<Shining>& m = frame_->shining;
+        if (!m.empty() && m.back().first + m.back().count == number && m.back().strength == strength && m.back().color == color) m.back().count++;
+        else m.push_back({number, 1, strength, color});
+    }
+    if (object_.level && cv.perspective && valid && see_through_) {
+        std::vector<Shining>& m = frame_->level_glass;
+        if (!m.empty() && m.back().first + m.back().count == number) m.back().count++;
+        else m.push_back({number, 1, 1.0f});
+    }
     if (behind && cv.perspective && !holes) {
         std::vector<Shining>& m = frame_->far_side;
         const float lit = backdrop_light_ ? 1.0f : 0.0f;
@@ -1192,7 +1237,10 @@ void Capturer::triangle(int ia, int ib, int ic) {
         }
     }
     // (A room's walls without depth may come after its first things.)
-    if (tri_kind_ == 1 && valid && !away && (!scene_started_ || (behind && cv.perspective && object_.level))) backdrop_triangle(xy, v);
+    // With a Frame Rate over the game's own, the rectangles of its sky's layers
+    // come as triangles (game_code.cpp, convert()): the same as in backdrop_rect().
+    const bool layer = !scene_started_ && !cv.perspective && tex_on_ && (geom_ & (kGZBuffer | kGLighting)) == 0 && !object_.level && !v[0]->object;
+    if (valid && !away && (layer || (tri_kind_ == 1 && (!scene_started_ || (behind && cv.perspective && object_.level))))) backdrop_triangle(xy, v, layer);
 
     if (cv.perspective && v[0]->object && ((om_h_ >> 20) & 3) < 2) {
         if (tri_kind_ == 2 && object_.shapes > 0.0f && (om_l_ & kZModeMask) != kZModeDec) {
@@ -1202,8 +1250,9 @@ void Capturer::triangle(int ia, int ib, int ic) {
             triangle_glow(view, v, object_.solid, object_.color);
         }
     }
-    if (scene_ok_ && emitter_ != nullptr && emitter_->lamp > 0.0f && cv.perspective && object_.solid <= 0.0f) triangle_glow(view, v, emitter_->lamp, emitter_->color);
+    if ((scene_ok_ || tri_kind_ == 2) && emitter_ != nullptr && emitter_->lamp > 0.0f && cv.perspective && object_.solid <= 0.0f) triangle_glow(view, v, emitter_->lamp, emitter_->color);
     if (gem && cv.perspective) triangle_glow(view, v, 1.5f);
+    if (pad && cv.perspective) triangle_glow(view, v, color_light_ * 0.75f);
     const bool water = tri_kind_ == 2 && glassy != nullptr && glassy->waves > 0.0f && triangle_color(v).a > 0.2f;
     if ((!scene_ok_ && !backdrop_light_ && !far_side && !water) || !cv.perspective) return;
     if (faded_ && triangle_color(v).a < 0.5f) return;
@@ -1234,18 +1283,21 @@ void Capturer::triangle(int ia, int ib, int ic) {
     fn[2] = e1[0] * e2[1] - e1[1] * e2[0];
     normalize3(fn);
     uint32_t mat_index = (geom_ & kGLighting) != 0 ? lit_material() : material_;
-    if (gem || (v[0]->object && (object_.solid > 0.0f || (object_.sprites && (f.materials[mat_index].flags & kCutout) != 0)))) {
-        const auto [it, fresh] = glow_materials_.try_emplace(mat_index, uint32_t(f.materials.size()));
+    if (gem || pad || (v[0]->object && (object_.solid > 0.0f || (object_.sprites && (f.materials[mat_index].flags & kCutout) != 0)))) {
+        const uint32_t shades = !v[0]->object ? (pad ? kDeeper : 0u) : object_.tint != 0 ? object_.tint : pad ? kDeeper : object_.halo > 0.0f && object_.solid > 0.0f ? kOwnShades : 0u;
+        const auto [it, fresh] = glow_materials_.try_emplace(uint64_t(shades) << 32 | mat_index, uint32_t(f.materials.size()));
         if (fresh) {
             Material m = f.materials[mat_index];
             m.flags |= kGlow;
+            if (shades != 0) m.emission_color = shades;
             f.materials.push_back(m);
         }
         mat_index = it->second;
     }
-    if ((f.materials[mat_index].flags & kGlow) != 0) {
+    if ((f.materials[mat_index].flags & kGlow) != 0 && !(v[0]->object && object_.halo > 0.0f)) {
         // (A sea of lava is not as bright as a lamp.)
-        const float strength = emitter_ != nullptr && emitter_->light > 0.0f ? 0.28f : 1.0f;
+        // (Nor are the stars and clouds of space: bloom would lay a haze over all of it.)
+        const float strength = v[0]->object && object_.sprites ? 0.0f : emitter_ != nullptr && emitter_->light > 0.0f ? 0.28f : 1.0f;
         if (!f.shining.empty() && f.shining.back().first + f.shining.back().count == number && f.shining.back().strength == strength) {
             f.shining.back().count++;
         } else {
@@ -1258,6 +1310,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
     const float inv_w = 1.0f / float(mat_shape_.w), inv_h = 1.0f / float(mat_shape_.h);
     Triangle tri;
     tri.material = mat_index;
+    tri.turned = v[0]->turned;
     tri.place = scene_ok_ ? Place::Scene : water ? Place::Water : far_side ? Place::Far : Place::Backdrop;
     if (far_side) far_numbers_.push_back({uint32_t(f.triangles.size()), number});
     for (int k = 0; k < 3; k++) {
@@ -1405,6 +1458,17 @@ bool Capturer::mostly_solid(int slot) {
     return c.solid == 1;
 }
 
+// Whether a texture has no clear parts to speak of: a surface, not a picture of something.
+bool Capturer::whole(int slot) {
+    CachedTexture& c = cache_[slot];
+    if (c.whole < 0) {
+        size_t n = 0;
+        for (uint32_t t : c.tex.rgba) n += (t >> 24) < 0x20 ? 1 : 0;
+        c.whole = n * 50 <= c.tex.rgba.size() ? 1 : 0;
+    }
+    return c.whole == 1;
+}
+
 // What lighting.toml says about a texture, nullptr: nothing.
 const halberd::lighting::Texture* Capturer::lighting_of(int slot) {
     CachedTexture& c = cache_[slot];
@@ -1472,7 +1536,7 @@ C4 Capturer::triangle_color(VtxSlot* const v[3]) {
 //
 // What gives off light, by what the game says it is drawing: an object sets
 // its model as segment 4, and the object lists have its kind.
-//   - stars to pick up, power stars, crystals, the enemy that is a flame,
+//   - what lighting.toml has: stars to pick up, power stars, crystals, the enemy that is a flame,
 //     Pix's three (each in its colour), and on the planet select Pop Star and Ripple Star;
 //   - what is see-through of Kirby's and his helpers' models and of what they
 //     throw: the flames, ice and sparks of the powers, bombs;
@@ -1485,23 +1549,28 @@ void Capturer::object_drawn(uint32_t model) {
     constexpr uint32_t kJob = 0x800DD710, kModelAt = 0x800DF4D0, kModelId = 0x800E02D0;  // by slot
     constexpr uint32_t kSlots = 0x70;
     constexpr uint32_t kSpace = 0x3000A;  // the planet select's
-    if (object_.body) material_valid_ = false;
+    if (object_.body || (color_light_ > 0.0f && object_.level)) material_valid_ = false;
     object_ = {};
     if (model == 0) return;
     for (uint32_t s = 0; s < kSlots; s++) {
         if ((rd32(rdram_, kModelAt + 4 * s) & 0x00FFFFFF) != model) continue;
         const uint32_t job = rd32(rdram_, kJob + 4 * s), id = rd32(rdram_, kModelId + 4 * s);
         if (job == 0xFFFFFFFF) continue;
-        object_.level = job == 0x24;
+        object_.level = job == 0x24 || job == 0x25;  // (the part of it behind Kirby's way and the one before it: they meet there)
+        object_.figure = id >> 16 <= 4;
+        object_.slot = s + 1;
+        if (color_light_ > 0.0f && object_.level) material_valid_ = false;
         if (job >= 0x12 && job <= 0x1F && job != 0x17 && job != 0x19 && job != 0x1C) object_.shapes = 1.0f;  // (Kirby, helpers, what they throw, effects; not enemies, bosses, items)
         object_.body = job == 0x17 || job == 0x18 || job == 0x19 || job == 0x1C;  // (enemies, bosses, items)
         if (object_.body) material_valid_ = false;
         object_.sprites = id == kSpace;
-        if (job == 0x1F) object_.solid = 0.35f;  // (a power's star)
         if (const auto it = lighting_->models.find(id); it != lighting_->models.end()) {
             object_.solid = it->second.light;
             object_.shapes = it->second.effect_light.value_or(object_.shapes);
             object_.color = it->second.color;
+            object_.tint = it->second.tint;
+            object_.halo = it->second.halo;
+            object_.clear = it->second.clear;
         }
         return;
     }
@@ -1600,7 +1669,7 @@ void Capturer::finish_glows(int main_view) {
 
 // A triangle drawn before the scene, not into it (a level's backdrop drawn
 // in 3D): its colour, by its area on screen.
-void Capturer::backdrop_triangle(const float xy[6], VtxSlot* const v[3]) {
+void Capturer::backdrop_triangle(const float xy[6], VtxSlot* const v[3], bool layer) {
     // The triangle cut to the frame.
     float poly[2][16];
     int n = 3;
@@ -1635,7 +1704,15 @@ void Capturer::backdrop_triangle(const float xy[6], VtxSlot* const v[3]) {
     }
     area = std::fabs(area) * 0.5f;
     if (!(area > 0.0f)) return;
-    if (((om_h_ >> 20) & 3) >= 2) return;
+    const uint32_t cycle = (om_h_ >> 20) & 3;
+    if (cycle == 3 || (cycle == 2 && !layer)) return;
+    if (layer) {
+        const float* m = texture_mean(texture_slot(tex_tile_, cycle != 2));
+        const float w = area * m[3];
+        for (int k = 0; k < 3; k++) backdrop_.sum[k] += m[k] * w;
+        backdrop_.area += w;
+        return;
+    }
     const C4 c = triangle_color(v);
     backdrop_.sum[0] += c.r * area;
     backdrop_.sum[1] += c.g * area;
@@ -1965,16 +2042,49 @@ void find_dome(Frame& f) {
     }
 }
 
-// How far from the camera what is chosen is. The level select's notebook lies
-// at the origin. On the planet select it is the planet, and on the way to
-// another one moves from this to that as they come and go in the picture.
-float Capturer::looked_at(const Frame& f, bool planets) const {
+// How far from the camera the first Kirby is, in the picture or not far beside
+// it, and the nearest and the farthest of all Kirbys and bosses in it (some
+// stand far behind). Without Kirby, what is chosen: the level select's notebook
+// lies at the origin.
+void Capturer::find_focus(const Frame& f, uint32_t state, float (&at)[3]) const {
+    constexpr uint32_t kJob = 0x800DD710, kGObj = 0x800DE350, kModelId = 0x800E02D0, kPlaces[3] = {0x800E25D0, 0x800E2790, 0x800E2950};  // by slot
+    constexpr uint32_t kSlots = 0x70, kKirbyJob = 0x12, kBossJob = 0x19, kPlanets = 11, kLevels = 12;
+    const float* m = f.clip_from_world;
+    if (state == kPlanets || state == kLevels) {
+        std::fill_n(at, 3, state == kPlanets ? chosen_planet(m) : m[15]);
+        return;
+    }
+    std::fill_n(at, 3, 0.0f);
+    for (uint32_t s = 0; s < kSlots; s++) {
+        const uint32_t job = rd32(rdram_, kJob + 4 * s);
+        if (s == 0 && job != kKirbyJob) return;
+        if (s != 0 && ((job != kKirbyJob && job != kBossJob) || rd32(rdram_, kGObj + 4 * s) == 0 || rd32(rdram_, kModelId + 4 * s) == 0xFFFFFFFF)) continue;
+        float place[4] = {0.0f, 0.0f, 0.0f, 1.0f}, clip[4] = {};
+        for (int k = 0; k < 3; k++) {
+            const uint32_t w = rd32(rdram_, kPlaces[k] + 4 * s);
+            std::memcpy(&place[k], &w, 4);
+        }
+        for (int c = 0; c < 4; c++) {
+            for (int r = 0; r < 4; r++) clip[r] += m[c * 4 + r] * place[c];
+        }
+        const float w = clip[3];
+        const bool seen = std::isfinite(clip[0] + clip[1] + w) && w > 1.0f && std::fabs(clip[0]) < w * 1.3f && std::fabs(clip[1]) < w * 1.3f;
+        if (s == 0) {
+            if (!seen) return;
+            std::fill_n(at, 3, w);
+        } else if (seen) {
+            at[1] = std::min(at[1], w), at[2] = std::max(at[2], w);
+        }
+    }
+}
+
+// How far the planet is, on the way to another one from this to that as they
+// come and go in the picture.
+float Capturer::chosen_planet(const float* m) const {
     constexpr uint32_t kModelId = 0x800E02D0, kPlaces[3] = {0x800E25D0, 0x800E2790, 0x800E2950};  // by slot
     constexpr uint32_t kChosen = 0x800D6B98, kChooser = 0x8015C718, kNext = 0x800E9E20;  // (func_80158428_ovl4)
     constexpr uint32_t kSlots = 0x70, kModels[7] = {0x3000B, 0x3000C, 0x3000D, 0x3000E, 0x3000F, 0x30010, 0x30012};
     constexpr uint32_t kDarkened = 0x30011;  // Ripple Star, before it is saved
-    const float* m = f.clip_from_world;
-    if (!planets) return m[15];
     struct Seen {
         float distance = 0.0f, off = 0.0f;  // its distance, and how far from the middle of the picture (squared)
     };
@@ -2026,12 +2136,13 @@ void Capturer::join_far(bool in_level, uint32_t level) {
         for (int k = 0; k < 3; k++) out[k] = mix(std::min(c[k], c[(k + 1) % 3]), std::max(c[k], c[(k + 1) % 3]));
         return out[0] + out[1] + out[2];
     };
+    const bool walls = place_.walls.value_or(false);  // (a room that is drawn as a backdrop)
     // (Mostly they are the ones of the frame before.)
     uint64_t seen = f.triangles.size() / 16;
     size_t left = 0;
     for (FarTriangle& t : far_numbers_) {
         t.key = edges(f.triangles[t.at], t.edges);
-        t.lit = in_level && far_lit_.count(t.key) != 0;
+        t.lit = in_level && (walls || far_lit_.count(t.key) != 0);
         if (!t.lit) seen += t.key, left++;
     }
     if (in_level && left != 0 && seen != far_seen_) {
@@ -2120,6 +2231,9 @@ void Capturer::find_place() {
         if (l.sea) place_.sea = l.sea;
         if (l.gems) place_.gems = l.gems;
         if (l.snow) place_.snow = l.snow;
+        if (l.walls) place_.walls = l.walls;
+        if (l.one_color) place_.one_color = l.one_color;
+        if (l.color_light) place_.color_light = l.color_light;
         if (l.sky_color) place_.sky_color = l.sky_color;
         if (l.sun_color) place_.sun_color = l.sun_color;
     };
@@ -2132,12 +2246,14 @@ void Capturer::finish() {
     f.number = ++number_;
     const uint32_t world = rd32(rdram_, 0x800BE500), level = rd32(rdram_, 0x800BE504);  // (from 0)
     const uint32_t state = rd32(rdram_, 0x800BE4F0);
-    join_far(state == 15, world << 8 | level);
     find_place();
+    join_far(state == 15, world << 8 | level);
     gems_ = place_.gems.value_or(false);
+    color_light_ = place_.color_light.value_or(0.0f);
     clouds_ = place_.clouds.value_or(false);
     sea_ = place_.sea.value_or(false);
     f.snow = place_.snow.value_or(false);
+    f.one_color = place_.one_color.value_or(-1.0f);
     float* const look[6] = {&f.look.sun, &f.look.sky, &f.look.bounce, &f.look.bounce_color, &f.look.highlights, &f.look.shade_color};
     for (size_t k = 0; k < 6; k++) *look[k] = place_.look[k].value_or(1.0f);
     if (state != 15) find_dome(f);  // (not in a level: a cutscene)
@@ -2154,7 +2270,7 @@ void Capturer::finish() {
     f.color_image = task_cimg_ & 0x3FFFFFF;
     if (main_view < 0) {
         prev_clip_set_ = false;
-        looked_at_ = 0.0f;
+        looked_at_[0] = 0.0f;
         f.vertices.clear();
         f.triangles.clear();
         return;
@@ -2179,9 +2295,9 @@ void Capturer::finish() {
             f.camera_pos[2] = hz / hw;
         }
     }
-    f.looked_at = state == 11 || state == 12 ? looked_at(f, state == 11) : 0.0f;
-    f.prev_looked_at = looked_at_ > 0.0f ? looked_at_ : f.looked_at;
-    looked_at_ = f.looked_at;
+    find_focus(f, state, f.looked_at);
+    std::copy_n(looked_at_[0] > 0.0f && f.looked_at[0] > 0.0f ? looked_at_ : f.looked_at, 3, f.prev_looked_at);
+    std::copy_n(f.looked_at, 3, looked_at_);
     if (vw.sun_count > 0) {
         float s[3] = {vw.sun[0], vw.sun[1], vw.sun[2]};
         normalize3(s);

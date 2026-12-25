@@ -181,6 +181,7 @@ private:
             else if (name == "bend") number(node, 0.0f, 1.0f, to.bend);
             else if (name == "waves") number(node, 0.0f, 4.0f, to.waves);
             else if (name == "crystal") yes(node, to.crystal);
+            else if (name == "halo") number(node, 0.0f, 20.0f, to.halo);
             else if (name == "color") color(node, to.color);
             else if (name != "name") wrong(node, "\"" + std::string(name) + "\" is not known");
         }
@@ -195,7 +196,10 @@ private:
             if (name == "light") number(node, 0.0f, 20.0f, to.light);
             else if (name == "effect_light") {
                 if (number(node, 0.0f, 20.0f, v)) to.effect_light = v;
-            } else if (name == "color") color(node, to.color);
+            } else if (name == "tint") color(node, to.tint);
+            else if (name == "halo") number(node, 0.0f, 20.0f, to.halo);
+            else if (name == "clear") yes(node, to.clear);
+            else if (name == "color") color(node, to.color);
             else if (name != "name") wrong(node, "\"" + std::string(name) + "\" is not known");
         }
     }
@@ -215,6 +219,9 @@ private:
             else if (name == "gems") { if (yes(node, on)) to.gems = on; }
             else if (name == "sea") { if (yes(node, on)) to.sea = on; }
             else if (name == "snow") { if (yes(node, on)) to.snow = on; }
+            else if (name == "walls") { if (yes(node, on)) to.walls = on; }
+            else if (name == "one_color") { if (float v = 0.0f; number(node, 0.0f, 1.0f, v)) to.one_color = v; }
+            else if (name == "color_light") { if (float v = 0.0f; number(node, 0.0f, 20.0f, v)) to.color_light = v; }
             else if (name == "sky_color") color(node, to.sky_color);
             else if (name == "sun_color") color(node, to.sun_color);
             else return false;

@@ -77,7 +77,7 @@ D-pad or left stick, A, X and Start. Esc, or Back on a controller, opens the men
 - **Cheats:** infinite health, lives and flight, any power, all stages and more; or paste
   GameShark codes for the USA version in Esc > Add-Ons.
 - **Online (highly experimental):** Co-Op over the internet with a room code. See [below](#online-highly-experimental).
-- **Audio and controls:** volume; keyboard and controller switched on for each player, button remapping
+- **Audio and controls:** volume of music and sound effects, output device; keyboard and controller switched on for each player, button remapping
   with pictures of the keys and of Xbox, PlayStation and Switch buttons, stick deadzone, rumble.
 - **General:** portable mode, and an option to pause the game while the menu is open.
 - **RecompLauncher support:** setup, settings on the game page, save backups, logs in crash

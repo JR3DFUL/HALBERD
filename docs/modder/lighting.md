@@ -88,6 +88,9 @@ These keys work only in a `[level]` section:
 | `gems` | `true`, `false` | Bright rocks without a texture are gems. |
 | `sea` | `true`, `false` | Flat blue surfaces without a texture are water. |
 | `snow` | `true`, `false` | White ground is snow. |
+| `one_color` | 0 to 1 | How much of the light has only the color of the sky. Without it, HALBERD finds dark places of one color, such as Dark Star. |
+| `color_light` | 0 to 20 | Light that the strong colors in the textures of the level give off. Gray parts of a texture do not. |
+| `walls` | `true`, `false` | The background is the walls of the room, and lights shine on it. |
 
 ## Keys of texture
 
@@ -100,6 +103,7 @@ These keys work only in a `[level]` section:
 | `bend` | 0 to 1 | How much is visible through the surface, moved out of place |
 | `waves` | 0 to 4 | Movement of the surface. HALBERD's water has 1. |
 | `crystal` | `true`, `false` | Each face moves what is behind it in a different direction. |
+| `halo` | 0 to 20 | Bloom around the parts of an object with this texture, in `color`. Works only together with `light` or `lamp`. |
 
 ## Keys of model
 
@@ -108,6 +112,9 @@ These keys work only in a `[level]` section:
 | `light` | 0 to 20 | Light the solid parts give off |
 | `effect_light` | 0 to 20 | Light the transparent parts give off, such as flames |
 | `color` | `"#rrggbb"` | Color of that light. Without it, HALBERD uses the model's color. |
+| `tint` | `"#rrggbb"` | Color laid over the solid parts. Works only together with `light`. |
+| `halo` | 0 to 20 | Bloom around the solid parts, in their own color. The model keeps its own shading. With `light`, that shading is the one of the game. |
+| `clear` | `true`, `false` | The halo is also around transparent parts, as on a crystal. |
 
 ## Find an ID
 

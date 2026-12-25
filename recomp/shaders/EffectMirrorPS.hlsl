@@ -108,7 +108,8 @@ float4 PSMain(in float4 pos : SV_Position, in float4 now : TEXCOORD0, in float4 
         t = min(t + part, end);
     }
     // Else the sky, where the ray goes, or what it is like on the whole.
-    float3 mirrored = gEffect.sky.rgb;
+    // (Without one, in a cave, what is where the ray leaves the picture.)
+    float3 mirrored = lerp(pictureAt((start + all * end).xy), gEffect.sky.rgb, gEffect.sky.w);
     const float4 away = toClip(p + r * far * 40.0f);
     if (away.w > 1.0f) {
         const float2 s = toTarget(away).xy;
