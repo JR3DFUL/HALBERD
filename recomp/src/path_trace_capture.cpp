@@ -414,6 +414,7 @@ struct VtxSlot {
     bool lit;
     bool texgen;
     bool object;      // of an object's own model (segment 4), not the level's
+    bool turned;      // to the camera, by the game
     uint32_t load;     // Frame::loads
     uint32_t out;      // emitted vertex (lit ones are shared), valid for out_key
     uint32_t out_key;
@@ -533,6 +534,7 @@ private:
     M4 mv_ = identity(), proj_ = identity(), mvp_ = identity(), normal_m_ = identity();
     M4 world_ = identity();  // models to the world: the modelview, or what the game put in its place
     bool inserted_ = false;  // it wrote the combined matrix itself (pictures it turns to the camera)
+    bool turned_ = false;    // and what is drawn with it now is one
     M4 mv_stack_[32];
     int mv_sp_ = 0;
     bool mtx_dirty_ = true;
@@ -728,9 +730,11 @@ void Capturer::update_matrices() {
     if (mtx_dirty_) {
         mvp_ = mul(mv_, proj_);
         world_ = mv_;
+        turned_ = false;
     } else if (invert(proj_, back)) {
         world_ = mul(mvp_, back);
         inserted_ = false;
+        turned_ = true;
     }
     // Normals: the inverse transpose of the modelview's 3x3 (row vectors).
     const float(*m)[4] = world_.m;
@@ -811,6 +815,7 @@ void Capturer::load_vertices(uint32_t addr, int n, int v0) {
         v.load = pos_at / 3 + uint32_t(i);
         frame_->loads[v.load] = {{x, y, z}, matrix, prev != nullptr && uint32_t(i) < prev_n ? int32_t(prev_at + uint32_t(i)) : -1};
         v.object = from_object_;
+        v.turned = turned_;
         std::memcpy(v.prev, (prev != nullptr && uint32_t(i) < prev_n) ? prev + i * 3 : v.world, sizeof(v.prev));
         v.st[0] = float(int16_t(rd16(rdram_, a + 8))) * ss;
         v.st[1] = float(int16_t(rd16(rdram_, a + 10))) * ts;
@@ -1305,6 +1310,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
     const float inv_w = 1.0f / float(mat_shape_.w), inv_h = 1.0f / float(mat_shape_.h);
     Triangle tri;
     tri.material = mat_index;
+    tri.turned = v[0]->turned;
     tri.place = scene_ok_ ? Place::Scene : water ? Place::Water : far_side ? Place::Far : Place::Backdrop;
     if (far_side) far_numbers_.push_back({uint32_t(f.triangles.size()), number});
     for (int k = 0; k < 3; k++) {

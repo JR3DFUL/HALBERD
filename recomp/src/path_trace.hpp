@@ -89,6 +89,7 @@ struct Triangle {
     uint32_t v[3];
     uint32_t material;
     Place place = Place::Scene;
+    bool turned = false;  // to the camera, by the game
 };
 
 // A vertex as the game loads it: where it is in its model, and which model

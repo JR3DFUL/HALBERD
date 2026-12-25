@@ -787,16 +787,17 @@ void round_normals(const pt::Frame& f, std::vector<float>& normals) {
 }
 
 // The game's sprites (enemies, stars, flowers): cut-out pictures on a flat
-// piece turned to the camera. Seen from the sun one would be a line, so what
-// casts its shadow is the same piece turned to the sun; and it is lit as
-// what it is a picture of, from the camera's side and the sun's.
+// piece it turns to the camera. Seen from the sun one would be a line, so what
+// casts its shadow is the same piece turned to the sun; and it is lit as what
+// it is a picture of, from the camera's side and the sun's. (Pictures that stay
+// as they are, as a tree or a fence may be, have the light of where they stand.)
 struct Sprite {
     uint32_t triangle;
     float size;      // of its piece: a ray to the sun starts this far from it (its own shadow is not on it)
     float at[3][3];  // turned to the sun
 };
 void find_sprites(const pt::Frame& f, const SunAim& aim, std::vector<float>& normals, std::vector<Sprite>& sprites) {
-    constexpr float kMostSize = 600.0f, kFacing = 0.985f;
+    constexpr float kMostSize = 600.0f;
     constexpr size_t kMostTriangles = 8;
     float ahead[3] = {f.clip_from_world[3], f.clip_from_world[7], f.clip_from_world[11]};  // (w grows ahead)
     const float al = std::sqrt(ahead[0] * ahead[0] + ahead[1] * ahead[1] + ahead[2] * ahead[2]);
@@ -805,53 +806,17 @@ void find_sprites(const pt::Frame& f, const SunAim& aim, std::vector<float>& nor
     sun_turned(aim.dir, aim.turn, sun);
     const float sh = std::sqrt(sun[0] * sun[0] + sun[2] * sun[2]);
     if (!(al > 0.0f) || !(ah > 1e-3f * al) || !(sh > 1e-3f)) return;
-    // A cut-out triangle turned to the camera, all of it or about the vertical.
-    auto faces = [&](const pt::Triangle& t) {
-        if (t.material >= f.materials.size() || f.materials[t.material].texture < 0) return false;
-        if ((f.materials[t.material].flags & pt::kCutout) == 0) return false;
-        for (const uint32_t v : t.v) {
-            if (v >= f.vertices.size()) return false;
-        }
-        const float *a = f.vertices[t.v[0]].pos, *b = f.vertices[t.v[1]].pos, *c = f.vertices[t.v[2]].pos;
-        const float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}, e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-        const float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
-        const float nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), nh = std::sqrt(n[0] * n[0] + n[2] * n[2]);
-        if (!(nl > 0.0f) || !std::isfinite(nl)) return false;
-        const float across = std::fabs(n[0] * ahead[0] + n[2] * ahead[2]);
-        return std::fabs(n[0] * ahead[0] + n[1] * ahead[1] + n[2] * ahead[2]) > kFacing * nl * al ||
-               (std::fabs(n[1]) < 0.05f * nl && across > kFacing * nh * ah);
+    auto turned = [&](const pt::Triangle& t) {
+        return t.turned && t.material < f.materials.size() && f.materials[t.material].texture >= 0 && (f.materials[t.material].flags & pt::kCutout) != 0;
     };
     auto same = [&](uint32_t a, uint32_t b) {
         return std::memcmp(f.vertices[a].pos, f.vertices[b].pos, sizeof(f.vertices[a].pos)) == 0;
     };
     const uint32_t count = uint32_t(f.triangles.size());
-    // Whether a piece is one side of a solid thing (a planet's, turned to the
-    // camera just now): others of the same material go on from its corners
-    // another way.
-    auto of_a_solid = [&](uint32_t from, uint32_t to) {
-        constexpr uint32_t kAround = 256;
-        const uint32_t material = f.triangles[from].material;
-        auto goes_on = [&](uint32_t i) {
-            bool joined = false;
-            for (uint32_t k = from; k < to && !joined; k++) {
-                for (const uint32_t v : f.triangles[i].v) {
-                    for (const uint32_t o : f.triangles[k].v) joined = joined || (v < f.vertices.size() && same(v, o));
-                }
-            }
-            return joined && !faces(f.triangles[i]);
-        };
-        for (uint32_t i = to; i < count && i < to + kAround && f.triangles[i].material == material; i++) {
-            if (goes_on(i)) return true;
-        }
-        for (uint32_t i = from; i > 0 && i + kAround > from && f.triangles[i - 1].material == material; i--) {
-            if (goes_on(i - 1)) return true;
-        }
-        return false;
-    };
     for (uint32_t from = 0, to; from < count; from = to) {
         to = from + 1;
-        if (!faces(f.triangles[from])) continue;
-        while (to < count && f.triangles[to].material == f.triangles[from].material && faces(f.triangles[to])) {  // one piece
+        if (!turned(f.triangles[from])) continue;
+        while (to < count && f.triangles[to].material == f.triangles[from].material && turned(f.triangles[to])) {  // one piece
             bool joined = false;
             for (const uint32_t v : f.triangles[to].v) {
                 for (const uint32_t o : f.triangles[to - 1].v) joined = joined || same(v, o);
@@ -865,7 +830,7 @@ void find_sprites(const pt::Frame& f, const SunAim& aim, std::vector<float>& nor
         }
         const float x = (box.lo[0] + box.hi[0]) * 0.5f, z = (box.lo[2] + box.hi[2]) * 0.5f;
         const float size = std::max({box.hi[0] - box.lo[0], box.hi[1] - box.lo[1], box.hi[2] - box.lo[2]});
-        if (to - from > kMostTriangles || !(size > 0.0f) || size > kMostSize || of_a_solid(from, to)) continue;
+        if (to - from > kMostTriangles || !(size > 0.0f) || size > kMostSize) continue;
         // About the vertical, from the way to the camera to the way to the sun.
         const float c = (-ahead[0] * sun[0] - ahead[2] * sun[2]) / (ah * sh), s = (-ahead[2] * sun[0] + ahead[0] * sun[2]) / (ah * sh);
         float lit[3];

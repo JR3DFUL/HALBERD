@@ -303,12 +303,12 @@ private:
                 if (again_.empty() || draws_[again_[0]].pair == d.pair) again_.push_back(i);
             }
         }
-        // The level select's drawings are see-through things flat on the
-        // notebook: they are lit with it.
+        // What is see-through in the level select is drawn on the notebook, and
+        // lit with it (the crayon's shadow falls on it).
         uint32_t state;
         std::memcpy(&state, app_->core.RDRAM + 0xBE4F0, 4);
         for (uint32_t i = over_; state == 12 && main_ != ~0u && i < hud_; i++) {
-            if (draws_[i].kind != kGlass || !same_view(workload, draws_[i]) || !lies_on_solid(workload, draws_[i])) continue;
+            if (draws_[i].kind != kGlass || !same_view(workload, draws_[i])) continue;
             draws_[i].lit = true;
             over_ = i + 1;
         }
@@ -326,47 +326,6 @@ private:
             const float w = float(data.posTransformed[data.faceIndices[d.faces + k]].w);
             nearest = std::min(nearest, w), farthest = std::max(farthest, w);
         }
-    }
-
-    // Whether each of a draw's triangles has its middle on one of the solid scene's.
-    bool lies_on_solid(const RT64::Workload& workload, const Draw& d) const {
-        constexpr uint32_t kMost = 16;  // triangles
-        constexpr float kNear = 0.006f;
-        const RT64::DrawData& data = workload.drawData;
-        const auto corners = [&](const Draw& of, uint32_t t, float (&at)[3][3]) {  // x, y, w
-            for (uint32_t k = 0; k < 3; k++) {
-                const size_t face = size_t(of.faces) + t * 3 + k;
-                if (face >= data.faceIndices.size() || data.faceIndices[face] >= data.posTransformed.size()) return false;
-                const auto& v = data.posTransformed[data.faceIndices[face]];
-                at[k][2] = float(v.w);
-                if (!(at[k][2] > 1.0f)) return false;
-                at[k][0] = float(v.x) / at[k][2], at[k][1] = float(v.y) / at[k][2];
-            }
-            return true;
-        };
-        if (d.triangles == 0 || d.triangles > kMost) return false;
-        for (uint32_t t = 0; t < d.triangles; t++) {
-            float own[3][3], at[3][3];
-            if (!corners(d, t, own)) return false;
-            float x = 0.0f, y = 0.0f, w = 0.0f;  // of its middle
-            for (const auto& c : own) x += c[0] * c[2], y += c[1] * c[2], w += c[2];
-            x /= w, y /= w, w /= 3.0f;
-            bool on = false;
-            for (size_t s = 0; s < solid_.size() && !on; s++) {
-                const Draw& solid = draws_[solid_[s]];
-                for (uint32_t u = 0; u < solid.triangles && !on; u++) {
-                    if (!corners(solid, u, at)) continue;
-                    const float area = (at[1][0] - at[0][0]) * (at[2][1] - at[0][1]) - (at[2][0] - at[0][0]) * (at[1][1] - at[0][1]);
-                    if (std::fabs(area) < 1e-9f) continue;
-                    const float b = ((x - at[0][0]) * (at[2][1] - at[0][1]) - (y - at[0][1]) * (at[2][0] - at[0][0])) / area;
-                    const float c = ((y - at[0][1]) * (at[1][0] - at[0][0]) - (x - at[0][0]) * (at[1][1] - at[0][1])) / area;
-                    if (b < 0.0f || c < 0.0f || b + c > 1.0f) continue;
-                    on = std::fabs(1.0f / ((1.0f - b - c) / at[0][2] + b / at[1][2] + c / at[2][2]) - w) < kNear * w;
-                }
-            }
-            if (!on) return false;
-        }
-        return true;
     }
 
     // Whether a draw is seen with the main view's camera.
