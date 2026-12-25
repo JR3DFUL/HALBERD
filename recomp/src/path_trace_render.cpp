@@ -558,7 +558,7 @@ void aim_sun(Scene& s, SunAim& aim) {
         const uint32_t* m = &s.materials[size_t(s.tri_info[size_t(tri) * 4 + 3] & kTriMaterial) * 8];
         float emission;
         std::memcpy(&emission, &m[6], 4);
-        if (!(emission > 0.0f) || m[0] == ~0u) return;
+        if (!(emission > 0.0f) || m[0] == ~0u || (m[1] & pt::kGlowColors) != 0) return;
         if (m[7] != 0u) {
             for (int k = 0; k < 3; k++) glare[k] += float((m[7] >> (8 * k)) & 0xFF) / 255.0f * emission;
             return;

@@ -158,6 +158,85 @@ shine = 0.55
 bend = 0.6
 crystal = true
 
+# (2-4: the platform that rises and all else with the bright line that runs over it, eight pictures.)
+[texture.4b2a29720540e0c2]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.818d8e6ecaf995a5]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.977fb3ab27c49067]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.9fabaaaae753c9ab]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.c6659f88f1c3dbf4]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.deadca73f1c2db50]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.e3b3a520174b7677]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+[texture.f62d7f0d5b24a75c]
+name = "Purple energy (2-4)"
+light = 2.5
+color = "#9a40ff"
+
+# (Its crystals, beams and what glows round their ends, and its metals.)
+[texture.c8dfadaa5573e59a]
+name = "Yellow beam (2-4)"
+light = 2.5
+color = "#ffd040"
+
+[texture.c526077f741fa4df]
+name = "Beams' ends (2-4)"
+lamp = 0.8
+
+[texture.fc02bc849466006b]
+name = "Purple pad (2-4)"
+lamp = 1.5
+
+[texture.5ea6b9310cd27858]
+name = "Dark metal (2-4)"
+shine = 0.35
+
+[texture.16148f5b7e3db71e]
+name = "Blue metal (2-4)"
+shine = 0.35
+
+[texture.5237dcaf6869bdd4]
+name = "Pink metal (2-4)"
+shine = 0.35
+
+[texture.b7b901fac512bfae]
+name = "Orange metal (2-4)"
+shine = 0.35
+
+[texture.fb4e77ded946533a]
+name = "Green metal (2-4)"
+shine = 0.35
+
+[texture.fc2fd5bf3c2bf73c]
+name = "Yellow metal (2-4)"
+shine = 0.35
+
 # Models.
 
 [model.100cb]
@@ -187,6 +266,54 @@ light = 3.0
 [model.1004e]
 name = "Sparks of another enemy"
 effect_light = 1.5
+
+# (2-4: the platform that rises, and the blocks and platforms of its other rooms.)
+[model.6002e]
+name = "Platform that rises (2-4)"
+light = 2.2
+color = "#7828ff"
+tint = "#a058ff"
+
+[model.6003a]
+name = "Crystal block (2-4)"
+light = 1.0
+color = "#a050ff"
+tint = "#b478ff"
+
+[model.6003b]
+name = "Crystal block (2-4)"
+light = 1.0
+color = "#a050ff"
+tint = "#b478ff"
+
+[model.6003c]
+name = "Crystal block (2-4)"
+light = 1.0
+color = "#a050ff"
+tint = "#b478ff"
+
+[model.6003d]
+name = "Crystal block (2-4)"
+light = 1.0
+color = "#a050ff"
+tint = "#b478ff"
+
+[model.6003e]
+name = "Crystal block (2-4)"
+light = 1.0
+color = "#a050ff"
+tint = "#b478ff"
+
+[model.6003f]
+name = "Crystal block (2-4)"
+light = 1.0
+color = "#a050ff"
+tint = "#b478ff"
+
+[model.60040]
+name = "Purple platform (2-4)"
+effect_light = 1.5
+color = "#9a40ff"
 
 # (Miracle Matter's forms that glow, and what they throw.)
 [model.10081]
@@ -261,6 +388,13 @@ snow = true
 
 [level.5-5]
 snow = true
+
+# (Its walls' patterns light up. Not outside, its first room.)
+[level.2-4]
+color_light = 2.0
+
+[level.2-4-1]
+color_light = 0.0
 
 # (Miracle Matter's room: the colour of the bright parts of its walls. Its backdrop is found to be only blue.)
 [level.6-4]

@@ -42,10 +42,14 @@ enum MaterialFlags : uint32_t {
     kLit = 1u << 2,       // the game lights it (normals are real); else vertex colours are baked shading
     kNoShadow = 1u << 3,  // casts no shadow (translucent, decal)
     kGlow = 1u << 5,      // gives off light: never dark itself
+    kGlowColors = 1u << 4,  // what has a strong colour in its texture gives off light: `emission`
     kFog = 1u << 7,       // the game's fog is over it: `fog` by each vertex's alpha
     kCloud = 1u << 8,     // the sun goes through it and lights both its sides
     kRound = 1u << 6,     // a flat picture of a ball turned to the camera, with a ball's normals
 };
+
+// Material::emission_color of what glows in a deeper shade of its own colour.
+constexpr uint32_t kDeeper = 1;
 
 struct Material {
     int32_t texture = -1;         // index into Frame::textures, -1: untextured
@@ -57,7 +61,7 @@ struct Material {
                                   // ignores the shade. 0xAABBGGRR
     uint32_t fog = 0;             // kFog: its colour, 0xAABBGGRR
     float emission = 0.0f;        // light it gives off to what is around it, times its colour (lava, a lamp)
-    uint32_t emission_color = 0;  // that colour, 0xAABBGGRR, 0: the surface's own
+    uint32_t emission_color = 0;  // that colour, 0xAABBGGRR, 0: the surface's own; kGlow without `emission`: over the surface's own
 };
 
 struct Vertex {

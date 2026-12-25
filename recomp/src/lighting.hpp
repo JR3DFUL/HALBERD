@@ -31,6 +31,7 @@ struct Model {
     float light = 0.0f;                  // of its solid parts
     std::optional<float> effect_light;   // of its see-through ones; unset: as for others of its kind
     uint32_t color = 0;
+    uint32_t tint = 0;                   // its own colour is multiplied by, where it gives off light
 };
 
 // How it looks on the whole; 1: as HALBERD has it.
@@ -42,6 +43,7 @@ struct Look {
 struct Level {
     std::array<std::optional<float>, 6> look;  // over the general one, in Look's order
     std::optional<bool> clouds, gems, sea, snow, walls;
+    std::optional<float> color_light;          // that what has a strong colour in its textures gives off
     std::optional<std::array<float, 3>> sky_color, sun_color;
 };
 

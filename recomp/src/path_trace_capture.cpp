@@ -478,7 +478,7 @@ private:
     void update_matrices();
     void update_lights();
     void triangle(int a, int b, int c);
-    bool vivid(VtxSlot* const v[3]);
+    bool vivid(VtxSlot* const v[3], float least = 0.45f);  // (its weakest part next to its strongest)
     void update_material();
     int current_view();
     int texture_slot(int tile_index, bool bake);
@@ -503,6 +503,7 @@ private:
         bool sprites = false;  // its sprites, themselves only (the stars in space)
         bool body = false;     // it may have a picture of a ball for a body
         uint32_t color = 0;    // of its light (0: its own)
+        uint32_t tint = 0;     // over its solid parts' own (0: none)
     } object_;
     bool from_object_ = false;  // the vertices loaded are its model's
     struct GlowPart {  // parts of one thing: near each other, of one hue
@@ -510,7 +511,7 @@ private:
         float pos[3], color[3], weight, area;
     };
     std::vector<GlowPart> glow_parts_;
-    std::unordered_map<uint32_t, uint32_t> glow_materials_;
+    std::unordered_map<uint64_t, uint32_t> glow_materials_;
 
     void backdrop_triangle(const float xy[6], VtxSlot* const v[3]);
     uint32_t lit_material();
@@ -577,6 +578,7 @@ private:
     bool plain_ = false;       // has its corners' colours alone
     bool water_ = false;       // drawn as the game draws its pools: where it lies flat it is water
     bool tex_used_ = false;    // a texture is part of the colour
+    float color_light_ = 0.0f;  // the strong colours in this level's textures give off light (2-4)
     bool gems_ = false;        // this level's bright untextured rocks are gems (4-2)
     bool clouds_ = false;      // this level is made of clouds (5-2)
     bool sea_ = false;         // what is flat, blue and has no texture is water in it (3-1)
@@ -1045,6 +1047,10 @@ void Capturer::update_material() {
         mat.emission = emitter_->light;
         mat.emission_color = emitter_->color;
     }
+    else if (color_light_ > 0.0f && object_.level && mat.texture >= 0 && scene_ok_ && (geom_ & kGLighting) == 0) {
+        mat.flags |= kGlowColors;
+        mat.emission = color_light_;
+    }
     // Water gives more of its colour to what is over it than a wall of that
     // colour would: light comes up through it, too.
     if (!scene_ok_ && (water_ || (glassy_ != nullptr && glassy_->waves > 0.0f))) mat.emission = kWaterLight;
@@ -1115,10 +1121,10 @@ inline float tex_shift(float c, int sh) {
 }
 
 // Bright and of one clear colour.
-bool Capturer::vivid(VtxSlot* const v[3]) {
+bool Capturer::vivid(VtxSlot* const v[3], float least) {
     const C4 c = triangle_color(v);
     const float high = std::max({c.r, c.g, c.b}), low = std::min({c.r, c.g, c.b});
-    return high > 0.3f && low < high * 0.45f;
+    return high > 0.3f && low < high * least;
 }
 
 bool flat(VtxSlot* const v[3]) {
@@ -1146,6 +1152,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
         xy[k * 2 + 1] = cv.vp[3] - cv.vp[1] * v[k]->clip[1] / w;
     }
     const Glassy* glassy = glassy_;
+    const bool pad = color_light_ > 0.0f && tri_kind_ == 0 && object_.level && !tex_used_ && (geom_ & kGLighting) == 0 && vivid(v, 0.55f);
     bool plain = false;  // a sea without a texture: its colour is all the sky there is in it
     const bool gem = gems_ && tri_kind_ == 0 && object_.level && !tex_used_ && (geom_ & kGLighting) == 0 && vivid(v);
     if (gem) {
@@ -1213,8 +1220,9 @@ void Capturer::triangle(int ia, int ib, int ic) {
             triangle_glow(view, v, object_.solid, object_.color);
         }
     }
-    if (scene_ok_ && emitter_ != nullptr && emitter_->lamp > 0.0f && cv.perspective && object_.solid <= 0.0f) triangle_glow(view, v, emitter_->lamp, emitter_->color);
+    if ((scene_ok_ || tri_kind_ == 2) && emitter_ != nullptr && emitter_->lamp > 0.0f && cv.perspective && object_.solid <= 0.0f) triangle_glow(view, v, emitter_->lamp, emitter_->color);
     if (gem && cv.perspective) triangle_glow(view, v, 1.5f);
+    if (pad && cv.perspective) triangle_glow(view, v, color_light_ * 0.75f);
     const bool water = tri_kind_ == 2 && glassy != nullptr && glassy->waves > 0.0f && triangle_color(v).a > 0.2f;
     if ((!scene_ok_ && !backdrop_light_ && !far_side && !water) || !cv.perspective) return;
     if (faded_ && triangle_color(v).a < 0.5f) return;
@@ -1245,11 +1253,13 @@ void Capturer::triangle(int ia, int ib, int ic) {
     fn[2] = e1[0] * e2[1] - e1[1] * e2[0];
     normalize3(fn);
     uint32_t mat_index = (geom_ & kGLighting) != 0 ? lit_material() : material_;
-    if (gem || (v[0]->object && (object_.solid > 0.0f || (object_.sprites && (f.materials[mat_index].flags & kCutout) != 0)))) {
-        const auto [it, fresh] = glow_materials_.try_emplace(mat_index, uint32_t(f.materials.size()));
+    if (gem || pad || (v[0]->object && (object_.solid > 0.0f || (object_.sprites && (f.materials[mat_index].flags & kCutout) != 0)))) {
+        const auto [it, fresh] = glow_materials_.try_emplace(uint64_t(v[0]->object && object_.tint != 0 ? object_.tint : pad ? kDeeper : 0u) << 32 | mat_index, uint32_t(f.materials.size()));
         if (fresh) {
             Material m = f.materials[mat_index];
             m.flags |= kGlow;
+            if (v[0]->object && object_.tint != 0) m.emission_color = object_.tint;
+            else if (pad) m.emission_color = kDeeper;
             f.materials.push_back(m);
         }
         mat_index = it->second;
@@ -1496,7 +1506,7 @@ void Capturer::object_drawn(uint32_t model) {
     constexpr uint32_t kJob = 0x800DD710, kModelAt = 0x800DF4D0, kModelId = 0x800E02D0;  // by slot
     constexpr uint32_t kSlots = 0x70;
     constexpr uint32_t kSpace = 0x3000A;  // the planet select's
-    if (object_.body) material_valid_ = false;
+    if (object_.body || (color_light_ > 0.0f && object_.level)) material_valid_ = false;
     object_ = {};
     if (model == 0) return;
     for (uint32_t s = 0; s < kSlots; s++) {
@@ -1504,6 +1514,7 @@ void Capturer::object_drawn(uint32_t model) {
         const uint32_t job = rd32(rdram_, kJob + 4 * s), id = rd32(rdram_, kModelId + 4 * s);
         if (job == 0xFFFFFFFF) continue;
         object_.level = job == 0x24;
+        if (color_light_ > 0.0f && object_.level) material_valid_ = false;
         if (job >= 0x12 && job <= 0x1F && job != 0x17 && job != 0x19 && job != 0x1C) object_.shapes = 1.0f;  // (Kirby, helpers, what they throw, effects; not enemies, bosses, items)
         object_.body = job == 0x17 || job == 0x18 || job == 0x19 || job == 0x1C;  // (enemies, bosses, items)
         if (object_.body) material_valid_ = false;
@@ -1513,6 +1524,7 @@ void Capturer::object_drawn(uint32_t model) {
             object_.solid = it->second.light;
             object_.shapes = it->second.effect_light.value_or(object_.shapes);
             object_.color = it->second.color;
+            object_.tint = it->second.tint;
         }
         return;
     }
@@ -2133,6 +2145,7 @@ void Capturer::find_place() {
         if (l.gems) place_.gems = l.gems;
         if (l.snow) place_.snow = l.snow;
         if (l.walls) place_.walls = l.walls;
+        if (l.color_light) place_.color_light = l.color_light;
         if (l.sky_color) place_.sky_color = l.sky_color;
         if (l.sun_color) place_.sun_color = l.sun_color;
     };
@@ -2148,6 +2161,7 @@ void Capturer::finish() {
     find_place();
     join_far(state == 15, world << 8 | level);
     gems_ = place_.gems.value_or(false);
+    color_light_ = place_.color_light.value_or(0.0f);
     clouds_ = place_.clouds.value_or(false);
     sea_ = place_.sea.value_or(false);
     f.snow = place_.snow.value_or(false);

@@ -184,7 +184,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             float3 bn = normalize(bt.normal);
             bn = (dot(bn, bg) < 0.0f) ? -bn : bn;
             const float gives = asfloat(gMaterials[bt.material * 2 + 1].z);
-            if (gives > 0.0f) {  // lava, a lamp
+            if ((gives > 0.0f) && ((colourLight(bt.material) <= 0.0f) || (strongColour(surfaceAlbedo(bt).rgb) > 0.5f))) {  // lava, a lamp
                 const uint own = gMaterials[bt.material * 2 + 1].w;
                 indirect = bounced((own != 0u) ? unpackColor(own).rgb : surfaceAlbedo(bt).rgb, 1.15f) * gives;
                 bounceLight = 0.0f;
