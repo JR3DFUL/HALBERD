@@ -9,6 +9,7 @@ This page lists partial features, planned features and known issues.
 | Co-op | Little testing with more than two controllers. | [Co-op](player/co-op.md) |
 | Online | Little testing outside one computer. Players can lose the connection or see different things. No ROM hacks and no mods other than the included ones. | [Online](player/online.md) |
 | Path tracing | The speed and the stability of the light are not fully tested on real graphics cards. | [Path tracing](player/enhancements.md#path-tracing) |
+| Edge Bevel and Mesh Blend | They can have visible faults. | [Effects](player/settings.md#effects) |
 | macOS | No filter presets. Not every release has a macOS download. No reports from players yet. Intel Macs are not supported. | [Install](player/install.md) |
 | ROM hacks | Machine code in new places of the ROM does not always run. | [ROM hacks](modder/romhacks.md) |
 | RecompLauncher achievements | HALBERD supports them, but no list of achievements exists for the game. | |

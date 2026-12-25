@@ -110,8 +110,10 @@ recomp/build/halberd-recomp --renderer-test=4
 
 1. Set `kVersion` in `src/halberd.hpp`.
 2. Write the release notes in `docs/releases/v<version>.md`.
-3. Commit both and push.
-4. On GitHub, open Actions > release > Run workflow, and enter the tag, for example `v0.3.0`.
+3. Update the docs for what changed: `README.md`, `docs/player`, `docs/modder` and `docs/status.md`.
+4. Commit all of it to `main` and push.
+5. On GitHub, open Actions > release > Run workflow, and enter the tag, for example `v0.3.0`.
+6. Run `tools/coverage/coverage.py all` on the released Linux download, and update `COVERAGE.md`.
 
 GitHub builds the Windows, Linux and macOS downloads and publishes the release. If it has no Mac
 free, choose macOS "without" to publish without that download. To add it later, run the workflow from
