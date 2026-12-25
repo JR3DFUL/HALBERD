@@ -3,7 +3,7 @@
 //
 // halberd-recomp: depth of field of see-through things: the picture before them
 // and, in the alpha, how far out of focus it is itself (EffectFocusPS's, half
-// as large): as far as it is, it is blurred again together with what is over it.
+// as large).
 
 #include "EffectCommon.hlsli"
 

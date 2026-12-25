@@ -1,33 +1,46 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: depth of field of see-through things: the blur of what they
-// changed (EffectGlassPS), over their outline too.
+// halberd-recomp: depth of field of see-through things: the blur of both parts
+// of EffectGlassPS, as far as they are out of focus, over their outline too.
+// The picture with them only of what is out of focus behind them as well:
+// what is sharp there does not spread.
 
 #include "EffectCommon.hlsli"
 
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
-    const float2 texel = 1.0f / gPass.size.xy;
+    const float2 size = float2(gPass.size.x * 0.5f, gPass.size.y);  // of either part
+    const bool whole = pos.x >= size.x;
+    const float2 here = float2(pos.x - (whole ? size.x : 0.0f), pos.y), texel = 1.0f / gPass.size.xy;
+    const float shift = whole ? size.x : 0.0f;
+    const float2 last = size - 0.5f;
     const float4 centre = gFirst.Load(int3(int2(pos.xy), 0));
     const float most = gEffect.focus.y * 0.5f;  // (of these, half as large, pixels)
-    const float turn = grain(pos.xy) * 6.2831853f;
+    const float turn = grain(here) * 6.2831853f;
     // How far what reaches here is out of focus.
-    float own = centre.a * most;
+    float own = gFirst.Load(int3(int2(here), 0)).a * most;
     [loop]
     for (int k = 0; k < 12; k++) {
         const float r = sqrt((float(k) + 0.5f) / 12.0f) * most, a = turn + float(k) * 2.3999632f;
-        const float reach = gFirst.SampleLevel(gLinear, (pos.xy + float2(cos(a), sin(a)) * r) * texel, 0.0f).a * most;
+        const float reach = gFirst.SampleLevel(gLinear, clamp(here + float2(cos(a), sin(a)) * r, 0.5f, last) * texel, 0.0f).a * most;
         own = (reach >= r) ? max(own, reach) : own;
     }
+    const float out_of_focus = own / max(most, 1e-3f);
     if (own < 0.25f) {
-        return centre;
+        return float4(centre.rgb, whole ? centre.a : out_of_focus);
     }
-    float3 sum = centre.rgb;
+    const float mine = whole ? centre.a + 1e-3f : 1.0f;
+    float3 sum = centre.rgb * mine;
+    float weight = mine;
     const int count = int(clamp(own * own * 3.0f, 12.0f, 40.0f));
     [loop]
     for (int i = 0; i < count; i++) {
         const float r = sqrt((float(i) + 0.5f) / float(count)) * own, a = turn + float(i) * 2.3999632f;
-        sum += gFirst.SampleLevel(gLinear, (pos.xy + float2(cos(a), sin(a)) * r) * texel, 0.0f).rgb;
+        const float2 at = clamp(here + float2(cos(a), sin(a)) * r, 0.5f, last) + float2(shift, 0.0f);
+        const float4 v = gFirst.SampleLevel(gLinear, at * texel, 0.0f);
+        const float w = whole ? v.a + 1e-3f : 1.0f;
+        sum += v.rgb * w;
+        weight += w;
     }
-    return float4(sum / float(count + 1), own / most);
+    return float4(sum / weight, whole ? centre.a : out_of_focus);
 }

@@ -508,6 +508,7 @@ public:
     void draw_behind(Image& to, const std::vector<halberd::pt::Shining>& list) {
         if (list.empty()) return;
         begin(kBehind, &to, nullptr, nullptr, {}, false);
+        p_.list->setScissors(plume::RenderRect(0, 0, int32_t(p_.rect[2] - p_.rect[0]) / 2, int32_t(to.height)));  // (EffectGlassPS's left part)
         half_triangles(list);
     }
 
@@ -835,7 +836,7 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
         if (!blurred) continue;
         std::vector<halberd::pt::Shining> shapes;
         for (const halberd::tap::Triangles& t : g.triangles) shapes.push_back({t.first, t.count, -1.0f});
-        for (Image& half : s.glass) size_image(s, half, width / 2, height / 2, kColour);
+        for (Image& both : s.glass) size_image(s, both, std::max(width / 2, 1u) * 2, height / 2, kColour);  // (side by side)
         paint.draw(kGlass, &s.glass[0], &s.under, nullptr, {}, true);
         paint.draw_behind(s.glass[0], shapes);
         paint.draw_behind(s.focus, shapes);  // (for what comes over it, and the halos)
@@ -847,7 +848,7 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
         size_image(s, s.glow, width / 2, height / 2, kColour);
         paint.draw_shining(s.glow, frame != nullptr ? &frame->shining : nullptr);
         // What has a halo is left out of it as blurred as the picture has it there.
-        const bool blurred = field && std::any_of(frame->shining.begin(), frame->shining.end(), [](const halberd::pt::Shining& t) { return t.strength < 0.0f; });
+        const bool blurred = field && frame != nullptr && std::any_of(frame->shining.begin(), frame->shining.end(), [](const halberd::pt::Shining& t) { return t.strength < 0.0f; });
         if (blurred) {
             size_image(s, s.halo, width / 2, height / 2, kColour);
             size_image(s, s.halo_blur, width / 2, height / 2, kColour);
