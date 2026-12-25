@@ -1,19 +1,21 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: edge bevel. Where two flat faces meet in a sharp outward
-// corner, the way they face goes from one to the other over a little distance,
-// as if the corner was rounded off, and catches the light: how much brighter
-// the picture is there, and its shine. EffectBevelLayPS smooths that and puts
-// it on. From the depth alone: the faces around a pixel are planes in it, and
-// where two of them cross is known exactly. Corners that are not sharp stay
-// (round things are made of them), and so do outlines, where what is behind is
-// no neighbour.
+// halberd-recomp: edge bevel. Where two flat faces meet in an outward corner,
+// the corner is rounded off: in a band to either side of it the picture of one
+// face goes over into what is as far around the corner on the other. At the
+// corner itself it is half of each, seen from either face, so no edge is left;
+// and as the way it faces turns there, it catches the light. From the depth
+// alone: the faces around a pixel are planes in it, and where two of them cross
+// is known exactly. Corners that are nearly flat stay (round things are made of
+// them), and so do outlines, where what is behind is no neighbour.
+// The picture there, and how near the corner it is (EffectBevelLayPS puts it on).
 
 #include "EffectCommon.hlsli"
 
-// The cosine of the turn from which on a corner counts, and is one in full (50, 70 degrees).
-static const float kBlunt = 0.64f, kSharp = 0.34f;
+// The cosine of the turn from which on a corner counts, and is one in full (32, 43 degrees).
+static const float kBlunt = 0.85f, kSharp = 0.73f;
+static const float kWidest = 4.0f;  // how much wider a band can be than set
 
 // How the depth goes on to one side of the pixel, along its own surface:
 // depth is linear across a flat one. `bent`: how far from a line that is.
@@ -23,6 +25,10 @@ float slope(int2 c, int2 d, float centre, inout float bent) {
     const float by = (a < b) ? centre - a1 : b1 - centre;
     bent = max(bent, min(a, b) / (abs(by) + 2e-7f));
     return by;
+}
+
+float4 mul4(float4 m[4], float4 v) {
+    return m[0] * v.x + m[1] * v.y + m[2] * v.z + m[3] * v.w;
 }
 
 float3 worldAt(float2 at, float depth) {
@@ -40,6 +46,48 @@ float3 facing(int2 c, float depth, float3 eye, out float3 p, out float size, out
     size = min(length(across), length(down));
     const float3 n = normalize(cross(across, down));
     return (dot(n, eye - p) < 0.0f) ? -n : n;
+}
+
+// The picture (gFirst) between its pixels.
+float3 pictureAt(float2 at) {
+    const float2 b = at - 0.5f;
+    const int2 c = int2(floor(b));
+    const float2 f = b - float2(c);
+    const int2 low = int2(gEffect.rect.xy), high = int2(gEffect.rect.zw) - 1;
+    const float3 v00 = gFirst.Load(int3(clamp(c, low, high), 0)).rgb, v10 = gFirst.Load(int3(clamp(c + int2(1, 0), low, high), 0)).rgb;
+    const float3 v01 = gFirst.Load(int3(clamp(c + int2(0, 1), low, high), 0)).rgb, v11 = gFirst.Load(int3(clamp(c + int2(1, 1), low, high), 0)).rgb;
+    return lerp(lerp(v00, v10, f.x), lerp(v01, v11, f.x), f.y);
+}
+
+float2 onScreen(float3 place, out bool before) {
+    const float4 h = mul4(gEffect.clipFromWorld, float4(place, 1.0f));
+    before = h.w > 1e-3f;
+    return float2(gEffect.fromClip[0].x + gEffect.fromClip[0].y * h.x / max(h.w, 1e-3f), gEffect.fromClip[0].z + gEffect.fromClip[0].w * h.y / max(h.w, 1e-3f));
+}
+
+// The band along a face, `way` from the corner: at least this many pixels wide
+// however flat the face is seen, or there is no room for one picture to go
+// over into the other.
+float band(float3 corner, float3 way, float reach) {
+    bool a, b;
+    const float across = distance(onScreen(corner, a), onScreen(corner + way * reach, b));
+    return (a && b) ? reach * clamp(5.0f / max(across, 0.1f), 1.0f, kWidest) : reach;
+}
+
+// What is seen at a place in the world, if that is what is seen there.
+bool seenAt(float3 place, float slack, out float3 color) {
+    bool before;
+    const float2 at = onScreen(place, before);
+    color = 0.0f;
+    if (!before || any(at < gEffect.rect.xy + 0.5f) || any(at > gEffect.rect.zw - 0.5f)) {
+        return false;
+    }
+    const float d = depthAt(int2(at));
+    if (d >= 1.0f || distance(worldAt(float2(int2(at)) + 0.5f, d), place) > slack) {
+        return false;
+    }
+    color = pictureAt(at);
+    return true;
 }
 
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
@@ -86,11 +134,11 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
             continue;
         }
         // A sharp outward corner: each lies behind the other's plane; and near.
-        if (turn > kBlunt || dot(v, n) > slack || dot(v, m) < -slack || dot(v, v) > reach * reach * 9.0f) {
+        if (turn > kBlunt || dot(v, n) > slack || dot(v, m) < -slack || dot(v, v) > reach * reach * 36.0f) {
             continue;
         }
         const float off = max(dot(v, m), 0.0f) / sqrt(max(1.0f - turn * turn, 1e-3f));
-        if (off > reach) {
+        if (off > reach * kWidest) {
             continue;
         }
         const int k = (seen[0] == 0.0f || dot(facing_of[0], m) > 0.95f) ? 0 : (seen[1] == 0.0f || dot(facing_of[1], m) > 0.95f) ? 1 : 2;
@@ -109,26 +157,56 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     // The light: from above, from the viewer's side and a little from the left.
     const float3 view = normalize(eye - p);
     const float3 right = normalize(cross(float3(0.0f, 1.0f, 0.0f), view) + float3(1e-4f, 0.0f, 0.0f));
-    const float3 light = normalize(float3(0.0f, 0.85f, 0.0f) + view * 0.5f - right * 0.35f);
-    const float3 half_way = normalize(light + view);
-    // Around the corner the surface turns evenly, half way at the corner
-    // itself, where the other face's half takes over. What it gets there is the
-    // same from either side.
-    float gain = 0.0f, shine = 0.0f;
+    const float3 half_way = normalize(normalize(float3(0.0f, 0.85f, 0.0f) + view * 0.5f - right * 0.35f) + view);
+    const float3 own = gFirst.Load(int3(c, 0)).rgb;
+    const float strength = min(gPass.more.x, 1.0f) * smoothstep(1.0f, 3.0f, pixels);
+    float3 picture = own;
+    float shine = 0.0f, most = 0.0f, lost = 0.0f;
     [unroll]
     for (int k = 0; k < 2; k++) {
         if (seen[k] <= 0.0f) {
             continue;
         }
-        const float near = saturate(1.0f - far_from[k] / reach);
-        const float round_off = near * near * (3.0f - 2.0f * near);  // (no edge of its own where it begins)
-        const float sharp = smoothstep(kBlunt, kSharp, dot(n, facing_of[k])) * saturate(seen[k] * 0.5f) * saturate(own_seen * 0.25f);
-        const float3 middle = normalize(n + facing_of[k]);
-        const float3 rounded = normalize(lerp(n, middle, round_off));
-        const float caught = saturate(dot(middle, light) * 0.6f + 0.4f);
-        gain = max(gain, round_off * sharp * (0.12f + 0.3f * caught));
-        shine = max(shine, pow(saturate(dot(rounded, half_way)), 12.0f) * round_off * sharp);
+        const float3 m = facing_of[k];
+        // Along this face to the corner, and as far again along the other.
+        const float3 edge = normalize(cross(n, m));
+        float3 to = cross(edge, n), on = cross(edge, m);
+        to = (dot(to, m) < 0.0f) ? -to : to;
+        on = (dot(on, n) > 0.0f) ? -on : on;
+        const float3 corner = p + to * far_from[k];
+        const float mine = band(corner, -to, reach), others = band(corner, on, reach);
+        const float near = saturate(1.0f - far_from[k] / mine);
+        if (near <= 0.0f) {
+            continue;
+        }
+        float3 its = own;
+        bool there = false;
+        [unroll]
+        for (int part = 0; part < 4 && !there; part++) {
+            // (Less far where that is not seen: a thin face, the other end of it.)
+            const float far = max((1.0f - near) * others * (1.0f - 0.3f * float(part)), size * 1.2f);
+            float3 found;
+            if (seenAt(corner + on * far, max(size * 3.0f, others * 0.06f), found)) {
+                its = found;
+                there = true;
+            }
+        }
+        if (!there) {
+            lost = max(lost, near);
+            continue;
+        }
+        most = max(most, near);
+        const float sharp = smoothstep(kBlunt, kSharp, dot(n, m)) * strength;
+        const float share = 0.5f * near * near * sharp;
+        picture = lerp(picture, its, share);
+        // It faces halfway between the two at the corner.
+        const float3 rounded = normalize(n * (1.0f - share) + m * share);
+        const float usual = lerp(pow(saturate(dot(n, half_way)), 20.0f), pow(saturate(dot(m, half_way)), 20.0f), share);
+        shine = max(shine, (pow(saturate(dot(rounded, half_way)), 20.0f) - usual) * smoothstep(0.75f, 0.5f, dot(n, m)));
     }
-    const float strength = gPass.more.x * smoothstep(1.0f, 3.0f, pixels);
-    return float4(gain * strength, shine * strength, 1.0f, 1.0f);
+    if (lost > most) {
+        return as_it_is;  // (what the pixels around it have, then)
+    }
+    picture += (1.0f - saturate(picture)) * (picture * 0.5f + 0.06f) * max(shine, 0.0f) * min(gPass.more.x, 1.5f);
+    return float4(picture, most);
 }

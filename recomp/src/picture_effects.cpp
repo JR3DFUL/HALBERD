@@ -738,7 +738,7 @@ void halberd::effects::scene_drawn(const tap::Picture& p) {
         c.more[0] = a.bevel * 1.5f;
         c.more[1] = float(std::clamp(halberd::settings().edge_bevel_width, 1, 100)) * 0.16f;  // in the world (Kirby is about 30 wide)
         size_image(s, s.bevel, s.copy.width, s.copy.height, kColour);
-        paint.draw(kBevel, &s.bevel, nullptr, nullptr, c);
+        paint.draw(kBevel, &s.bevel, &s.copy, nullptr, c);
         paint.draw(kBevelLay, nullptr, &s.bevel, &s.copy, c);
         mark(s, p, "edge bevel");
     }
