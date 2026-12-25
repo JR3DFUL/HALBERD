@@ -663,6 +663,7 @@ void Capturer::reset_frame() {
     f.see_through.clear();
     f.backdrop.clear();
     f.floors.clear();
+    f.pools.clear();
     level_solid_ = level_glass_ = 0;
     f.far_side.clear();
     far_numbers_.clear();
@@ -1197,11 +1198,13 @@ void Capturer::triangle(int ia, int ib, int ic) {
             m.push_back({number, 1, 1.0f});
         }
     }
-    if (scene_ok_ && cv.perspective && valid && !away) {
+    const bool holes = (om_l_ & kAcMask) == kAcThreshold || (om_l_ & kCvgXAlpha) != 0;
+    const bool far_side = far_ && behind && object_.level && !holes;
+    if ((scene_ok_ || far_side) && cv.perspective && valid && !away) {
         const float part = float(1 + material_ % 2039) * (v[0]->object && object_.figure && (geom_ & kGLighting) != 0 ? -1.0f : 1.0f);
         std::vector<Shining>& m = frame_->parts;
         const uint32_t thing = v[0]->object && object_.figure ? object_.slot : 0;
-        const uint32_t piece = thing << 16 | (frame_->loads[v[0]->load].matrix % 2039);
+        const uint32_t piece = (far_side ? 1u << 31 : 0u) | thing << 16 | (frame_->loads[v[0]->load].matrix % 2039);
         if (!m.empty() && m.back().first + m.back().count == number && m.back().strength == part && m.back().color == piece) m.back().count++;
         else m.push_back({number, 1, part, piece});
     }
@@ -1218,14 +1221,15 @@ void Capturer::triangle(int ia, int ib, int ic) {
     }
     if (object_.level && cv.perspective && valid && see_through_) {
         level_glass_++;
-        std::vector<Shining>& m = frame_->floors;
-        if (!m.empty() && m.back().first + m.back().count == number) m.back().count++;
-        else m.push_back({number, 1, 1.0f});
+        const auto add = [&](std::vector<Shining>& m) {
+            if (!m.empty() && m.back().first + m.back().count == number) m.back().count++;
+            else m.push_back({number, 1, 1.0f});
+        };
+        add(frame_->floors);
+        if (flat(v)) add(frame_->pools);
     } else if (object_.level && cv.perspective && valid && scene_ok_) {
         level_solid_++;
     }
-    const bool holes = (om_l_ & kAcMask) == kAcThreshold || (om_l_ & kCvgXAlpha) != 0;
-    const bool far_side = far_ && behind && object_.level && !holes;
     if (behind && cv.perspective && !holes) {
         std::vector<Shining>& m = frame_->far_side;
         const float lit = backdrop_light_ ? 1.0f : 0.0f;

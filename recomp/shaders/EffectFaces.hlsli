@@ -64,21 +64,100 @@ float depthOf(float3 plane, int2 c) {
 }
 
 // Whether two pixels are of one surface. The bevel goes by face; a limb is
-// one surface whatever it is painted with.
+// one surface whatever it is painted with, and a round one all around.
 bool sameSurface(Face a, Face b, bool bevel) {
     if (a.part == 0.0f || b.part == 0.0f || a.piece != b.piece) {
         return false;
     }
+    if (!bevel && a.part < 0.0f && b.part < 0.0f) {
+        return true;
+    }
     return (a.piece >= 4096.0f || a.part == b.part) && dot(a.n, b.n) > (bevel ? 0.96f : 0.4f);
 }
 
-// A line between two faces, as found at half the size (EffectSeamPS): xy: how far
-// the pixel before it is from the middle of the four; z: the one past it is to
-// the right (1) or below (2), 0: no line; w: how much of a line it is.
-int2 middle(int2 cell) {
-    return cell * 2;
+// What the passes for the edges are told (PassCB).
+#define gBevelReach gPass.more.x     // how wide to either side, in the world; 0: off
+#define gBlendReach gPass.more.y
+#define gStep int(gPass.more.z)      // EffectNearestPS: how many cells off it looks
+#define gBevelAmount gPass.more.w
+#define gBlendAmount gPass.screen.y
+#define gRange gPass.screen.x        // as far as a line is looked for, in pixels
+
+static const int kCell = 4;          // the lines are looked for in cells of so many pixels
+static const int kFarthest = 508;    // pixels
+
+// A line between two faces, as found in a cell (EffectSeamPS): packed, 0 is
+// none. Four to a cell (EffectNearestPS).
+struct Line {
+    int2 way;     // from the first pixel of the cell to the one before it
+    int side;     // the one past it is to the right (1) or below (2)
+    bool second;  // the face it was kept for is past it, not before it
+    bool blend;   // the mesh blend's, not the bevel's
+    float much;   // how much of a line it is
+};
+
+// (Bits, in a number that is never too small or none at all.)
+float packLine(Line l) {
+    const uint2 way = uint2(l.way + 512);
+    return asfloat(0x40000000u | (l.blend ? 1u << 26 : 0u) | way.x << 16 | way.y << 6 | uint(l.side - 1) << 5 | (l.second ? 16u : 0u) | uint(round(saturate(l.much) * 15.0f)));
 }
 
-int2 past(float side) {
-    return (side < 1.5f) ? int2(1, 0) : int2(0, 1);
+Line unpackLine(float v) {
+    const uint i = asuint(v);
+    Line l;
+    l.way = int2(i >> 16 & 1023u, i >> 6 & 1023u) - 512;
+    l.side = 1 + int(i >> 5 & 1u);
+    l.second = (i & 16u) != 0u;
+    l.blend = (i & 1u << 26) != 0u;
+    l.much = float(i & 15u) / 15.0f;
+    return l;
+}
+
+int2 past(int side) {
+    return (side == 1) ? int2(1, 0) : int2(0, 1);
+}
+
+// A line as it is seen from a pixel: where the two planes cross.
+struct Crossing {
+    Face a, b;      // the faces before and past it, from here
+    float much;
+    float2 at;      // the nearest pixel of that
+    int2 past;      // and the one past it, of the other face
+    float3 across;  // x, y, 1 in the picture -> how far from it
+    float2 u;       // the way to it
+    float far;      // how far it is, in pixels
+    float full, mine, its;  // how wide it would be straight on, and is to either side
+    float ending;   // less where it is past the line's end
+};
+
+Crossing crossingOf(Texture2D<float4> parts, Line l, int2 cell, int2 c, float reach, float least) {
+    const int2 one = cell * kCell + l.way, two = one + past(l.side), before = l.second ? one : two;
+    Crossing x;
+    x.past = l.second ? two : one;
+    x.much = l.much;
+    const Face b = faceAt(parts, x.past);
+    x.b = b;
+    x.a = faceAt(parts, before);
+    x.at = float2(before) + 0.5f;
+    x.across = planeOf(x.a, before) - planeOf(b, x.past);
+    x.across /= max(length(x.across.xy), 1e-12f);
+    x.u = (dot(x.across.xy, float2(x.past - before)) < 0.0f) ? -x.across.xy : x.across.xy;
+    // Straight to it; or to its end, where it has one before that (it was found
+    // somewhere in a cell: only what is more than that along it counts).
+    const float2 to = float2(before - c);
+    const float along = max(abs(dot(to, float2(-x.u.y, x.u.x))) - float(kCell) * 0.7f, 0.0f), straight = abs(depthOf(x.across, c));
+    x.far = length(float2(straight, along));
+    x.ending = lerp(1.0f, smoothstep(0.2f, 0.95f, straight / max(x.far, 1e-3f)), saturate(along / 3.0f));
+    // As wide as it is in the world; less on a face seen from the side.
+    const float3 p = worldAt(x.at, x.a.z), edge = normalize(cross(x.a.n, b.n) + 1e-6f);
+    const float full = x.full = reach / max(distance(worldAt(x.at + float2(1.0f, 0.0f), x.a.z), p), 1e-6f);
+    const float2 from = onScreen(p);
+    x.mine = full * clamp(abs(dot(onScreen(p + cross(edge, x.a.n) * reach) - from, x.u)) / full, least, 1.0f);
+    x.its = full * clamp(abs(dot(onScreen(p + cross(edge, b.n) * reach) - from, x.u)) / full, least, 1.0f);
+    return x;
+}
+
+// (An arm is small: less wide there.)
+float reachOf(Face own, float reach) {
+    return (own.piece >= 4096.0f) ? reach * 0.45f : reach;
 }

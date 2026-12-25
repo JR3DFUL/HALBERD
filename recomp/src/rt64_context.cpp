@@ -599,6 +599,7 @@ public:
         if (halberd::pt::enabled() || (set.effects && (set.bloom.on || set.depth_of_field.on)) || (set.experimental && (set.edge_bevel.on || set.mesh_blend.on))) {  // (what glows, what is see-through, what is round)
             halberd::pt::capture(rdram_, start, task->t.ucode_data & 0x3FFFFFF, app_->state->workloadId + 1);  // (path_trace_capture.cpp)
         }
+        halberd::smooth_sand_apply(rdram_, drawn, task->t.ucode_data & 0x3FFFFFF, bodies_undo_);  // (after it: it tells sand from water)
         const uint32_t guarded = halberd::interp_guard(rdram_, start, dl);  // (interp_guard.cpp)
         halberd::texture_upscale_gfx(app_.get());                        // (texture_upscale.cpp)
         // Above the original refresh rate RT64 also matches each frame's

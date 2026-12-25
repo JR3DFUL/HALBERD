@@ -493,6 +493,9 @@ halo = 3.0
 
 # Levels.
 
+[level.2-3]
+sea = true
+
 [level.3-1]
 sea = true
 

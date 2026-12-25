@@ -19,9 +19,16 @@
 // Path tracing lights what is solid. The body of the cactus enemy is a disc of
 // one colour that the game draws last, as if it were see-through: it is drawn
 // as the bodies of other enemies are, a cut-out picture (solid_bodies_apply).
+//
+// The sand of 2-3 is see-through, and besides leaves out pixels at random
+// (G_AC_DITHER), the more the clearer it is. At the N64's resolution that is
+// falling sand, at a higher one it is noise: there it is only see-through, as
+// much as it was on the whole (smooth_sand_apply).
 
+#include <algorithm>
 #include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "halberd.hpp"
@@ -172,10 +179,73 @@ void halberd::texture_filter_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_d
 }
 
 void halberd::texture_filter_restore(uint8_t* rdram, const std::vector<FilterUndo>& undo) {
-    for (const FilterUndo& u : undo) {
+    // (The last first: one word may have been set twice.)
+    for (auto u = undo.rbegin(); u != undo.rend(); ++u) {
         // (The game goes on meanwhile: it may have loaded something else there.)
-        if (rd32(rdram, u.address) == u.ours) wr32(rdram, u.address, u.word);
+        if (rd32(rdram, u->address) == u->ours) wr32(rdram, u->address, u->word);
     }
+}
+
+void halberd::smooth_sand_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, std::vector<FilterUndo>& undo) {
+    constexpr uint32_t kCompare = 3, kDither = 3, kForceBlend = 0x4000;  // othermode L
+    constexpr uint32_t kSetImage = 0xFD, kLoadBlock = 0xF3, kSetTile = 0xF5, kVertices = 0x01;
+    if (settings().resolution == ResolutionMode::Original) return;
+    uint32_t mode = 0, compare_at = 0, seg[16] = {}, image = 0, texels = 0, corners[64] = {};
+    bool intensity = false;  // the texture's alpha is its brightness (else all there)
+    const auto resolve = [&](uint32_t a) { return (seg[(a >> 24) & 0xF] + (a & 0x00FFFFFF)) & 0x00FFFFFF; };
+    std::unordered_map<uint32_t, float> clear;  // by texture: how much fainter leaving out its pixels made it
+    std::unordered_set<uint32_t> done;          // corners
+    const auto put = [&](uint32_t at, uint32_t ours) {
+        undo.push_back({at, rd32(rdram, at), ours});
+        wr32(rdram, at, ours);
+    };
+    // Shown by chance of its alpha and blended by it as well, it is seen by its square.
+    const auto fainter = [&] {
+        if (!intensity || texels == 0) return 1.0f;
+        const auto [it, fresh] = clear.try_emplace(image, 1.0f);
+        if (fresh) {
+            float sum = 0.0f, squares = 0.0f;
+            for (uint32_t k = 0; k < texels; k++) {
+                const float a = float(rd32(rdram, image + k / 2) >> (28 - 4 * (k & 7)) & 0xF) / 15.0f;
+                sum += a, squares += a * a;
+            }
+            if (sum > 0.0f) it->second = squares / sum;
+        }
+        return it->second;
+    };
+    walk(rdram, dl, ucode_data, [&](uint32_t here, uint8_t op, uint32_t w0, uint32_t w1, bool s2dex) {
+        if (op == kOpMoveWord) {
+            if (((w0 >> 16) & 0xFF) == 0x06) seg[((w0 & 0xFFFF) >> 2) & 0xF] = w1 & 0x00FFFFFF;
+        } else if (op == kSetImage) {
+            image = resolve(w1);
+        } else if (op == kLoadBlock) {
+            texels = std::min((((w1 >> 12) & 0xFFF) + 1) * 4, 8192u);  // (16-bit units, of four each)
+        } else if (op == kSetTile) {
+            if (((w1 >> 24) & 7) == 0) intensity = ((w0 >> 19) & 0x1F) == (4 << 2);  // I4
+        } else if (op == kVertices && !s2dex) {
+            const uint32_t count = (w0 >> 12) & 0xFF, end = (w0 & 0xFF) >> 1;
+            for (uint32_t k = 0; k < count && end <= 64 && count <= end; k++) corners[end - count + k] = resolve(w1) + 16 * k + 12;
+        } else if (op == kOpRdpSetOtherMode) {
+            mode = w1, compare_at = here + 4;
+        } else if (op == kOpSetOtherModeL) {
+            const uint32_t len = (w0 & 0xFF) + 1, shift = 32 - ((w0 >> 8) & 0xFF) - len;
+            const uint32_t mask = static_cast<uint32_t>(((uint64_t{1} << len) - 1) << shift);
+            mode = (mode & ~mask) | (w1 & mask);
+            if ((mask & kCompare) == kCompare) compare_at = here + 4;
+        } else if (compare_at != 0 && (mode & kCompare) == kDither && (mode & kForceBlend) != 0 && draws_triangles(op, s2dex)) {
+            if (const uint32_t word = rd32(rdram, compare_at); (word & kCompare) == kDither) put(compare_at, word & ~kCompare);
+            for (int t = op == kOpTri1 ? 0 : 1; t >= 0; t--) {
+                const uint32_t w = op == kOpTri1 || t == 1 ? w0 : w1;
+                for (int k = 16; k >= 0; k -= 8) {
+                    const uint32_t at = corners[((w >> k) & 0xFF) / 2 & 63];
+                    if (at == 0 || !done.insert(at).second) continue;
+                    const uint32_t word = rd32(rdram, at);
+                    const float a = float(word & 0xFF);
+                    put(at, (word & ~0xFFu) | uint32_t(a * a / 255.0f * fainter() + 0.5f));
+                }
+            }
+        }
+    });
 }
 
 void halberd::solid_bodies_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, std::vector<FilterUndo>& undo) {
@@ -183,6 +253,17 @@ void halberd::solid_bodies_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_dat
     constexpr uint32_t kSeeThrough = 0x005049D8, kCutout = 0x00553078;  // render modes: (AA_ZB_XLU_SURF, AA_ZB_TEX_EDGE)
     constexpr uint32_t kJob = 0x800DD710, kModelAt = 0x800DF4D0, kSlots = 0x70;  // by slot
     uint32_t mode_at = 0, prim = 0, combine[2] = {}, model = 0;
+    // By the command that sets a mode: whether bodies alone are drawn with it.
+    // (In 2-3's cave a fish's body, the water and the falling sand have one.)
+    std::unordered_map<uint32_t, bool> modes;
+    const auto is_body = [&] {
+        if ((rd32(rdram, mode_at) & ~7u) != kSeeThrough || (prim & 0xFF) != 0xFF || combine[0] != kBodyCombine[0] || combine[1] != kBodyCombine[1]) return false;
+        for (uint32_t s = 0; s < kSlots; s++) {
+            const uint32_t job = rd32(rdram, kJob + 4 * s);
+            if ((rd32(rdram, kModelAt + 4 * s) & 0x00FFFFFF) == model && job >= 0x17 && job <= 0x19) return true;  // (enemies, bosses)
+        }
+        return false;
+    };
     walk(rdram, dl, ucode_data, [&](uint32_t here, uint8_t op, uint32_t w0, uint32_t w1, bool s2dex) {
         if (op == kOpMoveWord && (w0 & 0x00FFFFFF) == 0x060010) {
             model = w1 & 0x00FFFFFF;  // (an object's model is its segment 4)
@@ -194,15 +275,14 @@ void halberd::solid_bodies_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_dat
         } else if (op == 0xFC) {
             combine[0] = w0, combine[1] = w1;
         } else if (draws_triangles(op, s2dex) && mode_at != 0) {
-            const uint32_t word = rd32(rdram, mode_at);
-            if ((word & ~7u) != kSeeThrough || (prim & 0xFF) != 0xFF || combine[0] != kBodyCombine[0] || combine[1] != kBodyCombine[1]) return;
-            for (uint32_t s = 0; s < kSlots; s++) {
-                const uint32_t job = rd32(rdram, kJob + 4 * s);
-                if ((rd32(rdram, kModelAt + 4 * s) & 0x00FFFFFF) != model || job < 0x17 || job > 0x19) continue;  // (enemies, bosses)
-                undo.push_back({mode_at, word, kCutout | (word & 7)});
-                wr32(rdram, mode_at, kCutout | (word & 7));
-                break;
-            }
+            bool& bodies = modes.try_emplace(mode_at, true).first->second;
+            if (bodies) bodies = is_body();
         }
     });
+    for (const auto& [at, bodies] : modes) {
+        const uint32_t word = rd32(rdram, at);
+        if (!bodies) continue;
+        undo.push_back({at, word, kCutout | (word & 7)});
+        wr32(rdram, at, kCutout | (word & 7));
+    }
 }

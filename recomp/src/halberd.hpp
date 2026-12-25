@@ -170,6 +170,8 @@ namespace halberd {
     void texture_filter_restore(uint8_t* rdram, const std::vector<FilterUndo>& undo);
     // Path tracing: enemies' see-through bodies as solid cut-outs (put back the same way).
     void solid_bodies_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, std::vector<FilterUndo>& undo);
+    // Above the N64's resolution: 2-3's sand see-through, without the noise (added to `undo`).
+    void smooth_sand_apply(uint8_t* rdram, uint32_t dl, uint32_t ucode_data, std::vector<FilterUndo>& undo);
 
     // ------------------------------------------------------------ cheats.cpp
     struct CheatInfo {

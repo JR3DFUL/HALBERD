@@ -15,7 +15,7 @@ struct EffectCB {
     float4 occlusion;           // reach in the world, strength; -, -
     float4 focus;               // depth of field: how far off is sharp, blur in pixels, how far before and behind it is sharp too (part of the way), as far as here it is sharp
     float4 bloom;               // how much light a flame has to add, strength; motion blur: strength, most pixels
-    float4 sky;                 // past the picture, for reflections
+    float4 sky;                 // past the picture, for reflections; how much of a sky there is
 };
 struct PassCB {
     float4 size;    // of what is read: width, height; of what is drawn: width, height

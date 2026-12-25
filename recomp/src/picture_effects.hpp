@@ -20,7 +20,10 @@ bool wanted();  // any is on
 void scene_drawn(const tap::Picture& picture);
 void all_drawn(const tap::Picture& picture);
 bool in_focus(const tap::Picture& picture, float distance, float nearest, float farthest);
-bool is_floor(const tap::Picture& picture, uint32_t first, uint32_t count);  // triangles
+// Some of a frame's triangles (RT64's number of it): what a level is made of
+// though one sees through it, its water; the latter alone.
+bool is_floor(uint64_t workload, uint32_t first, uint32_t count);
+bool is_pool(uint64_t workload, uint32_t first, uint32_t count);
 // As RT64 ends, its threads done.
 void shutdown();
 

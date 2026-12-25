@@ -138,12 +138,13 @@ struct Frame {
     std::vector<Material> materials;
     std::vector<Texture> textures;
     std::vector<Shining> shining;
-    std::vector<Shining> parts;  // the scene by its materials, a number each; less than 0: what the game shades as round (its characters); `color`: which thing (0: the level) and matrix
+    std::vector<Shining> parts;  // the scene by its materials, a number each; less than 0: what the game shades as round (its characters); `color`: which thing (0: the level) and matrix, and 1 << 31: painted without depth
     std::vector<Mirror> mirrors;
     std::vector<Shining> backdrop;     // drawn without depth, behind the rest
     std::vector<Shining> far_side;     // of these, the ones that hide what is behind them; strength 1: lit
     std::vector<Shining> see_through;  // triangles that leave no depth of their own
     std::vector<Shining> floors;       // of these, the level's own, where most of it is such (Dark Star)
+    std::vector<Shining> pools;        // and those that lie flat, in any level: water
     std::vector<Glow> glows;           // the strongest first, kMostGlows at most
     float clip_from_world[16] = {};    // column-major: clip = M * (x, y, z, 1), the main view
     float prev_clip_from_world[16] = {};  // the frame before's (this one's after a frame without a scene)

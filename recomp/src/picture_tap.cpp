@@ -438,7 +438,9 @@ private:
         if (waiting_ && !scene_done_ && index >= over_) hand_over();
         if (waiting_ && scene_done_ && index >= hud_) hand_over();
         Draw& d = draws_[index];
-        if (waiting_ && !scene_done_ && lighting_ && index >= solid_until_ && !d.lit && (d.kind == kGlass || d.kind == kGlassFlat) && d.pair == draws_[main_].pair) {
+        if (waiting_ && !scene_done_ && lighting_ && !d.lit && (d.kind == kGlass || d.kind == kGlassFlat) && d.pair == draws_[main_].pair &&
+            (index >= solid_until_ || halberd::effects::is_pool(workload_->workloadId, d.faces / 3, d.triangles))) {
+            // (Water waits for the light even where something solid comes after it: it would be lit as its ground.)
             holding_ = kForLight;
             return;
         }
@@ -452,7 +454,7 @@ private:
             return false;
         }
         measure(*workload_, d);
-        if (!halberd::effects::in_focus(picture_, d.distance, d.nearest, d.farthest) || halberd::effects::is_floor(picture_, d.faces / 3, d.triangles)) return false;
+        if (!halberd::effects::in_focus(picture_, d.distance, d.nearest, d.farthest) || halberd::effects::is_floor(picture_.workload, d.faces / 3, d.triangles)) return false;
         sharp_triangles_.push_back({d.faces / 3, d.triangles});
         return true;
     }
