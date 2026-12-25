@@ -141,12 +141,17 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
         const uint4 more = gMaterials[s.material * 2 + 1];
         if (glows(s.material) && (asfloat(more.z) <= 0.0f) && (more.w != 0u)) {
             // (kDeeper; else a model's tint)
-            undo *= (more.w == 1u) ? s.albedo.rgb / max(max(s.albedo.r, max(s.albedo.g, s.albedo.b)), 1e-3f) : unpackColor(more.w).rgb;
+            undo *= (more.w == 2u) ? 1.0f : (more.w == 1u) ? s.albedo.rgb / max(max(s.albedo.r, max(s.albedo.g, s.albedo.b)), 1e-3f) : unpackColor(more.w).rgb;
         }
         const float3 light = totalLight(s, result, id);
         factor = shownLight(light);
+        const bool own_shades = glows(s.material) && (asfloat(more.z) <= 0.0f) && (more.w == 2u);  // (kOwnShades: as the game has it)
+        if (own_shades) {
+            factor = 1.0f;
+            undo = 1.0f;
+        }
         around = glows(s.material) ? 0.0f : float4(result.yzw, saturate(luminance(result.yzw) / max(luminance(light), 1e-3f)));
-        if (s.albedo.a > 0.0f) {
+        if ((s.albedo.a > 0.0f) && !own_shades) {
             // The game's fog over the surface stays as it is.
             const float3 fog = unpackColor(gMaterials[s.material * 2 + 1].y).rgb * s.albedo.a;
             const float3 own = s.albedo.rgb / max(undo, 0.05f) * (1.0f - s.albedo.a);

@@ -112,7 +112,8 @@ These keys work only in a `[level]` section:
 | `effect_light` | 0 to 20 | Light the transparent parts give off, such as flames |
 | `color` | `"#rrggbb"` | Color of that light. Without it, HALBERD uses the model's color. |
 | `tint` | `"#rrggbb"` | Color laid over the solid parts. Works only together with `light`. |
-| `halo` | 0 to 4 | Bloom around the solid parts, in their own color. The model keeps its own shading. HALBERD uses 3 for the planets. |
+| `halo` | 0 to 20 | Bloom around the solid parts, in their own color. The model keeps its own shading. With `light`, that shading is the one of the game. |
+| `clear` | `true`, `false` | The halo is also around transparent parts, as on a crystal. |
 
 ## Find an ID
 

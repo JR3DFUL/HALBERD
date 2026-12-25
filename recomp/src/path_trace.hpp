@@ -50,6 +50,8 @@ enum MaterialFlags : uint32_t {
 
 // Material::emission_color of what glows in a deeper shade of its own colour.
 constexpr uint32_t kDeeper = 1;
+// Or all of the game's light on it, as it is: what has a halo besides.
+constexpr uint32_t kOwnShades = 2;
 
 struct Material {
     int32_t texture = -1;         // index into Frame::textures, -1: untextured
@@ -99,9 +101,10 @@ struct Load {
 
 // Triangles that give off light, by RT64's count of the frame's triangles
 // (three of its faceIndices each).
+constexpr float kNoDepth = 100.0f;
 struct Shining {
     uint32_t first, count;
-    float strength;  // less than 0: of the halo around it (a model's `halo`)
+    float strength;  // less than 0: of the halo around it (a model's `halo`), and kNoDepth less where it has left no depth
 };
 
 // Water, ice and crystals, counted the same way, see-through or not.

@@ -240,16 +240,58 @@ shine = 0.35
 # Models.
 
 [model.100cb]
-name = "Star"
+name = "Yellow star"
 light = 0.35
+halo = 6.0
 
 [model.100d2]
 name = "Blue star"
 light = 0.35
+halo = 6.0
 
 [model.100cc]
 name = "Crystal shard"
 light = 1.0
+halo = 6.0
+clear = true
+
+[model.100cf]
+name = "Green star"
+light = 0.35
+halo = 6.0
+
+[model.100d0]
+name = "Red star"
+light = 0.35
+halo = 6.0
+
+[model.100d1]
+name = "1-Up"
+halo = 4.0
+
+[model.100c5]
+name = "Maxim Tomato"
+halo = 4.0
+
+[model.100c6]
+name = "Invincibility candy"
+halo = 4.0
+
+[model.100c7]
+name = "Sandwich"
+halo = 4.0
+
+[model.100c8]
+name = "Cake"
+halo = 4.0
+
+[model.100c9]
+name = "Meat"
+halo = 4.0
+
+[model.100ca]
+name = "Ice cream"
+halo = 4.0
 
 [model.10071]
 name = "Pix"
@@ -356,6 +398,7 @@ color = "#60b0ff"
 
 [model.3000b]
 name = "Pop Star (planet select)"
+light = 0.35
 halo = 3.0
 
 [model.3000c]
@@ -365,6 +408,7 @@ halo = 3.0
 [model.3000d]
 name = "Aqua Star"
 halo = 3.0
+clear = true
 
 [model.3000e]
 name = "Neo Star"
@@ -384,10 +428,12 @@ halo = 3.0
 
 [model.4002a]
 name = "Pop Star (cutscenes)"
+light = 0.35
 halo = 3.0
 
 [model.4005e]
 name = "Pop Star"
+light = 0.35
 halo = 3.0
 
 [model.4005b]

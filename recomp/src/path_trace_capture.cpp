@@ -445,6 +445,7 @@ struct CachedTexture {
     float mean[4] = {};  // average texel (colour weighted by alpha), once asked for
     bool mean_valid = false;
     int8_t solid = -1;  // mostly_solid(), -1: not known
+    int8_t whole = -1;  // whole()
     uint64_t id = 0, sum = 0;  // its name in lighting.toml, and its texels' sum
     uint64_t table = ~0ull;    // the lighting::Table the next two are from
     const halberd::lighting::Texture* lighting = nullptr;
@@ -505,6 +506,7 @@ private:
         uint32_t color = 0;    // of its light (0: its own)
         uint32_t tint = 0;     // over its solid parts' own (0: none)
         float halo = 0.0f;     // of bloom around it
+        bool clear = false;    // and around its see-through parts
     } object_;
     bool from_object_ = false;  // the vertices loaded are its model's
     struct GlowPart {  // parts of one thing: near each other, of one hue
@@ -569,6 +571,7 @@ private:
     bool far_ = false;            // drawn without depth: Place::Far, where the scene goes on in it
     uint32_t triangles_ = 0;  // of the frame so far, as RT64 counts them
     bool mostly_solid(int slot);
+    bool whole(int slot);
     const halberd::lighting::Texture* lighting_of(int slot);
     const halberd::lighting::Texture* emitter_of(int slot);
     const Glassy* glassy_of(int slot);
@@ -1191,11 +1194,13 @@ void Capturer::triangle(int ia, int ib, int ic) {
             m.push_back({number, 1, 1.0f});
         }
     }
-    if (v[0]->object && object_.halo > 0.0f && cv.perspective) {
-        // (All of it, for bloom to stay off it; see-through parts leave no depth and so have none.)
+    if (v[0]->object && object_.halo > 0.0f && cv.perspective && valid && !away &&
+        (!see_through_ || (object_.clear && (!tex_used_ || whole(texture_slot(mat_tile_, true))) && triangle_color(v).a > 0.3f))) {
+        // (A body one sees through, as a crystal's, has no depth of its own. Rings and sparkles are no body.)
+        const float strength = -object_.halo - (see_through_ ? kNoDepth : 0.0f);
         std::vector<Shining>& m = frame_->shining;
-        if (!m.empty() && m.back().first + m.back().count == number && m.back().strength == -object_.halo) m.back().count++;
-        else m.push_back({number, 1, -object_.halo});
+        if (!m.empty() && m.back().first + m.back().count == number && m.back().strength == strength) m.back().count++;
+        else m.push_back({number, 1, strength});
     }
     if (object_.level && cv.perspective && valid && see_through_) {
         level_glass_++;
@@ -1264,17 +1269,17 @@ void Capturer::triangle(int ia, int ib, int ic) {
     normalize3(fn);
     uint32_t mat_index = (geom_ & kGLighting) != 0 ? lit_material() : material_;
     if (gem || pad || (v[0]->object && (object_.solid > 0.0f || (object_.sprites && (f.materials[mat_index].flags & kCutout) != 0)))) {
-        const auto [it, fresh] = glow_materials_.try_emplace(uint64_t(v[0]->object && object_.tint != 0 ? object_.tint : pad ? kDeeper : 0u) << 32 | mat_index, uint32_t(f.materials.size()));
+        const uint32_t shades = !v[0]->object ? (pad ? kDeeper : 0u) : object_.tint != 0 ? object_.tint : pad ? kDeeper : object_.halo > 0.0f && object_.solid > 0.0f ? kOwnShades : 0u;
+        const auto [it, fresh] = glow_materials_.try_emplace(uint64_t(shades) << 32 | mat_index, uint32_t(f.materials.size()));
         if (fresh) {
             Material m = f.materials[mat_index];
             m.flags |= kGlow;
-            if (v[0]->object && object_.tint != 0) m.emission_color = object_.tint;
-            else if (pad) m.emission_color = kDeeper;
+            if (shades != 0) m.emission_color = shades;
             f.materials.push_back(m);
         }
         mat_index = it->second;
     }
-    if ((f.materials[mat_index].flags & kGlow) != 0) {
+    if ((f.materials[mat_index].flags & kGlow) != 0 && !(v[0]->object && object_.halo > 0.0f)) {
         // (A sea of lava is not as bright as a lamp.)
         // (Nor are the stars and clouds of space: bloom would lay a haze over all of it.)
         const float strength = v[0]->object && object_.sprites ? 0.0f : emitter_ != nullptr && emitter_->light > 0.0f ? 0.28f : 1.0f;
@@ -1437,6 +1442,17 @@ bool Capturer::mostly_solid(int slot) {
     return c.solid == 1;
 }
 
+// Whether a texture has no clear parts to speak of: a surface, not a picture of something.
+bool Capturer::whole(int slot) {
+    CachedTexture& c = cache_[slot];
+    if (c.whole < 0) {
+        size_t n = 0;
+        for (uint32_t t : c.tex.rgba) n += (t >> 24) < 0x20 ? 1 : 0;
+        c.whole = n * 50 <= c.tex.rgba.size() ? 1 : 0;
+    }
+    return c.whole == 1;
+}
+
 // What lighting.toml says about a texture, nullptr: nothing.
 const halberd::lighting::Texture* Capturer::lighting_of(int slot) {
     CachedTexture& c = cache_[slot];
@@ -1530,13 +1546,14 @@ void Capturer::object_drawn(uint32_t model) {
         object_.body = job == 0x17 || job == 0x18 || job == 0x19 || job == 0x1C;  // (enemies, bosses, items)
         if (object_.body) material_valid_ = false;
         object_.sprites = id == kSpace;
-        if (job == 0x1F) object_.solid = 0.35f;  // (a power's star)
+        if (job == 0x1F) object_.solid = 0.35f, object_.halo = 6.0f;  // (a power's star)
         if (const auto it = lighting_->models.find(id); it != lighting_->models.end()) {
             object_.solid = it->second.light;
             object_.shapes = it->second.effect_light.value_or(object_.shapes);
             object_.color = it->second.color;
             object_.tint = it->second.tint;
             object_.halo = it->second.halo;
+            object_.clear = it->second.clear;
         }
         return;
     }
