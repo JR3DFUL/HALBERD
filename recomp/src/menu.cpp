@@ -590,6 +590,34 @@ void rich_label(std::string_view t, const ImVec4& color) {
               ImGui::GetColorU32(color));
 }
 
+// Where a slider's knob is under its value, the value is dark, not light. (Its
+// knob is placed as ImGui::SliderBehavior does.)
+void value_over_knob(const char* value, float at, int steps) {
+    if (ImGui::TempInputIsActive(ImGui::GetItemID())) return;  // (typed)
+    const ImVec2 from = ImGui::GetItemRectMin(), to = ImGui::GetItemRectMax();
+    const float room = to.x - from.x - 4.0f;
+    const float knob = std::min(room, std::max(ImGui::GetStyle().GrabMinSize, steps > 0 ? room / static_cast<float>(steps + 1) : 0.0f));
+    const float left = from.x + 2.0f + (room - knob) * std::clamp(at, 0.0f, 1.0f);
+    ImGui::PushStyleColor(ImGuiCol_Text, kPlum);
+    const ImRect clip(ImVec2(left, from.y), ImVec2(left + knob, to.y));
+    ImGui::RenderTextClipped(from, to, value, nullptr, nullptr, ImVec2(0.5f, 0.5f), &clip);
+    ImGui::PopStyleColor();
+}
+bool slider(const char* label, int* v, int min, int max, const char* format = "%d", ImGuiSliderFlags flags = 0) {
+    const bool changed = ImGui::SliderInt(label, v, min, max, format, flags);
+    char value[64];
+    snprintf(value, sizeof(value), format, *v);
+    value_over_knob(value, max > min ? static_cast<float>(*v - min) / static_cast<float>(max - min) : 0.0f, max - min);
+    return changed;
+}
+bool slider(const char* label, float* v, float min, float max, const char* format, ImGuiSliderFlags flags = 0) {
+    const bool changed = ImGui::SliderFloat(label, v, min, max, format, flags);
+    char value[64];
+    snprintf(value, sizeof(value), format, *v);
+    value_over_knob(value, max > min ? (*v - min) / (max - min) : 0.0f, 0);
+    return changed;
+}
+
 // (With an edge: one that is not ticked has the page's color.)
 bool tick_box(const char* label, bool* on) {
     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, std::max(1.0f, std::round(ImGui::GetFontSize() / 12.0f)));
@@ -877,7 +905,7 @@ void effect_row(const char* name, halberd::Effect& e, bool all) {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::BeginDisabled(!e.on);
-    ImGui::SliderInt("##amount", &e.amount, 1, 100, "%d%%");
+    slider("##amount", &e.amount, 1, 100, "%d%%");
     ImGui::EndDisabled();
     ImGui::PopID();
 }
@@ -890,7 +918,7 @@ void effect_rows(halberd::Settings& s) {
     effect_row("Bloom", s.bloom, s.effects);
     sub_row("Bloom Threshold", s.effects && s.bloom.on, 2);
     ImGui::BeginDisabled(!s.bloom.on);
-    ImGui::SliderInt("##threshold", &s.bloom_threshold, 0, 100, "%d%%");
+    slider("##threshold", &s.bloom_threshold, 0, 100, "%d%%");
     ImGui::EndDisabled();
     effect_row("Depth of Field", s.depth_of_field, s.effects);
     effect_row("Motion Blur", s.motion_blur, s.effects);
@@ -904,12 +932,12 @@ void experimental_rows(halberd::Settings& s) {
     effect_row("Edge Bevel", s.edge_bevel, s.experimental);
     sub_row("Bevel Width", s.experimental && s.edge_bevel.on, 2);
     ImGui::BeginDisabled(!s.edge_bevel.on);
-    ImGui::SliderInt("##bevelwidth", &s.edge_bevel_width, 1, 100, "%d%%");
+    slider("##bevelwidth", &s.edge_bevel_width, 1, 100, "%d%%");
     ImGui::EndDisabled();
     effect_row("Mesh Blend", s.mesh_blend, s.experimental);
     sub_row("Blend Width", s.experimental && s.mesh_blend.on, 2);
     ImGui::BeginDisabled(!s.mesh_blend.on);
-    ImGui::SliderInt("##blendwidth", &s.mesh_blend_width, 1, 100, "%d%%");
+    slider("##blendwidth", &s.mesh_blend_width, 1, 100, "%d%%");
     ImGui::EndDisabled();
     sub_row("Path Tracing", s.experimental && s.path_tracing);
     tick_box("##rt", &s.path_tracing);
@@ -1148,22 +1176,27 @@ void mod_option_rows(const std::string& id, bool on) {
         const bool* ticked = std::get_if<bool>(&value);
         sub_row(o.name.c_str(), on && (ticked == nullptr || *ticked));
         // (infinite flight: no exhaustion at all)
-        ImGui::BeginDisabled(!on || (id == "halberd_co_op" && o.id == "flight_exhaustion" && halberd::infinite_flight_now()));
+        // (the HUD's style: the game's own setting, in the save file)
+        const bool in_file = id == "halberd_hud_tweaks" && o.id == "style";
+        const int style = in_file ? halberd::game_audio::hud_style() : 0;
+        ImGui::BeginDisabled(!on || (id == "halberd_co_op" && o.id == "flight_exhaustion" && halberd::infinite_flight_now()) ||
+                             (in_file && (style < 0 || halberd::online::shared_game())));
         if (const auto* n = std::get_if<rc::ConfigOptionNumber>(&o.variant)) {
-            const double* now = std::get_if<double>(&value);
-            float v = static_cast<float>(now != nullptr ? *now : n->default_value);
-            if (ImGui::SliderFloat("##number", &v, static_cast<float>(n->min), static_cast<float>(n->max),
+            const double* stored = std::get_if<double>(&value);
+            const double now = in_file ? std::max(style, 0) + 1 : stored != nullptr ? *stored : n->default_value;
+            float v = static_cast<float>(now);
+            if (slider("##number", &v, static_cast<float>(n->min), static_cast<float>(n->max),
                                    number_format(id, o.id, *n).c_str())) {
                 double d = v;
                 if (n->step > 0.0) {
-                    const double before = now != nullptr ? *now : n->default_value;
                     d = n->min + std::round((d - n->min) / n->step) * n->step;
                     // A press of a key or button moves it less than a step: a whole one.
-                    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && std::abs(d - before) < n->step * 0.5) {
-                        d = before + (v > static_cast<float>(before) ? n->step : -n->step);
+                    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) && std::abs(d - now) < n->step * 0.5) {
+                        d = now + (v > static_cast<float>(now) ? n->step : -n->step);
                     }
                 }
-                changed = std::clamp(d, n->min, n->max);
+                d = std::clamp(d, n->min, n->max);
+                if (d != now) changed = d;
             }
         } else if (const auto* b = std::get_if<rc::ConfigOptionBool>(&o.variant)) {
             const bool* now = std::get_if<bool>(&value);
@@ -1188,7 +1221,9 @@ void mod_option_rows(const std::string& id, bool on) {
         }
         ImGui::EndDisabled();
         ImGui::PopID();
-        if (changed) {
+        if (changed && in_file) {
+            halberd::game_audio::set_hud_style(static_cast<int>(std::get<double>(*changed)) - 1);
+        } else if (changed) {
             halberd::change_option(id, o.id, *changed);
         }
     }
@@ -1303,7 +1338,7 @@ void cheat_value_row(const halberd::CheatInfo& c, bool on, int depth) {
             }
             ImGui::EndCombo();
         }
-    } else if (int v = c.value; ImGui::SliderInt("##value", &v, 0, c.value_max)) {
+    } else if (int v = c.value; slider("##value", &v, 0, c.value_max)) {
         halberd::change_cheat_value(c.id, v);
     }
     ImGui::EndDisabled();
@@ -1459,7 +1494,7 @@ void page_audio(halberd::Settings& s) {
         const auto level = [&](const char* label, const char* id, double& value) {
             float percent = static_cast<float>(value);
             row(label);
-            if (ImGui::SliderFloat(id, &percent, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) {
+            if (slider(id, &percent, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) {
                 value = std::round(percent);
                 apply_audio(s);
             }
@@ -2117,12 +2152,12 @@ void page_controls(halberd::Settings& s) {
         enum_combo("##stick", player.stick, kStick, 3);
         float rumble = static_cast<float>(player.rumble);
         row("Rumble");
-        if (ImGui::SliderFloat("##rumble", &rumble, 0.0f, 100.0f, "%.0f%%")) {
+        if (slider("##rumble", &rumble, 0.0f, 100.0f, "%.0f%%")) {
             player.rumble = std::round(rumble);
         }
         float dz = static_cast<float>(player.deadzone);
         row("Stick Deadzone");
-        if (ImGui::SliderFloat("##deadzone", &dz, 0.0f, 0.5f, "%.2f")) {
+        if (slider("##deadzone", &dz, 0.0f, 0.5f, "%.2f")) {
             player.deadzone = std::round(dz * 100.0f) / 100.0f;
         }
     }
@@ -2289,7 +2324,7 @@ void page_online(halberd::Settings& s) {
             snprintf(name, sizeof(name), "%s", s.online_name.c_str());
             if (ImGui::InputTextWithHint("##name", "Kirby", name, sizeof(name))) s.online_name = name;
             row("Players on This PC");
-            ImGui::SliderInt("##players", &s.online_players, 1, 4, "%d", ImGuiSliderFlags_AlwaysClamp);
+            slider("##players", &s.online_players, 1, 4, "%d", ImGuiSliderFlags_AlwaysClamp);
             row("Room Code");
             const float paste = ImGui::CalcTextSize("Paste").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x * 2.0f + ImGui::GetFrameHeight();
             ImGui::SetNextItemWidth(-paste);
@@ -2434,13 +2469,13 @@ void page_general(halberd::Settings& s) {
     section("Menu");
     if (Rows rows{"##menu"}) {
         row("Menu Opacity");
-        ImGui::SliderInt("##menuopacity", &s.menu_opacity, 25, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+        slider("##menuopacity", &s.menu_opacity, 25, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
         row("Menu Pauses Game");
         tick_box("##menupauses", &s.menu_pauses_game);
         // (Once it is let go: the slider would move under the mouse.)
         const auto size = [](const char* id, int& value, int& held) {
             if (held == 0) held = value;
-            ImGui::SliderInt(id, &held, 50, 150, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+            slider(id, &held, 50, 150, "%d%%", ImGuiSliderFlags_AlwaysClamp);
             if (ImGui::IsItemActive()) return;
             if (ImGui::IsItemDeactivatedAfterEdit()) value = held;
             held = 0;

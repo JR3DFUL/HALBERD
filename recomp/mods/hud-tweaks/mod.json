@@ -1,0 +1,76 @@
+{
+    "authors" : [
+        "HALBERD"
+    ],
+    "config_schema" : {
+        "options" : [
+            {
+                "default" : true,
+                "description" : "Shows the HUD in levels. The pause menu always has it.",
+                "id" : "show",
+                "name" : "Show HUD",
+                "type" : "Bool"
+            },
+            {
+                "default" : 100,
+                "description" : "The size of the HUD. At 100% it is as wide as the picture.",
+                "id" : "size",
+                "max" : 100,
+                "min" : 25,
+                "name" : "HUD Size",
+                "percent" : true,
+                "precision" : 0,
+                "step" : 5,
+                "type" : "Number"
+            },
+            {
+                "default" : "Bottom Middle",
+                "description" : "Where the HUD is.",
+                "id" : "position",
+                "name" : "HUD Position",
+                "options" : [
+                    "Bottom Left",
+                    "Bottom Middle",
+                    "Bottom Right",
+                    "Top Left",
+                    "Top Middle",
+                    "Top Right"
+                ],
+                "type" : "Enum"
+            },
+            {
+                "default" : 1,
+                "description" : "The game's own Display setting, which each save file has.",
+                "id" : "style",
+                "max" : 5,
+                "min" : 1,
+                "name" : "HUD Style",
+                "percent" : false,
+                "precision" : 0,
+                "step" : 1,
+                "type" : "Number"
+            },
+            {
+                "default" : false,
+                "description" : "Fills the picture's width with the HUD's edges, and keeps the HUD's shape in widescreen.",
+                "id" : "span",
+                "name" : "Span Width",
+                "type" : "Bool"
+            },
+            {
+                "default" : true,
+                "description" : "Shows the level's three crystal shards under the lives box.",
+                "id" : "crystal_tracker",
+                "name" : "Crystal Tracker",
+                "type" : "Bool"
+            }
+        ]
+    },
+    "description" : "The HUD's size, place and style, or none, and the level's crystal shards on it. The level is shown behind it.",
+    "display_name" : "HUD Tweaks",
+    "game_id" : "kirby64",
+    "id" : "halberd_hud_tweaks",
+    "minimum_recomp_version" : "0.3.5",
+    "short_description" : "The HUD's size, place and style.",
+    "version" : "1.0.0"
+}

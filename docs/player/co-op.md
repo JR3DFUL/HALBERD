@@ -52,6 +52,7 @@ Select the **Co-Op (Experimental)** row to show the options.
 | Boss Health | +0% to +200% per player, in steps of 25% | +100% | Adds health to a boss for each player after the first. |
 | Deaths Use Lives | On, Off | On | A player who goes down costs a life. |
 | Friendly Fire | On, Off | Off | Attacks with abilities and air puffs hurt other players. |
+| HUD Layout | Compact, Side by Side | Side by Side | Compact: all players share the health bar and the ability box. Side by Side: each player has a health bar and an ability box at full size, and the HUD is scaled to fit the picture. |
 | Leave When Unplugged | On, Off | Off | A player whose controller is disconnected leaves. |
 | Piggyback Flight Exhaustion | +0% to +200% per rider, in steps of 25% | +100% | Makes a flying player tire faster for each player on their head. |
 | Swallowing Kirby Damage | Nothing, 1 Health, Instakill | 1 Health | Sets the damage to a player who is swallowed. |

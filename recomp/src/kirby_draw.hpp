@@ -40,6 +40,7 @@ Rgb hud_colour(int player);
 // a Kirby's palettes. Its own colours if the player has no others.
 void colour_slot(uint8_t* rdram, uint32_t slot, bool own, int player);
 void own_model(uint8_t* rdram, uint32_t slot);  // the slot's own again
+uint32_t model_of(uint8_t* rdram, uint32_t slot);  // the game's own, also where the slot has a copy in a player's colours
 void slots_traded(uint32_t a, uint32_t b);      // two slots traded everything they have
 
 // The copies made are of models that may have gone: made again as they are next drawn.

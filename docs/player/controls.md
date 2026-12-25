@@ -10,7 +10,7 @@ Player 1 uses the keyboard. Players 2 to 4 use controllers. The keys and buttons
 | --- | --- | --- | --- |
 | A | Jump, fly | X | A |
 | B | Inhale, attack | C | X |
-| Z | Not used | Z | Left or right trigger |
+| Z | Run or walk, with [Run Button](enhancements.md#kirby-tweaks) | Z | Left or right trigger |
 | Start | Start, pause | Enter | Start |
 | L | Take out ability | A | Left shoulder |
 | R | Take out ability | S | Right shoulder |

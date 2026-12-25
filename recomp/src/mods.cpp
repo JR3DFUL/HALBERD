@@ -85,8 +85,13 @@ struct Included {
 };
 std::list<Included> g_included;
 
-constexpr std::pair<const char*, const char*> kRenamed[] = {{"halberd_kirbys_movement", "halberd_kirby_tweaks"}};  // ids, before and now
-constexpr const char* kRenamedFolder = "kirbys-movement";  // the first's
+constexpr struct {
+    const char *before, *now, *folder;  // ids, and its folder before
+} kRenamed[] = {{"halberd_kirbys_movement", "halberd_kirby_tweaks", "kirbys-movement"},
+                {"halberd_crystal_tracker", "halberd_hud_tweaks", "crystal-tracker"}};
+bool renamed_folder(const fs::path& name) {
+    return std::any_of(std::begin(kRenamed), std::end(kRenamed), [&](const auto& r) { return name == r.folder; });
+}
 
 std::atomic<uint32_t> g_changes{0};  // (mods_changes)
 
@@ -335,7 +340,7 @@ void place_included() {
     for (const auto& entry : fs::directory_iterator(from, ec)) {
         const nlohmann::json j = nlohmann::json::parse(manifest(entry.path()), nullptr, false);
         const std::string id = j.is_object() ? j.value("id", "") : "";
-        if (!id.starts_with("halberd_") || id == kRenamed[0].first) continue;
+        if (!id.starts_with("halberd_") || renamed_folder(entry.path().filename())) continue;
         Included& m = g_included.emplace_back();
         m.id = id;
         m.folder = entry.path().filename();
@@ -343,14 +348,14 @@ void place_included() {
         fs::remove((mods_dir() / m.folder).concat(".nrm"), ec);  // (one it was before)
         if (!place_folder(m, entry.path(), mods_dir() / m.folder)) fprintf(stderr, "[halberd] mods: could not write %s\n", m.folder.string().c_str());
     }
-    if (manifest(mods_dir() / kRenamedFolder).find(kRenamed[0].first) != std::string::npos) {
-        fs::remove_all(mods_dir() / kRenamedFolder, ec);  // (kirby-tweaks now)
+    for (const auto& r : kRenamed) {
+        if (manifest(mods_dir() / r.folder).find(r.before) != std::string::npos) fs::remove_all(mods_dir() / r.folder, ec);
     }
     // A mod the player put beside the program's own: into the mods folder.
     for (const auto& entry : fs::directory_iterator(from, ec)) {
         const fs::path to = (is_hack(entry.path()) ? hacks_dir() : mods_dir()) / entry.path().filename();
         std::error_code copy_ec;
-        if (entry.path().filename() == kRenamedFolder) continue;  // (left there by an older HALBERD)
+        if (renamed_folder(entry.path().filename())) continue;  // (left there by an older HALBERD)
         if (has_patch(entry.path())) continue;
         if (!fs::exists(to, copy_ec)) fs::copy(entry.path(), to, fs::copy_options::recursive, copy_ec);
     }
@@ -507,8 +512,8 @@ void take_old_settings(const std::string& id) {
             std::visit([&](auto v) { rm::set_mod_config_value(id, old.option, v); }, old.value);
         }
     }
-    for (const auto& [before, now] : kRenamed) {
-        if (const bool* was = setting(before); was != nullptr && id == now) set_setting(id, *was);
+    for (const auto& r : kRenamed) {
+        if (const bool* was = setting(r.before); was != nullptr && id == r.now) set_setting(id, *was);
     }
 }
 

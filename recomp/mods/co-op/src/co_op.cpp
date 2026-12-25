@@ -264,7 +264,7 @@ void read_options(uint8_t*) {
         g_options.on = halberd::included_mod_on(kId);
         own = {flag("deaths_use_lives", d.deaths_use_lives), choice("boss_battles", d.boss_battles), flag("leave_on_unplug", d.leave_on_unplug),
                flag("friendly_fire", d.friendly_fire),       choice("swallow_damage", d.swallow_damage), choice("swallow_steals", d.swallow_steals),
-               percent("boss_health", d.boss_health),        percent("flight_exhaustion", d.flight_exhaustion)};
+               percent("boss_health", d.boss_health),        percent("flight_exhaustion", d.flight_exhaustion), choice("hud_layout", d.side_by_side)};
     }
     // Test aid: HALBERD_COOP_TEST_RULES=<updates>: Friendly Fire turned over that often here.
     static const int often = std::getenv("HALBERD_COOP_TEST_RULES") != nullptr ? std::atoi(std::getenv("HALBERD_COOP_TEST_RULES")) : 0;
@@ -283,6 +283,7 @@ void read_options(uint8_t*) {
     g_options.swallow_steals = rules[5] & (Options::kStealHealth | Options::kStealPower);
     g_options.boss_health = std::min<int>(rules[6], 400);
     g_options.flight_exhaustion = std::min<int>(rules[7], 400);
+    g_options.side_by_side = rules[8] != 0;
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: options at update %u: friendly fire %d, swallow %u/%u, boss health %d\n", updates, g_options.friendly_fire, g_options.swallow_damage,
                 g_options.swallow_steals, g_options.boss_health);
@@ -483,3 +484,7 @@ const halberd::AddNativeMod g_mod{{
 }};
 
 } // namespace
+
+uint32_t halberd::long_hud_width() { return g_options.on ? g_long_hud : 0; }
+uint32_t halberd::long_hud_picture() { return kLongHud; }
+void halberd::hud_drawn_anew() { g_hud_new = true; }

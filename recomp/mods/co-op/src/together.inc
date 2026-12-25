@@ -1090,6 +1090,7 @@ void update_gulp(uint8_t* rdram, recomp_context* ctx) {
 // as they are, and the whole stack kissed gains.
 
 constexpr uint32_t kSmoochAnim = 0x2009F;     // and its face, 0x200A0
+constexpr uint32_t kPlainModel = 0x20007, kLoadedModels = 0x800D00C4;  // D_800D00C4: by group, its models where they are loaded
 constexpr int kSmoochRise = 4;                // its frames (then it ends, as the jump holds it until its peak)
 constexpr int kSmoochFrames = 21;
 constexpr int kSmoochKiss = 6;                // up on its toes
@@ -1138,6 +1139,9 @@ int smooch_ready(uint8_t* rdram, int i) {
     if (ks_get(rdram, i, kKsMouth, 1) != 0) return -1;
     if (i != 0 && (g.k[i].fresh_windows > 0 || g.k[i].stacked || g.k[i].ret.active)) return 0;
     if (held(i) || holding(i) || going_down(i) || ride_under(i) >= 0) return 0;
+    // (An ability's move can have a model of its own, there until the next action
+    // has started: the jump's animation is for the plain one, func_800AA888.)
+    if (halberd::kirby_draw::model_of(rdram, slot) != word(rdram, word(rdram, kLoadedModels + 4 * (kPlainModel >> 16)) + 4 * (kPlainModel & 0xFFFF))) return 0;
     const uint32_t func = word(rdram, kFuncOf + 4 * slot);
     if (word(rdram, kGrounded + 4 * slot) == 0 || (word(rdram, kWater + 4 * slot) & 6) != 0 ||
         std::find(std::begin(kFreeFuncs), std::end(kFreeFuncs), func) == std::end(kFreeFuncs)) {

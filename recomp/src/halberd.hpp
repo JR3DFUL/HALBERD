@@ -34,7 +34,7 @@ struct StepInput;
 }
 
 namespace halberd {
-    inline constexpr const char* kVersion = "0.3.4";
+    inline constexpr const char* kVersion = "0.3.5";
     extern const char* const kBuild;  // which source (cmake/build_id.cmake)
     inline constexpr const char* kModGameId = "kirby64";  // a mod.json's game_id
     inline constexpr const char* kExpectedRomSha1 = "6cea2d46b929a3bb347b060a77fccc83526fb855";
@@ -299,7 +299,13 @@ namespace halberd {
     // Where in the USA game's ROM what is at `rom` is from (itself, if it is there).
     uint32_t japanese_origin(uint32_t rom);
     void japanese_around_hud(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original);
+    void japanese_hud_again();  // all of the HUD is to be drawn anew
     void japanese_bind(recomp_func_t* boss_health);
+
+    // ------------------------------------------------------------ mods/co-op (hud.inc)
+    uint32_t long_hud_width();    // the columns of the HUD's Side by Side picture (rows of 1024); 0: there is none
+    uint32_t long_hud_picture();  // where it is
+    void hud_drawn_anew();
 
     // ------------------------------------------------------------ rt64_context.cpp
     std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(

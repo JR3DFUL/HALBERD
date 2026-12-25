@@ -199,7 +199,7 @@ packs = []
 [mods]
 # Mods from the "mods" folder next to this file, by id: on (true) or off
 # (false). The menu's Add-Ons page (Esc) lists them; their options are in
-# mod_config. HALBERD's own (co-op, Kirby tweaks, crystal tracker) are
+# mod_config. HALBERD's own (co-op, Kirby Tweaks, HUD Tweaks) are
 # mods too.
 
 [cheats]
@@ -839,7 +839,7 @@ private:
 
     void enhancements() {
         const char* e = "enhancements";
-        {  // older files: what became Kirby Tweaks and Crystal Tracker
+        {  // older files: what became Kirby Tweaks and HUD Tweaks
             double speed = 1.5;
             get_double(e, "kirby_speed", speed, 1.0, 3.0);
             bool on = find(e, "kirby_speed") != nullptr && speed != 1.0;  // (at first there was only the speed)
@@ -849,7 +849,7 @@ private:
             bool crystals = false;
             get_bool(e, "crystal_tracker", crystals);
             s_.old_mods = {{"halberd_kirby_tweaks", "", on}, {"halberd_kirby_tweaks", "speed", speed},
-                           {"halberd_crystal_tracker", "", crystals}};
+                           {"halberd_hud_tweaks", "", crystals}};
         }
         known_.insert("enhancements.widescreen_objects");  // older files: now always on
         known_.insert("enhancements.menus_4_3");  // older files: menus are always widescreen now

@@ -58,6 +58,17 @@
                 "default": false
             },
             {
+                "id": "hud_layout",
+                "name": "HUD Layout",
+                "description": "Compact: all players share the health bar and the ability box. Side by Side: each has their own at full size.",
+                "type": "Enum",
+                "options": [
+                    "Compact",
+                    "Side by Side"
+                ],
+                "default": "Side by Side"
+            },
+            {
                 "id": "swallow_damage",
                 "name": "Swallowing Kirby Damage",
                 "description": "What being swallowed by another Kirby costs.",

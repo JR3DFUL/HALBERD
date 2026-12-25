@@ -39,6 +39,9 @@ Call these only in a `HOOK_RETURN` function. They return what the game's functio
 | --- | --- | --- |
 | `u32 halberd_random(void)` | Yes | A random number |
 | `f32 halberd_widescreen_factor(void)` | Yes | The width of the picture compared to 4:3. 1 at 4:3. |
+| `f32 halberd_picture_cut(void)` | Yes | How many of the lines 10 to 230 the picture leaves out at the top, and at the bottom. 0 without Remove Black Border. |
+| `u32 halberd_hud_width(void)` | Yes | The width in pixels of the co-op HUD with HUD Layout set to Side by Side. 0 while that HUD is not used. |
+| `u16* halberd_hud_picture(void)` | Yes | The picture of that HUD: RGBA5551, 48 rows, 1024 pixels from one row to the next. |
 | `void halberd_set_full_health(s32 health)` | Yes | Sets the most health of a Kirby for co-op, 1 to 6. Does not change `gKirbyHp`. |
 | `s32 halberd_game_kirby(s32 color, KirbyLook* out)` | Yes | Copies one of the game's four Kirby colors to `out`: 0 pink, 1 yellow, 2 green, 3 blue. Returns 1, or 0 if they are not loaded yet. |
 | `void halberd_set_kirby(s32 player, const KirbyLook* look)` | Yes | Sets the colors of a player's Kirby, player 0 to 3. `0` as `look` restores them. |

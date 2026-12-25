@@ -1,8 +1,8 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Crystal Tracker, a mod HALBERD comes with. In a level with crystal shards,
-// the HUD shows the level's three shards under the lives box: each one the
+// HUD Tweaks' Crystal Tracker (mod.c). In a level with crystal shards, the
+// HUD shows the level's three shards under the lives box: each one the
 // game has recorded for this level (from the save, or picked up just now)
 // filled, the others empty.
 //
@@ -34,8 +34,6 @@
 // within the frame. The level is D_800BE500 (world) and D_800BE504 (stage)
 // (game.c, states 11 and 12); a world's last stage is its boss (D_800BE560
 // stages per world, func_801532CC_ovl4) and has none.
-
-#include "halberd_mod.h"
 
 extern u32 gGameState;
 extern u32 D_800BE500, D_800BE504;  // the world, the stage
@@ -284,7 +282,7 @@ static s32 level_shards(void) {
 // count changed, then the tracker over them.
 static s32 bits, drawn;
 HOOK("draw_kirby_lives") void on_lives(void) {
-    bits = halberd_mod_on() ? level_shards() : -1;
+    bits = halberd_mod_on() && recomp_get_config_u32("crystal_tracker") != 0 ? level_shards() : -1;
     if (bits >= 0 || !drawn) return;
     restore_box();              // the game's own box
     D_800D6EA0 = ~D_800D6E88;   // and digits again

@@ -248,6 +248,7 @@ struct Options {
     enum Steals : uint32_t { kStealHealth = 1, kStealPower = 2 };
     uint32_t swallow_steals = kStealHealth | kStealPower;  // what of it the other one gets
     int boss_health = 100;          // % of a boss's own health added per extra player
+    bool side_by_side = true;       // the HUD's layout: everyone's health and ability at full size
     int flight_exhaustion = 100;    // % of a floating Kirby's tiring added per Kirby on its head ("ride")
 } g_options;
 

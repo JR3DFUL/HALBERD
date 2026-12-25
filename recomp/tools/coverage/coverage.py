@@ -434,7 +434,7 @@ def main():
     r.add_argument("--no-video", action="store_true", help="delete video.mp4 after making the sheet")
     a = sub.add_parser("all", help="every target except the areas group (run that with --group areas)")
     a.add_argument("--no-video", action="store_true")
-    rp = sub.add_parser("report", help="Markdown table of the results in $COVERAGE_OUT (for COVERAGE.md)")
+    rp = sub.add_parser("report", help="Markdown table of the results in $COVERAGE_OUT")
     rp.add_argument("--group", action="append", default=[])
     o = sub.add_parser("overview", help="one image per 12 targets: a row of stills from each target's run")
     o.add_argument("targets", nargs="*")

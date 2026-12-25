@@ -1,8 +1,8 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Kirby Tweaks, a mod HALBERD comes with: Kirby's speed and the most health
-// he can have. In co-op, every Kirby's (each is the game's Kirby in its turn).
+// Kirby Tweaks, a mod HALBERD comes with: Kirby's speed, running without the
+// double tap, and the most health he can have. In co-op, every Kirby's (each is the game's Kirby in its turn).
 
 #include "halberd_mod.h"
 
@@ -49,6 +49,57 @@ HOOK("func_800F8E6C") void on_track(void) {
     if (!(speed > 1.0f && speed <= 3.0f)) return;
     bump = ON_PLATFORM == 0 ? BUMP : 0.0f;
     D_800E64D0[slot] = (D_800E64D0[slot] - bump) * speed + bump;
+}
+
+// ---------------------------------------------------------------- run
+//
+// Kirby runs when a direction is pressed again within 6 frames of being let
+// go. func_8016D81C, his walk, counts them in D_800E9720, by slot (0: not let
+// go yet), and starts the run by itself; with Always Run it is always the
+// first. Run Button does the same while Z, which the levels do not use, is
+// held; with both, Z is for walking.
+//
+// The game's run only ends when he stops. One that started here also ends when
+// it is no longer wanted: func_8016DD0C, his run, then goes back to the walk as
+// a landing does. A double tap's own run stays one, whatever the button does,
+// until the button has been used in it.
+
+#define Z_BUTTON 0x2000
+#define LEFT_RIGHT 0x0300
+#define ACTION (*(u8*)(gKirbyState + 5))
+#define RUNNING (*(u8*)(gKirbyState + 7))        // his speed, on the ground and in the air
+#define TURNING (*(u32*)(gKirbyState + 0x34))
+#define WALK 3
+#define RUN 4
+
+extern u16 gKirbyController[];  // [0]: the buttons held
+extern u32 D_800E9720[];
+void set_kirby_action_1(s32 change, s32 action);
+
+static u8 ours[112];  // by slot: this mod's run
+
+static s32 wanted(void) {
+    s32 run;
+    if (!halberd_mod_on() || gGameState == 4 || gGameState == 6 || gGameState == 8) return 0;  // (the demos)
+    run = recomp_get_config_u32("always_run") != 0;
+    if (recomp_get_config_u32("run_button") != 0 && (gKirbyController[0] & Z_BUTTON) != 0) run = !run;
+    return run;
+}
+
+HOOK("func_8016D81C_ovl3") void on_walk(void) {
+    const u32 slot = omCurrentObj[0];
+    ours[slot] = wanted();
+    if (ours[slot]) D_800E9720[slot] = 1;
+}
+
+HOOK_RETURN("func_8016DD0C_ovl3") void after_run(void) {
+    const u32 slot = omCurrentObj[0];
+    if (wanted()) ours[slot] = 1;
+    else if (ours[slot] && ACTION == RUN && (TURNING & 1) == 0 && (gKirbyController[0] & LEFT_RIGHT) != 0) {
+        ours[slot] = 0;
+        RUNNING = 0;
+        set_kirby_action_1(1, WALK);
+    }
 }
 
 // ---------------------------------------------------------------- health

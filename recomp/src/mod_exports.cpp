@@ -15,6 +15,7 @@
 
 #include "halberd.hpp"
 #include "online.hpp"
+#include "settings.hpp"
 #include "online_sync.hpp"
 #include "visitors.hpp"
 
@@ -32,6 +33,19 @@ void mod_on(uint8_t*, recomp_context* ctx, size_t mod_index) {
 
 void picture_width(uint8_t*, recomp_context* ctx) {
     ctx->f0.fl = halberd::widescreen_factor();
+}
+
+void picture_cut(uint8_t*, recomp_context* ctx) {
+    // (border_zoom.cpp: 16/15 as large, the lines from 10 to 230 on kBorderCropRows.)
+    ctx->f0.fl = halberd::settings().remove_black_border ? 110.0f - float(halberd::kBorderCropRows) / 2.0f * 15.0f / 16.0f : 0.0f;
+}
+
+void hud_width(uint8_t*, recomp_context* ctx) {
+    ctx->r2 = static_cast<gpr>(halberd::long_hud_width());
+}
+
+void hud_picture(uint8_t*, recomp_context* ctx) {
+    ctx->r2 = static_cast<gpr>(static_cast<int32_t>(halberd::long_hud_picture()));
 }
 
 void random_number(uint8_t*, recomp_context* ctx) {
@@ -77,6 +91,9 @@ void halberd::register_mod_exports() {
     register_ext_base_export("halberd_option_unread", option_unread);
     register_base_export("halberd_random", random_number);
     register_base_export("halberd_widescreen_factor", picture_width);
+    register_base_export("halberd_picture_cut", picture_cut);
+    register_base_export("halberd_hud_width", hud_width);
+    register_base_export("halberd_hud_picture", hud_picture);
     register_base_export("halberd_set_full_health", set_full_health);
     register_base_export("halberd_game_kirby", mod_game_kirby);
     register_base_export("halberd_set_kirby", mod_set_kirby);

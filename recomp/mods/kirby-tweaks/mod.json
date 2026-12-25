@@ -17,6 +17,20 @@
                 "type" : "Number"
             },
             {
+                "default" : false,
+                "description" : "Kirby runs without a double tap.",
+                "id" : "always_run",
+                "name" : "Always Run",
+                "type" : "Bool"
+            },
+            {
+                "default" : false,
+                "description" : "Hold Z to run. With Always Run, hold Z to walk.",
+                "id" : "run_button",
+                "name" : "Run Button",
+                "type" : "Bool"
+            },
+            {
                 "default" : 6,
                 "description" : "The most health Kirby can have.",
                 "id" : "max_health",
@@ -30,11 +44,11 @@
             }
         ]
     },
-    "description" : "Kirby's speed along the path and his maximum health.",
+    "description" : "Kirby's speed along the path, running without a double tap or with a button, and his maximum health.",
     "display_name" : "Kirby Tweaks",
     "game_id" : "kirby64",
     "id" : "halberd_kirby_tweaks",
     "minimum_recomp_version" : "0.3.1",
-    "short_description" : "Speed and maximum health.",
-    "version" : "1.0.0"
+    "short_description" : "Speed, running and maximum health.",
+    "version" : "1.1.0"
 }

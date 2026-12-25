@@ -95,7 +95,7 @@ These need a ROM:
 | `KIRBY_INPUT_SCRIPT` | Plays scripted input. The syntax is at the top of `src/input_script.cpp`. |
 | `HALBERD_TEST_PADS` | Plugs in virtual controllers (`src/test_pads.cpp`). |
 | `HALBERD_WARP=3-2` | Starts in a stage (`src/test_aids.cpp`). |
-| `tools/coverage/coverage.py` | Runs every stage, boss and cutscene. Results are in [COVERAGE.md](COVERAGE.md). |
+| `tools/coverage/coverage.py` | Runs every stage, boss and cutscene. The last result is in [Status](../docs/status.md#testing). |
 
 On Linux without a screen or graphics card, use Xvfb and Mesa's lavapipe:
 
@@ -113,7 +113,7 @@ recomp/build/halberd-recomp --renderer-test=4
 3. Update the docs for what changed: `README.md`, `docs/player`, `docs/modder` and `docs/status.md`.
 4. Commit all of it to `main` and push.
 5. On GitHub, open Actions > release > Run workflow, and enter the tag, for example `v0.3.0`.
-6. Run `tools/coverage/coverage.py all` on the released Linux download, and update `COVERAGE.md`.
+6. Run `tools/coverage/coverage.py all` on the released Linux download, and put the result in `docs/status.md`.
 
 GitHub builds the Windows, Linux and macOS downloads and publishes the release. If it has no Mac
 free, choose macOS "without" to publish without that download. To add it later, run the workflow from
