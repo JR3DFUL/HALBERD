@@ -812,6 +812,27 @@ void find_sprites(const pt::Frame& f, const SunAim& aim, std::vector<float>& nor
     auto same = [&](uint32_t a, uint32_t b) {
         return std::memcmp(f.vertices[a].pos, f.vertices[b].pos, sizeof(f.vertices[a].pos)) == 0;
     };
+    // Whether they are one flat piece: a planet is turned to the camera too,
+    // all of it, and its sides are no pictures.
+    auto flat = [&](uint32_t from, uint32_t to) {
+        float first[3] = {};
+        for (uint32_t i = from; i < to; i++) {
+            const uint32_t* v = f.triangles[i].v;
+            const float *a = f.vertices[v[0]].pos, *b = f.vertices[v[1]].pos, *c = f.vertices[v[2]].pos;
+            float n[3];
+            for (int k = 0; k < 3; k++) {
+                const int x = (k + 1) % 3, y = (k + 2) % 3;
+                n[k] = (b[x] - a[x]) * (c[y] - a[y]) - (b[y] - a[y]) * (c[x] - a[x]);
+            }
+            const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (!(length > 0.0f)) continue;
+            for (float& k : n) k /= length;
+            const float along = n[0] * first[0] + n[1] * first[1] + n[2] * first[2];
+            if (along == 0.0f) std::memcpy(first, n, sizeof(first));
+            else if (std::fabs(along) < 0.98f) return false;
+        }
+        return true;
+    };
     const uint32_t count = uint32_t(f.triangles.size());
     for (uint32_t from = 0, to; from < count; from = to) {
         to = from + 1;
@@ -819,18 +840,21 @@ void find_sprites(const pt::Frame& f, const SunAim& aim, std::vector<float>& nor
         while (to < count && f.triangles[to].material == f.triangles[from].material && turned(f.triangles[to])) {  // one piece
             bool joined = false;
             for (const uint32_t v : f.triangles[to].v) {
-                for (const uint32_t o : f.triangles[to - 1].v) joined = joined || same(v, o);
+                for (uint32_t i = from; i < to && !joined; i++) {
+                    for (const uint32_t o : f.triangles[i].v) joined = joined || same(v, o);
+                }
             }
             if (!joined) break;
             to++;
         }
+        if (to - from > kMostTriangles || !flat(from, to)) continue;
         Box box;
         for (uint32_t i = from; i < to; i++) {
             for (const uint32_t v : f.triangles[i].v) box.grow(f.vertices[v].pos);
         }
         const float x = (box.lo[0] + box.hi[0]) * 0.5f, z = (box.lo[2] + box.hi[2]) * 0.5f;
         const float size = std::max({box.hi[0] - box.lo[0], box.hi[1] - box.lo[1], box.hi[2] - box.lo[2]});
-        if (to - from > kMostTriangles || !(size > 0.0f) || size > kMostSize) continue;
+        if (!(size > 0.0f) || size > kMostSize) continue;
         // About the vertical, from the way to the camera to the way to the sun.
         const float c = (-ahead[0] * sun[0] - ahead[2] * sun[2]) / (ah * sh), s = (-ahead[2] * sun[0] + ahead[0] * sun[2]) / (ah * sh);
         float lit[3];

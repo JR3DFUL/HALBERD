@@ -868,6 +868,7 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
         c.screen[0] = p.rect[0], c.screen[1] = p.rect[1];
         c.screen[2] = a.bloom * 4.0f / ((1.0f - std::pow(0.85f, float(mips))) / 0.15f);
         c.screen[3] = blurred ? -0.9f : 0.9f;
+        c.more[0] = 0.012f * float(height) / float(width), c.more[1] = 0.012f;  // (how far the halo fades in)
         paint.draw(kUpLay, nullptr, &s.bloom[0], blurred ? &s.halo_blur : &s.glow, c);
         mark(s, p, "bloom");
     }
