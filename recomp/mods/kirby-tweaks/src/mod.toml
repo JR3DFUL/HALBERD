@@ -1,9 +1,9 @@
 [manifest]
 id = "halberd_kirby_tweaks"
-version = "1.0.0"
+version = "1.1.0"
 display_name = "Kirby Tweaks"
-short_description = "Speed and maximum health."
-description = "Kirby's speed along the path and his maximum health."
+short_description = "Speed, running and maximum health."
+description = "Kirby's speed along the path, running without a double tap, and his maximum health."
 authors = ["HALBERD"]
 game_id = "kirby64"
 minimum_recomp_version = "0.3.1"
@@ -25,6 +25,13 @@ step = 0.25
 precision = 2
 percent = false
 default = 1.5
+
+[[manifest.config_options]]
+id = "always_run"
+name = "Always Run"
+description = "Kirby runs without a double tap."
+type = "Bool"
+default = false
 
 [[manifest.config_options]]
 id = "max_health"

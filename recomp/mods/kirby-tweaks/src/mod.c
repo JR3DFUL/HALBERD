@@ -1,8 +1,8 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Kirby Tweaks, a mod HALBERD comes with: Kirby's speed and the most health
-// he can have. In co-op, every Kirby's (each is the game's Kirby in its turn).
+// Kirby Tweaks, a mod HALBERD comes with: Kirby's speed, running without the
+// double tap, and the most health he can have. In co-op, every Kirby's (each is the game's Kirby in its turn).
 
 #include "halberd_mod.h"
 
@@ -49,6 +49,20 @@ HOOK("func_800F8E6C") void on_track(void) {
     if (!(speed > 1.0f && speed <= 3.0f)) return;
     bump = ON_PLATFORM == 0 ? BUMP : 0.0f;
     D_800E64D0[slot] = (D_800E64D0[slot] - bump) * speed + bump;
+}
+
+// ---------------------------------------------------------------- run
+//
+// Kirby runs when a direction is pressed again within 6 frames of being let
+// go. func_8016D81C, his walk, counts them in D_800E9720, by slot (0: not let
+// go yet), and starts the run by itself; with this it is always the first.
+
+extern u32 D_800E9720[];
+
+HOOK("func_8016D81C_ovl3") void on_walk(void) {
+    if (!halberd_mod_on() || recomp_get_config_u32("always_run") == 0) return;
+    if (gGameState == 4 || gGameState == 6 || gGameState == 8) return;  // (the demos)
+    D_800E9720[omCurrentObj[0]] = 1;
 }
 
 // ---------------------------------------------------------------- health
