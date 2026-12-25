@@ -130,4 +130,5 @@ Sky = 88C8F8, F88080, game, 4060C0
 | --- | --- | --- | --- |
 | Speed | 1.00x to 3.00x, in steps of 0.25 | 1.50x | Multiplies Kirby's speed. |
 | Always Run | On, Off | Off | Kirby runs without a double tap. |
+| Run Button | On, Off | Off | Kirby runs while the player holds Z. With Always Run on, Kirby walks while the player holds Z. |
 | Max Health | 1 to 6 | 6 | Sets the most health Kirby can have. |
