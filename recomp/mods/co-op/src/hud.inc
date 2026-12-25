@@ -437,15 +437,26 @@ bool long_hud_as_it_was(uint8_t* rdram, const HudPlayers& h) {
 
 void draw_long_hud(uint8_t* rdram, const recomp_context* ctx, const HudPlayers& h) {
     if (g.hud_split != 0) restore_hud(rdram, ctx);
+    // The game's pictures, each time: it loads them and notes their use, which
+    // is to be the same on every PC of an online game.
+    const uint32_t theme = hud_theme(rdram);
+    const auto part = kHudPart[theme];
+    const uint32_t empty = hud_picture(rdram, ctx, kHudPipIds, theme * 2);
+    const uint32_t full = hud_picture(rdram, ctx, kHudPipIds, theme * 2 + 1);
+    hud_picture(rdram, ctx, kHudIconIds, theme * 10);  // (measure_box)
+    uint32_t icons[kPlayers][2] = {};
+    for (int player = 0; player < kPlayers; player++) {
+        const uint32_t power = h.power[player] > 37 ? 0 : h.power[player];
+        for (uint32_t panel = 0; panel < 2; panel++) {
+            const uint32_t icon = byte_at(rdram, kPowerIcons + power * 2 + panel);
+            if (h.present[player] && icon != 0 && icon <= 9) icons[player][panel] = hud_picture(rdram, ctx, kHudIconIds, theme * 10 + icon);
+        }
+    }
     if (long_hud_as_it_was(rdram, h)) {
         g_long_hud = g_long_parts.width;
         return;
     }
     keep_hud(rdram, ctx);
-    const uint32_t theme = hud_theme(rdram);
-    const auto part = kHudPart[theme];
-    const uint32_t empty = hud_picture(rdram, ctx, kHudPipIds, theme * 2);
-    const uint32_t full = hud_picture(rdram, ctx, kHudPipIds, theme * 2 + 1);
     uint32_t width = 0;
     auto px = [&](uint32_t x, uint32_t y) -> uint16_t& { return half(rdram, kLongHud + (y * kLongRow + x) * 2); };
     auto copy = [&](uint32_t from, uint32_t to) {
@@ -472,12 +483,9 @@ void draw_long_hud(uint8_t* rdram, const recomp_context* ctx, const HudPlayers& 
                 px(left + kBoxX + x, kBoxY + y) = g_look.inside[y][x] ? box_tint(p, player) : p;
             }
         }
-        const uint32_t power = h.power[player] > 37 ? 0 : h.power[player];
         for (uint32_t panel = 0; panel < 2; panel++) {
-            const uint32_t icon = byte_at(rdram, kPowerIcons + power * 2 + panel);
-            if (icon == 0 || icon > 9) continue;
-            const uint32_t src = hud_picture(rdram, ctx, kHudIconIds, theme * 10 + icon);
-            for (uint32_t r = 0; r < kPanelH; r++) {
+            const uint32_t src = icons[player][panel];
+            for (uint32_t r = 0; src != 0 && r < kPanelH; r++) {
                 for (uint32_t c = 0; c < kPanelW; c++) {
                     px(left + kPanelX[panel] + c, kPanelY + r) = panel_tint(pic_px(rdram, src, kPanelW, r, c), player);
                 }
