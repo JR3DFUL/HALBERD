@@ -219,7 +219,7 @@ private:
         bool perspective;
         uint32_t triangles;
         uint32_t faces = 0;     // its first in the workload's faceIndices
-        bool writes_depth = false;
+        bool writes_depth = false, reads_depth = false;
         bool lit = false;       // see-through, but flat on something solid and lit with it
     };
 
@@ -259,6 +259,7 @@ private:
                     draws_.push_back({f, p, kind_of(proj, call), proj.type == RT64::Projection::Type::Perspective, call.callDesc.triangleCount});
                     draws_.back().faces = call.meshDesc.faceIndicesStart;
                     draws_.back().writes_depth = call.callDesc.otherMode.zUpd();
+                    draws_.back().reads_depth = call.callDesc.otherMode.zCmp();
                 }
             }
         }
@@ -287,9 +288,12 @@ private:
                     over_ = i + 1;
                 }
             }
-            hud_ = uint32_t(draws_.size());
-            for (uint32_t i = over_; i < draws_.size() && hud_ == draws_.size(); i++) {
-                if (!draws_[i].perspective || draws_[i].pair != draws_[main_].pair) hud_ = i;
+            // (The game's 2D effects, a wind or stars, come between the part of
+            // a level behind Kirby's way and the one before it: rectangles that
+            // are not the HUD's yet.)
+            hud_ = over_;
+            for (uint32_t i = over_; i < draws_.size() && draws_[i].pair == draws_[main_].pair; i++) {
+                if (same_view(workload, draws_[i])) hud_ = i + 1;
             }
             workload_ = &workload;
             // More of the scene, in a later framebuffer of the picture.
@@ -427,19 +431,23 @@ private:
         if (waiting_ && !scene_done_ && index >= over_) hand_over();
         if (waiting_ && scene_done_ && index >= hud_) hand_over();
         Draw& d = draws_[index];
-        if (waiting_ && !scene_done_ && lighting_ && !d.lit && d.kind == kGlass && d.pair == draws_[main_].pair) holding_ = kForLight;
+        if (waiting_ && !scene_done_ && lighting_ && !d.lit && (d.kind == kGlass || effect(d)) && d.pair == draws_[main_].pair) holding_ = kForLight;
         else if (waits(d)) holding_ = kForField;
     }
 
+    // One of the game's 2D effects, which have a place in the depth.
+    static bool effect(const Draw& d) { return d.kind == kRect && d.reads_depth && !d.writes_depth; }
+
     // Whether a draw waits for the depth of field.
     bool waits(const Draw& d) const {
-        return waiting_ && scene_done_ && picture_.app != nullptr && (d.kind == kGlass || d.kind == kGlassFlat) && !d.writes_depth && halberd::effects::field() &&
-               same_view(*workload_, d);
+        if (!waiting_ || !scene_done_ || picture_.app == nullptr || !halberd::effects::field()) return false;
+        return d.kind == kRect ? d.pair == draws_[main_].pair : (d.kind == kGlass || d.kind == kGlassFlat) && !d.writes_depth && same_view(*workload_, d);
     }
 
     // Puts one with those before it.
     void wait(Held&& h) {
         const Draw& d = draws_[h.index];
+        if (d.kind == kRect) return glass_held_[1].push_back(std::move(h));  // (sharp)
         const size_t which = halberd::effects::of_level(picture_.workload, d.faces / 3, d.triangles) ? 0 : 1;
         halberd::tap::Glass& g = glass_[which];
         if (!g.triangles.empty() && g.triangles.back().first + g.triangles.back().count == d.faces / 3) g.triangles.back().count += d.triangles;

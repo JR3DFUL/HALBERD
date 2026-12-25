@@ -823,7 +823,6 @@ void halberd::effects::all_drawn(const tap::Picture& p) {
     for (size_t i = 0; i < p.glass->size(); i++) {
         const halberd::tap::Glass& g = (*p.glass)[i];
         if (i == 1) move();
-        if (g.triangles.empty()) continue;
         const bool blurred = field && !g_focus.all_sharp(g.nearest, g.farthest);
         if (blurred) {
             size_image(s, s.under, w, h, kColour);
