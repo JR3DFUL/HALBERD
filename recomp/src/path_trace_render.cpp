@@ -1272,6 +1272,7 @@ struct Params {
 struct LightParams {
     float world_from_target[16];
     float pixel_from_world[2][3][4];
+    float world_from_pixel[2][4][4];
     uint32_t sizes[4];
     float times[4];
     float widths[4];
@@ -1808,7 +1809,7 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
         g.height = h;
         g.history_valid = false;
     }
-    ensure(g, r.output, n * 3 * 16, plume::RenderBufferDesc::DefaultBuffer, writable);
+    ensure(g, r.output, n * 2 * 16, plume::RenderBufferDesc::DefaultBuffer, writable);
 
     plume::RenderCommandList* cl = g.worker->commandList.get();
     cl->begin();
@@ -2136,6 +2137,23 @@ void traced_pixels(const Result& r, float (&rows)[3][4], float& width) {
     width = std::fabs(p.game_from_pixel[2] / p.viewport[0]) / std::max(across, 1e-6f);
 }
 
+// And back: x * w, y * w, w -> the world, by columns; the last is where w is 0, the camera.
+void back_from_pixels(const float (&rows)[3][4], float (&columns)[4][4]) {
+    const auto m = [&](int r, int c) { return double(rows[r % 3][c % 3]); };
+    double det = 0.0;
+    for (int c = 0; c < 3; c++) det += m(0, c) * (m(1, c + 1) * m(2, c + 2) - m(1, c + 2) * m(2, c + 1));
+    if (det == 0.0) det = 1.0;
+    double from[3] = {};
+    for (int c = 0; c < 3; c++) {
+        for (int k = 0; k < 3; k++) {
+            const double v = (m(c + 1, k + 1) * m(c + 2, k + 2) - m(c + 1, k + 2) * m(c + 2, k + 1)) / det;
+            columns[c][k] = float(v);
+            from[k] -= v * rows[c][3];
+        }
+    }
+    for (int k = 0; k < 3; k++) columns[3][k] = float(from[k]);
+}
+
 // The depth the level's far side would have, in the order the game draws it
 // (Frame::far_side); false where nothing of it is lit.
 bool draw_far(Gpu& g, const halberd::tap::Picture& p, const Frame& frame) {
@@ -2195,6 +2213,7 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Frame& frame, c
     std::memcpy(l.world_from_target, p.world_from_target, sizeof(l.world_from_target));
     traced_pixels(a, l.pixel_from_world[0], l.widths[0]);
     traced_pixels(b, l.pixel_from_world[1], l.widths[1]);
+    for (int k = 0; k < 2; k++) back_from_pixels(l.pixel_from_world[k], l.world_from_pixel[k]);
     l.sizes[0] = a.params.size[0], l.sizes[1] = a.params.size[1];
     l.sizes[2] = b.params.size[0], l.sizes[3] = b.params.size[1];
     l.times[0] = float(time - a.time), l.times[1] = float(time - b.time);

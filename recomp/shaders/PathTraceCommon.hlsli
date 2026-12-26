@@ -164,20 +164,20 @@ uint4 packFiltered(bool hit, float depth, uint normal, float4 light) {
     return uint4(asuint(hit ? depth : -1.0f), normal, asuint(light.x), packShared(light.yzw));
 }
 
-// What the picture is lit with, of one traced pixel (gOutput). First its place
-// and which way it faces (its last bit: it is a round thing's), and how far it
-// goes in one of the game's frames (0: it stays).
-void packPlace(float3 place, float3 n, bool curved, float3 way, out uint4 one, out uint4 two) {
+// What the picture is lit with, of one traced pixel (gOutput). First how far off it
+// is (less than 0: nothing is there), which way it faces (the last bit: it is a round
+// thing's), and how far it goes in one of the game's frames (0: it stays).
+void packPlace(float depth, float3 n, bool curved, float3 way, out uint4 one, out uint4 two) {
     const uint2 q = uint2(saturate(octEncode(n) * 0.5f + 0.5f) * float2(65535.0f, 32767.0f) + 0.5f);
-    one = uint4(asuint(place), q.x | q.y << 16 | (curved ? 1u << 31 : 0u));
-    two = uint4(0u, packHalves(0.0f, way.x), packHalves(way.y, way.z), 0u);
+    one = uint4(asuint(depth), q.x | q.y << 16 | (curved ? 1u << 31 : 0u), 0u, 0u);
+    two = uint4(packHalves(way.x, way.y), packHalves(way.z, 0.0f), 0u, 0u);
 }
-// Then its light (or the debug view; less than 0: nothing is there), its colour over the
-// game's shading of it, the light of what glows (packGlow), and the light that comes off
-// what is around it (and the sky) + how much of all its light that is.
-void packLight(float3 light, float3 undo, uint glow, float4 around, inout uint4 two, out uint4 three) {
-    two = uint4(packHalves(light.r, light.g), (two.y & 0xFFFF0000u) | f32tof16(light.b), two.z, packShared(undo));
-    three = uint4(glow, packHalves(around.r, around.g), packHalves(around.b, around.w), 0u);
+// Then its light (or the debug view), its colour over the game's shading of it, the light
+// of what glows (packGlow), and the light that comes off what is around it (and the sky)
+// + how much of all its light that is.
+void packLight(float3 light, float3 undo, uint glow, float4 around, inout uint4 one, inout uint4 two) {
+    one.zw = uint2(packShared(light), packShared(undo));
+    two.yzw = uint3((two.y & 0xFFFFu) | f32tof16(around.w) << 16, glow, packShared(around.rgb));
 }
 
 float luminance(float3 c) {
@@ -263,7 +263,7 @@ RWStructuredBuffer<uint4> gGBuffer : register(u9);   // 2 halves x pixels
 RWStructuredBuffer<float4> gNoisy : register(u10);   // pixels: visibility of the sun and of the glows (-1: not this time) in one, sky + bounce (-1: not this time)
 RWStructuredBuffer<float4> gHistory : register(u11); // 2 halves x pixels x (visibility of the sun and the glows + sky, history lengths + the latest brightness)
 RWStructuredBuffer<uint4> gFilter : register(u12);   // 2 halves x pixels: all that the filter needs of one (packFiltered)
-RWStructuredBuffer<uint4> gOutput : register(u13);   // 3 x pixels, a pixel's one after the other (packPlace and packLight; PathTraceLightPS.hlsl reads them)
+RWStructuredBuffer<uint4> gOutput : register(u13);   // 2 x pixels, a pixel's one after the other (packPlace and packLight; PathTraceLightPS.hlsl reads them)
 RWStructuredBuffer<float4> gAux : register(u14);     // 2 x pixels: the primary hit's place the frame before, the glows' light's red; its green and blue, colour factor
 
 

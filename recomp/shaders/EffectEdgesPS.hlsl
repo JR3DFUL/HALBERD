@@ -14,7 +14,7 @@
 // Blend: where a piece goes into another one, the picture on the other side, as
 // far past the line as this is before it; half of each at the line.
 //
-// a: 0 where there is no line near.
+// Onto the picture, from a copy of it (gColor).
 
 #include "EffectCommon.hlsli"
 #include "EffectFaces.hlsli"
@@ -199,8 +199,13 @@ float4 blended(int2 c, Face own, Line l, int2 cell) {
 
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const int2 c = int2(pos.xy);
+    if (gThird.Load(int3(c / kCell, 0)).r == 0.0f) {  // (most of the picture)
+        discard;
+        return 0.0f;
+    }
     const Face own = faceAt(gSecond, c);
     if (own.part == 0.0f) {
+        discard;
         return 0.0f;
     }
     // The lines as its cell has them, or, where that is of another face, one next to it.
@@ -216,6 +221,7 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         }
     }
     if (all(v == 0.0f)) {
+        discard;
         return 0.0f;
     }
     // Only those within reach here; of the blend's the nearest alone.
@@ -242,6 +248,10 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     }
     const float4 bevel = any(v != 0.0f) ? bevelled(c, own, v, cell) : 0.0f;
     const float4 blend = (nearest < 1e9f) ? blended(c, own, l, cell) : 0.0f;
+    if (max(bevel.a, blend.a) <= 0.0f) {
+        discard;
+        return 0.0f;
+    }
     if (blend.a <= 0.0f) {
         return bevel;
     }

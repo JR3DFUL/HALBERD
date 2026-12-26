@@ -275,7 +275,7 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     gAux[idx] = float4(prevPos, glow.r);
     gAux[pixelCount() + idx] = float4(packTwo(glow.g, glow.b), factor);
     uint4 one, two;
-    packPlace(origin0, ng, curved, s.moving ? way : 0.0f, one, two);
-    gOutput[idx * 3u] = one;
-    gOutput[idx * 3u + 1u] = two;
+    packPlace(s.hit ? s.depth : -1.0f, ng, curved, s.moving ? way : 0.0f, one, two);
+    gOutput[idx * 2u] = one;
+    gOutput[idx * 2u + 1u] = two;
 }

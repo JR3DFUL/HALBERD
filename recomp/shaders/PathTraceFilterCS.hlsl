@@ -163,9 +163,9 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
         }
     }
     const uint mode = gParams.debug.x;
-    const float3 light = !s.hit ? -1.0f : (mode != 0u) ? debugView(mode, s, result, factor * undo, idx, id) : factor;
-    uint4 two = gOutput[idx * 3u + 1u], three;
-    packLight(light, undo, packGlow(glowing, s.hit && glows(s.material), s.hit ? colourLight(s.material) : 0.0f), around, two, three);
-    gOutput[idx * 3u + 1u] = two;
-    gOutput[idx * 3u + 2u] = three;
+    const float3 light = (mode != 0u) ? debugView(mode, s, result, factor * undo, idx, id) : factor;
+    uint4 one = gOutput[idx * 2u], two = gOutput[idx * 2u + 1u];
+    packLight(light, undo, packGlow(glowing, s.hit && glows(s.material), s.hit ? colourLight(s.material) : 0.0f), around, one, two);
+    gOutput[idx * 2u] = one;
+    gOutput[idx * 2u + 1u] = two;
 }

@@ -48,8 +48,7 @@
 
 #include "halberd_shaders/EffectBehindMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBehindPS.hlsl.spirv.h"
-#include "halberd_shaders/EffectEdgesLayPS.hlsl.spirv.h"
-#include "halberd_shaders/EffectEdgesMSPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectEdgesNearPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectEdgesPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBlurLayPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectBlurPS.hlsl.spirv.h"
@@ -96,8 +95,7 @@
 #if defined(_WIN32)
 #include "halberd_shaders/EffectBehindMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBehindPS.hlsl.dxil.h"
-#include "halberd_shaders/EffectEdgesLayPS.hlsl.dxil.h"
-#include "halberd_shaders/EffectEdgesMSPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectEdgesNearPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectEdgesPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBlurLayPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectBlurPS.hlsl.dxil.h"
@@ -145,8 +143,7 @@
 #if defined(__APPLE__)
 #include "halberd_shaders/EffectBehindMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBehindPS.hlsl.metal.h"
-#include "halberd_shaders/EffectEdgesLayPS.hlsl.metal.h"
-#include "halberd_shaders/EffectEdgesMSPS.hlsl.metal.h"
+#include "halberd_shaders/EffectEdgesNearPS.hlsl.metal.h"
 #include "halberd_shaders/EffectEdgesPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBlurLayPS.hlsl.metal.h"
 #include "halberd_shaders/EffectBlurPS.hlsl.metal.h"
@@ -244,7 +241,7 @@ struct Blob {
     Blob { name##BlobSPIRV, FX_DXIL(name), FX_METAL(name), sizeof(name##BlobSPIRV), FX_DXIL_SIZE(name), FX_METAL_SIZE(name) }
 
 enum Pass {
-    kOcclusion, kOcclusionLay, kParts, kSeam, kNearest, kEdges, kEdgesLay, kMotion, kMotionNear, kMotionAround, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kGlass, kGlassNear, kGlassAround, kGlassBlur, kGlassLay, kHalf, kGlow, kHalo, kHaloCut, kMirror, kBright, kDown, kUp, kUpLay, kShrink, kGrow, kPassCount
+    kOcclusion, kOcclusionLay, kParts, kSeam, kNearest, kEdgesNear, kEdges, kMotion, kMotionNear, kMotionAround, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kGlass, kGlassNear, kGlassAround, kGlassBlur, kGlassLay, kHalf, kGlow, kHalo, kHaloCut, kMirror, kBright, kDown, kUp, kUpLay, kShrink, kGrow, kPassCount
 };
 
 struct Image {
@@ -257,6 +254,7 @@ struct Image {
 };
 
 constexpr int kMips = 6;
+constexpr uint32_t kBindings = 11;  // (make_state)
 
 constexpr uint32_t kMarks = 12;
 const auto kTell = std::chrono::seconds(std::getenv("HALBERD_STATS") != nullptr ? 10 : 60);  // (how often the times go to the log)
@@ -273,9 +271,15 @@ struct State {
     plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
     uint32_t samples = 0;
     std::unique_ptr<plume::RenderBuffer> constants;  // upload heap
-    std::vector<std::unique_ptr<plume::RenderDescriptorSet>> sets;  // one for each pass of a picture
+    // One for each pass of a picture, and which of our own images is where in it: they
+    // stay, picture after picture (writing one takes the driver's time).
+    struct Set {
+        std::unique_ptr<plume::RenderDescriptorSet> set;
+        const plume::RenderTexture* has[kBindings] = {};
+    };
+    std::vector<Set> sets;
     size_t used = 0;
-    Image occlusion, parts, seam[2], edges, copy, motion, motion_near[2], focus, blur, under, glass[2], glass_near[2], half, glow, halo, halo_blur, bloom[kMips];
+    Image occlusion, parts, seam[2], edges_near, copy, motion, motion_near[2], focus, blur, under, glass[2], glass_near[2], half, glow, halo, halo_blur, bloom[kMips];
     bool half_made = false;  // of this picture
     // A supersampled picture at the size it is shown at (Shown).
     std::unique_ptr<RT64::RenderTarget> shown_color, shown_depth;
@@ -361,8 +365,8 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
         {kParts, many ? FX_BLOB(EffectPartsMSPS) : FX_BLOB(EffectPartsPS), false, kFaces, B::ONE, B::ZERO},
         {kSeam, FX_BLOB(EffectSeamPS), false, kFaces, B::ONE, B::ZERO},
         {kNearest, FX_BLOB(EffectNearestPS), false, kFaces, B::ONE, B::ZERO},
-        {kEdges, many ? FX_BLOB(EffectEdgesMSPS) : FX_BLOB(EffectEdgesPS), false, kColour, B::ONE, B::ZERO},
-        {kEdgesLay, FX_BLOB(EffectEdgesLayPS), true, format, B::SRC_ALPHA, B::INV_SRC_ALPHA},
+        {kEdgesNear, FX_BLOB(EffectEdgesNearPS), false, plume::RenderFormat::R8_UNORM, B::ONE, B::ZERO},
+        {kEdges, FX_BLOB(EffectEdgesPS), true, format, B::ONE, B::ZERO},
         {kMotion, many ? FX_BLOB(EffectMotionMSPS) : FX_BLOB(EffectMotionPS), false, plume::RenderFormat::R16G16_FLOAT, B::ONE, B::ZERO},
         {kMotionNear, FX_BLOB(EffectMotionNearPS), false, kColour, B::ONE, B::ZERO},
         {kMotionAround, FX_BLOB(EffectMotionAroundPS), false, kColour, B::ONE, B::ZERO},
@@ -450,6 +454,7 @@ bool make_state(RT64::Application* app) {
 void size_image(State& s, Image& i, uint32_t width, uint32_t height, plume::RenderFormat format) {
     width = std::max(width, 1u), height = std::max(height, 1u);
     if (i.texture != nullptr && i.width == width && i.height == height && i.format == format) return;
+    for (State::Set& set : s.sets) std::replace(std::begin(set.has), std::end(set.has), static_cast<const plume::RenderTexture*>(i.texture.get()), static_cast<const plume::RenderTexture*>(nullptr));
     i.framebuffer.reset(), i.view.reset(), i.texture.reset();
     i.texture = s.device->createTexture(plume::RenderTextureDesc::ColorTarget(width, height, format));
     i.view = i.texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(format));
@@ -480,6 +485,11 @@ Amounts amounts() {
             part(s.experimental, s.edge_bevel), part(s.experimental, s.mesh_blend)};
 }
 
+// (Those of shaders/ with depthAt.)
+constexpr bool reads_depth(Pass pass) {
+    return pass == kOcclusion || pass == kOcclusionLay || pass == kParts || pass == kMotion || pass == kFocus || pass == kBehind || pass == kGlow || pass == kMirror || pass == kShrink;
+}
+
 // Draws one pass: into `to`, or onto the picture.
 class Painter {
 public:
@@ -503,11 +513,13 @@ public:
         p_.list->copyTexture(to.texture.get(), from.texture.get());
     }
 
-    // `reads`: the picture's own colour is read. `shown`: read in place of `first`.
-    void begin(Pass pass, Image* to, Image* first, Image* second, PassConstants c, bool reads, const RT64::RenderTarget* shown = nullptr, Image* third = nullptr) {
+    // `reads`: the picture's own colour is read; `copy`: a copy of it is. `shown`: read in place of `first`.
+    void begin(Pass pass, Image* to, Image* first, Image* second, PassConstants c, bool reads, const RT64::RenderTarget* shown = nullptr, Image* third = nullptr,
+               Image* copy = nullptr) {
         if (first != nullptr) to_layout(p_, *first, Layout::SHADER_READ);
         if (second != nullptr) to_layout(p_, *second, Layout::SHADER_READ);
         if (third != nullptr) to_layout(p_, *third, Layout::SHADER_READ);
+        if (copy != nullptr) to_layout(p_, *copy, Layout::SHADER_READ);
         set_color(reads);
         if (first != nullptr) c.size[0] = float(first->width), c.size[1] = float(first->height);
         if (to != nullptr) {
@@ -522,16 +534,27 @@ public:
             p_.list->setViewports(plume::RenderViewport(p_.off, p_.off, p_.width, p_.height));
             p_.list->setScissors(area(p_));
         }
-        if (s_.used == s_.sets.size()) s_.sets.push_back(s_.set_builder.create(s_.device));
-        plume::RenderDescriptorSet* set = s_.sets[s_.used++].get();
-        set->setBuffer(0, s_.constants.get(), sizeof(Constants));
-        if (reads) set->setTexture(1, p_.color->texture.get(), Layout::SHADER_READ, p_.color->textureView.get());
-        set->setTexture(2, p_.depth->texture.get(), Layout::DEPTH_READ, p_.depth->textureView.get());
-        if (first != nullptr) set->setTexture(3, first->texture.get(), Layout::SHADER_READ, first->view.get());
-        if (shown != nullptr) set->setTexture(3, shown->texture.get(), Layout::SHADER_READ, shown->textureView.get());
-        if (second != nullptr) set->setTexture(4, second->texture.get(), Layout::SHADER_READ, second->view.get());
-        set->setSampler(5, s_.sampler.get());
-        if (third != nullptr) set->setTexture(10, third->texture.get(), Layout::SHADER_READ, third->view.get());
+        if (s_.used == s_.sets.size()) {
+            s_.sets.emplace_back().set = s_.set_builder.create(s_.device);
+            s_.sets.back().set->setBuffer(0, s_.constants.get(), sizeof(Constants));
+            s_.sets.back().set->setSampler(5, s_.sampler.get());
+        }
+        State::Set& kept = s_.sets[s_.used++];
+        plume::RenderDescriptorSet* set = kept.set.get();
+        const auto put = [&](uint32_t at, const Image* image) {
+            if (image == nullptr || kept.has[at] == image->texture.get()) return;
+            set->setTexture(at, image->texture.get(), Layout::SHADER_READ, image->view.get());
+            kept.has[at] = image->texture.get();
+        };
+        // (RT64's own are written each time: it may have made them anew.)
+        const auto put_target = [&](uint32_t at, const RT64::RenderTarget& target, Layout layout) {
+            set->setTexture(at, target.texture.get(), layout, target.textureView.get());
+            kept.has[at] = nullptr;
+        };
+        put(1, copy), put(3, first), put(4, second), put(10, third);
+        if (reads) put_target(1, *p_.color, Layout::SHADER_READ);
+        if (shown != nullptr) put_target(3, *shown, Layout::SHADER_READ);
+        if (reads_depth(pass)) put_target(2, *p_.depth, Layout::DEPTH_READ);
         if (pass == kMotion || pass == kGlow || pass == kParts || pass == kMirror || pass == kBehind) {
             const RT64::WorkloadQueue& queue = *p_.queue;
             const RT64::OutputBuffers& out = queue.workloads[queue.gameFrames[queue.curFrameIndex].workloads[0]].outputBuffers;
@@ -550,8 +573,8 @@ public:
         p_.list->setGraphicsPushConstants(0, &c);
     }
 
-    void draw(Pass pass, Image* to, Image* first, Image* second, const PassConstants& c, bool reads = false, Image* third = nullptr) {
-        begin(pass, to, first, second, c, reads, nullptr, third);
+    void draw(Pass pass, Image* to, Image* first, Image* second, const PassConstants& c, bool reads = false, Image* third = nullptr, Image* copy = nullptr) {
+        begin(pass, to, first, second, c, reads, nullptr, third, copy);
         p_.list->setIndexBuffer(nullptr);
         p_.list->drawInstanced(3, 1, 0, 0);
     }
@@ -560,11 +583,22 @@ public:
     void draw_scene(Image& to) {
         begin_scene(kMotion, to);
         const RT64::FramebufferRenderer& r = *p_.queue->framebufferRenderer;
+        // (Those that lie one after the other, at once.)
+        const RT64::InstanceDrawCall* last = nullptr;
+        uint32_t first = 0, count = 0;
+        const auto same = [](const auto& a, const auto& b) { return a.x == b.x && a.y == b.y; };
         for (const uint32_t i : *p_.solid) {
             const RT64::InstanceDrawCall& call = r.instanceDrawCallVector[i];
             if (call.type != RT64::InstanceDrawCall::Type::IndexedTriangles || call.triangles.vertexTestZ || call.triangles.scissor.isEmpty()) continue;
-            triangles(call, {}, call.triangles.indexStart, call.triangles.faceCount * 3);
+            if (last == nullptr || call.triangles.indexStart != first + count || !same(call.triangles.screenScale, last->triangles.screenScale) ||
+                !same(call.triangles.screenOffset, last->triangles.screenOffset)) {
+                if (last != nullptr) triangles(*last, {}, first, count);
+                first = call.triangles.indexStart, count = 0;
+                last = &call;
+            }
+            count += call.triangles.faceCount * 3;
         }
+        if (last != nullptr) triangles(*last, {}, first, count);
     }
 
     // Those that give off light, half as large.
@@ -923,7 +957,7 @@ void halberd::effects::scene_drawn(const tap::Picture& large) {
         const uint32_t w = uint32_t(std::ceil(p.width)), h = uint32_t(std::ceil(p.height));
         size_image(s, s.parts, w, h, kFaces);
         for (Image& i : s.seam) size_image(s, i, (w + 3) / 4, (h + 3) / 4, kFaces);  // (kCell, EffectFaces.hlsli)
-        size_image(s, s.edges, w, h, kColour);
+        size_image(s, s.edges_near, (w + 3) / 4, (h + 3) / 4, plume::RenderFormat::R8_UNORM);
         paint.draw_parts(s.parts, halberd::pt::frame_of(p.workload).get());
         mark(s, p, "faces");
         // How many pixels wide something of the world is as far off as what is looked at.
@@ -945,8 +979,9 @@ void halberd::effects::scene_drawn(const tap::Picture& large) {
             paint.draw(kNearest, &s.seam[now ^ 1], &s.seam[now], &s.parts, c);
         }
         mark(s, p, "edges found");
-        paint.draw(kEdges, &s.edges, &s.seam[now], &s.parts, c, true);
-        paint.draw(kEdgesLay, nullptr, &s.edges, nullptr, c);
+        paint.draw(kEdgesNear, &s.edges_near, &s.seam[now], nullptr, c);
+        paint.copy(s.copy);
+        paint.draw(kEdges, nullptr, &s.seam[now], &s.parts, c, false, &s.edges_near, &s.copy);
         mark(s, p, "edges");
     }
     if (a.bloom > 0.0f) {

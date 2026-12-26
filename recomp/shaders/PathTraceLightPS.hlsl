@@ -16,6 +16,7 @@
 struct LightCB {
     float4 worldFromTarget[4];  // columns: (pixel x, pixel y, depth, 1) -> the world
     float4 pixelFromWorld[2][3];  // rows: the world -> a traced pixel's x * w, y * w, w, for either moment
+    float4 worldFromPixel[2][4];  // columns: and back
     uint4 sizes;                // the traced pictures: width, height, of either moment
     float4 times;               // how many of the game's frames the picture is after either moment; how much of the second one's light; how much light there is
     float4 widths;              // how wide a traced pixel is at w = 1, for either moment; x to be lit up to; 1: a debug view, as it is
@@ -24,7 +25,7 @@ struct LightCB {
     float4 room;                // the colour of a dark place that is all of one, and how much it is one
 };
 ConstantBuffer<LightCB> gLight : register(b1);
-StructuredBuffer<uint4> gFirst : register(t2);  // of either moment: 3 x pixels (packPlace, packLight in PathTraceCommon.hlsli)
+StructuredBuffer<uint4> gFirst : register(t2);  // of either moment: 2 x pixels (packPlace, packLight in PathTraceCommon.hlsli)
 StructuredBuffer<uint4> gSecond : register(t3);
 #ifdef PT_SAMPLES
 Texture2DMS<float> gDepth : register(t4);
@@ -129,30 +130,31 @@ void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, fl
     if (any(c < 0) || any(c >= size)) {
         return;
     }
-    const uint i = uint(c.y * size.x + c.x) * 3u;
-    const uint4 more = traced(which, i + 1u);
-    const float3 light = float3(unpackHalves(more.x), f16tof32(more.y & 0xFFFFu));
-    if (light.r < 0.0f) {
+    const uint i = uint(c.y * size.x + c.x) * 2u;
+    const uint4 one = traced(which, i);
+    const float far = asfloat(one.x);
+    if (far < 0.0f) {
         return;
     }
-    const uint4 place = traced(which, i);
-    const float3 goes = float3(f16tof32(more.y >> 16), unpackHalves(more.z)), way = goes * gLight.times[which];
-    const float3 at = asfloat(place.xyz) + way;
-    const float3 facing = unpackNormal(place.w);
+    const uint4 two = traced(which, i + 1u);
+    const float2 last = unpackHalves(two.y);
+    const float3 goes = float3(unpackHalves(two.x), last.x), way = goes * gLight.times[which];
+    const float4 back[4] = gLight.worldFromPixel[which];
+    const float3 at = (back[0].xyz * (float(c.x) + 0.5f) + back[1].xyz * (float(c.y) + 0.5f) + back[2].xyz) * far + back[3].xyz + way;
+    const float3 facing = unpackNormal(one.y);
     const float3 off = p - at;
     // Off the surface, in traced pixels, and turned away from it.
     const float out1 = max(abs(dot(off, facing)), abs(dot(off, n))) / width;
     const float same = abs(dot(facing, n));  // (two-sided things face either way)
     // (A round thing's flat pieces go over into each other: its light too.)
-    const bool curved = (place.w >> 31) != 0u;
+    const bool curved = (one.y >> 31) != 0u;
     const float even = same * same * same * same;
     const float fit = curved ? exp(-out1 * out1) * same * same : exp(-out1 * out1 * 4.0f) * (even * even * even);
     const float w = share * fit + share * 1e-7f / (1.0f + out1 * out1);
-    r.sum += light * w;
-    r.undo += unpackShared(more.w) * w;
-    const uint4 rest = traced(which, i + 2u);
+    r.sum += unpackShared(one.z) * w;
+    r.undo += unpackShared(one.w) * w;
     float colours;
-    r.glow += unpackGlow(rest.x, colours) * w;
+    r.glow += unpackGlow(two.z, colours) * w;
     // (What another surface has is no use here, not even for want of its own: at
     // a character's edge, the floor behind it glows, not the character. So it is
     // looked at more closely, too: feet are next to the floor.)
@@ -161,7 +163,7 @@ void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, fl
     r.fits += share * exact;
     r.shares += share;
     r.weight += w;
-    r.around += float4(unpackHalves(rest.y), unpackHalves(rest.z)) * w;
+    r.around += float4(unpackShared(two.w), last.y) * w;
     if (fit * share > r.best) {
         r.best = fit * share;
         r.way = way;

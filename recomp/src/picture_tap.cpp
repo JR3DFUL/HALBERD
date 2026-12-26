@@ -22,6 +22,7 @@
 #include "picture_effects.hpp"
 
 #include <array>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -29,6 +30,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <utility>
 #include <unordered_map>
 #include <unordered_set>
 #include <algorithm>
@@ -66,6 +68,51 @@ Kind kind_of(const RT64::Projection& proj, const RT64::GameCall& call) {
     return mode.zUpd() ? kSolid : kSolidOver;
 }
 
+// How long a picture takes, for the log: RT64 makes one ready, records it and waits
+// until it is drawn, then the next one.
+class Times {
+public:
+    using Clock = std::chrono::steady_clock;
+    void begun() { at_[0] = Clock::now(), scene_ = recorded_ = false; }
+    void has_scene(uint64_t workload) { scene_ = true, now_ = workload; }  // (else it is not counted)
+    void recorded() { at_[1] = Clock::now(), recorded_ = true; }
+    // (RT64's idle thread sends the list too, with nothing of ours in it.)
+    void sent(const plume::RenderCommandFence* fence) {
+        if (scene_ && std::exchange(recorded_, false)) fence_ = fence, at_[2] = Clock::now();
+    }
+    void drawn(const plume::RenderCommandFence* fence) {
+        if (fence != fence_) return;
+        fence_ = nullptr;
+        // (The least of a game's frame: for some it waits, for the screen or the game.)
+        const double gap = ms(done_, at_[0]);
+        if (now_ != workload_) {
+            if (least_ < 100.0) ready_ += least_, frames_++;
+            workload_ = now_, least_ = 1e9;
+        } else {
+            least_ = std::min(least_, gap);
+        }
+        done_ = Clock::now();
+        recording_ += ms(at_[0], at_[1]), drawing_ += ms(at_[2], done_);
+        pictures_++;
+        if (ms(told_, done_) < (std::getenv("HALBERD_STATS") != nullptr ? 10000.0 : 60000.0)) return;
+        fprintf(stdout, "[halberd] a picture: made ready in %.2f ms, recorded in %.2f ms, drawn in %.2f ms (all of it: RT64, effects, path tracing)\n",
+                ready_ / std::max(frames_, 1), recording_ / pictures_, drawing_ / pictures_);
+        fflush(stdout);
+        ready_ = recording_ = drawing_ = 0.0;
+        frames_ = pictures_ = 0;
+        told_ = done_;
+    }
+
+private:
+    static double ms(Clock::time_point from, Clock::time_point to) { return std::chrono::duration<double, std::milli>(to - from).count(); }
+    Clock::time_point at_[3], done_ = Clock::now(), told_ = Clock::now();
+    const plume::RenderCommandFence* fence_ = nullptr;
+    uint64_t workload_ = 0, now_ = 0;
+    bool scene_ = false, recorded_ = false;
+    double least_ = 1e9, ready_ = 0.0, recording_ = 0.0, drawing_ = 0.0;
+    int frames_ = 0, pictures_ = 0;
+};
+
 class Tap final : public plume::RenderCommandList {
 public:
     Tap(RT64::Application* app, plume::RenderCommandList* own)
@@ -73,6 +120,7 @@ public:
         const char* v = std::getenv("HALBERD_TAP_LOG");
         log_ = v != nullptr && std::atoi(v) != 0;
     }
+    Times times;
     const plume::RenderCommandList* own() const { return own_; }
     void keep(std::unique_ptr<plume::RenderCommandList> own) { kept_ = std::move(own); }
 
@@ -83,10 +131,12 @@ public:
         unlit_.clear();
         clear_glass();
         picture_.app = nullptr;
+        times.begun();
         own_->begin();
     }
     void end() override {
         own_->end();
+        times.recorded();
     }
     using plume::RenderCommandList::barriers;
     void barriers(plume::RenderBarrierStages stages, const plume::RenderBufferBarrier* buffers, uint32_t buffer_count,
@@ -562,6 +612,7 @@ private:
         p.color = storage_->colorTarget;
         p.depth = storage_->depthTarget;
         p.workload = workload_->workloadId;
+        times.has_scene(p.workload);
         p.weight = queue.rspProcessor->processCB.curFrameWeight;
         p.original_rate = workload_->viOriginalRate;
         {
@@ -726,7 +777,7 @@ private:
 
 class TapQueue final : public plume::RenderCommandQueue {
 public:
-    TapQueue(std::unique_ptr<plume::RenderCommandQueue> own, const Tap* tap) : own_(std::move(own)), tap_(tap) {}
+    TapQueue(std::unique_ptr<plume::RenderCommandQueue> own, Tap* tap) : own_(std::move(own)), tap_(tap) {}
     std::unique_ptr<plume::RenderCommandList> createCommandList() override { return own_->createCommandList(); }
     std::unique_ptr<plume::RenderSwapChain> createSwapChain(const plume::RenderSwapChainDesc& desc) override {
         return own_->createSwapChain(desc);
@@ -736,16 +787,21 @@ public:
                              uint32_t wait_count, plume::RenderCommandSemaphore** signal, uint32_t signal_count,
                              plume::RenderCommandFence* fence) override {
         std::vector<const plume::RenderCommandList*> real(lists, lists + count);
+        const bool picture = count == 1 && lists[0] == tap_;
         for (const plume::RenderCommandList*& l : real) {
             if (l == tap_) l = tap_->own();
         }
         own_->executeCommandLists(real.data(), count, wait, wait_count, signal, signal_count, fence);
+        if (picture) tap_->times.sent(fence);
     }
-    void waitForCommandFence(plume::RenderCommandFence* fence) override { own_->waitForCommandFence(fence); }
+    void waitForCommandFence(plume::RenderCommandFence* fence) override {
+        own_->waitForCommandFence(fence);
+        tap_->times.drawn(fence);
+    }
 
 private:
     std::unique_ptr<plume::RenderCommandQueue> own_;
-    const Tap* tap_;
+    Tap* tap_;
 };
 
 }  // namespace

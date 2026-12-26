@@ -48,12 +48,11 @@ float line_between(int2 c, float4 one, int2 q, float4 two, out bool blend) {
 
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const int2 m = int2(pos.xy) * kCell;
-    float4 v[(kCell + 1) * (kCell + 1)];
+    const float3 first = gFirst.Load(int3(m, 0)).rgb;
     bool one_face = true;
     [unroll]
-    for (int k = 0; k < (kCell + 1) * (kCell + 1); k++) {
-        v[k] = gFirst.Load(int3(m + int2(k % (kCell + 1), k / (kCell + 1)), 0));
-        one_face = one_face && all(v[k].rgb == v[0].rgb);
+    for (int k = 1; k < (kCell + 1) * (kCell + 1); k++) {
+        one_face = one_face && all(gFirst.Load(int3(m + int2(k % (kCell + 1), k / (kCell + 1)), 0)).rgb == first);
     }
     [branch]
     if (one_face) {  // (most of the picture)
@@ -62,21 +61,21 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     // The best to the right and the best below, for each effect.
     float4 best = 0.02f, found = 0.0f;
     [loop]
-    for (int i = 0; i < kCell * kCell * 2; i++) {
-        const int side = 1 + (i & 1);
-        const int2 d = int2((i >> 1) % kCell, (i >> 1) / kCell);
-        const int at = d.y * (kCell + 1) + d.x, next = at + ((side == 1) ? 1 : kCell + 1);
-        [branch]
-        if (all(v[at].rgb == v[next].rgb)) {
-            continue;
-        }
-        Line l = { d, side, false, false, 0.0f };
-        l.much = line_between(m + d, v[at], m + d + past(side), v[next], l.blend);
-        const int slot = (l.blend ? 2 : 0) + side - 1;
-        if (l.much > best[slot]) {
-            best[slot] = l.much;
-            l.much = max(l.much, 0.07f);
-            found[slot] = packLine(l);
+    for (int i = 0; i < kCell * kCell; i++) {
+        const int2 d = int2(i % kCell, i / kCell);
+        const float4 here = gFirst.Load(int3(m + d, 0));
+        [unroll]
+        for (int side = 1; side <= 2; side++) {
+            const float4 next = gFirst.Load(int3(m + d + past(side), 0));
+            [branch]
+            if (any(here.rgb != next.rgb)) {
+                Line l = { d, side, false, false, 0.0f };
+                l.much = line_between(m + d, here, m + d + past(side), next, l.blend);
+                const bool4 slot = and(bool4(!l.blend && side == 1, !l.blend && side == 2, l.blend && side == 1, l.blend && side == 2), l.much > best);
+                best = select(slot, (float4)l.much, best);
+                l.much = max(l.much, 0.07f);
+                found = select(slot, (float4)packLine(l), found);
+            }
         }
     }
     return found;
