@@ -328,10 +328,10 @@ bool make_shown_pipelines(State& s, plume::RenderFormat format, const plume::Ren
     desc.depthTargetFormat = RT64::RenderTarget::depthBufferFormat();
     desc.depthEnabled = true;
     desc.depthFunction = plume::RenderComparisonFunction::ALWAYS;
-    plume::RenderGraphicsPipelineDesc small = desc;
-    small.pixelShader = shrink.get();
-    small.depthWriteEnabled = true;
-    s.passes[kShrink] = s.device->createGraphicsPipeline(small);
+    plume::RenderGraphicsPipelineDesc shrinks = desc;
+    shrinks.pixelShader = shrink.get();
+    shrinks.depthWriteEnabled = true;
+    s.passes[kShrink] = s.device->createGraphicsPipeline(shrinks);
     desc.pixelShader = grow.get();
     desc.multisampling = samples;
     plume::RenderBlendDesc& blend = desc.renderTargetBlend[0];

@@ -414,7 +414,7 @@ target_include_directories(halberd-recomp PRIVATE
 )
 
 if (NOT (MSVC AND NOT HALBERD_CLANG_CL))
-    target_compile_options(halberd-recomp PRIVATE -fno-strict-aliasing -ffp-contract=off)  # (same_math.hpp)
+    target_compile_options(halberd-recomp PRIVATE -fno-strict-aliasing $<IF:$<BOOL:${HALBERD_CLANG_CL}>,/clang:-ffp-contract=off,-ffp-contract=off>)  # (same_math.hpp)
 endif()
 
 # librecomp's RSP vector unit (rsp_vu_impl.hpp, used by the recompiled
