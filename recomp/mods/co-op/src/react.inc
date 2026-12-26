@@ -20,8 +20,9 @@
 //     player in it can break out, a moment after;
 //   - flat, under a stone: pressed and springing back as the game's own
 //     Kirby under a crusher does (func_8016A308_ovl3);
-//   - stuck on needles: it goes where they go, until they are drawn in (as
-//     an enemy on them, func_801A5274_ovl7).
+//   - stuck on needles: it goes where they go, until they are drawn in or it
+//     comes to the ground, or is dragged over it (as an enemy on them,
+//     func_801A5274_ovl7, func_801A557C_ovl7): where that one pops, it tumbles.
 
 struct React {
     enum Kind : uint8_t { kNone, kBurned, kShocked, kFrozen, kFlat, kStuck } kind = kNone;
@@ -39,6 +40,7 @@ struct React {
     int slid = 0;         // for so many frames
     float was[2] = {};    // where it was a frame ago
     bool flicked = true;  // the stick is to a side
+    bool aloft = false;   // stuck: it was off the ground
 };
 React g_react[kPlayers];  // by place
 
@@ -301,6 +303,11 @@ void react_frame(uint8_t* rdram, recomp_context* ctx, bool in_level) {
             r.slid++;
             over = over || r.slid >= kSlidesFor || (r.slid > 3 && std::hypot(x - r.was[0], z - r.was[1]) < 1.0f);
         }
+        if (r.kind == React::kStuck && r.held) {
+            const bool down = word(rdram, kOnFloor + 4 * slot) != 0;
+            over = over || (down && (r.aloft || std::hypot(x - r.was[0], z - r.was[1]) > 0.5f));
+            r.aloft = r.aloft || !down;
+        }
         r.was[0] = x, r.was[1] = z;
         if (over) {
             react_end(rdram, ctx, i);
@@ -356,7 +363,9 @@ void react_frame(uint8_t* rdram, recomp_context* ctx, bool in_level) {
             float along = 0.0f;
             if (r.kind == React::kStuck && whereabouts(rdram, r.by, by) && path_to(rdram, ctx, i, by, along)) {
                 goes(std::clamp(along - r.along + by.speed, -40.0f, 40.0f));
-                word(rdram, kFallSpeed + 4 * slot) = float_bits(std::clamp(by.y - word_float(rdram, kPosY + 4 * slot) - r.above + by.falls, -40.0f, 40.0f));
+                const float up = std::clamp(by.y - word_float(rdram, kPosY + 4 * slot) - r.above + by.falls, -40.0f, 40.0f);
+                word(rdram, kFallSpeed + 4 * slot) = float_bits(up);
+                if (up > 0.5f) word(rdram, kOnFloor + 4 * slot) = 0;  // (off the ground, as a jump)
                 word(rdram, kFallMost + 4 * slot) = float_bits(65535.0f);
                 if (g_trace && r.frames % 10 == 0) {
                     fprintf(stdout, "[halberd] co-op trace: player %d on the needles: %.1f along (%.1f), %.1f above (%.1f)\n", g.k[i].person + 1, along, r.along, by.y - word_float(rdram, kPosY + 4 * slot), r.above);
