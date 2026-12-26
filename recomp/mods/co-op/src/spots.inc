@@ -513,7 +513,6 @@ constexpr uint32_t kStarMixed = 0x12;         // (D_800E83E0) combined: a thrown
 constexpr uint32_t kSpatUpdate = 0x801AAAF8;  // func_801AAAF8_ovl7: anything spat from the mouth, flying
 constexpr uint32_t kThrownShotUpdate = 0x801C26BC;  // func_801C26BC_ovl7: a thrown star shot (0x24 on)
 constexpr uint32_t kGoneQuietly = 0x801AC33C;  // func_801AC33C_ovl7 (a process): goes without a burst
-constexpr uint32_t kRecordOf = 0x800E1B50;    // D_800E1B50, per slot: an enemy's or a star's record
 
 recomp_func_t* g_combine = nullptr;  // func_8011E1E8(a, b): the power two powers make
 recomp_func_t* g_mix_star = nullptr;  // func_801BC27C_ovl7(power, how): reqMixStarTrk, a combined power's star

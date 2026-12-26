@@ -137,6 +137,7 @@ constexpr uint32_t kKirbyJob = 0x12;
 constexpr uint32_t kGameState = 0x800BE4F0;
 constexpr uint32_t kStateInLevel = 15, kStateBossBattles = 33;
 constexpr uint32_t kOmCurrentObj = 0x8004A7C4;
+constexpr uint32_t kRecordOf = 0x800E1B50;  // D_800E1B50, per slot: an enemy's or a star's record
 constexpr uint32_t kJobKind = 0x800DD710;   // per slot, -1 when free
 constexpr uint32_t kGObjOf = 0x800DE350;    // per slot, GObj*
 constexpr uint32_t kGObjObjId = 0x00;
@@ -455,7 +456,6 @@ const halberd::AddNativeMod g_mod{{
         {"func_800B1E08", around_hold_process},  // an object's process held or let go (by its slot)
         {"assign_new_process_entry", around_new_process},  // what an object does starts over (Online: "in step")
         {"utilFuncTableJump", around_table_jump},
-        {"func_801A0D50_ovl7", around_loop_told},
         {"play_sound", around_sound},
         {"func_80110150", around_touch},  // an object's checks against the players' hit lists (enemies, power stars)
         {"func_80110B00", around_contact},
