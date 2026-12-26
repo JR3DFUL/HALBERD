@@ -271,9 +271,11 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     }
 
     gGBuffer[cur * pixelCount() + idx] = packSurface(s);
-    gNoisy[idx] = s.hit ? float4(sunVis, halved ? -1.0f : indirect) : float4(1.0f, gParams.skyColor.rgb);
-    gAux[idx] = float4(prevPos, packTwo(halved ? -1.0f : glowVis, glow.r));
+    gNoisy[idx] = s.hit ? float4(packTwo(sunVis, halved ? 0.0f : glowVis), halved ? -1.0f : indirect) : float4(packTwo(1.0f, 1.0f), gParams.skyColor.rgb);
+    gAux[idx] = float4(prevPos, glow.r);
     gAux[pixelCount() + idx] = float4(packTwo(glow.g, glow.b), factor);
-    gOutput[pixelCount() + idx] = float4(origin0, asfloat(packNormal(ng)));
-    gOutput[pixelCount() * 2u + idx] = float4(way, curved ? 1.0f : 0.0f);
+    uint4 one, two;
+    packPlace(origin0, ng, curved, s.moving ? way : 0.0f, one, two);
+    gOutput[idx * 3u] = one;
+    gOutput[idx * 3u + 1u] = two;
 }

@@ -18,6 +18,11 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const float most = gEffect.focus.y * 0.5f;  // (of these, half as large, pixels)
     const float turn = grain(here) * 6.2831853f;
     const float2 first = float2(cos(turn), sin(turn));
+    // Whether anything see-through is near enough, and which part is of use (EffectGlassLayPS).
+    const float4 near_it = gSecond.Load(int3(int2(here) / kGlassCell, 0));
+    if ((near_it.r * most < 0.25f) || (whole && (near_it.g <= 0.0f))) {
+        return 0.0f;
+    }
     // How far what reaches here is out of focus.
     float own = gFirst.Load(int3(int2(here), 0)).a * most;
     float2 way = first;
@@ -28,13 +33,13 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         own = (reach >= r) ? max(own, reach) : own;
     }
     const float out_of_focus = own / max(most, 1e-3f);
-    if (own < 0.25f) {
+    if ((own < 0.25f) || (!whole && (near_it.b >= 1.0f))) {
         return float4(centre.rgb, whole ? centre.a : out_of_focus);
     }
     const float mine = whole ? centre.a + 1e-3f : 1.0f;
     float3 sum = centre.rgb * mine;
     float weight = mine;
-    const int count = int(clamp(own * own * 3.0f, 12.0f, 40.0f));
+    const int count = int(clamp(own * own * 1.5f, 8.0f, 40.0f));
     way = first;
     [loop]
     for (int i = 0; i < count; i++, way = turned(way)) {

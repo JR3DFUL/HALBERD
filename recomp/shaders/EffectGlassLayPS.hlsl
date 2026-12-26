@@ -16,7 +16,9 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     if (shown <= 0.0f) {
         discard;
     }
-    const float4 under = gSecond.Load(int3(int2(pos.xy), 0));
+    const float3 under = gSecond.Load(int3(int2(pos.xy), 0)).rgb;
+    // (How much of it is blurred itself: there it is blurred with what is over it.)
+    const float behind = saturate(gThird.SampleLevel(gLinear, at / size, 0.0f).a * 2.0f);
     const float3 both = gFirst.SampleLevel(gLinear, (at + float2(size.x, 0.0f)) * texel, 0.0f).rgb;
-    return float4(lerp(under.rgb + v.rgb, both, under.a), shown);
+    return float4(lerp(under + v.rgb, both, behind), shown);
 }

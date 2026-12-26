@@ -23,10 +23,10 @@ float4 PSMain(in float4 pos : SV_Position, in float4 now : TEXCOORD0, in float4 
     if (((depth < 1.0f) || halo) && (off > fwidth(pos.z) * 2.0f + 1e-6f)) {
         discard;
     }
-    float3 sum = colorAt(c) + colorAt(c + int2(1, 0)) + colorAt(c + int2(0, 1)) + colorAt(c + int2(1, 1));
+    float3 sum = fourAt(c);
     if (gPass.more.w > 0.0f) {
         sum = gPass.more.rgb * max(sum.r, max(sum.g, sum.b));
     }
     // (Less than 0: a halo. It keeps its own shades, for bloom is only laid around it: EffectUpPS.hlsl.)
-    return float4(sum * 0.25f * (abs(gPass.size.x) - (clear ? 100.0f : 0.0f)), halo ? 1.0f : 0.0f);
+    return float4(sum * (abs(gPass.size.x) - (clear ? 100.0f : 0.0f)), halo ? 1.0f : 0.0f);
 }

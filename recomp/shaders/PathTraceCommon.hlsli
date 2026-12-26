@@ -142,6 +142,44 @@ float2 unpackTwo(float v) {
     return float2(f16tof32(u >> 16) - 2.0f, f16tof32(u & 0xFFFFu));
 }
 
+uint packHalves(float a, float b) {
+    return f32tof16(a) | f32tof16(b) << 16;
+}
+
+// Three that share how large they are: 9 bits each.
+uint packShared(float3 c) {
+    c = clamp(c, 0.0f, 65408.0f);
+    const int e = clamp(int(floor(log2(max(max(c.r, max(c.g, c.b)), 1e-5f)))) + 1, -14, 16);
+    const uint3 q = min(uint3(c * exp2(float(9 - e)) + 0.5f), 511u);
+    return q.r | q.g << 9 | q.b << 18 | uint(e + 15) << 27;
+}
+
+float3 unpackShared(uint v) {
+    return float3(v & 511u, v >> 9 & 511u, v >> 18 & 511u) * exp2(float(v >> 27) - 24.0f);
+}
+
+// How far off a pixel is (less than 0: nothing is there), which way it faces, its light
+// (visibility of the sun and the glows; sky + bounce).
+uint4 packFiltered(bool hit, float depth, uint normal, float4 light) {
+    return uint4(asuint(hit ? depth : -1.0f), normal, asuint(light.x), packShared(light.yzw));
+}
+
+// What the picture is lit with, of one traced pixel (gOutput). First its place
+// and which way it faces (its last bit: it is a round thing's), and how far it
+// goes in one of the game's frames (0: it stays).
+void packPlace(float3 place, float3 n, bool curved, float3 way, out uint4 one, out uint4 two) {
+    const uint2 q = uint2(saturate(octEncode(n) * 0.5f + 0.5f) * float2(65535.0f, 32767.0f) + 0.5f);
+    one = uint4(asuint(place), q.x | q.y << 16 | (curved ? 1u << 31 : 0u));
+    two = uint4(0u, packHalves(0.0f, way.x), packHalves(way.y, way.z), 0u);
+}
+// Then its light (or the debug view; less than 0: nothing is there), its colour over the
+// game's shading of it, the light of what glows (packGlow), and the light that comes off
+// what is around it (and the sky) + how much of all its light that is.
+void packLight(float3 light, float3 undo, uint glow, float4 around, inout uint4 two, out uint4 three) {
+    two = uint4(packHalves(light.r, light.g), (two.y & 0xFFFF0000u) | f32tof16(light.b), two.z, packShared(undo));
+    three = uint4(glow, packHalves(around.r, around.g), packHalves(around.b, around.w), 0u);
+}
+
 float luminance(float3 c) {
     return dot(c, float3(0.299f, 0.587f, 0.114f));
 }
@@ -222,11 +260,11 @@ StructuredBuffer<uint4> gTexInfo : register(t7);    // texel offset, width | hei
 StructuredBuffer<uint> gTexels : register(t8);
 StructuredBuffer<float4> gGlows : register(t15);     // 2 per glow: place + the size of the thing itself, colour + reach
 RWStructuredBuffer<uint4> gGBuffer : register(u9);   // 2 halves x pixels
-RWStructuredBuffer<float4> gNoisy : register(u10);   // pixels: sun visibility, sky + bounce (-1: not this time)
+RWStructuredBuffer<float4> gNoisy : register(u10);   // pixels: visibility of the sun and of the glows (-1: not this time) in one, sky + bounce (-1: not this time)
 RWStructuredBuffer<float4> gHistory : register(u11); // 2 halves x pixels x (visibility of the sun and the glows + sky, history lengths + the latest brightness)
-RWStructuredBuffer<float4> gFilter : register(u12);  // 2 halves x pixels: visibility of the sun and the glows, sky + bounce
-RWStructuredBuffer<float4> gOutput : register(u13);  // 5 x pixels: the light there (or the debug view), -1 nothing there, 0 still, 1 moving; the primary hit's place, which way it faces; how far it goes in one of the game's frames, 1 on a round thing; its colour over the game's shading of it; the light that comes off what is around it (and the sky), how much of all its light that is
-RWStructuredBuffer<float4> gAux : register(u14);     // 2 x pixels: the primary hit's place the frame before, visibility of the glows (-1: not this time) and their light's red; its green and blue, colour factor
+RWStructuredBuffer<uint4> gFilter : register(u12);   // 2 halves x pixels: all that the filter needs of one (packFiltered)
+RWStructuredBuffer<uint4> gOutput : register(u13);   // 3 x pixels, a pixel's one after the other (packPlace and packLight; PathTraceLightPS.hlsl reads them)
+RWStructuredBuffer<float4> gAux : register(u14);     // 2 x pixels: the primary hit's place the frame before, the glows' light's red; its green and blue, colour factor
 
 
 int wrapCoord(int x, int n, uint mode) {

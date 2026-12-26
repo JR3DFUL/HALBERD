@@ -24,8 +24,8 @@ struct LightCB {
     float4 room;                // the colour of a dark place that is all of one, and how much it is one
 };
 ConstantBuffer<LightCB> gLight : register(b1);
-StructuredBuffer<float4> gFirst : register(t2);   // 5 x pixels: the light + what is there (-1 nothing, 0 still, 1 moving); place + which way it faces; how far it goes in one of the game's frames + 1 on a round thing; its colour over the game's shading of it + the light of what glows (packGlow()); the light that comes off what is around it + how much of all its light that is
-StructuredBuffer<float4> gSecond : register(t3);
+StructuredBuffer<uint4> gFirst : register(t2);  // of either moment: 3 x pixels (packPlace, packLight in PathTraceCommon.hlsli)
+StructuredBuffer<uint4> gSecond : register(t3);
 #ifdef PT_SAMPLES
 Texture2DMS<float> gDepth : register(t4);
 Texture2DMS<float4> gPicture : register(t5);  // the picture before
@@ -46,8 +46,16 @@ float4 unpackGlow(uint v, out float colours) {
     return float4(q * q * 4.0f, 0.0f);
 }
 
+float2 unpackHalves(uint v) {
+    return float2(f16tof32(v & 0xFFFFu), f16tof32(v >> 16));
+}
+
+float3 unpackShared(uint v) {
+    return float3(v & 511u, v >> 9 & 511u, v >> 18 & 511u) * exp2(float(v >> 27) - 24.0f);
+}
+
 float3 unpackNormal(uint v) {
-    const float2 p = float2(v & 0xFFFF, v >> 16) * (2.0f / 65535.0f) - 1.0f;
+    const float2 p = float2(v & 0xFFFF, v >> 16 & 0x7FFF) * float2(2.0f / 65535.0f, 2.0f / 32767.0f) - 1.0f;
     float3 n = float3(p, 1.0f - abs(p.x) - abs(p.y));
     if (n.z < 0.0f) {
         n.xy = (1.0f - abs(n.yx)) * float2(n.x >= 0.0f ? 1.0f : -1.0f, n.y >= 0.0f ? 1.0f : -1.0f);
@@ -98,7 +106,7 @@ bool outline(int2 c) {
 }
 #endif
 
-float4 traced(uint which, uint i) {
+uint4 traced(uint which, uint i) {
     return (which == 0u) ? gFirst[i] : gSecond[i];
 }
 
@@ -121,34 +129,30 @@ void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, fl
     if (any(c < 0) || any(c >= size)) {
         return;
     }
-    const uint count = uint(size.x * size.y);
-    const uint i = uint(c.y * size.x + c.x);
-    const float4 light = traced(which, i);
-    if (light.w < 0.0f) {
+    const uint i = uint(c.y * size.x + c.x) * 3u;
+    const uint4 more = traced(which, i + 1u);
+    const float3 light = float3(unpackHalves(more.x), f16tof32(more.y & 0xFFFFu));
+    if (light.r < 0.0f) {
         return;
     }
-    const float4 place = traced(which, count + i);
-    float3 at = place.xyz;
-    const float4 goes = traced(which, count * 2u + i);
-    float3 way = 0.0f;
-    if (light.w > 0.5f) {
-        way = goes.xyz * gLight.times[which];
-        at += way;
-    }
-    const float3 facing = unpackNormal(asuint(place.w));
+    const uint4 place = traced(which, i);
+    const float3 goes = float3(f16tof32(more.y >> 16), unpackHalves(more.z)), way = goes * gLight.times[which];
+    const float3 at = asfloat(place.xyz) + way;
+    const float3 facing = unpackNormal(place.w);
     const float3 off = p - at;
     // Off the surface, in traced pixels, and turned away from it.
     const float out1 = max(abs(dot(off, facing)), abs(dot(off, n))) / width;
     const float same = abs(dot(facing, n));  // (two-sided things face either way)
     // (A round thing's flat pieces go over into each other: its light too.)
-    const bool curved = goes.w > 0.5f;
-    const float fit = curved ? exp(-out1 * out1) * same * same : exp(-out1 * out1 * 4.0f) * pow(same, 12.0f);
+    const bool curved = (place.w >> 31) != 0u;
+    const float even = same * same * same * same;
+    const float fit = curved ? exp(-out1 * out1) * same * same : exp(-out1 * out1 * 4.0f) * (even * even * even);
     const float w = share * fit + share * 1e-7f / (1.0f + out1 * out1);
-    r.sum += light.rgb * w;
-    const float4 own = traced(which, count * 3u + i);
-    r.undo += own.rgb * w;
+    r.sum += light * w;
+    r.undo += unpackShared(more.w) * w;
+    const uint4 rest = traced(which, i + 2u);
     float colours;
-    r.glow += unpackGlow(asuint(own.w), colours) * w;
+    r.glow += unpackGlow(rest.x, colours) * w;
     // (What another surface has is no use here, not even for want of its own: at
     // a character's edge, the floor behind it glows, not the character. So it is
     // looked at more closely, too: feet are next to the floor.)
@@ -157,11 +161,11 @@ void look(inout Found r, uint which, int2 c, float share, float3 p, float3 n, fl
     r.fits += share * exact;
     r.shares += share;
     r.weight += w;
-    r.around += traced(which, count * 4u + i) * w;
+    r.around += float4(unpackHalves(rest.y), unpackHalves(rest.z)) * w;
     if (fit * share > r.best) {
         r.best = fit * share;
         r.way = way;
-        r.moving = light.w > 0.5f;
+        r.moving = any(goes != 0.0f);
     }
 }
 

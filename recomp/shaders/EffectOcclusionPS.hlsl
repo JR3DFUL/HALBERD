@@ -11,11 +11,12 @@ float slope(int2 c, int2 d, float centre) {
     return (abs(a) < abs(b)) ? a : b;
 }
 
+// r: how open it is there; g: how far off that is.
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const int2 c = int2(pos.xy) * 2 + int2(gEffect.rect.xy);
     const float depth = depthAt(c);
     if (depth >= 1.0f) {
-        return 1.0f;
+        return float4(1.0f, min(farOff(float2(c) + 0.5f, depth), 60000.0f), 0.0f, 0.0f);
     }
     const float2 at = float2(c) + 0.5f;
     const float4 h = worldH(at, depth);
@@ -48,5 +49,5 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         const float fall = max(1.0f - d2 / (reach * reach), 0.0f);
         sum += max(over, 0.0f) / sqrt(d2 + 1e-3f) * fall;
     }
-    return saturate(1.0f - sum * 4.5f / float(count));
+    return float4(saturate(1.0f - sum * 4.5f / float(count)), min(1.0f / max(h.w, 1e-9f), 60000.0f), 0.0f, 0.0f);
 }

@@ -17,7 +17,7 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     }
     float3 sum = centre.rgb;
     float weight = 1.0f;
-    const int count = int(clamp(own * own * 3.0f, 12.0f, 40.0f));  // (a small disc needs fewer)
+    const int count = int(clamp(own * own * 1.5f, 8.0f, 40.0f));  // (each is of some two pixels: as many as the disc has)
     const float turn = grain(pos.xy) * 6.2831853f;
     float2 way = float2(cos(turn), sin(turn));
     [loop]

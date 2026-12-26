@@ -47,7 +47,7 @@ float3 debugView(uint mode, Surface s, float4 v, float3 factor, uint idx, uint2 
     case 4: return v.xxx;
     case 5: return v.yzw;
     case 6: return frac(log2(max(s.depth, 1e-3f)));
-    case 7: return pictureFactor(totalLight(s, gNoisy[idx], id), colour) * 0.5f;
+    case 7: return pictureFactor(totalLight(s, float4(unpackTwo(gNoisy[idx].x).x, gNoisy[idx].yzw), id), colour) * 0.5f;
     case 10: return colour * 0.5f;
     case 11: return s.moving ? float3(1.0f, 0.2f, 0.2f) : (isLit(s.material) ? float3(0.2f, 0.4f, 1.0f) : float3(0.3f, 0.8f, 0.3f));
     case 12: return totalLight(s, v, id) * 0.5f;
@@ -68,15 +68,17 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     const uint src = gPass.pass.y;
     const uint dst = gPass.pass.z;
     const bool last = gPass.pass.w != 0u;
-    const Surface s = unpackSurface(gGBuffer[cur * n + idx]);
-    float4 center = gFilter[src * n + idx];
-    const float2 seen = unpackTwo(center.x);  // (of the sun, of the glows)
-    center.x = seen.x;
+    const uint4 own = gFilter[src * n + idx];
+    const float depth = asfloat(own.x);
+    const bool hit = depth >= 0.0f;
+    const float3 normal = unpackNormal(own.y);
+    const float2 seen = unpackTwo(asfloat(own.z));  // (of the sun, of the glows)
+    const float4 center = float4(seen.x, unpackShared(own.w));
     float4 result = center;
     float glow = seen.y;
-    if (s.hit) {
+    if (hit) {
         const float kernel[3] = { 0.25f, 0.5f, 0.25f };
-        const float depthTol = gParams.tuning2.y * s.depth * float(step);
+        const float depthTol = gParams.tuning2.y * depth * float(step);
         float sunSum = center.x * 0.25f, sunWeight = 0.25f;
         float3 skySum = center.yzw * 0.25f;
         float glowSum = glow * 0.25f;
@@ -93,16 +95,16 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
                     continue;
                 }
                 const uint nidx = pixelIndex(uint2(c));
-                const Surface ns = unpackSurface(gGBuffer[cur * n + nidx]);
-                if (!ns.hit) {
+                const uint4 one = gFilter[src * n + nidx];
+                const float away = asfloat(one.x);
+                if (away < 0.0f) {
                     continue;
                 }
-                float4 v = gFilter[src * n + nidx];
-                const float2 other = unpackTwo(v.x);
-                v.x = other.x;
+                const float2 other = unpackTwo(asfloat(one.z));
+                const float4 v = float4(other.x, unpackShared(one.w));
                 float w = kernel[dx + 1] * kernel[dy + 1];
-                w *= exp(-abs(ns.depth - s.depth) / max(depthTol, 1e-6f));
-                w *= pow(saturate(dot(ns.normal, s.normal)), gParams.tuning2.z);
+                w *= exp(-abs(away - depth) / max(depthTol, 1e-6f));
+                w *= pow(saturate(dot(unpackNormal(one.y), normal)), gParams.tuning2.z);
                 // (The first pass smooths the sun's grain whatever it is; the others keep its edges.)
                 const float ws = w * ((step == 1) ? 1.0f : exp(-abs(v.x - center.x) * 3.0f));
                 sunSum += v.x * ws;
@@ -115,14 +117,15 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
         result = float4(sunSum / sunWeight, skySum / skyWeight);
         glow = glowSum / skyWeight;
     }
-    gFilter[dst * n + idx] = float4(packTwo(result.x, glow), result.yzw);
     if (!last) {
+        gFilter[dst * n + idx] = uint4(own.xy, asuint(packTwo(result.x, glow)), packShared(result.yzw));
         return;
     }
+    const Surface s = unpackSurface(gGBuffer[cur * n + idx]);
 
     float3 glowing = 0.0f;
     if (s.hit) {
-        glowing = float3(unpackTwo(gAux[idx].w).y, unpackTwo(gAux[n + idx].x)) * glow;
+        glowing = float3(gAux[idx].w, unpackTwo(gAux[n + idx].x)) * glow;
         // Lamps light the shade: where it is as bright as day they are hardly
         // seen, and many of them are not many times as bright as one.
         const float day = luminance(totalLight(s, result, id));
@@ -159,14 +162,10 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
             undo = 1.0f;
         }
     }
-    const float there = !s.hit ? -1.0f : s.moving ? 1.0f : 0.0f;
     const uint mode = gParams.debug.x;
-    gOutput[n * 3u + idx] = float4(undo, asfloat(packGlow(glowing, s.hit && glows(s.material), s.hit ? colourLight(s.material) : 0.0f)));
-    gOutput[n * 4u + idx] = around;
-    if (mode != 0u) {
-        gOutput[idx] = float4(debugView(mode, s, result, factor * undo, idx, id), there);
-    }
-    else {
-        gOutput[idx] = float4(factor, there);
-    }
+    const float3 light = !s.hit ? -1.0f : (mode != 0u) ? debugView(mode, s, result, factor * undo, idx, id) : factor;
+    uint4 two = gOutput[idx * 3u + 1u], three;
+    packLight(light, undo, packGlow(glowing, s.hit && glows(s.material), s.hit ? colourLight(s.material) : 0.0f), around, two, three);
+    gOutput[idx * 3u + 1u] = two;
+    gOutput[idx * 3u + 2u] = three;
 }

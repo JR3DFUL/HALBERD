@@ -17,7 +17,7 @@
 //     looked at, the Kirbys and bosses (EffectFocus, EffectBlur*). See-through
 //     things have no depth: they are drawn after it (picture_tap.cpp), and what
 //     they change of the picture is blurred by where they are themselves
-//     (EffectUnder, EffectGlass*, EffectBehind);
+//     (EffectGlass*, EffectBehind);
 //   - bloom: what gives off light, halved in size again and again and added
 //     back (EffectDown, EffectUp). That is the triangles path tracing knows to
 //     glow (Frame::shining; the capture runs for them), and what flames and
@@ -60,20 +60,25 @@
 #include "halberd_shaders/EffectDownPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectFocusMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectFocusPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectGlassAroundPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectGlassBlurPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectGlassLayPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectGlassMSPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectGlassNearPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectGlassPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectGlowMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectGlowPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectGrowPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectHalfMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectHalfPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectHaloCutPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectHaloPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMirrorMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMirrorPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectMotionAroundPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionLayPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionMSPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectMotionNearPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionVS.hlsl.spirv.h"
 #include "halberd_shaders/EffectOcclusionLayMSPS.hlsl.spirv.h"
@@ -86,8 +91,6 @@
 #include "halberd_shaders/EffectSeamPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectShrinkMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectShrinkPS.hlsl.spirv.h"
-#include "halberd_shaders/EffectUnderMSPS.hlsl.spirv.h"
-#include "halberd_shaders/EffectUnderPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectUpPS.hlsl.spirv.h"
 #include "halberd_shaders/PathTraceLightVS.hlsl.spirv.h"
 #if defined(_WIN32)
@@ -105,20 +108,25 @@
 #include "halberd_shaders/EffectDownPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectFocusMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectFocusPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectGlassAroundPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectGlassBlurPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectGlassLayPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectGlassMSPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectGlassNearPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectGlassPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectGlowMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectGlowPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectGrowPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectHalfMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectHalfPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectHaloCutPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectHaloPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMirrorMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMirrorPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectMotionAroundPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionLayPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionMSPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectMotionNearPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionVS.hlsl.dxil.h"
 #include "halberd_shaders/EffectOcclusionLayMSPS.hlsl.dxil.h"
@@ -131,8 +139,6 @@
 #include "halberd_shaders/EffectSeamPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectShrinkMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectShrinkPS.hlsl.dxil.h"
-#include "halberd_shaders/EffectUnderMSPS.hlsl.dxil.h"
-#include "halberd_shaders/EffectUnderPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectUpPS.hlsl.dxil.h"
 #include "halberd_shaders/PathTraceLightVS.hlsl.dxil.h"
 #endif
@@ -151,20 +157,25 @@
 #include "halberd_shaders/EffectDownPS.hlsl.metal.h"
 #include "halberd_shaders/EffectFocusMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectFocusPS.hlsl.metal.h"
+#include "halberd_shaders/EffectGlassAroundPS.hlsl.metal.h"
 #include "halberd_shaders/EffectGlassBlurPS.hlsl.metal.h"
 #include "halberd_shaders/EffectGlassLayPS.hlsl.metal.h"
 #include "halberd_shaders/EffectGlassMSPS.hlsl.metal.h"
+#include "halberd_shaders/EffectGlassNearPS.hlsl.metal.h"
 #include "halberd_shaders/EffectGlassPS.hlsl.metal.h"
 #include "halberd_shaders/EffectGlowMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectGlowPS.hlsl.metal.h"
 #include "halberd_shaders/EffectGrowPS.hlsl.metal.h"
 #include "halberd_shaders/EffectHalfMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectHalfPS.hlsl.metal.h"
+#include "halberd_shaders/EffectHaloCutPS.hlsl.metal.h"
 #include "halberd_shaders/EffectHaloPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMirrorMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMirrorPS.hlsl.metal.h"
+#include "halberd_shaders/EffectMotionAroundPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionLayPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionMSPS.hlsl.metal.h"
+#include "halberd_shaders/EffectMotionNearPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionVS.hlsl.metal.h"
 #include "halberd_shaders/EffectOcclusionLayMSPS.hlsl.metal.h"
@@ -177,8 +188,6 @@
 #include "halberd_shaders/EffectSeamPS.hlsl.metal.h"
 #include "halberd_shaders/EffectShrinkMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectShrinkPS.hlsl.metal.h"
-#include "halberd_shaders/EffectUnderMSPS.hlsl.metal.h"
-#include "halberd_shaders/EffectUnderPS.hlsl.metal.h"
 #include "halberd_shaders/EffectUpPS.hlsl.metal.h"
 #include "halberd_shaders/PathTraceLightVS.hlsl.metal.h"
 #endif
@@ -235,7 +244,7 @@ struct Blob {
     Blob { name##BlobSPIRV, FX_DXIL(name), FX_METAL(name), sizeof(name##BlobSPIRV), FX_DXIL_SIZE(name), FX_METAL_SIZE(name) }
 
 enum Pass {
-    kOcclusion, kOcclusionLay, kParts, kSeam, kNearest, kEdges, kEdgesLay, kMotion, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kUnder, kGlass, kGlassBlur, kGlassLay, kHalf, kGlow, kHalo, kMirror, kBright, kDown, kUp, kUpLay, kShrink, kGrow, kPassCount
+    kOcclusion, kOcclusionLay, kParts, kSeam, kNearest, kEdges, kEdgesLay, kMotion, kMotionNear, kMotionAround, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kGlass, kGlassNear, kGlassAround, kGlassBlur, kGlassLay, kHalf, kGlow, kHalo, kHaloCut, kMirror, kBright, kDown, kUp, kUpLay, kShrink, kGrow, kPassCount
 };
 
 struct Image {
@@ -243,6 +252,7 @@ struct Image {
     std::unique_ptr<plume::RenderTextureView> view;
     std::unique_ptr<plume::RenderFramebuffer> framebuffer;
     uint32_t width = 0, height = 0;
+    plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
     Layout layout = Layout::UNKNOWN;
 };
 
@@ -265,7 +275,7 @@ struct State {
     std::unique_ptr<plume::RenderBuffer> constants;  // upload heap
     std::vector<std::unique_ptr<plume::RenderDescriptorSet>> sets;  // one for each pass of a picture
     size_t used = 0;
-    Image occlusion, parts, seam[2], edges, copy, motion, focus, blur, under, glass[2], half, glow, halo, halo_blur, bloom[kMips];
+    Image occlusion, parts, seam[2], edges, copy, motion, motion_near[2], focus, blur, under, glass[2], glass_near[2], half, glow, halo, halo_blur, bloom[kMips];
     bool half_made = false;  // of this picture
     // A supersampled picture at the size it is shown at (Shown).
     std::unique_ptr<RT64::RenderTarget> shown_color, shown_depth;
@@ -346,7 +356,7 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
         B src, dst;         // ONE, ZERO: replaced
     };
     const Kind kinds[] = {
-        {kOcclusion, many ? FX_BLOB(EffectOcclusionMSPS) : FX_BLOB(EffectOcclusionPS), false, plume::RenderFormat::R8_UNORM, B::ONE, B::ZERO},
+        {kOcclusion, many ? FX_BLOB(EffectOcclusionMSPS) : FX_BLOB(EffectOcclusionPS), false, plume::RenderFormat::R16G16_FLOAT, B::ONE, B::ZERO},
         {kOcclusionLay, many ? FX_BLOB(EffectOcclusionLayMSPS) : FX_BLOB(EffectOcclusionLayPS), true, format, B::DEST_COLOR, B::ZERO},
         {kParts, many ? FX_BLOB(EffectPartsMSPS) : FX_BLOB(EffectPartsPS), false, kFaces, B::ONE, B::ZERO},
         {kSeam, FX_BLOB(EffectSeamPS), false, kFaces, B::ONE, B::ZERO},
@@ -354,19 +364,23 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
         {kEdges, many ? FX_BLOB(EffectEdgesMSPS) : FX_BLOB(EffectEdgesPS), false, kColour, B::ONE, B::ZERO},
         {kEdgesLay, FX_BLOB(EffectEdgesLayPS), true, format, B::SRC_ALPHA, B::INV_SRC_ALPHA},
         {kMotion, many ? FX_BLOB(EffectMotionMSPS) : FX_BLOB(EffectMotionPS), false, plume::RenderFormat::R16G16_FLOAT, B::ONE, B::ZERO},
+        {kMotionNear, FX_BLOB(EffectMotionNearPS), false, kColour, B::ONE, B::ZERO},
+        {kMotionAround, FX_BLOB(EffectMotionAroundPS), false, kColour, B::ONE, B::ZERO},
         {kCopy, many ? FX_BLOB(EffectCopyMSPS) : FX_BLOB(EffectCopyPS), false, kColour, B::ONE, B::ZERO},
         {kMotionLay, FX_BLOB(EffectMotionLayPS), true, format, B::ONE, B::ZERO},
         {kFocus, many ? FX_BLOB(EffectFocusMSPS) : FX_BLOB(EffectFocusPS), false, kColour, B::ONE, B::ZERO},
         {kBehind, many ? FX_BLOB(EffectBehindMSPS) : FX_BLOB(EffectBehindPS), false, kColour, B::ZERO, B::ONE},
         {kBlur, FX_BLOB(EffectBlurPS), false, kColour, B::ONE, B::ZERO},
         {kBlurLay, FX_BLOB(EffectBlurLayPS), true, format, B::SRC_ALPHA, B::INV_SRC_ALPHA},
-        {kUnder, many ? FX_BLOB(EffectUnderMSPS) : FX_BLOB(EffectUnderPS), false, kColour, B::ONE, B::ZERO},
         {kGlass, many ? FX_BLOB(EffectGlassMSPS) : FX_BLOB(EffectGlassPS), false, kColour, B::ONE, B::ZERO},
+        {kGlassNear, FX_BLOB(EffectGlassNearPS), false, kColour, B::ONE, B::ZERO},
+        {kGlassAround, FX_BLOB(EffectGlassAroundPS), false, kColour, B::ONE, B::ZERO},
         {kGlassBlur, FX_BLOB(EffectGlassBlurPS), false, kColour, B::ONE, B::ZERO},
         {kGlassLay, FX_BLOB(EffectGlassLayPS), true, format, B::SRC_ALPHA, B::INV_SRC_ALPHA},
         {kHalf, many ? FX_BLOB(EffectHalfMSPS) : FX_BLOB(EffectHalfPS), false, kColour, B::ONE, B::ZERO},
         {kGlow, many ? FX_BLOB(EffectGlowMSPS) : FX_BLOB(EffectGlowPS), false, kColour, B::ONE, B::ZERO},
         {kHalo, FX_BLOB(EffectHaloPS), false, kColour, B::ONE, B::ZERO},
+        {kHaloCut, FX_BLOB(EffectHaloCutPS), false, kColour, B::DEST_COLOR, B::ZERO},
         {kMirror, many ? FX_BLOB(EffectMirrorMSPS) : FX_BLOB(EffectMirrorPS), true, format, B::SRC_ALPHA, B::INV_SRC_ALPHA},
         {kBright, many ? FX_BLOB(EffectBrightMSPS) : FX_BLOB(EffectBrightPS), false, kColour, B::ONE, B::ZERO},
         {kDown, FX_BLOB(EffectDownPS), false, kColour, B::ONE, B::ZERO},
@@ -390,7 +404,7 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
             desc.depthFunction = k.pass == kOcclusionLay ? plume::RenderComparisonFunction::GREATER : plume::RenderComparisonFunction::ALWAYS;
         }
         plume::RenderBlendDesc& blend = desc.renderTargetBlend[0];
-        blend.blendEnabled = k.onto || k.dst != B::ZERO;
+        blend.blendEnabled = k.onto || k.src != B::ONE || k.dst != B::ZERO;
         blend.srcBlend = k.src;
         blend.dstBlend = k.dst;
         blend.blendOp = plume::RenderBlendOperation::ADD;
@@ -418,6 +432,7 @@ bool make_state(RT64::Application* app) {
     for (uint32_t i = 2; i <= 5; i++) b.addTexture(i);
     b.addSampler(6);
     for (uint32_t i = 7; i <= 10; i++) b.addStructuredBuffer(i);
+    b.addTexture(11);
     b.end();
     plume::RenderPipelineLayoutBuilder lb;
     lb.begin();
@@ -434,19 +449,19 @@ bool make_state(RT64::Application* app) {
 
 void size_image(State& s, Image& i, uint32_t width, uint32_t height, plume::RenderFormat format) {
     width = std::max(width, 1u), height = std::max(height, 1u);
-    if (i.texture != nullptr && i.width == width && i.height == height) return;
+    if (i.texture != nullptr && i.width == width && i.height == height && i.format == format) return;
     i.framebuffer.reset(), i.view.reset(), i.texture.reset();
     i.texture = s.device->createTexture(plume::RenderTextureDesc::ColorTarget(width, height, format));
     i.view = i.texture->createTextureView(plume::RenderTextureViewDesc::Texture2D(format));
     const plume::RenderTexture* attachment = i.texture.get();
     i.framebuffer = s.device->createFramebuffer(plume::RenderFramebufferDesc(&attachment, 1));
-    i.width = width, i.height = height;
+    i.width = width, i.height = height, i.format = format;
     i.layout = Layout::UNKNOWN;
 }
 
 void to_layout(const Picture& p, Image& i, Layout layout) {
     if (i.layout == layout) return;
-    p.list->barriers(plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(i.texture.get(), layout));
+    p.list->barriers(layout == Layout::COPY_DEST ? plume::RenderBarrierStage::COPY : plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(i.texture.get(), layout));
     i.layout = layout;
 }
 
@@ -471,16 +486,28 @@ public:
     Painter(State& s, const Picture& p) : s_(s), p_(p) {}
 
     void set_color(bool readable) {
-        if (readable == color_readable_) return;
-        p_.list->barriers(plume::RenderBarrierStage::GRAPHICS,
-                          plume::RenderTextureBarrier(p_.color->texture.get(), readable ? Layout::SHADER_READ : Layout::COLOR_WRITE));
-        color_readable_ = readable;
+        turn_color(readable ? Layout::SHADER_READ : Layout::COLOR_WRITE);
+    }
+
+    // The picture as it is.
+    void copy(Image& to) {
+        const RT64::RenderTarget& from = *p_.color;
+        if (from.multisampling.sampleCount > 1) {
+            size_image(s_, to, from.width, from.height, kColour);
+            draw(kCopy, &to, nullptr, nullptr, {}, true);
+            return;
+        }
+        size_image(s_, to, from.width, from.height, from.format);
+        turn_color(Layout::COPY_SOURCE);
+        to_layout(p_, to, Layout::COPY_DEST);
+        p_.list->copyTexture(to.texture.get(), from.texture.get());
     }
 
     // `reads`: the picture's own colour is read. `shown`: read in place of `first`.
-    void begin(Pass pass, Image* to, Image* first, Image* second, PassConstants c, bool reads, const RT64::RenderTarget* shown = nullptr) {
+    void begin(Pass pass, Image* to, Image* first, Image* second, PassConstants c, bool reads, const RT64::RenderTarget* shown = nullptr, Image* third = nullptr) {
         if (first != nullptr) to_layout(p_, *first, Layout::SHADER_READ);
         if (second != nullptr) to_layout(p_, *second, Layout::SHADER_READ);
+        if (third != nullptr) to_layout(p_, *third, Layout::SHADER_READ);
         set_color(reads);
         if (first != nullptr) c.size[0] = float(first->width), c.size[1] = float(first->height);
         if (to != nullptr) {
@@ -504,6 +531,7 @@ public:
         if (shown != nullptr) set->setTexture(3, shown->texture.get(), Layout::SHADER_READ, shown->textureView.get());
         if (second != nullptr) set->setTexture(4, second->texture.get(), Layout::SHADER_READ, second->view.get());
         set->setSampler(5, s_.sampler.get());
+        if (third != nullptr) set->setTexture(10, third->texture.get(), Layout::SHADER_READ, third->view.get());
         if (pass == kMotion || pass == kGlow || pass == kParts || pass == kMirror || pass == kBehind) {
             const RT64::WorkloadQueue& queue = *p_.queue;
             const RT64::OutputBuffers& out = queue.workloads[queue.gameFrames[queue.curFrameIndex].workloads[0]].outputBuffers;
@@ -522,8 +550,8 @@ public:
         p_.list->setGraphicsPushConstants(0, &c);
     }
 
-    void draw(Pass pass, Image* to, Image* first, Image* second, const PassConstants& c, bool reads = false) {
-        begin(pass, to, first, second, c, reads);
+    void draw(Pass pass, Image* to, Image* first, Image* second, const PassConstants& c, bool reads = false, Image* third = nullptr) {
+        begin(pass, to, first, second, c, reads, nullptr, third);
         p_.list->setIndexBuffer(nullptr);
         p_.list->drawInstanced(3, 1, 0, 0);
     }
@@ -629,9 +657,15 @@ private:
         p_.list->drawIndexedInstanced(count, 1, first, 0, 0);
     }
 
+    void turn_color(Layout layout) {
+        if (layout == color_layout_) return;
+        p_.list->barriers(layout == Layout::COPY_SOURCE ? plume::RenderBarrierStage::COPY : plume::RenderBarrierStage::GRAPHICS, plume::RenderTextureBarrier(p_.color->texture.get(), layout));
+        color_layout_ = layout;
+    }
+
     State& s_;
     const Picture& p_;
-    bool color_readable_ = false;
+    Layout color_layout_ = Layout::COLOR_WRITE;
 };
 
 // A supersampled picture's effects are done at the size it is shown at: on a
@@ -880,7 +914,7 @@ void halberd::effects::scene_drawn(const tap::Picture& large) {
     mark(s, p, "");
     const uint32_t width = uint32_t(p.rect[2] - p.rect[0]) / 2, height = uint32_t(p.rect[3] - p.rect[1]) / 2;
     if (a.occlusion > 0.0f) {
-        size_image(s, s.occlusion, width, height, plume::RenderFormat::R8_UNORM);
+        size_image(s, s.occlusion, width, height, plume::RenderFormat::R16G16_FLOAT);
         paint.draw(kOcclusion, &s.occlusion, nullptr, nullptr, {});
         paint.draw(kOcclusionLay, nullptr, &s.occlusion, nullptr, {});
         mark(s, p, "ambient occlusion");
@@ -942,8 +976,7 @@ void halberd::effects::all_drawn(const tap::Picture& large) {
     const uint32_t w = uint32_t(std::ceil(p.width)), h = uint32_t(std::ceil(p.height));
     const auto reflect = [&](const halberd::tap::Glass* of) {
         if (!mirrors || !paint.has_mirrors(*frame, of)) return;
-        size_image(s, s.copy, w, h, kColour);
-        paint.draw(kCopy, &s.copy, nullptr, nullptr, {}, true);
+        paint.copy(s.copy);
         paint.draw_mirrors(s.copy, *frame, of);
         mark(s, p, "reflections");
     };
@@ -951,10 +984,12 @@ void halberd::effects::all_drawn(const tap::Picture& large) {
     const auto move = [&] {
         if (!motion) return;
         size_image(s, s.motion, w, h, plume::RenderFormat::R16G16_FLOAT);
-        size_image(s, s.copy, w, h, kColour);
         paint.draw_scene(s.motion);
-        paint.draw(kCopy, &s.copy, nullptr, nullptr, {}, true);
-        paint.draw(kMotionLay, nullptr, &s.copy, &s.motion, {});
+        for (Image& cells : s.motion_near) size_image(s, cells, (w + 15) / 16, (h + 15) / 16, kColour);  // (kMotionCell, EffectCommon.hlsli)
+        paint.draw(kMotionNear, &s.motion_near[0], &s.motion, nullptr, {});
+        paint.draw(kMotionAround, &s.motion_near[1], &s.motion_near[0], nullptr, {});
+        paint.copy(s.copy);
+        paint.draw(kMotionLay, nullptr, &s.copy, &s.motion, {}, false, &s.motion_near[1]);
         mark(s, p, "motion blur");
     };
     if (field) {
@@ -972,10 +1007,7 @@ void halberd::effects::all_drawn(const tap::Picture& large) {
         const halberd::tap::Glass& g = (*p.glass)[i];
         if (i == 1) move();
         const bool blurred = field && !g_focus.all_sharp(g.nearest, g.farthest);
-        if (blurred) {
-            size_image(s, s.under, w, h, kColour);
-            paint.draw(kUnder, &s.under, &s.focus, nullptr, {}, true);
-        }
+        if (blurred) paint.copy(s.under);
         paint.set_color(false);
         p.list->setFramebuffer(p.framebuffer);
         p.draw_glass(i);
@@ -984,11 +1016,14 @@ void halberd::effects::all_drawn(const tap::Picture& large) {
         std::vector<halberd::pt::Shining> shapes;
         for (const halberd::tap::Triangles& t : g.triangles) shapes.push_back({t.first, t.count, -1.0f});
         for (Image& both : s.glass) size_image(s, both, std::max(width / 2, 1u) * 2, height / 2, kColour);  // (side by side)
-        paint.draw(kGlass, &s.glass[0], &s.under, nullptr, {}, true);
+        paint.draw(kGlass, &s.glass[0], &s.under, &s.focus, {}, true);
         paint.draw_behind(s.glass[0], shapes);
+        for (Image& cells : s.glass_near) size_image(s, cells, (width / 2 + 7) / 8, (height / 2 + 7) / 8, kColour);  // (kGlassCell)
+        paint.draw(kGlassNear, &s.glass_near[0], &s.glass[0], nullptr, {});
+        paint.draw(kGlassAround, &s.glass_near[1], &s.glass_near[0], nullptr, {});
+        paint.draw(kGlassBlur, &s.glass[1], &s.glass[0], &s.glass_near[1], {});
+        paint.draw(kGlassLay, nullptr, &s.glass[1], &s.under, {}, false, &s.focus);
         paint.draw_behind(s.focus, shapes);  // (for what comes over it, and the halos)
-        paint.draw(kGlassBlur, &s.glass[1], &s.glass[0], nullptr, {});
-        paint.draw(kGlassLay, nullptr, &s.glass[1], &s.under, {});
         mark(s, p, "depth of field");
     }
     if (a.bloom > 0.0f && s.half_made) {
@@ -1014,11 +1049,16 @@ void halberd::effects::all_drawn(const tap::Picture& large) {
         PassConstants c;
         c.screen[2] = 0.85f;
         for (int i = mips - 1; i > 0; i--) paint.draw(kUp, &s.bloom[i - 1], &s.bloom[i], nullptr, c);
+        if (halos) {
+            PassConstants cut;
+            cut.screen[3] = blurred ? -0.9f : 0.9f;
+            cut.more[0] = 0.012f * float(height) / float(width), cut.more[1] = 0.012f;  // (how far the halo fades in)
+            paint.draw(kHaloCut, &s.bloom[0], blurred ? &s.halo_blur : &s.glow, nullptr, cut);
+        }
         c.screen[0] = p.rect[0], c.screen[1] = p.rect[1];
         c.screen[2] = a.bloom * 4.0f / ((1.0f - std::pow(0.85f, float(mips))) / 0.15f);
-        c.screen[3] = blurred ? -0.9f : halos ? 0.9f : 0.0f;
-        c.more[0] = 0.012f * float(height) / float(width), c.more[1] = 0.012f;  // (how far the halo fades in)
-        paint.draw(kUpLay, nullptr, &s.bloom[0], blurred ? &s.halo_blur : &s.glow, c);
+        c.more[0] = 1.0f;  // (onto the picture)
+        paint.draw(kUpLay, nullptr, &s.bloom[0], nullptr, c);
         mark(s, p, "bloom");
     }
     paint.set_color(false);
