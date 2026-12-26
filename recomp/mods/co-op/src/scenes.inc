@@ -240,7 +240,7 @@ void step_out(uint8_t* rdram) {
             walked[i] = 0;
             return;
         }
-        if (k.fresh_windows > 0 || !alive(rdram, i)) return;  // still being set up on the lead's spot
+        if (k.fresh_windows > 0 || !alive(rdram, i) || spot_waits(i)) return;  // still being set up on the lead's spot, or falling in with it
         Person& who = g.people[k.person < 0 ? 0 : k.person];
         const uint32_t at = kSlotOf[i];
         if (walked[i] == 0) {

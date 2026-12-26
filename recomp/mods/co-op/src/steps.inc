@@ -77,7 +77,6 @@ struct Step {
     int32_t node = -1;            // its piece of the path, if it walks it
 };
 std::array<Step, kSteps> g_steps;
-std::array<std::pair<uint32_t, uint32_t>, kSlots> g_loop_of{};  // by slot: its object, the function that goes from move to move
 bool in_ram(uint32_t a) { return a != 0 && halberd::game_ram(a); }
 bool g_step_round = false;  // a run more is on
 bool g_step_quiet = false;
@@ -181,11 +180,11 @@ void around_table_jump(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origi
     }
     original(rdram, ctx);
 }
-// func_801A0D50_ovl7(function): the one that goes from move to move, for after a hit.
-void around_loop_told(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
-    const uint32_t slot = current_slot(rdram), loop = static_cast<uint32_t>(ctx->r4);
-    original(rdram, ctx);
-    if (slot < kSlots) g_loop_of[slot] = {word(rdram, kGObjOf + 4 * slot), loop};
+// The function that goes from move to move, which an enemy puts in its record as
+// it sets itself up (func_801A0D50_ovl7). 0: it has not yet.
+uint32_t loop_of(uint8_t* rdram, uint32_t slot) {
+    const uint32_t record = word(rdram, kRecordOf + 4 * slot);
+    return in_ram(record) ? word(rdram, record + 0x9C) : 0;
 }
 void step_luck(Step& s, const Luck::Numbers& n) { luck_of(s.slot).take(n), s.now = luck_of(s.slot); }
 // The leader's luck as it was `their_age` updates into the move, for here: as
@@ -210,13 +209,13 @@ void step_luck_heard(Step& s) {
 void step_look(uint8_t* rdram, Step& s) {  // after each of its updates
     const uint32_t move = step_move(rdram, s.slot);
     if (move != s.move || s.entry != 0 || s.jumped) {
-        const auto& [gobj, loop] = g_loop_of[s.slot];
+        const uint32_t loop = loop_of(rdram, s.slot);
         s.before = s.move, s.move = move;
         s.age = s.waited = 0, s.due = -1;
         s.start = s.jumped ? s.jump_luck : s.now;
         s.kept = s.jumped ? s.jump_kept : keeps(rdram, s.slot);
         luck_of(s.slot).made = 0;
-        s.began.entry = s.entry != 0 ? s.entry : !s.jumped ? 0 : gobj == s.gobj ? loop : s.assigned, s.began.process = s.entry != 0 ? s.process : 0;
+        s.began.entry = s.entry != 0 ? s.entry : !s.jumped ? 0 : loop != 0 ? loop : s.assigned, s.began.process = s.entry != 0 ? s.process : 0;
         if (++s.began.number == 0) s.began.number = 2;
         for (int k = 0; k < 3; k++) {
             s.began.state[k] = s.jumped ? s.jump_state[k] : word(rdram, kMoveOf[k] + 4 * s.slot);
@@ -291,6 +290,7 @@ bool step_begin(uint8_t* rdram, const recomp_context* ctx, Step& s) {
     if (!known(b.entry) || !std::all_of(b.calls.begin(), b.calls.end(), [&](uint32_t f) { return f == 0 || known(f); })) return false;
     const bool boss = boss_like(rdram, s.slot);
     if (boss && s.their_kept_of != b.number && s.apart < 40) return false;  // (that is on its way)
+    if (!boss && loop_of(rdram, s.slot) == 0 && s.assigned == 0) return false;  // (the game loads it yet; what it sets up for all its moves comes first)
     s.begun = b.number;
     if (boss && s.their_kept_of == b.number) {
         for (uint32_t n = 0; n < kKept; n++) keep_taken(rdram, kKeeps + 4 * kSlots * n + 4 * s.slot, s.their_kept[n]);

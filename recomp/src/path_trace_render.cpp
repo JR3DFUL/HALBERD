@@ -812,6 +812,27 @@ void find_sprites(const pt::Frame& f, const SunAim& aim, std::vector<float>& nor
     auto same = [&](uint32_t a, uint32_t b) {
         return std::memcmp(f.vertices[a].pos, f.vertices[b].pos, sizeof(f.vertices[a].pos)) == 0;
     };
+    // Whether they are one flat piece: a planet is turned to the camera too,
+    // all of it, and its sides are no pictures.
+    auto flat = [&](uint32_t from, uint32_t to) {
+        float first[3] = {};
+        for (uint32_t i = from; i < to; i++) {
+            const uint32_t* v = f.triangles[i].v;
+            const float *a = f.vertices[v[0]].pos, *b = f.vertices[v[1]].pos, *c = f.vertices[v[2]].pos;
+            float n[3];
+            for (int k = 0; k < 3; k++) {
+                const int x = (k + 1) % 3, y = (k + 2) % 3;
+                n[k] = (b[x] - a[x]) * (c[y] - a[y]) - (b[y] - a[y]) * (c[x] - a[x]);
+            }
+            const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (!(length > 0.0f)) continue;
+            for (float& k : n) k /= length;
+            const float along = n[0] * first[0] + n[1] * first[1] + n[2] * first[2];
+            if (along == 0.0f) std::memcpy(first, n, sizeof(first));
+            else if (std::fabs(along) < 0.98f) return false;
+        }
+        return true;
+    };
     const uint32_t count = uint32_t(f.triangles.size());
     for (uint32_t from = 0, to; from < count; from = to) {
         to = from + 1;
@@ -819,18 +840,21 @@ void find_sprites(const pt::Frame& f, const SunAim& aim, std::vector<float>& nor
         while (to < count && f.triangles[to].material == f.triangles[from].material && turned(f.triangles[to])) {  // one piece
             bool joined = false;
             for (const uint32_t v : f.triangles[to].v) {
-                for (const uint32_t o : f.triangles[to - 1].v) joined = joined || same(v, o);
+                for (uint32_t i = from; i < to && !joined; i++) {
+                    for (const uint32_t o : f.triangles[i].v) joined = joined || same(v, o);
+                }
             }
             if (!joined) break;
             to++;
         }
+        if (to - from > kMostTriangles || !flat(from, to)) continue;
         Box box;
         for (uint32_t i = from; i < to; i++) {
             for (const uint32_t v : f.triangles[i].v) box.grow(f.vertices[v].pos);
         }
         const float x = (box.lo[0] + box.hi[0]) * 0.5f, z = (box.lo[2] + box.hi[2]) * 0.5f;
         const float size = std::max({box.hi[0] - box.lo[0], box.hi[1] - box.lo[1], box.hi[2] - box.lo[2]});
-        if (to - from > kMostTriangles || !(size > 0.0f) || size > kMostSize) continue;
+        if (!(size > 0.0f) || size > kMostSize) continue;
         // About the vertical, from the way to the camera to the way to the sun.
         const float c = (-ahead[0] * sun[0] - ahead[2] * sun[2]) / (ah * sh), s = (-ahead[2] * sun[0] + ahead[0] * sun[2]) / (ah * sh);
         float lit[3];
@@ -1248,6 +1272,7 @@ struct Params {
 struct LightParams {
     float world_from_target[16];
     float pixel_from_world[2][3][4];
+    float world_from_pixel[2][4][4];
     uint32_t sizes[4];
     float times[4];
     float widths[4];
@@ -1784,7 +1809,7 @@ double trace(Gpu& g, Result& r, const std::shared_ptr<Scene>& scene, double time
         g.height = h;
         g.history_valid = false;
     }
-    ensure(g, r.output, n * 5 * 16, plume::RenderBufferDesc::DefaultBuffer, writable);
+    ensure(g, r.output, n * 2 * 16, plume::RenderBufferDesc::DefaultBuffer, writable);
 
     plume::RenderCommandList* cl = g.worker->commandList.get();
     cl->begin();
@@ -2112,6 +2137,23 @@ void traced_pixels(const Result& r, float (&rows)[3][4], float& width) {
     width = std::fabs(p.game_from_pixel[2] / p.viewport[0]) / std::max(across, 1e-6f);
 }
 
+// And back: x * w, y * w, w -> the world, by columns; the last is where w is 0, the camera.
+void back_from_pixels(const float (&rows)[3][4], float (&columns)[4][4]) {
+    const auto m = [&](int r, int c) { return double(rows[r % 3][c % 3]); };
+    double det = 0.0;
+    for (int c = 0; c < 3; c++) det += m(0, c) * (m(1, c + 1) * m(2, c + 2) - m(1, c + 2) * m(2, c + 1));
+    if (det == 0.0) det = 1.0;
+    double from[3] = {};
+    for (int c = 0; c < 3; c++) {
+        for (int k = 0; k < 3; k++) {
+            const double v = (m(c + 1, k + 1) * m(c + 2, k + 2) - m(c + 1, k + 2) * m(c + 2, k + 1)) / det;
+            columns[c][k] = float(v);
+            from[k] -= v * rows[c][3];
+        }
+    }
+    for (int k = 0; k < 3; k++) columns[3][k] = float(from[k]);
+}
+
 // The depth the level's far side would have, in the order the game draws it
 // (Frame::far_side); false where nothing of it is lit.
 bool draw_far(Gpu& g, const halberd::tap::Picture& p, const Frame& frame) {
@@ -2171,6 +2213,7 @@ void light_picture(Gpu& g, const halberd::tap::Picture& p, const Frame& frame, c
     std::memcpy(l.world_from_target, p.world_from_target, sizeof(l.world_from_target));
     traced_pixels(a, l.pixel_from_world[0], l.widths[0]);
     traced_pixels(b, l.pixel_from_world[1], l.widths[1]);
+    for (int k = 0; k < 2; k++) back_from_pixels(l.pixel_from_world[k], l.world_from_pixel[k]);
     l.sizes[0] = a.params.size[0], l.sizes[1] = a.params.size[1];
     l.sizes[2] = b.params.size[0], l.sizes[3] = b.params.size[1];
     l.times[0] = float(time - a.time), l.times[1] = float(time - b.time);

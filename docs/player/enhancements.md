@@ -98,7 +98,7 @@ and size in the pause menu. The pause menu shows the HUD even with Show HUD off.
 | HUD Size | 25% to 100%, in steps of 5 | 100% | Sets the size of the HUD. At 100% it is as wide as the picture. |
 | HUD Style | 1 to 5 | The setting in the save file | Changes the Display setting of the game, which is part of the save file. Not available while the game is shared online. |
 | Show HUD | On, Off | On | Shows or hides the HUD. |
-| Span Width | On, Off | Off | Fills the width of the picture with the edges of the HUD. The HUD keeps its original shape in widescreen. |
+| Span Width | On, Off | On | Fills the width of the picture with the edges of the HUD. The HUD keeps its original shape in widescreen. |
 
 ### Kirby Colors
 
@@ -130,6 +130,5 @@ Sky = 88C8F8, F88080, game, 4060C0
 | Option | Values | Default | Effect |
 | --- | --- | --- | --- |
 | Speed | 1.00x to 3.00x, in steps of 0.25 | 1.50x | Multiplies Kirby's speed. |
-| Always Run | On, Off | Off | Kirby runs without a double tap. |
-| Run Button | On, Off | Off | Kirby runs while the player holds Z. With Always Run on, Kirby walks while the player holds Z. |
+| Always Run | On, Off | Off | Kirby runs without a double tap, and walks while the player holds Z. |
 | Max Health | 1 to 6 | 6 | Sets the most health Kirby can have. |

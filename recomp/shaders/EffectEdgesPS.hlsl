@@ -14,7 +14,7 @@
 // Blend: where a piece goes into another one, the picture on the other side, as
 // far past the line as this is before it; half of each at the line.
 //
-// a: 0 where there is no line near.
+// (a: 0 where there is none.)
 
 #include "EffectCommon.hlsli"
 #include "EffectFaces.hlsli"
@@ -55,7 +55,7 @@ float4 drawnAt(Face f, float2 at, bool bevel) {
 
 float4 bevelled(int2 c, Face own, float4 v, int2 cell) {
     const float3 here = worldAt(float2(c) + 0.5f, own.z);
-    const float reach = reachOf(own, gBevelReach);
+    const float reach = reachOf(own, false, pixelAt(c, own));
     // Each one's share against this face's own: 1 at the edge itself.
     Crossing lines[4];
     float4 share = 0.0f;
@@ -80,7 +80,7 @@ float4 bevelled(int2 c, Face own, float4 v, int2 cell) {
             near = min(near, saturate(2.0f - 1.5f * distance(end, here) / reach));
         }
         wide = max(wide, x.mine * 0.4f);
-        const float part = 0.5f * smoothstep(0.0f, 1.0f, near) * x.much * smoothstep(0.75f, 2.0f, x.mine) * min(gBevelAmount * 2.0f, 1.0f);
+        const float part = 0.5f * smoothstep(0.0f, 1.0f, near) * x.much * smoothstep(0.5f, 1.5f, min(x.mine, x.its)) * min(gBevelAmount * 2.0f, 1.0f);
         share[s] = part / (1.0f - part);
     }
     // Past the end of its line there is none, unless another one meets it there;
@@ -136,14 +136,14 @@ float4 bevelled(int2 c, Face own, float4 v, int2 cell) {
         }
     }
     float3 found = saturate(drawn / crossed + mean / (1.0f + all_shares));
-    const float shine = max(spec(normalize(turned), half_way) - usual / outward, 0.0f) * sharp / (1.0f + all_shares);
+    const float shine = max(spec(normalize(turned), half_way) - usual / outward, 0.0f) * sharp / (1.0f + all_shares) * smoothstep(1.0f, 4.0f, wide);  // (as thin as a line it would be one)
     found += (1.0f - found) * (found * 0.5f + 0.06f) * shine * 2.0f * gBevelAmount;
     return float4(found, 1.0f);
 }
 
 // The way over into the piece on the other side: a: how much of it.
 float4 blended(int2 c, Face own, Line l, int2 cell) {
-    Crossing x = crossingOf(gSecond, l, cell, c, reachOf(own, gBlendReach), 0.5f);
+    Crossing x = crossingOf(gSecond, l, cell, c, reachOf(own, true, 0.0f), 0.5f);
     if (own.part < 0.0f && x.b.part < 0.0f) {
         // Between two round things there is no straight line: by its own faces
         // each would go over in its own way. From one place where it was found
@@ -199,8 +199,13 @@ float4 blended(int2 c, Face own, Line l, int2 cell) {
 
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const int2 c = int2(pos.xy);
+    if (gThird.Load(int3(c / kCell, 0)).r == 0.0f) {  // (most of the picture)
+        discard;
+        return 0.0f;
+    }
     const Face own = faceAt(gSecond, c);
     if (own.part == 0.0f) {
+        discard;
         return 0.0f;
     }
     // The lines as its cell has them, or, where that is of another face, one next to it.
@@ -216,11 +221,11 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         }
     }
     if (all(v == 0.0f)) {
+        discard;
         return 0.0f;
     }
     // Only those within reach here; of the blend's the nearest alone.
-    const float2 middle = float2(c) + 0.5f;
-    const float pixel = max(distance(worldAt(middle + float2(1.0f, 0.0f), own.z), worldAt(middle, own.z)), 1e-6f);
+    const float pixel = pixelAt(c, own);
     Line l = (Line)0;
     float nearest = 1e9f;
     [unroll]
@@ -230,7 +235,7 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         if (v[i] == 0.0f) {
             continue;
         }
-        if (length(way) > reachOf(own, at.blend ? gBlendReach : gBevelReach) / pixel + float(kCell) * 1.5f) {
+        if (length(way) > reachOf(own, at.blend, pixel) / pixel + float(kCell) * 1.5f) {
             v[i] = 0.0f;
         }
         else if (at.blend) {
@@ -243,6 +248,10 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     }
     const float4 bevel = any(v != 0.0f) ? bevelled(c, own, v, cell) : 0.0f;
     const float4 blend = (nearest < 1e9f) ? blended(c, own, l, cell) : 0.0f;
+    if (max(bevel.a, blend.a) <= 0.0f) {
+        discard;
+        return 0.0f;
+    }
     if (blend.a <= 0.0f) {
         return bevel;
     }

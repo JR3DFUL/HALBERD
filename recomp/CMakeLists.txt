@@ -261,6 +261,7 @@ add_executable(halberd-recomp
     src/settings.cpp
     src/test_pads.cpp
     src/japanese.cpp
+    src/texture_seams.cpp
     src/rom.cpp
     src/sha1.cpp
     src/rt64_context.cpp
@@ -373,7 +374,7 @@ halberd_shader(PathTraceFarVS ${HALBERD_DXC_VS_OPTS})
 halberd_shader(PathTraceFarPS ${HALBERD_DXC_PS_OPTS})
 # The picture's effects (src/picture_effects.cpp).
 halberd_shader(EffectMotionVS ${HALBERD_DXC_VS_OPTS})
-foreach (pass Behind BehindMS BlurLay Blur Bright BrightMS Copy CopyMS Down EdgesLay Edges EdgesMS Focus FocusMS Glass GlassMS GlassBlur GlassLay Glow GlowMS Half HalfMS Halo Mirror MirrorMS MotionLay Motion MotionMS OcclusionLay OcclusionLayMS Occlusion OcclusionMS Nearest Parts PartsMS Seam Under UnderMS Up)
+foreach (pass Behind BehindMS BlurLay Blur Bright BrightMS Copy CopyMS Down EdgesNear Edges Focus FocusMS Glass GlassMS GlassAround GlassBlur GlassNear GlassLay Glow GlowMS Grow Half HalfMS Halo HaloCut Lay Mirror MirrorMS MotionAround MotionLay MotionNear Motion MotionMS OcclusionLay OcclusionLayMS Occlusion OcclusionMS Nearest Parts PartsMS Seam Shrink ShrinkMS Up)
     halberd_shader(Effect${pass}PS ${HALBERD_DXC_PS_OPTS})
 endforeach()
 # The screen filter's source image (src/shader_filters.cpp).
@@ -413,7 +414,7 @@ target_include_directories(halberd-recomp PRIVATE
 )
 
 if (NOT (MSVC AND NOT HALBERD_CLANG_CL))
-    target_compile_options(halberd-recomp PRIVATE -fno-strict-aliasing -ffp-contract=off)  # (same_math.hpp)
+    target_compile_options(halberd-recomp PRIVATE -fno-strict-aliasing $<IF:$<BOOL:${HALBERD_CLANG_CL}>,/clang:-ffp-contract=off,-ffp-contract=off>)  # (same_math.hpp)
 endif()
 
 # librecomp's RSP vector unit (rsp_vu_impl.hpp, used by the recompiled

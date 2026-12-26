@@ -3,9 +3,9 @@
 //
 // halberd-recomp: depth of field of see-through things, at half the picture's
 // size, side by side: what they changed of the picture before them
-// (EffectUnderPS), with how far out of focus they are in the alpha
+// (gFirst), with how far out of focus they are in the alpha
 // (EffectBehindPS puts it there); and the picture with them, with how far out
-// of focus what is behind them is.
+// of focus what is behind them is (gSecond: EffectFocusPS).
 
 #include "EffectCommon.hlsli"
 
@@ -13,13 +13,7 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const int half_width = int(gPass.size.z) / 2;
     const bool whole = int(pos.x) >= half_width;
     const int2 c = int2(int(pos.x) - (whole ? half_width : 0), int(pos.y)) * 2 + int2(gEffect.rect.xy);
-    float3 now = 0.0f;
-    float4 under = 0.0f;
-    [unroll]
-    for (int k = 0; k < 4; k++) {
-        const int2 at = c + int2(k & 1, k >> 1);
-        now += colorAt(at) * 0.25f;
-        under += gFirst.Load(int3(at, 0)) * 0.25f;
-    }
-    return whole ? float4(now, under.a) : float4(now - under.rgb, 0.0f);
+    const float3 now = fourAt(c);
+    return whole ? float4(now, saturate(gSecond.Load(int3((c - int2(gEffect.rect.xy)) / 2, 0)).a * 2.0f))
+                 : float4(now - gFirst.SampleLevel(gLinear, float2(c + 1) / gPass.size.xy, 0.0f).rgb, 0.0f);
 }

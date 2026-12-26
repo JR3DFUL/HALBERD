@@ -24,15 +24,18 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     const uint idx = pixelIndex(id);
     const uint cur = gParams.counts.w;
     const uint prev = cur ^ 1u;
-    const Surface s = unpackSurface(gGBuffer[cur * n + idx]);
+    const uint4 surface = gGBuffer[cur * n + idx];
+    const Surface s = unpackSurface(surface);
     float4 noisy = gNoisy[idx];
     if (!s.hit) {
-        noisy.x = packTwo(noisy.x, 1.0f);
         gHistory[(cur * n + idx) * 2 + 0] = noisy;
         gHistory[(cur * n + idx) * 2 + 1] = float4(0.0f, 0.0f, 0.0f, 0.0f);
-        gFilter[idx] = noisy;
+        gFilter[idx] = packFiltered(false, 0.0f, 0u, noisy);
         return;
     }
+
+    const float2 visible = unpackTwo(noisy.x);  // (of the sun, of the glows)
+    noisy.x = visible.x;
 
     // Neighbourhood of this frame's samples.
     float sunMin = noisy.x, sunMax = noisy.x;
@@ -48,9 +51,10 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
                 continue;
             }
             const float4 v = gNoisy[pixelIndex(uint2(c))];
-            const float seen = unpackTwo(gAux[pixelIndex(uint2(c))].w).x;
-            sunMin = min(sunMin, v.x);
-            sunMax = max(sunMax, v.x);
+            const float2 both = unpackTwo(v.x);
+            const float seen = both.y;
+            sunMin = min(sunMin, both.x);
+            sunMax = max(sunMax, both.x);
             if (v.y >= 0.0f) {  // (every other pixel has light from the sky and bounces)
                 skySum += v.yzw;
                 glowSum += seen;
@@ -129,11 +133,11 @@ void CSMain(uint2 id : SV_DispatchThreadID) {
     const float aSun = max(1.0f / (lengths.x + 1.0f), gParams.tuning.z);
     const float aSky = (!given || (lengths.y < 0.5f)) ? 0.0f : max(1.0f / (lengths.y + 1.0f), s.moving ? gParams.tuning2.w : gParams.tuning.w);
     float4 acc;
-    const float glowNew = given ? unpackTwo(gAux[idx].w).x : 0.0f;
+    const float glowNew = given ? visible.y : 0.0f;
     const float glow = given ? lerp(clamp(glowHistory, glowMin, glowMax), (lengths.y < 0.5f) ? glowMean : glowNew, max(1.0f / (lengths.y + 1.0f), gParams.tuning.z)) : glowHistory;
     acc.x = packTwo(lerp(history.x, noisy.x, aSun), glow);
     acc.yzw = lerp(history.yzw, noisy.yzw, aSky);
     gHistory[(cur * n + idx) * 2 + 0] = acc;
     gHistory[(cur * n + idx) * 2 + 1] = float4(min(lengths + float2(1.0f, given ? 1.0f : 0.0f), 255.0f), latest);
-    gFilter[idx] = acc;
+    gFilter[idx] = packFiltered(true, s.depth, surface.y, acc);
 }

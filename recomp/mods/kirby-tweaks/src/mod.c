@@ -56,8 +56,8 @@ HOOK("func_800F8E6C") void on_track(void) {
 // Kirby runs when a direction is pressed again within 6 frames of being let
 // go. func_8016D81C, his walk, counts them in D_800E9720, by slot (0: not let
 // go yet), and starts the run by itself; with Always Run it is always the
-// first. Run Button does the same while Z, which the levels do not use, is
-// held; with both, Z is for walking.
+// first. Z, which the levels do not use, does the same while it is held, also
+// with this mod off; with Always Run it is for walking.
 //
 // The game's run only ends when he stops. One that started here also ends when
 // it is no longer wanted: func_8016DD0C, his run, then goes back to the walk as
@@ -80,10 +80,9 @@ static u8 ours[112];  // by slot: this mod's run
 
 static s32 wanted(void) {
     s32 run;
-    if (!halberd_mod_on() || gGameState == 4 || gGameState == 6 || gGameState == 8) return 0;  // (the demos)
-    run = recomp_get_config_u32("always_run") != 0;
-    if (recomp_get_config_u32("run_button") != 0 && (gKirbyController[0] & Z_BUTTON) != 0) run = !run;
-    return run;
+    if (gGameState == 4 || gGameState == 6 || gGameState == 8) return 0;  // (the demos)
+    run = halberd_mod_on() && recomp_get_config_u32("always_run") != 0;
+    return (gKirbyController[0] & Z_BUTTON) != 0 ? !run : run;
 }
 
 HOOK("func_8016D81C_ovl3") void on_walk(void) {

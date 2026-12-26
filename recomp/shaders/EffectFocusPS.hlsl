@@ -7,6 +7,5 @@
 
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const int2 c = int2(pos.xy) * 2 + int2(gEffect.rect.xy);
-    const float3 sum = colorAt(c) + colorAt(c + int2(1, 0)) + colorAt(c + int2(0, 1)) + colorAt(c + int2(1, 1));
-    return float4(sum * 0.25f, outOfFocus(farOff(float2(c) + 1.0f, depthAt(c + 1))));
+    return float4(fourAt(c), outOfFocus(farOff(float2(c) + 1.0f, depthAt(c + 1))));
 }

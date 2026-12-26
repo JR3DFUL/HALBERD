@@ -51,6 +51,9 @@ IMPORT(f32, halberd_widescreen_factor, (void))
 // How many of the picture's lines (10 to 230) are not seen at the top, and as
 // many at the bottom: some with Remove Black Border.
 IMPORT(f32, halberd_picture_cut, (void))
+// How many of the picture's lines each of the game's is drawn with (1 at the
+// original resolution).
+IMPORT(f32, halberd_picture_scale, (void))
 // Co-op's HUD with a part for each player (HUD Layout: Side by Side): its
 // columns, 0 while there is none, and its picture (RGBA5551, 48 rows of 1024).
 IMPORT(u32, halberd_hud_width, (void))

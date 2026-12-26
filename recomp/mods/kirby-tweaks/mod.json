@@ -18,16 +18,9 @@
             },
             {
                 "default" : false,
-                "description" : "Kirby runs without a double tap.",
+                "description" : "Kirby runs without a double tap, and walks while Z is held.",
                 "id" : "always_run",
                 "name" : "Always Run",
-                "type" : "Bool"
-            },
-            {
-                "default" : false,
-                "description" : "Hold Z to run. With Always Run, hold Z to walk.",
-                "id" : "run_button",
-                "name" : "Run Button",
                 "type" : "Bool"
             },
             {
@@ -44,7 +37,7 @@
             }
         ]
     },
-    "description" : "Kirby's speed along the path, running without a double tap or with a button, and his maximum health.",
+    "description" : "Kirby's speed along the path, running without a double tap, and his maximum health.",
     "display_name" : "Kirby Tweaks",
     "game_id" : "kirby64",
     "id" : "halberd_kirby_tweaks",

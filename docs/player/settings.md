@@ -69,10 +69,10 @@ Effects has two groups, Post-Processing and Experimental. An effect is on only i
 | Ambient Occlusion | On, Off, 1% to 100% | Off, 25% | Darkens corners and gaps. |
 | Bloom | On, Off, 1% to 100% | On, 25% | Adds a glow around bright areas. |
 | Bloom Threshold | 0% to 100% | 72% | Sets how bright an area must be to glow. 100% includes only areas that give off light. |
-| Depth of Field | On, Off, 1% to 100% | On, 50% | Blurs what is in front of and behind the area in focus. |
+| Depth of Field | On, Off, 1% to 100% | On, 25% | Blurs what is in front of and behind the area in focus. |
 | Motion Blur | On, Off, 1% to 100% | On, 10% | Blurs movement. Works only with a Frame Rate above the game's own. |
 | Experimental | On, Off | Off | Turns the effects below on or off together. These effects can have visible faults. |
-| Edge Bevel | On, Off, 1% to 100% | Off, 50% | Rounds off sharp edges of the scenery. |
+| Edge Bevel | On, Off, 1% to 100% | Off, 100% | Rounds off sharp edges of the scenery. |
 | Bevel Width | 1% to 100% | 25% | Sets how wide the rounded edge is. |
 | Mesh Blend | On, Off, 1% to 100% | Off, 100% | Fades objects into the surface they go into. |
 | Blend Width | 1% to 100% | 25% | Sets how wide the fade is. |

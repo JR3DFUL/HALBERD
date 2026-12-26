@@ -6,7 +6,7 @@ short_description = "The HUD's size, place and style."
 description = "The HUD's size, place and style, or none, and the level's crystal shards on it. The level is shown behind it."
 authors = ["HALBERD"]
 game_id = "kirby64"
-minimum_recomp_version = "0.3.5"
+minimum_recomp_version = "0.3.6"
 
 [inputs]
 elf_path = "build/mod.elf"
@@ -58,7 +58,7 @@ id = "span"
 name = "Span Width"
 description = "Fills the picture's width with the HUD's edges, and keeps the HUD's shape in widescreen."
 type = "Bool"
-default = false
+default = true
 
 [[manifest.config_options]]
 id = "crystal_tracker"

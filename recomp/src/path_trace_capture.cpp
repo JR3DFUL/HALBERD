@@ -1177,9 +1177,12 @@ void Capturer::triangle(int ia, int ib, int ic) {
         static constexpr Glassy kSea = {0.8f, 0.0f, 1.0f};
         if (c.b > 0.35f && c.b > c.r * 1.5f && c.b > c.g * 0.9f) glassy = &kSea, plain = true;
     }
-    // (Faces turned away are not drawn; their edges would show.)
-    const bool away = valid && (geom_ & kGCullBack) != 0 &&
-                      (xy[2] - xy[0]) * (xy[5] - xy[1]) - (xy[4] - xy[0]) * (xy[3] - xy[1]) >= 0.0f;
+    // (Faces turned away are not drawn; their edges would show. Which way one
+    // is turned can be told with a corner behind the camera, too.)
+    const float *a = v[0]->clip, *b = v[1]->clip, *c = v[2]->clip;
+    const float turn = a[0] * (b[1] * c[3] - b[3] * c[1]) - a[1] * (b[0] * c[3] - b[3] * c[0]) + a[3] * (b[0] * c[1] - b[1] * c[0]);
+    const bool away = (geom_ & kGCullBack) != 0 && turn * cv.vp[0] * cv.vp[1] <= 0.0f;
+    const bool ahead = std::max({a[3], b[3], c[3]}) > 1e-6f;
     if (glassy != nullptr && cv.perspective && !away) {
         std::vector<Mirror>& m = frame_->mirrors;
         const auto shaded = [&](int k) { return comb_.aa[k] == 4 || comb_.ab[k] == 4 || comb_.ac[k] == 4 || comb_.ad[k] == 4; };
@@ -1203,7 +1206,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
     }
     const bool holes = (om_l_ & kAcMask) == kAcThreshold || (om_l_ & kCvgXAlpha) != 0;
     const bool far_side = far_ && behind && object_.level && !holes;
-    if ((scene_ok_ || far_side) && cv.perspective && valid && !away) {
+    if ((scene_ok_ || far_side) && cv.perspective && ahead && !away) {
         const float part = float(1 + material_ % 2039) * (v[0]->object && object_.figure && (geom_ & kGLighting) != 0 ? -1.0f : 1.0f);
         std::vector<Shining>& m = frame_->parts;
         const uint32_t thing = v[0]->object && object_.figure ? object_.slot : 0;
@@ -1213,7 +1216,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
     }
     const bool by_texture = v[0]->object && emitter_ != nullptr && emitter_->halo > 0.0f;  // (else by the model)
     const float halo = by_texture ? emitter_->halo : v[0]->object ? object_.halo : 0.0f;
-    if (halo > 0.0f && cv.perspective && valid && !away &&
+    if (halo > 0.0f && cv.perspective && ahead && !away &&
         (!see_through_ || (object_.clear && (!tex_used_ || whole(texture_slot(mat_tile_, true))) && triangle_color(v).a > 0.3f))) {
         // (A body one sees through, as a crystal's, has no depth of its own. Rings and sparkles are no body.)
         const float strength = -halo - (see_through_ ? kNoDepth : 0.0f);
@@ -1222,7 +1225,7 @@ void Capturer::triangle(int ia, int ib, int ic) {
         if (!m.empty() && m.back().first + m.back().count == number && m.back().strength == strength && m.back().color == color) m.back().count++;
         else m.push_back({number, 1, strength, color});
     }
-    if (object_.level && cv.perspective && valid && see_through_) {
+    if (object_.level && cv.perspective && ahead && see_through_) {
         std::vector<Shining>& m = frame_->level_glass;
         if (!m.empty() && m.back().first + m.back().count == number) m.back().count++;
         else m.push_back({number, 1, 1.0f});

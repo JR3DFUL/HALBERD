@@ -13,10 +13,8 @@ float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
         discard;
     }
     const float2 uv = (pos.xy - gEffect.rect.xy) * 0.5f / gPass.size.xy;
-    const float2 t = 0.5f / gPass.size.xy;
-    float4 v = gFirst.SampleLevel(gLinear, uv, 0.0f) * 2.0f;
-    v += gFirst.SampleLevel(gLinear, uv + float2(t.x, t.y), 0.0f) + gFirst.SampleLevel(gLinear, uv + float2(-t.x, t.y), 0.0f);
-    v += gFirst.SampleLevel(gLinear, uv + float2(t.x, -t.y), 0.0f) + gFirst.SampleLevel(gLinear, uv + float2(-t.x, -t.y), 0.0f);
-    v /= 6.0f;
-    return float4(v.rgb, saturate(pixels * 0.6f - 0.3f));
+    const float2 t = 0.408f / gPass.size.xy;
+    float3 v = gFirst.SampleLevel(gLinear, uv + float2(t.x, t.y), 0.0f).rgb + gFirst.SampleLevel(gLinear, uv + float2(-t.x, t.y), 0.0f).rgb;
+    v += gFirst.SampleLevel(gLinear, uv + float2(t.x, -t.y), 0.0f).rgb + gFirst.SampleLevel(gLinear, uv + float2(-t.x, -t.y), 0.0f).rgb;
+    return float4(v * 0.25f, saturate(pixels * 0.6f - 0.3f));
 }

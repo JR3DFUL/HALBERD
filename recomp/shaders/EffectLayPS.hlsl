@@ -1,7 +1,8 @@
 // Copyright (C) 2026 HALBERD contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// halberd-recomp: edge bevel and mesh blend, onto the picture (EffectEdgesPS).
+// halberd-recomp: the picture's effects: the pixels one has made anew (the
+// bevel, the motion blur), over the picture's.
 
 #include "EffectCommon.hlsli"
 

@@ -137,6 +137,7 @@ constexpr uint32_t kKirbyJob = 0x12;
 constexpr uint32_t kGameState = 0x800BE4F0;
 constexpr uint32_t kStateInLevel = 15, kStateBossBattles = 33;
 constexpr uint32_t kOmCurrentObj = 0x8004A7C4;
+constexpr uint32_t kRecordOf = 0x800E1B50;  // D_800E1B50, per slot: an enemy's or a star's record
 constexpr uint32_t kJobKind = 0x800DD710;   // per slot, -1 when free
 constexpr uint32_t kGObjOf = 0x800DE350;    // per slot, GObj*
 constexpr uint32_t kGObjObjId = 0x00;
@@ -232,6 +233,7 @@ constexpr uint32_t kModelSpecOf = 0x800E02D0;  // D_800E02D0, per slot: the mode
 #include "hud.inc"
 #include "return.inc"
 #include "together.inc"
+#include "react.inc"
 #include "enemies.inc"
 #include "things.inc"
 #include "others.inc"
@@ -326,6 +328,14 @@ void bind(const std::function<recomp_func_t*(uint32_t vram)>& game_function) {
         {g_let_go, 0x8016BD24},
         {g_path_move, 0x800F98EC},
         {g_path_point, 0x800F9020},
+        {g_wall_hit, 0x80103AA0},
+        {g_anim_speed, 0x800AED80},
+        {g_block_make, 0x801AE7E0},
+        {g_effect_at, 0x800A7F74},
+        {g_path_between, 0x800F951C},
+        {g_shot_add, 0x801117BC},
+        {g_shot_place, 0x80111C4C},
+        {g_warp_hit, 0x80104AB4},
         {g_model_set, 0x800A9760},
         {g_seqp_new, 0x800296C0},
         {g_seqp_bank, 0x8002CEC0},
@@ -365,6 +375,7 @@ const halberd::AddNativeMod g_mod{{
         {"func_801105E8", around_hurt},
         {"func_80111574", around_body},
         {"func_801117BC", around_shot},
+        {"func_801ADE10_ovl7", around_ice},  // a frozen enemy's block, and a Kirby's
         {"func_80111A04", around_effect},
         {"func_80123354", around_draw},
         {"func_801F2964_ovl10", around_draw},  // (Kirby in the goal room's game)
@@ -445,7 +456,6 @@ const halberd::AddNativeMod g_mod{{
         {"func_800B1E08", around_hold_process},  // an object's process held or let go (by its slot)
         {"assign_new_process_entry", around_new_process},  // what an object does starts over (Online: "in step")
         {"utilFuncTableJump", around_table_jump},
-        {"func_801A0D50_ovl7", around_loop_told},
         {"play_sound", around_sound},
         {"func_80110150", around_touch},  // an object's checks against the players' hit lists (enemies, power stars)
         {"func_80110B00", around_contact},

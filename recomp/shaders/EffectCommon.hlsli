@@ -33,7 +33,11 @@ Texture2D<float> gDepth : register(t3);
 #endif
 Texture2D<float4> gFirst : register(t4);
 Texture2D<float4> gSecond : register(t5);
+Texture2D<float4> gThird : register(t11);
 SamplerState gLinear : register(s6);
+
+static const int kGlassCell = 8;    // EffectGlassNearPS: a cell is so many (halved) pixels
+static const int kMotionCell = 16;  // EffectMotionNearPS
 
 float depthAt(int2 c, uint s = 0) {
     c = clamp(c, int2(gEffect.rect.xy), int2(gEffect.rect.zw) - 1);
@@ -59,6 +63,17 @@ float3 colorAt(int2 c) {
 #endif
 }
 
+// The mean of a pixel and those to its right, below it and both.
+float3 fourAt(int2 c) {
+#ifdef PT_SAMPLES
+    return (colorAt(c) + colorAt(c + int2(1, 0)) + colorAt(c + int2(0, 1)) + colorAt(c + int2(1, 1))) * 0.25f;
+#else
+    uint w, h;
+    gColor.GetDimensions(w, h);
+    return gColor.SampleLevel(gLinear, float2(c + 1) / float2(w, h), 0.0f).rgb;  // (where they meet)
+#endif
+}
+
 float4 worldH(float2 at, float depth) {
     return gEffect.worldFromTarget[0] * at.x + gEffect.worldFromTarget[1] * at.y + gEffect.worldFromTarget[2] * depth + gEffect.worldFromTarget[3];
 }
@@ -80,4 +95,9 @@ float luminance(float3 c) {
 // A grain that differs from pixel to pixel, spread evenly over a few.
 float grain(float2 p) {
     return frac(52.9829189f * frac(dot(p, float2(0.06711056f, 0.00583715f))));
+}
+
+// From one place of a spiral to the next: turned by the golden angle.
+float2 turned(float2 way) {
+    return float2(way.x * -0.73736888f - way.y * 0.67549029f, way.x * 0.67549029f + way.y * -0.73736888f);
 }
