@@ -70,7 +70,7 @@
     "display_name" : "HUD Tweaks",
     "game_id" : "kirby64",
     "id" : "halberd_hud_tweaks",
-    "minimum_recomp_version" : "0.3.5",
+    "minimum_recomp_version" : "0.3.6",
     "short_description" : "The HUD's size, place and style.",
     "version" : "1.0.0"
 }
