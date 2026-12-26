@@ -48,35 +48,31 @@ float line_between(int2 c, float4 one, int2 q, float4 two, out bool blend) {
 
 float4 PSMain(in float4 pos : SV_Position) : SV_TARGET {
     const int2 m = int2(pos.xy) * kCell;
-    const float3 first = gFirst.Load(int3(m, 0)).rgb;
-    bool one_face = true;
+    float3 v[(kCell + 1) * (kCell + 1)];
     [unroll]
-    for (int k = 1; k < (kCell + 1) * (kCell + 1); k++) {
-        one_face = one_face && all(gFirst.Load(int3(m + int2(k % (kCell + 1), k / (kCell + 1)), 0)).rgb == first);
+    for (int k = 0; k < (kCell + 1) * (kCell + 1); k++) {
+        v[k] = gFirst.Load(int3(m + int2(k % (kCell + 1), k / (kCell + 1)), 0)).rgb;
     }
-    [branch]
-    if (one_face) {  // (most of the picture)
-        return 0.0f;
+    // The pairs that are of two faces: each with the one to its right, and below it.
+    uint left = 0u;
+    [unroll]
+    for (int i = 0; i < kCell * kCell; i++) {
+        const int at = i / kCell * (kCell + 1) + i % kCell;
+        left |= (any(v[at] != v[at + 1]) ? 1u : 0u) << (i * 2) | (any(v[at] != v[at + kCell + 1]) ? 2u : 0u) << (i * 2);
     }
     // The best to the right and the best below, for each effect.
     float4 best = 0.02f, found = 0.0f;
     [loop]
-    for (int i = 0; i < kCell * kCell; i++) {
-        const int2 d = int2(i % kCell, i / kCell);
-        const float4 here = gFirst.Load(int3(m + d, 0));
-        [unroll]
-        for (int side = 1; side <= 2; side++) {
-            const float4 next = gFirst.Load(int3(m + d + past(side), 0));
-            [branch]
-            if (any(here.rgb != next.rgb)) {
-                Line l = { d, side, false, false, 0.0f };
-                l.much = line_between(m + d, here, m + d + past(side), next, l.blend);
-                const bool4 slot = and(bool4(!l.blend && side == 1, !l.blend && side == 2, l.blend && side == 1, l.blend && side == 2), l.much > best);
-                best = select(slot, (float4)l.much, best);
-                l.much = max(l.much, 0.07f);
-                found = select(slot, (float4)packLine(l), found);
-            }
-        }
+    while (left != 0u) {  // (none in most of the picture)
+        const int bit = int(firstbitlow(left)), side = 1 + (bit & 1);
+        left &= left - 1u;
+        const int2 d = int2((bit >> 1) % kCell, (bit >> 1) / kCell);
+        Line l = { d, side, false, false, 0.0f };
+        l.much = line_between(m + d, gFirst.Load(int3(m + d, 0)), m + d + past(side), gFirst.Load(int3(m + d + past(side), 0)), l.blend);
+        const bool4 slot = and(bool4(!l.blend && side == 1, !l.blend && side == 2, l.blend && side == 1, l.blend && side == 2), l.much > best);
+        best = select(slot, (float4)l.much, best);
+        l.much = max(l.much, 0.07f);
+        found = select(slot, (float4)packLine(l), found);
     }
     return found;
 }

@@ -14,7 +14,7 @@
 // Blend: where a piece goes into another one, the picture on the other side, as
 // far past the line as this is before it; half of each at the line.
 //
-// Onto the picture, from a copy of it (gColor).
+// (a: 0 where there is none.)
 
 #include "EffectCommon.hlsli"
 #include "EffectFaces.hlsli"

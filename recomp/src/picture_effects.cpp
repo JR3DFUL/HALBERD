@@ -72,6 +72,7 @@
 #include "halberd_shaders/EffectHalfPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectHaloCutPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectHaloPS.hlsl.spirv.h"
+#include "halberd_shaders/EffectLayPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMirrorMSPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMirrorPS.hlsl.spirv.h"
 #include "halberd_shaders/EffectMotionAroundPS.hlsl.spirv.h"
@@ -119,6 +120,7 @@
 #include "halberd_shaders/EffectHalfPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectHaloCutPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectHaloPS.hlsl.dxil.h"
+#include "halberd_shaders/EffectLayPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMirrorMSPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMirrorPS.hlsl.dxil.h"
 #include "halberd_shaders/EffectMotionAroundPS.hlsl.dxil.h"
@@ -167,6 +169,7 @@
 #include "halberd_shaders/EffectHalfPS.hlsl.metal.h"
 #include "halberd_shaders/EffectHaloCutPS.hlsl.metal.h"
 #include "halberd_shaders/EffectHaloPS.hlsl.metal.h"
+#include "halberd_shaders/EffectLayPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMirrorMSPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMirrorPS.hlsl.metal.h"
 #include "halberd_shaders/EffectMotionAroundPS.hlsl.metal.h"
@@ -241,7 +244,7 @@ struct Blob {
     Blob { name##BlobSPIRV, FX_DXIL(name), FX_METAL(name), sizeof(name##BlobSPIRV), FX_DXIL_SIZE(name), FX_METAL_SIZE(name) }
 
 enum Pass {
-    kOcclusion, kOcclusionLay, kParts, kSeam, kNearest, kEdgesNear, kEdges, kMotion, kMotionNear, kMotionAround, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kGlass, kGlassNear, kGlassAround, kGlassBlur, kGlassLay, kHalf, kGlow, kHalo, kHaloCut, kMirror, kBright, kDown, kUp, kUpLay, kShrink, kGrow, kPassCount
+    kOcclusion, kOcclusionLay, kParts, kSeam, kNearest, kEdgesNear, kEdges, kLay, kMotion, kMotionNear, kMotionAround, kCopy, kMotionLay, kFocus, kBehind, kBlur, kBlurLay, kGlass, kGlassNear, kGlassAround, kGlassBlur, kGlassLay, kHalf, kGlow, kHalo, kHaloCut, kMirror, kBright, kDown, kUp, kUpLay, kShrink, kGrow, kPassCount
 };
 
 struct Image {
@@ -256,7 +259,7 @@ struct Image {
 constexpr int kMips = 6;
 constexpr uint32_t kBindings = 11;  // (make_state)
 
-constexpr uint32_t kMarks = 12;
+constexpr uint32_t kMarks = 24;
 const auto kTell = std::chrono::seconds(std::getenv("HALBERD_STATS") != nullptr ? 10 : 60);  // (how often the times go to the log)
 struct State {
     float sky[4] = {};           // what water reflects past the picture
@@ -279,7 +282,7 @@ struct State {
     };
     std::vector<Set> sets;
     size_t used = 0;
-    Image occlusion, parts, seam[2], edges_near, copy, motion, motion_near[2], focus, blur, under, glass[2], glass_near[2], half, glow, halo, halo_blur, bloom[kMips];
+    Image occlusion, parts, seam[2], edges_near, copy, made, motion, motion_near[2], focus, blur, under, glass[2], glass_near[2], half, glow, halo, halo_blur, bloom[kMips];
     bool half_made = false;  // of this picture
     // A supersampled picture at the size it is shown at (Shown).
     std::unique_ptr<RT64::RenderTarget> shown_color, shown_depth;
@@ -366,12 +369,13 @@ bool make_pipelines(State& s, plume::RenderFormat format, const plume::RenderMul
         {kSeam, FX_BLOB(EffectSeamPS), false, kFaces, B::ONE, B::ZERO},
         {kNearest, FX_BLOB(EffectNearestPS), false, kFaces, B::ONE, B::ZERO},
         {kEdgesNear, FX_BLOB(EffectEdgesNearPS), false, plume::RenderFormat::R8_UNORM, B::ONE, B::ZERO},
-        {kEdges, FX_BLOB(EffectEdgesPS), true, format, B::ONE, B::ZERO},
+        {kEdges, FX_BLOB(EffectEdgesPS), false, kColour, B::ONE, B::ZERO},
+        {kLay, FX_BLOB(EffectLayPS), true, format, B::ONE, B::ZERO},
         {kMotion, many ? FX_BLOB(EffectMotionMSPS) : FX_BLOB(EffectMotionPS), false, plume::RenderFormat::R16G16_FLOAT, B::ONE, B::ZERO},
         {kMotionNear, FX_BLOB(EffectMotionNearPS), false, kColour, B::ONE, B::ZERO},
         {kMotionAround, FX_BLOB(EffectMotionAroundPS), false, kColour, B::ONE, B::ZERO},
         {kCopy, many ? FX_BLOB(EffectCopyMSPS) : FX_BLOB(EffectCopyPS), false, kColour, B::ONE, B::ZERO},
-        {kMotionLay, FX_BLOB(EffectMotionLayPS), true, format, B::ONE, B::ZERO},
+        {kMotionLay, FX_BLOB(EffectMotionLayPS), false, kColour, B::ONE, B::ZERO},
         {kFocus, many ? FX_BLOB(EffectFocusMSPS) : FX_BLOB(EffectFocusPS), false, kColour, B::ONE, B::ZERO},
         {kBehind, many ? FX_BLOB(EffectBehindMSPS) : FX_BLOB(EffectBehindPS), false, kColour, B::ZERO, B::ONE},
         {kBlur, FX_BLOB(EffectBlurPS), false, kColour, B::ONE, B::ZERO},
@@ -577,6 +581,22 @@ public:
         begin(pass, to, first, second, c, reads, nullptr, third, copy);
         p_.list->setIndexBuffer(nullptr);
         p_.list->drawInstanced(3, 1, 0, 0);
+    }
+
+    // Changes the picture by what is around each pixel. Only the pixels it is
+    // changed at are made, beside it, and then laid over it: a copy of all of
+    // it to read from takes longer.
+    void change(Pass pass, Image* first, Image* second, const PassConstants& c, Image* third = nullptr) {
+        const RT64::RenderTarget& from = *p_.color;
+        const bool many = from.multisampling.sampleCount > 1;
+        if (many) copy(s_.copy);
+        size_image(s_, s_.made, from.width, from.height, kColour);
+        begin(pass, &s_.made, first, second, c, !many, nullptr, third, many ? &s_.copy : nullptr);
+        p_.list->setScissors(area(p_));
+        p_.list->clearColor(0, plume::RenderColor(0.0f, 0.0f, 0.0f, 0.0f));
+        p_.list->setIndexBuffer(nullptr);
+        p_.list->drawInstanced(3, 1, 0, 0);
+        draw(kLay, nullptr, &s_.made, nullptr, {});
     }
 
     // The scene's triangles, by RT64's own calls.
@@ -973,15 +993,15 @@ void halberd::effects::scene_drawn(const tap::Picture& large) {
         // As wide as it is twice nearer than that, but no more than a sixth of the picture.
         c.screen[0] = std::clamp(std::max(std::max(c.more[0], c.more[1]) * pixels * 2.0f, c.screen[2] * 2.0f), 8.0f, std::max(tall / 6.0f, 8.0f));
         paint.draw(kSeam, &s.seam[0], &s.parts, nullptr, c);
+        mark(s, p, "lines");
         int now = 0;
         for (int step = 1 << int(std::log2(c.screen[0] * 0.25f)); step > 0; step /= 2, now ^= 1) {
             c.more[2] = float(step);
             paint.draw(kNearest, &s.seam[now ^ 1], &s.seam[now], &s.parts, c);
         }
-        mark(s, p, "edges found");
+        mark(s, p, "lines spread");
         paint.draw(kEdgesNear, &s.edges_near, &s.seam[now], nullptr, c);
-        paint.copy(s.copy);
-        paint.draw(kEdges, nullptr, &s.seam[now], &s.parts, c, false, &s.edges_near, &s.copy);
+        paint.change(kEdges, &s.seam[now], &s.parts, c, &s.edges_near);
         mark(s, p, "edges");
     }
     if (a.bloom > 0.0f) {
@@ -1023,8 +1043,7 @@ void halberd::effects::all_drawn(const tap::Picture& large) {
         for (Image& cells : s.motion_near) size_image(s, cells, (w + 15) / 16, (h + 15) / 16, kColour);  // (kMotionCell, EffectCommon.hlsli)
         paint.draw(kMotionNear, &s.motion_near[0], &s.motion, nullptr, {});
         paint.draw(kMotionAround, &s.motion_near[1], &s.motion_near[0], nullptr, {});
-        paint.copy(s.copy);
-        paint.draw(kMotionLay, nullptr, &s.copy, &s.motion, {}, false, &s.motion_near[1]);
+        paint.change(kMotionLay, &s.motion, &s.motion_near[1], {});
         mark(s, p, "motion blur");
     };
     if (field) {
@@ -1046,6 +1065,7 @@ void halberd::effects::all_drawn(const tap::Picture& large) {
         paint.set_color(false);
         p.list->setFramebuffer(p.framebuffer);
         p.draw_glass(i);
+        mark(s, p, "see-through things");
         reflect(&g);
         if (!blurred) continue;
         std::vector<halberd::pt::Shining> shapes;
@@ -1059,7 +1079,7 @@ void halberd::effects::all_drawn(const tap::Picture& large) {
         paint.draw(kGlassBlur, &s.glass[1], &s.glass[0], &s.glass_near[1], {});
         paint.draw(kGlassLay, nullptr, &s.glass[1], &s.under, {}, false, &s.focus);
         paint.draw_behind(s.focus, shapes);  // (for what comes over it, and the halos)
-        mark(s, p, "depth of field");
+        mark(s, p, "their depth of field");
     }
     if (a.bloom > 0.0f && s.half_made) {
         size_image(s, s.glow, width / 2, height / 2, kColour);
