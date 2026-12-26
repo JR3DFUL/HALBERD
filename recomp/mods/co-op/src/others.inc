@@ -64,7 +64,7 @@ uint32_t held_up(uint8_t* rdram, int i);
 uint32_t touch_info(uint8_t* rdram, uint32_t slot) {
     const int i = place_of_slot(slot);
     if (!other_plays(rdram, i) || held(i) || g.pose) return 0;
-    const bool guarded = word(rdram, kGuarded + 4 * slot) != 0 || !(health(rdram, i) > 0.0f);
+    const bool guarded = word(rdram, kGuarded + 4 * slot) != 0 || !(health(rdram, i) > 0.0f) || (has_needles(ks_get(rdram, i, kKsAbility, 4)) && still_attacks(rdram, slot));  // (its needles)
     const float hp = health(rdram, i);
     const int kisses = smooch_ready(rdram, i);
     return (gulp_free(rdram, i) && !holding(i) && gulp_catchable(rdram, i) ? kInfoCatch : 0u) | (guarded ? 0u : kInfoHurt) | (hp > 0.0f && hp < full_health() && can_share(rdram, i) ? kInfoHungry : 0u) |
@@ -122,14 +122,46 @@ void hurt_others(uint8_t* rdram, recomp_context* ctx, const std::vector<Other>& 
                 if (call(rdram, ctx, g_overlap, kFarBody, kFfAttack, kFfContact) == 0) continue;
                 hit = true;
                 const float from[3] = {word_float(rdram, kPosX + 4 * owner), word_float(rdram, kPosY + 4 * owner), word_float(rdram, kPosZ + 4 * owner)};
-                hurt_other(o, kFfDamage, from, reaction_by(rdram, by, g_hit_from[l][i]));
+                hurt_other(o, kFfDamage, from, reaction_by(rdram, e));
             }
         }
     }
 }
 
+// For the reactions (react.inc): another PC's Kirby, and one that has come to the ice Kirby i is in.
+bool far_kirby(uint32_t who, Whereabouts& w) {
+    const Other* o = other(static_cast<int>(who >> 8 & 0xFF), static_cast<int>(who & 0xFF));
+    if (o == nullptr) return false;
+    w = {o->info[1], o->info[2], o->pos[1], (o->info[0] & kInfoHurt) == 0};
+    return true;
+}
+bool far_kirby_near(uint8_t* rdram, const recomp_context* ctx, int i, float& away) {
+    static uint32_t beside[kPlayers] = {};  // those that are already (they stand there)
+    uint32_t now = 0;
+    bool comes = false;
+    for (const Other& o : g_others) {
+        Whereabouts w;
+        float gap = 0.0f;
+        if (!far_kirby(far_slot(o.pc, o.pad), w) || std::fabs(w.y - word_float(rdram, kPosY + 4 * kSlotOf[i])) > kPushHigh || !path_to(rdram, ctx, i, w, gap) || std::fabs(gap) > kPushNear) continue;
+        const uint32_t bit = 1u << ((o.pc * kPlayers + o.pad) & 31);
+        now |= bit;
+        if ((beside[i] & bit) == 0 && g_react[i].frames > kFrozenAtLeast / 2) comes = true, away = gap > 0.0f ? -1.0f : 1.0f;
+    }
+    beside[i] = now;
+    return comes;
+}
+int nearest_of(int pc, const float from[3]) {
+    int pad = 0;
+    float least = 1e18f;
+    for (const Other& o : g_others) {
+        const float d = std::hypot(o.pos[0] - from[0], o.pos[1] - from[1], o.pos[2] - from[2]);
+        if (o.pc == pc && d < least) least = d, pad = o.pad;
+    }
+    return pad;
+}
+
 // The game's own hurt for Kirby i, by what comes from `from`.
-bool hurt_here(uint8_t* rdram, recomp_context* ctx, int i, float damage, const float from[3], uint32_t reaction) {
+bool hurt_here(uint8_t* rdram, recomp_context* ctx, int i, float damage, const float from[3], uint32_t reaction, uint32_t by) {
     const uint32_t slot = kSlotOf[i];
     if (g_hurt == nullptr || reacting(i) || cannot_hurt(rdram, ctx, slot)) return false;
     uint32_t body = 0;
@@ -151,7 +183,7 @@ bool hurt_here(uint8_t* rdram, recomp_context* ctx, int i, float damage, const f
     const float before = health(rdram, i);
     call(rdram, ctx, g_hurt, kFfAttack, body, kFfContact);
     word(rdram, kOmCurrentObj) = current;
-    if (word(rdram, kHitResult + 4 * slot) != 0) react_to(rdram, i, reaction, kSlots);
+    if (word(rdram, kHitResult + 4 * slot) != 0) react_to(rdram, i, reaction, by);
     if (g_trace) {
         fprintf(stdout, "[halberd] co-op trace: others: player %d hit from another PC, health %.0f -> %.0f\n", g.k[i].person + 1, before, health(rdram, i));
         fflush(stdout);
@@ -596,7 +628,7 @@ void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, i
         float from[3];
         for (float& v : from) v = in.real();
         const uint32_t reaction = in.u8();
-        if (in.ok && g_options.friendly_fire && other_plays(rdram, i) && !held(i)) hurt_here(rdram, ctx, i, damage, from, reaction);
+        if (in.ok && g_options.friendly_fire && other_plays(rdram, i) && !held(i)) hurt_here(rdram, ctx, i, damage, from, reaction, far_slot(pc, nearest_of(pc, from)));
         return;
     }
     const int theirs = in.u8();

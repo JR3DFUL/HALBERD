@@ -14,61 +14,90 @@
 // for its end):
 //   - shocked: it shakes;
 //   - frozen: in a block of ice, the game's own for a frozen enemy
-//     (func_801AE7E0_ovl7(7), model 0x100A7), which falls, and breaks;
+//     (func_801AE7E0_ovl7(7), model 0x100A7), for as long. As an enemy's
+//     (func_801A4754_ovl7, func_801A4DFC_ovl7) it slides off when another
+//     Kirby walks into it, hits the enemies in its way and breaks; and the
+//     player in it can break out, a moment after;
 //   - flat, under a stone: pressed and springing back as the game's own
 //     Kirby under a crusher does (func_8016A308_ovl3);
-//   - stuck on a needle: where it was, until the needles are drawn in.
+//   - stuck on needles: it goes where they go, until they are drawn in (as
+//     an enemy on them, func_801A5274_ovl7).
 
 struct React {
     enum Kind : uint8_t { kNone, kBurned, kShocked, kFrozen, kFlat, kStuck } kind = kNone;
     int frames = 0;       // since the hit
-    uint32_t by = 0;      // the slot of the Kirby whose attack it was (kSlots: on another PC)
+    uint32_t by = 0;      // the slot of the Kirby whose attack it was, or far_slot()
     bool held = false;    // its animation is stopped
     float speed = 0.0f;   // what that was
     uint32_t ice = 0;     // the block's slot, 0 none
     uint32_t saved[3] = {};
     bool sized = false;   // `size` was its own
     float size[3] = {};
+    float knock[7] = {};  // how it would have been thrown (kThrown), once let go
+    float along = 0.0f, above = 0.0f;  // stuck: where the needles' Kirby is from it
+    float slides = 0.0f;  // the block, along the path; 0: it stands
+    int slid = 0;         // for so many frames
+    float was[2] = {};    // where it was a frame ago
+    bool flicked = true;  // the stick is to a side
 };
 React g_react[kPlayers];  // by place
 
 recomp_func_t* g_anim_speed = nullptr;   // func_800AED80(speed, slot): how fast an object's animation runs
 recomp_func_t* g_block_make = nullptr;   // func_801AE7E0_ovl7(kind): an effect object at omCurrentObj
 recomp_func_t* g_effect_at = nullptr;    // func_800A7F74(bank, layer, kind, x, y, z)
+recomp_func_t* g_path_between = nullptr; // func_800F951C(node, progress, node, progress): how far, with a sign; 9999 unknown
+recomp_func_t* g_shot_add = nullptr;     // func_801117BC(template, slot): an entry in kShots
+recomp_func_t* g_shot_place = nullptr;   // func_80111C4C(entry)
 
-constexpr uint32_t kLastAbility = 0x23;       // (the last pair)
+// A Kirby of another PC, in place of a slot.
+constexpr uint32_t kFar = 0x10000;
+constexpr uint32_t far_slot(int pc, int pad) { return kFar | static_cast<uint32_t>(pc) << 8 | static_cast<uint32_t>(pad); }
+struct Whereabouts {
+    uint32_t node = 0, progress = 0;  // on the path
+    float y = 0.0f;
+    bool needles = false;             // it has them out
+    float speed = 0.0f, falls = 0.0f; // along the path, and up
+};
+bool far_kirby(uint32_t who, Whereabouts& w);           // (others.inc)
+bool far_kirby_near(uint8_t* rdram, const recomp_context* ctx, int i, float& away);
+
 constexpr uint32_t kHurtAction = 0x16;        // gKirbyState.action (the action 0x14)
 constexpr uint32_t kAnimSpeed = 0x800E09D0;   // D_800E09D0, per slot
 constexpr uint32_t kIceKind = 7, kIceJob = 0x1B, kIceBreaks = 0x6F;
-constexpr uint32_t kIceSound = 0xC1;
+constexpr uint32_t kIceSound = 0xC1, kIceKicked = 0xC2;
+constexpr uint32_t kIceSlides = 0x801CA884;   // D_801CA884_ovl7: the template of a sliding block's hit
 constexpr uint32_t kFollowOf = 0x800DEF90;    // D_800DEF90, per slot: what puts an object in its place (the block's: func_800B8300)
-constexpr float kIceUp = 14.0f;
+constexpr float kIceUp = 17.0f, kIceSize = 1.35f;  // (a Kirby is larger than what the block is made for)
 constexpr uint32_t kIceOver = 0x800E9AA0;     // of the block's slot: 1 ends it
 // Of the slot it is on: which block it has, 1 as it breaks, 1 for things that are not enemies (func_801ADE10_ovl7).
 constexpr uint32_t kIceOf[3] = {0x800E9C60, 0x800EC2E0, 0x800E8E60};
 constexpr uint32_t kFallSpeed = 0x800E3210, kFallGain = 0x800E3750, kFallMost = 0x800E3C90, kOnFloor = 0x800E8920;
+constexpr uint32_t kAlongSpeed = 0x800E64D0, kAlongGain = 0x800E6690, kAlongMost = 0x800E6850;
+constexpr uint32_t kThrown[7] = {kAlongSpeed, kAlongGain, kAlongMost, kFallSpeed, kFallGain, kFallMost, 0x800E3050};
+constexpr uint32_t kAbilityUsed = 0x8012E860;  // gKirbyState.abilityInUse
 constexpr int kPoseFrame = 3;                 // into the hurt animation
-constexpr int kShockedFor = 24, kFrozenFor = 75, kStuckFor = 90, kStuckAtLeast = 12;
+constexpr int kShockedFor = 24, kFrozenFor = 180, kFrozenAtLeast = 20, kStuckFor = 300, kStuckAtLeast = 12;
+constexpr int kSlidesFor = 60;
+constexpr float kSlideSpeed = 10.0f, kPushNear = 36.0f, kPushHigh = 32.0f;
 constexpr int kFlatDown = 4, kFlatHeld = 30, kFlatUp = 4;
 constexpr float kFlatHeight = 0.14f, kFlatWidth = 1.35f, kFlatSpring = 1.2f, kShake = 0.12f;
 constexpr uint32_t kScaleOf[3] = {0x800E4550, 0x800E4710, 0x800E48D0};  // gEntitiesScale*Array, per slot
 
-// What an ability does to a Kirby it hits: the ones it is made of, by how it
-// looks (halberd::power_names()'s order: seven, then their pairs).
-React::Kind reaction_to(uint32_t power) {
-    using R = React;
-    static constexpr R::Kind kOf[kLastAbility + 1] = {
-        R::kNone,
-        R::kBurned, R::kFlat, R::kFrozen, R::kStuck, R::kNone, R::kShocked, R::kNone,           // burn, stone, ice, needle, bomb, spark, cutter
-        R::kBurned, R::kBurned, R::kBurned, R::kBurned, R::kBurned, R::kBurned, R::kBurned,     // burn + each
-        R::kFlat, R::kFlat, R::kStuck, R::kFlat, R::kShocked, R::kFlat,                         // stone + stone, ice, needle (a drill), bomb, spark, cutter
-        R::kFrozen, R::kFrozen, R::kFrozen, R::kFrozen, R::kFrozen,                             // ice + ice, needle, bomb, spark, cutter
-        R::kStuck, R::kNone, R::kShocked, R::kStuck,                                            // needle + needle, bomb (rockets), spark, cutter
-        R::kNone, R::kShocked, R::kNone,                                                        // bomb + bomb, spark, cutter
-        R::kShocked, R::kShocked,                                                               // spark + spark, cutter
-        R::kNone,                                                                               // cutter + cutter
-    };
-    return power <= kLastAbility ? kOf[power] : R::kNone;
+// What an attack does to a Kirby it hits, by its entry in the lists: as to an
+// enemy, which goes by the entry's word 0xC (func_80110CCC, func_801A66FC_ovl7:
+// 1 it pops, 2 it burns, 3 is shocked, 4 is frozen, 9 hangs on needles, 11 is
+// frozen and thrown up, 12 goes into the snowball). Its word 0x14 is the ability
+// (halberd::power_names()'s order: seven, then their pairs).
+constexpr uint32_t kStone = 2, kNeedle = 4, kTwoStones = 15, kStatues = 20, kTwoNeedles = 26;
+bool has_needles(uint32_t power) { return power == kNeedle || power == kTwoNeedles; }
+uint32_t reaction_by(uint8_t* rdram, uint32_t entry) {
+    const uint32_t kind = word(rdram, entry + 0xC), power = word(rdram, entry + 0x14);
+    if (kind == 2) return React::kBurned;
+    if (kind == 3) return React::kShocked;
+    if (kind == 4 || kind == 11 || kind == 12) return React::kFrozen;
+    if (kind == 9) return has_needles(power) ? React::kStuck : React::kNone;
+    // (No enemy is pressed flat.)
+    return power == kStone || power == kTwoStones || power == kStatues ? React::kFlat : React::kNone;
 }
 
 // The kind an enemy's hit would have (a byte, the first of its word).
@@ -120,7 +149,13 @@ void react_end(uint8_t* rdram, const recomp_context* ctx, int i) {
     React& r = g_react[i];
     const uint32_t slot = kSlotOf[i];
     if (r.sized) react_size(rdram, i, 1.0f, 1.0f);
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: player %d's reaction is over after %d frames, slid %d, action %X\n", g.k[i].person + 1, r.frames, r.slid, ks_get(rdram, i, kKirbyAction, 1));
+        fflush(stdout);
+    }
     if (r.held && word(rdram, kGObjOf + 4 * slot) != 0) anim_speed(rdram, ctx, slot, r.speed > 0.0f ? r.speed : 4.0f);
+    // Now it is thrown.
+    for (size_t k = 0; r.held && k < std::size(kThrown); k++) word(rdram, kThrown[k] + 4 * slot) = float_bits(r.knock[k]);
     if (r.ice != 0) {
         for (size_t k = 0; k < std::size(kIceOf); k++) word(rdram, kIceOf[k] + 4 * slot) = r.saved[k];
         if (ice_there(rdram, r)) {
@@ -138,10 +173,6 @@ void react_end(uint8_t* rdram, const recomp_context* ctx, int i) {
 }
 
 // As friendly_fire asks and says it (together.inc).
-constexpr uint32_t kAirPuff = 0x80190B28;  // (its attack's template)
-uint32_t reaction_by(uint8_t* rdram, uint32_t a, uint32_t template_of) {
-    return template_of == kAirPuff ? React::kNone : reaction_to(ks_get(rdram, place_of_slot(a), kKsAbility, 4));
-}
 uint32_t hit_kind_of(uint32_t reaction) {
     return hit_kind(static_cast<React::Kind>(reaction));
 }
@@ -182,6 +213,66 @@ bool still_attacks(uint8_t* rdram, uint32_t by) {
     return false;
 }
 
+bool whereabouts(uint8_t* rdram, uint32_t who, Whereabouts& w) {
+    if ((who & kFar) != 0) return far_kirby(who, w);
+    if (word(rdram, kJobKind + 4 * who) != kKirbyJob) return false;
+    w = {word(rdram, kRailNode + 4 * who), word(rdram, kRailProgress + 4 * who), word_float(rdram, kPosY + 4 * who), still_attacks(rdram, who), word_float(rdram, kAlongSpeed + 4 * who),
+         word(rdram, kOnFloor + 4 * who) == 0 ? word_float(rdram, kFallSpeed + 4 * who) + word_float(rdram, kFallGain + 4 * who) : 0.0f};
+    return true;
+}
+
+// How far along the path it is from Kirby i to there: more than 0 the way its speed is, too. False: another path.
+bool path_to(uint8_t* rdram, const recomp_context* ctx, int i, const Whereabouts& w, float& gap) {
+    const uint32_t slot = kSlotOf[i], node = word(rdram, kRailNode + 4 * slot);
+    if (g_path_between == nullptr || !node_ok(rdram, node) || !node_ok(rdram, w.node)) return false;
+    recomp_context c = *ctx;
+    c.r4 = static_cast<gpr>(static_cast<int32_t>(node));
+    c.r5 = static_cast<gpr>(static_cast<int32_t>(word(rdram, kRailProgress + 4 * slot)));
+    c.r6 = static_cast<gpr>(static_cast<int32_t>(w.node));
+    c.r7 = static_cast<gpr>(static_cast<int32_t>(w.progress));
+    g_path_between(rdram, &c);
+    gap = c.f0.fl;
+    return std::isfinite(gap) && std::fabs(gap) < 1000.0f;
+}
+
+// Another Kirby walks into the block Kirby i is in: which way that is from it.
+bool pushed(uint8_t* rdram, const recomp_context* ctx, int i, float& away) {
+    for (int j = 0; j < kPlayers; j++) {
+        if (j == i || (j != 0 && !playing(rdram, j)) || reacting(j) || held(j) || going_down(j) || g.k[j].ret.active || ks_get(rdram, j, kAbilityUsed, 4) != 0) continue;
+        Whereabouts w;
+        float gap = 0.0f;
+        if (!whereabouts(rdram, kSlotOf[j], w) || std::fabs(w.y - word_float(rdram, kPosY + 4 * kSlotOf[i])) > kPushHigh || !path_to(rdram, ctx, i, w, gap) || std::fabs(gap) > kPushNear) continue;
+        if (w.speed * gap >= -0.5f) continue;  // (it stands beside it, or goes away)
+        away = gap > 0.0f ? -1.0f : 1.0f;
+        return true;
+    }
+    return far_kirby_near(rdram, ctx, i, away);
+}
+
+// The player in it wants out: a button, or the stick to a side.
+bool struggles(uint8_t* rdram, int i) {
+    constexpr uint32_t kStart = 0x1000;
+    const bool flicked = std::abs(static_cast<int8_t>(ks_get(rdram, i, kKirbyController + 8, 1))) > 40;
+    const bool now = flicked && !g_react[i].flicked;
+    g_react[i].flicked = flicked;
+    return now || (ks_get(rdram, i, kKirbyController + 2, 2) & ~kStart) != 0;
+}
+
+// func_801ADE10_ovl7: a block of ice's update. One that slides hits what is in its way.
+void around_ice(uint8_t* rdram, recomp_context* ctx, recomp_func_t* original) {
+    const recomp_context before = *ctx;
+    original(rdram, ctx);
+    const uint32_t gobj = word(rdram, kOmCurrentObj), slot = gobj != 0 ? word(rdram, gobj) : kSlots;
+    for (const React& r : g_react) {
+        constexpr uint32_t kShapes = 0x8012D190;  // D_8012D190: how many of 0x1A are taken
+        if (r.ice == 0 || r.ice != slot || r.slides == 0.0f || g_shot_add == nullptr || g_shot_place == nullptr) continue;
+        if (word(rdram, kShots.count) >= kShots.capacity || word(rdram, kShapes) + word(rdram, kIceSlides + 4) + 1 >= 0x1A) return;
+        const uint32_t entry = static_cast<uint32_t>(call(rdram, &before, g_shot_add, kIceSlides, slot));
+        note_hit_template(kShots, entry, kIceSlides);
+        call(rdram, &before, g_shot_place, entry);
+    }
+}
+
 // Once a level frame (`in_level`: with Kirby in it), before the hit lists are made anew.
 void react_frame(uint8_t* rdram, recomp_context* ctx, bool in_level) {
     for (int i = 0; i < kPlayers; i++) {
@@ -201,8 +292,17 @@ void react_frame(uint8_t* rdram, recomp_context* ctx, bool in_level) {
             continue;
         }
         const int most = r.kind == React::kShocked ? kShockedFor : r.kind == React::kFrozen ? kFrozenFor : r.kind == React::kFlat ? kFlatDown + kFlatHeld + kFlatUp : kStuckFor;
-        const bool let_go = r.kind == React::kStuck && r.frames >= kStuckAtLeast && r.by != kSlots && !still_attacks(rdram, r.by);
-        if (r.frames >= most || let_go) {
+        Whereabouts by;
+        bool over = r.frames >= most;
+        if (r.kind == React::kStuck && r.frames >= kStuckAtLeast) over = over || !whereabouts(rdram, r.by, by) || !by.needles;
+        if (r.kind == React::kFrozen && struggles(rdram, i)) over = over || r.frames >= kFrozenAtLeast;
+        const float x = word_float(rdram, kPosX + 4 * slot), z = word_float(rdram, kPosZ + 4 * slot);
+        if (r.slides != 0.0f) {  // (as far as a wall)
+            r.slid++;
+            over = over || r.slid >= kSlidesFor || (r.slid > 3 && std::hypot(x - r.was[0], z - r.was[1]) < 1.0f);
+        }
+        r.was[0] = x, r.was[1] = z;
+        if (over) {
             react_end(rdram, ctx, i);
             continue;
         }
@@ -211,6 +311,8 @@ void react_frame(uint8_t* rdram, recomp_context* ctx, bool in_level) {
             r.held = true;
             r.speed = word_float(rdram, kAnimSpeed + 4 * slot);
             anim_speed(rdram, ctx, slot, 0.0f);
+            for (size_t k = 0; k < std::size(kThrown); k++) r.knock[k] = word_float(rdram, kThrown[k] + 4 * slot);
+            if (r.kind == React::kStuck && whereabouts(rdram, r.by, by) && path_to(rdram, ctx, i, by, r.along)) r.above = by.y - word_float(rdram, kPosY + 4 * slot);
             if (r.kind == React::kFrozen && g_block_make != nullptr) {
                 const uint32_t saved = word(rdram, kOmCurrentObj);
                 word(rdram, kOmCurrentObj) = word(rdram, kGObjOf + 4 * slot);
@@ -228,6 +330,13 @@ void react_frame(uint8_t* rdram, recomp_context* ctx, bool in_level) {
             // (It goes where an enemy's middle is; a Kirby is put by its feet.)
             if (ice_there(rdram, r) && word(rdram, kFollowOf + 4 * r.ice) != 0) word(rdram, kFollowOf + 4 * r.ice) = 0;
             for (uint32_t k = 0; k < 3; k++) word(rdram, kPosOf[k] + 4 * r.ice) = float_bits(word_float(rdram, kPosOf[k] + 4 * slot) + (k == 1 ? kIceUp : 0.0f));
+            for (uint32_t a : kScaleOf) word(rdram, a + 4 * r.ice) = float_bits(kIceSize);
+            float away = 0.0f;
+            if (r.slides == 0.0f && r.frames >= kFrozenAtLeast / 2 && pushed(rdram, ctx, i, away)) {
+                r.slides = away * kSlideSpeed;
+                if (g_play_sound != nullptr) call(rdram, ctx, g_play_sound, kIceKicked);
+                if (g_trace) fprintf(stdout, "[halberd] co-op trace: player %d's ice slides, %.0f\n", g.k[i].person + 1, r.slides), fflush(stdout);
+            }
         }
         if (r.kind == React::kShocked) react_size(rdram, i, (r.frames & 1) != 0 ? 1.0f + kShake : 1.0f - kShake, (r.frames & 1) != 0 ? 1.0f - kShake : 1.0f + kShake);
         if (r.kind == React::kFlat) {
@@ -238,9 +347,22 @@ void react_frame(uint8_t* rdram, recomp_context* ctx, bool in_level) {
             react_size(rdram, i, 1.0f + (kFlatWidth - 1.0f) * pressed, tall);
         }
         // Not knocked away; pressed and frozen it falls, else it stays up there.
-        for (uint32_t a : {0x800E3050u, 0x800E33D0u, 0x800E64D0u, 0x800E6690u}) word(rdram, a + 4 * slot) = 0;
+        for (uint32_t a : {0x800E3050u, 0x800E33D0u, kAlongSpeed, kAlongGain}) word(rdram, a + 4 * slot) = 0;
+        const auto goes = [&](float along) { word(rdram, kAlongSpeed + 4 * slot) = float_bits(along), word(rdram, kAlongMost + 4 * slot) = float_bits(65535.0f); };
+        if (r.slides != 0.0f) goes(r.slides);
         if (r.kind == React::kShocked || r.kind == React::kStuck) {
             word(rdram, kFallSpeed + 4 * slot) = word(rdram, kFallGain + 4 * slot) = 0;
+            // On the needles: as far as they have gone, and go in this frame.
+            float along = 0.0f;
+            if (r.kind == React::kStuck && whereabouts(rdram, r.by, by) && path_to(rdram, ctx, i, by, along)) {
+                goes(std::clamp(along - r.along + by.speed, -40.0f, 40.0f));
+                word(rdram, kFallSpeed + 4 * slot) = float_bits(std::clamp(by.y - word_float(rdram, kPosY + 4 * slot) - r.above + by.falls, -40.0f, 40.0f));
+                word(rdram, kFallMost + 4 * slot) = float_bits(65535.0f);
+                if (g_trace && r.frames % 10 == 0) {
+                    fprintf(stdout, "[halberd] co-op trace: player %d on the needles: %.1f along (%.1f), %.1f above (%.1f)\n", g.k[i].person + 1, along, r.along, by.y - word_float(rdram, kPosY + 4 * slot), r.above);
+                    fflush(stdout);
+                }
+            }
         } else if (word(rdram, kOnFloor + 4 * slot) == 0) {
             word(rdram, kFallGain + 4 * slot) = float_bits(-0.980665f);
             word(rdram, kFallMost + 4 * slot) = float_bits(16.0f);

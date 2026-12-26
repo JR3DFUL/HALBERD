@@ -331,6 +331,9 @@ void bind(const std::function<recomp_func_t*(uint32_t vram)>& game_function) {
         {g_anim_speed, 0x800AED80},
         {g_block_make, 0x801AE7E0},
         {g_effect_at, 0x800A7F74},
+        {g_path_between, 0x800F951C},
+        {g_shot_add, 0x801117BC},
+        {g_shot_place, 0x80111C4C},
         {g_warp_hit, 0x80104AB4},
         {g_model_set, 0x800A9760},
         {g_seqp_new, 0x800296C0},
@@ -371,6 +374,7 @@ const halberd::AddNativeMod g_mod{{
         {"func_801105E8", around_hurt},
         {"func_80111574", around_body},
         {"func_801117BC", around_shot},
+        {"func_801ADE10_ovl7", around_ice},  // a frozen enemy's block, and a Kirby's
         {"func_80111A04", around_effect},
         {"func_80123354", around_draw},
         {"func_801F2964_ovl10", around_draw},  // (Kirby in the goal room's game)

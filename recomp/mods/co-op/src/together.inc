@@ -93,7 +93,7 @@ bool cannot_hurt(uint8_t* rdram, recomp_context* ctx, uint32_t d) {
 // What the attack does to the Kirby it hits ("reactions", react.inc): its
 // owner's ability's, but for an air puff.
 bool reacting(int i);
-uint32_t reaction_by(uint8_t* rdram, uint32_t a, uint32_t template_of);
+uint32_t reaction_by(uint8_t* rdram, uint32_t entry);
 uint32_t hit_kind_of(uint32_t reaction);
 void react_to(uint8_t* rdram, int i, uint32_t reaction, uint32_t by);
 
@@ -130,7 +130,7 @@ void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
                 }
                 // The attack as an enemy's entry: id, (grab bits), damage,
                 // kind, flags, immunities, then its shapes.
-                const uint32_t reaction = reaction_by(rdram, a, g_hit_from[l][i]);
+                const uint32_t reaction = reaction_by(rdram, e);
                 const uint32_t at[10] = {owner, 0, float_bits(kFfDamage), hit_kind_of(reaction), 0, 0, 0,
                                          word(rdram, e + 0x18), word(rdram, e + 0x1C), word(rdram, e + 0x20)};
                 for (uint32_t k = 0; k < 10; k++) word(rdram, kFfAttack + 4 * k) = at[k];
