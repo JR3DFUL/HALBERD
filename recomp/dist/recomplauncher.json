@@ -24,7 +24,8 @@
   ],
   "start": {
     "program": ["halberd-recomp.exe", "HALBERD.app", "halberd-recomp"],
-    "args": ["--rom={input:game}", "--japanese-rom={input:japanese}"]
+    "args": ["--rom={input:game}", "--japanese-rom={input:japanese}"],
+    "opens": "game"
   },
   "saves": ["{data}/saves", "{data}/settings.toml"],
   "config": [{ "id": "main", "format": "toml", "file": [{ "path": "{data}/settings.toml" }] }],
