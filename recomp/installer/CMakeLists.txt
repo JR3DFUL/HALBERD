@@ -19,8 +19,11 @@ if (NOT MINIZ_DIR)
 endif()
 add_executable(halberd-setup WIN32 EXCLUDE_FROM_ALL
     files.cpp
+    roms.cpp
     updates.cpp
     window.cpp
+    ../src/rom_image.cpp
+    ../src/sha1.cpp
     setup.rc
     "${MINIZ_DIR}/miniz.c"
     "${MINIZ_DIR}/miniz_tdef.c"
@@ -29,7 +32,7 @@ add_executable(halberd-setup WIN32 EXCLUDE_FROM_ALL
 )
 # (miniz.h includes a header that miniz's own build makes)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/miniz_export.h" "#define MINIZ_EXPORT\n")
-target_include_directories(halberd-setup PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${MINIZ_DIR}")
+target_include_directories(halberd-setup PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${MINIZ_DIR}" ../src)
 target_compile_features(halberd-setup PRIVATE cxx_std_20)
 target_compile_definitions(halberd-setup PRIVATE
     "$<$<COMPILE_LANGUAGE:CXX>:HALBERD_VERSION=L\"${version}\";UNICODE;_UNICODE;NOMINMAX;_WIN32_WINNT=0x0A00;WINVER=0x0A00;_CRT_SECURE_NO_WARNINGS>")

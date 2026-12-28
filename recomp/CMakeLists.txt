@@ -263,6 +263,7 @@ add_executable(halberd-recomp
     src/japanese.cpp
     src/texture_seams.cpp
     src/rom.cpp
+    src/rom_image.cpp
     src/sha1.cpp
     src/rt64_context.cpp
     src/s2dex_bg_copy.cpp

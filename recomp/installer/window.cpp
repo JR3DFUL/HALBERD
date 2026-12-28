@@ -59,7 +59,7 @@ public:
     int run();
 
 private:
-    enum Page { kStart, kHome, kAsk, kWorking, kDone, kFailed };
+    enum Page { kStart, kHome, kAsk, kWorking, kRoms, kDone, kFailed };
     enum Work { kInstalling, kRemoving, kGetting };
     struct Look {  // for a newer version; it goes on by itself, also once the window is closed
         std::atomic<bool> done{false};
@@ -75,6 +75,8 @@ private:
     bool newer() const { return looked_ && look_->answered && !look_->latest.version.empty(); }
     Page first() const { return task_ == Task::kRemove ? kAsk : task_ == Task::kManage ? kHome : kStart; }
     void choose_folder();
+    void choose_roms();
+    std::vector<setup::fs::path> chosen(const wchar_t* title, FILEOPENDIALOGOPTIONS how);
     void close();
     int at(POINT p) const;
     void press(int i);
@@ -99,6 +101,8 @@ private:
     bool and_data_ = false;
     setup::Wish wish_;
     setup::Installed had_;
+    setup::Roms roms_;
+    std::wstring rom_wrong_;
     setup::Progress progress_;
     std::thread work_;
     std::atomic<bool> worked_{false};
@@ -229,7 +233,7 @@ void Window::draw(Graphics& g) {
             line_round(g, box, 10.0f, kPlumHigh, 1.0f);
             text(g, wish_.folder.wstring(), RectF(box.X + 10.0f, box.Y, box.Width - 20.0f, box.Height), 14.0f, kCream, StringAlignmentNear, false, StringTrimmingEllipsisPath);
             if (newer()) text(g, look_->latest.version + L" is out. This is " HALBERD_VERSION L".", RectF(60.0f, 408.0f, 330.0f, 32.0f), 15.0f, kStar, StringAlignmentFar);
-            else text(g, L"The game is not included: HALBERD asks for your own ROM the first time it starts.", RectF(60.0f, 410.0f, kWidth - 120.0f, 24.0f), 13.5f, kMuted);
+            else text(g, L"The game is not included: you add your own ROM once HALBERD is installed.", RectF(60.0f, 410.0f, kWidth - 120.0f, 24.0f), 13.5f, kMuted);
             break;
         }
         case kHome:
@@ -250,9 +254,24 @@ void Window::draw(Graphics& g) {
             star(g, bar.X + w - 4.0f, bar.Y + 9.0f, 17.0f, time_ * 3.0f, kStar);
             break;
         }
+        case kRoms: {
+            text(g, task_ == Task::kManage && !worked_ ? L"Your ROMs" : roms_.usa ? L"HALBERD is ready to play" : L"HALBERD is installed. Now add your ROM.", RectF(line.X, 166.0f, line.Width, 32.0f), 21.0f, kCream, StringAlignmentCenter, true);
+            const auto row = [&](float y, bool has, const wchar_t* name, const wchar_t* what) {
+                const RectF box(110.0f, y, 500.0f, 52.0f);
+                fill_round(g, box, 12.0f, faded(kPlumDark, 0.75f));
+                star(g, box.X + 28.0f, box.Y + 27.0f, 11.0f, has ? 0.15f * std::sin(time_ * 2.0f) : 0.0f, has ? kStar : kPlumHigh);
+                text(g, name, RectF(box.X + 54.0f, box.Y + 5.0f, 330.0f, 22.0f), 16.0f, kCream, StringAlignmentNear);
+                text(g, has ? L"Added" : what, RectF(box.X + 54.0f, box.Y + 27.0f, 330.0f, 19.0f), 13.5f, has ? kStar : kMuted, StringAlignmentNear);
+            };
+            row(208.0f, roms_.usa, L"Kirby 64: The Crystal Shards (USA)", L"Needed to play: .z64, .v64, .n64 or .zip");
+            row(268.0f, roms_.japanese, L"Hoshi no Kirby 64 (Japan)", L"Optional: Japanese HUD, items, text and title");
+            if (!rom_wrong_.empty()) text(g, rom_wrong_, RectF(60.0f, 322.0f, kWidth - 120.0f, 24.0f), 14.0f, kPinkLight);
+            text(g, L"HALBERD keeps its own copy. Your files stay as they are.", RectF(60.0f, 414.0f, kWidth - 120.0f, 24.0f), 13.5f, kMuted);
+            break;
+        }
         case kDone:
-            text(g, what_ == kRemoving ? L"HALBERD is removed." : had_.there ? L"HALBERD is up to date." : L"HALBERD is installed.", title, 25.0f, kCream, StringAlignmentCenter, true);
-            text(g, what_ == kRemoving ? L"Thank you for playing." : had_.there ? L"This is " HALBERD_VERSION L"." : L"Have your ROM of Kirby 64: The Crystal Shards (USA) ready.", RectF(60.0f, 240.0f, kWidth - 120.0f, 26.0f), 16.0f, kMuted);
+            text(g, what_ == kRemoving ? L"HALBERD is removed." : L"HALBERD is up to date.", title, 25.0f, kCream, StringAlignmentCenter, true);
+            text(g, what_ == kRemoving ? L"Thank you for playing." : L"This is " HALBERD_VERSION L".", RectF(60.0f, 240.0f, kWidth - 120.0f, 26.0f), 16.0f, kMuted);
             for (int k = 0; k < 5; k++) star(g, kWidth / 2.0f + 52.0f * static_cast<float>(k - 2), 292.0f + 5.0f * std::sin(time_ * 3.0f + static_cast<float>(k)), 9.0f, 0.2f * std::sin(time_ * 2.0f + static_cast<float>(k)), (k & 1) != 0 ? kPinkLight : kStar);
             break;
         case kFailed:
@@ -280,22 +299,32 @@ void Window::go(Page page) {
         add(Item::kTick, RectF(380.0f, 292.0f, 230.0f, 28.0f), L"Desktop shortcut", nullptr, false, &wish_.desktop);
         if (newer()) add(Item::kSmall, RectF(404.0f, 408.0f, 130.0f, 32.0f), L"Get It Instead", [this] { begin(kGetting); });
     } else if (page == kHome) {
-        const auto play = [this] { setup::start_game(wish_.folder); close(); };
-        const auto remove = [this] { go(kAsk); };
+        roms_ = setup::roms(wish_.folder);
+        const auto play = [this] { roms_.usa ? (setup::start_game(wish_.folder), close()) : go(kRoms); };
+        std::vector<std::pair<const wchar_t*, std::function<void()>>> small;
         if (newer()) {
             add(Item::kButton, RectF(mid - 130.0f, 252.0f, 260.0f, 56.0f), L"Update", [this] { begin(kGetting); }, true);
-            add(Item::kSmall, RectF(mid - 215.0f, 340.0f, 130.0f, 38.0f), L"Play", play);
-            add(Item::kSmall, RectF(mid - 65.0f, 340.0f, 130.0f, 38.0f), L"What Is New", [this] { setup::open_notes(look_->latest); });
-            add(Item::kSmall, RectF(mid + 85.0f, 340.0f, 130.0f, 38.0f), L"Remove", remove);
+            small.push_back({L"Play", play});
+            small.push_back({L"What Is New", [this] { setup::open_notes(look_->latest); }});
         } else {
             add(Item::kButton, RectF(mid - 130.0f, 252.0f, 260.0f, 56.0f), L"Play", play, true);
-            if (looked_) add(Item::kSmall, RectF(mid - 140.0f, 340.0f, 130.0f, 38.0f), L"Look Again", [this] { look(); });
-            add(Item::kSmall, RectF(looked_ ? mid + 10.0f : mid - 65.0f, 340.0f, 130.0f, 38.0f), L"Remove", remove);
+            if (looked_) small.push_back({L"Look Again", [this] { look(); }});
         }
+        small.push_back({L"ROMs", [this] { go(kRoms); }});
+        small.push_back({L"Remove", [this] { go(kAsk); }});
+        for (size_t i = 0; i < small.size(); i++) add(Item::kSmall, RectF(mid + 140.0f * (static_cast<float>(i) - static_cast<float>(small.size()) / 2.0f) + 6.0f, 340.0f, 128.0f, 38.0f), small[i].first, small[i].second);
     } else if (page == kAsk) {
         add(Item::kButton, RectF(mid - 190.0f, 320.0f, 180.0f, 56.0f), L"Remove", [this] { begin(kRemoving); }, true);
         add(Item::kButton, RectF(mid + 10.0f, 320.0f, 180.0f, 56.0f), L"Keep It", [this] { task_ == Task::kRemove ? close() : go(first()); });
         add(Item::kTick, RectF(170.0f, 254.0f, 420.0f, 28.0f), L"Also delete my saves, settings and mods", nullptr, false, &and_data_);
+    } else if (page == kRoms) {
+        roms_ = setup::roms(wish_.folder);
+        const bool from_home = task_ == Task::kManage && !worked_;
+        if (roms_.usa && !from_home) add(Item::kButton, RectF(left.X, 354.0f, left.Width, 50.0f), L"Play", [this] { setup::start_game(wish_.folder); close(); }, true);
+        add(Item::kSmall, RectF(506.0f, 216.0f, 94.0f, 36.0f), roms_.usa ? L"Change" : L"Choose", [this] { choose_roms(); }, !roms_.usa);
+        add(Item::kSmall, RectF(506.0f, 276.0f, 94.0f, 36.0f), roms_.japanese ? L"Change" : L"Choose", [this] { choose_roms(); });
+        if (from_home) add(Item::kButton, RectF(mid - 90.0f, 354.0f, 180.0f, 50.0f), L"Back", [this] { rom_wrong_.clear(), go(kHome); });
+        else add(Item::kButton, RectF(roms_.usa ? right.X : mid - 90.0f, 354.0f, 180.0f, 50.0f), roms_.usa ? L"Close" : L"Later", [this] { close(); });
     } else if (page == kDone && what_ == kRemoving) {
         add(Item::kButton, RectF(mid - 90.0f, 340.0f, 180.0f, 56.0f), L"Close", [this] { close(); }, true);
     } else if (page == kDone) {
@@ -335,21 +364,42 @@ void Window::look() {
     if (page_ == kHome) go(kHome);
 }
 
-void Window::choose_folder() {
+std::vector<setup::fs::path> Window::chosen(const wchar_t* title, FILEOPENDIALOGOPTIONS how) {
+    std::vector<setup::fs::path> all;
     IFileOpenDialog* d = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return all;
     FILEOPENDIALOGOPTIONS o = 0;
     d->GetOptions(&o);
-    d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-    d->SetTitle(L"Where should HALBERD go?");
-    IShellItem* item = nullptr;
-    if (SUCCEEDED(d->Show(window_)) && SUCCEEDED(d->GetResult(&item))) {
-        PWSTR path = nullptr;
-        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) wish_.folder = setup::in_own_folder(path);
-        CoTaskMemFree(path);
-        item->Release();
+    d->SetOptions(o | how | FOS_FORCEFILESYSTEM);
+    d->SetTitle(title);
+    const COMDLG_FILTERSPEC roms[] = {{L"N64 ROM (.z64, .v64, .n64, .zip)", L"*.z64;*.v64;*.n64;*.zip"}};
+    if ((how & FOS_PICKFOLDERS) == 0) d->SetFileTypes(1, roms);
+    IShellItemArray* items = nullptr;
+    if (SUCCEEDED(d->Show(window_)) && SUCCEEDED(d->GetResults(&items))) {
+        DWORD n = 0;
+        items->GetCount(&n);
+        for (DWORD i = 0; i < n; i++) {
+            IShellItem* item = nullptr;
+            PWSTR path = nullptr;
+            if (FAILED(items->GetItemAt(i, &item))) continue;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) all.emplace_back(path);
+            CoTaskMemFree(path);
+            item->Release();
+        }
+        items->Release();
     }
     d->Release();
+    return all;
+}
+void Window::choose_folder() {
+    if (const auto all = chosen(L"Where should HALBERD go?", FOS_PICKFOLDERS); !all.empty()) wish_.folder = setup::in_own_folder(all[0]);
+}
+void Window::choose_roms() {  // (either one, or both at once: each goes where it belongs)
+    const auto all = chosen(L"Choose your ROM", FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT);
+    if (all.empty()) return;
+    SetCursor(LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_WAIT)));
+    rom_wrong_ = setup::add_roms(wish_.folder, all);
+    go(kRoms);
 }
 
 void Window::close() {
@@ -392,7 +442,7 @@ void Window::tick() {
                 if (setup::start_installer(new_installer_)) return void(DestroyWindow(window_));
                 wrong_ = L"Windows did not start the new installer.";
             }
-            go(wrong_.empty() ? kDone : kFailed);
+            go(!wrong_.empty() ? kFailed : what_ == kInstalling && (!had_.there || !setup::roms(wish_.folder).usa) ? kRoms : kDone);
         }
     }
     if (look_ != nullptr && !looked_ && look_->done) {
