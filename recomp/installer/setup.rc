@@ -1,0 +1,28 @@
+// Copyright (C) 2026 HALBERD contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The installer's icon, logo and manifest (original artwork, assets/).
+#include <windows.h>
+
+1 ICON "halberd.ico"
+2 RCDATA "../../assets/halberd-logo.png"
+1 RT_MANIFEST "setup.manifest"
+
+1 VERSIONINFO
+FILEVERSION HALBERD_VERSION_NUMBERS
+PRODUCTVERSION HALBERD_VERSION_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+{
+    BLOCK "StringFileInfo"
+    {
+        BLOCK "040904B0"
+        {
+            VALUE "FileDescription", "HALBERD Setup"
+            VALUE "ProductName", "HALBERD"
+            VALUE "CompanyName", "HALBERD contributors"
+            VALUE "LegalCopyright", "GPL-3.0-or-later"
+        }
+    }
+    BLOCK "VarFileInfo" { VALUE "Translation", 0x409, 1200 }
+}

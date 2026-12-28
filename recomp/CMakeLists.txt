@@ -319,6 +319,10 @@ add_executable(halberd-recomp
 
 add_dependencies(halberd-recomp halberd-build-id)
 
+if (WIN32)
+    add_subdirectory(installer)
+endif()
+
 # ---------------------------------------------------------------- shaders
 # Path tracing's shaders (shaders/, src/path_trace_render.cpp), compiled as
 # RT64 compiles its own: its build_shader() runs RT64's DXC (SPIR-V

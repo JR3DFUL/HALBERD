@@ -11,8 +11,10 @@
       ARTIFACTS holds the CI artifacts as actions/download-artifact puts
       them (one folder per artifact): HALBERD-Windows-x64/ (the unpacked
       folder), HALBERD-Linux-x64/ (.tar.xz and .AppImage) and
-      HALBERD-macOS-arm64/ (.zip). Writes into OUT the four release files
+      HALBERD-macOS-arm64/ (.zip), and HALBERD-Windows-x64-setup/ (the
+      installer without files). Writes into OUT the five release files
           HALBERD-TAG-Windows-x64.zip       (the folder zipped, files at the top)
+          HALBERD-TAG-Setup.exe             (the installer, with that zip)
           HALBERD-TAG-Linux-x64.tar.xz
           HALBERD-TAG-Linux-x64.AppImage
           HALBERD-TAG-macOS-arm64.zip
@@ -21,6 +23,9 @@
       (.z64, .v64, .n64) inside. The AppImage is listed with unsquashfs
       (squashfs-tools), never run. "without" leaves the macOS file out,
       "add" makes only that one.
+
+  recomp/tools/release.py setup STUB ZIP OUT
+      The Windows installer OUT: STUB (halberd-setup.exe) with ZIP at its end.
 
   recomp/tools/release.py notes TAG FILE with|without
       Sets the macOS line of the release notes in FILE: "with" is the line
@@ -78,7 +83,7 @@ def appimage_offset(path):
 def contents(path):
     """(names of every member, bytes of the top-level recomplauncher.json or None)."""
     name = path.name
-    if name.endswith(".zip"):
+    if name.endswith((".zip", "-Setup.exe")):  # (a zip may have a program in front)
         with zipfile.ZipFile(path) as z:
             names = z.namelist()
             top = "recomplauncher.json" in names
@@ -130,6 +135,14 @@ def notes(tag, path, macos):
     print("release: " + line)
 
 
+def setup(stub, archive, out):
+    # recomp/installer/files.cpp finds the zip by its end record, which must be the last thing.
+    data = Path(archive).read_bytes()
+    if data[-22:-18] != b"PK\x05\x06":
+        die("%s does not end as a zip without a comment does" % archive)
+    Path(out).write_bytes(Path(stub).read_bytes() + data)
+
+
 def files(tag, artifacts, out, macos="with"):
     artifacts, out = Path(artifacts), Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -145,6 +158,11 @@ def files(tag, artifacts, out, macos="with"):
                 if p.is_file():
                     z.write(p, p.relative_to(win).as_posix())
         made.append(target)
+        stub = artifacts / "HALBERD-Windows-x64-setup" / "halberd-setup.exe"
+        if not stub.is_file():
+            die("no halberd-setup.exe in the HALBERD-Windows-x64-setup artifact")
+        made.append(out / ("HALBERD-%s-Setup.exe" % tag))
+        setup(stub, target, made[-1])
 
     copies = []
     if macos != "add":
@@ -180,6 +198,8 @@ def files(tag, artifacts, out, macos="with"):
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "check":
         check(sys.argv[2])
+    elif len(sys.argv) == 5 and sys.argv[1] == "setup":
+        setup(*sys.argv[2:])
     elif len(sys.argv) in (5, 6) and sys.argv[1] == "files" and sys.argv[5:] in ([], ["with"], ["without"], ["add"]):
         files(*sys.argv[2:])
     elif len(sys.argv) == 5 and sys.argv[1] == "notes" and sys.argv[4] in ("with", "without"):

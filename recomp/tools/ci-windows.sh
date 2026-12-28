@@ -231,9 +231,23 @@ grep -q '"halberd-recomp.exe"' "$WORK/pkgx/recomplauncher.json" || fail "recompl
 grep -q "game code : recompiled from your ROM at start" "$WORK/pkgver.txt" \
   || fail "the packaged program does not run (or its output is lost)"
 
+step "installer (installer/): installs those files, updates and removes them"
+ninja -C "$BUILD" halberd-setup
+stub=$BUILD/installer/halberd-setup.exe
+"$PY" "$(win "$RECOMP")/tools/release.py" setup "$(win "$stub")" "$(win "$pkg")" "$(win "$WORK/setup.exe")"
+to=$WORK/installed/HALBERD
+"$WORK/setup.exe" --quiet --folder "$(win "$to")" --no-start-menu || fail "the installer failed"
+diff -r -x installed-files.txt -x halberd-setup.exe "$WORK/pkgx" "$to" || fail "the installer changed or left out files"
+echo mine > "$to/mine.txt"
+"$WORK/setup.exe" --quiet --folder "$(win "$to")" --no-start-menu || fail "installing over it failed"
+"$to/halberd-setup.exe" --remove --quiet || fail "the uninstaller failed"
+[ "$(cd "$to" && find . -type f)" = "./mine.txt" ] || fail "the uninstaller left files, or took one that is not HALBERD's"
+
 # CI keeps the download that passed the checks above (HALBERD_CI_PACKAGE_OUT,
-# uploaded by .github/workflows/recomp-host.yml).
+# uploaded by .github/workflows/recomp-host.yml), and the installer without files.
 if [ -n "$PACKAGE_OUT" ]; then
+  mkdir -p "$PACKAGE_OUT-setup"
+  cp "$stub" "$PACKAGE_OUT-setup/"
   cp -R "$WORK/pkgx/." "$PACKAGE_OUT/"
   ls -la "$PACKAGE_OUT"
 fi

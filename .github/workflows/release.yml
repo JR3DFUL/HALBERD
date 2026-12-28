@@ -8,7 +8,7 @@
 #    are in docs/releases/<tag>.md; otherwise nothing is built.
 # 2. build: the same build and checks as every push, recomp-host.yml (Linux
 #    on Ubuntu 22.04 with the tarball and AppImage, Windows, macOS).
-# 3. publish: the four downloads, each checked for recomplauncher.json at its
+# 3. publish: the five downloads, each checked for recomplauncher.json at its
 #    top and for no ROM inside (recomp/tools/release.py), go into a GitHub
 #    release for the tag; a tag with a "-" (v0.3.0-beta1) makes a
 #    pre-release, which RecompLauncher offers as a beta.
