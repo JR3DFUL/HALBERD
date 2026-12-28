@@ -1181,26 +1181,40 @@ bool mixed_in_flight(uint8_t* rdram, const recomp_context* ctx, uint32_t a, uint
     return false;
 }
 
-// The Kirby that inhales what flies there; it is caught. False: none does.
+// The Kirby that inhales what flies there (its place), -1: none does.
+int catcher_of(uint8_t* rdram, uint32_t slot, uint32_t thrower) {
+    if (g_assign_process == nullptr || stands_in(slot)) return -1;
+    for (int i = 0; i < kPlayers; i++) {
+        if (kSlotOf[i] != thrower && gulp_free(rdram, i) && inhales(rdram, i) && gulp_in_reach(rdram, kSlotOf[i], slot)) return i;
+    }
+    return -1;
+}
 bool caught_in_flight(uint8_t* rdram, const recomp_context* ctx, uint32_t slot, uint32_t thrower) {
     constexpr uint32_t kIntoMouth = 0x801A7000;  // func_801A7000_ovl7 (a process): what the inhale caught
-    if (g_assign_process == nullptr || stands_in(slot)) return false;
-    for (int i = 0; i < kPlayers; i++) {
-        const uint32_t kirby = kSlotOf[i];
-        if (kirby == thrower || !gulp_free(rdram, i) || !inhales(rdram, i) || !gulp_in_reach(rdram, kirby, slot)) continue;
-        word(rdram, kParentOf + 4 * slot) = kirby;
-        word(rdram, kCatchArg + 4 * slot) = 0;
-        ks_set(rdram, i, kNumberInhaling, 2, ks_get(rdram, i, kNumberInhaling, 2) + 1);
-        if (power_star(rdram, slot)) ks_set(rdram, i, kTheStar, 4, slot);  // (its newest: any other bursts)
-        call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * slot), kIntoMouth);
-        if (g_trace) {
-            fprintf(stdout, "[halberd] co-op trace: %u in flight (power %u, slot %u's): player %d inhales it, frame %d\n", slot, carried_power(rdram, slot), thrower, g.k[i].person + 1, g.frames);
-            fflush(stdout);
-        }
-        return true;
+    const int i = catcher_of(rdram, slot, thrower);
+    if (i < 0) return false;
+    word(rdram, kParentOf + 4 * slot) = kSlotOf[i];
+    word(rdram, kCatchArg + 4 * slot) = 0;
+    ks_set(rdram, i, kNumberInhaling, 2, ks_get(rdram, i, kNumberInhaling, 2) + 1);
+    if (power_star(rdram, slot)) ks_set(rdram, i, kTheStar, 4, slot);  // (its newest: any other bursts)
+    call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * slot), kIntoMouth);
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: %u in flight (power %u, slot %u's): player %d inhales it, frame %d\n", slot, carried_power(rdram, slot), thrower, g.k[i].person + 1, g.frames);
+        fflush(stdout);
     }
-    return false;
+    return true;
 }
+
+// Friendly Fire: whether what flies there hurts the Kirbys it meets. A star
+// thrown for its power gives that instead, and one that is about to be inhaled
+// or to combine with a star held up does that (pass_powers).
+bool spat_hurts(uint8_t* rdram, const recomp_context* ctx, uint32_t slot) {
+    if (!in_flight(rdram, slot) || stands_in(slot)) return false;
+    const uint32_t update = word(rdram, kUpdateOf + 4 * slot), thrower = word(rdram, kParentOf + 4 * slot);
+    Meet meet;
+    return (update == kSpatUpdate || update == kThrownShotUpdate) && catcher_of(rdram, slot, thrower) < 0 && held_star_met(rdram, ctx, slot, thrower, meet) == 0;
+}
+void spat_bursts(uint8_t* rdram, uint32_t slot) { word(rdram, kHitEvent + 4 * slot) = kStarBursts; }
 
 // Once a level frame with a partner in the game: a thrown star near another
 // Kirby gives it its power (or the two combined) and bursts there. A power

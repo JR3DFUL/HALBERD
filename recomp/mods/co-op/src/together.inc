@@ -7,9 +7,10 @@
 //
 // Friendly Fire: a Kirby's copy-ability attacks (its shots and effects, and
 // the drill's body) and its air puff (0x80190B28, func_8015B060_ovl3) hurt
-// the other Kirbys as an enemy's touch would. Not the inhale, the jump's hit or a
-// spat star (an enemy let out of Kirby's mouth: its entry is the enemy's,
-// from ovl7), nor Kirby's own body (gKirbyState.unk15C, armoured or not).
+// the other Kirbys as an enemy's touch would, and so does what it spits (an
+// enemy or a star: its entry is the enemy's, from ovl7), which bursts on them as
+// on an enemy (spat_hurts, "power stars"). Not the inhale, the jump's hit, nor
+// Kirby's own body (gKirbyState.unk15C, armoured or not).
 // A Kirby spat or thrown by another does ("gulp": flying_kirby_hits).
 //
 // The game tests hits from the enemy's side only: in its turn an enemy
@@ -96,6 +97,8 @@ bool reacting(int i);
 uint32_t reaction_by(uint8_t* rdram, uint32_t entry);
 uint32_t hit_kind_of(uint32_t reaction);
 void react_to(uint8_t* rdram, int i, uint32_t reaction, uint32_t by);
+bool spat_hurts(uint8_t* rdram, const recomp_context* ctx, uint32_t slot);  // ("power stars")
+void spat_bursts(uint8_t* rdram, uint32_t slot);
 
 // Once a frame (level_frame, before func_801114E0 clears the lists).
 void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
@@ -124,13 +127,15 @@ void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
                 const uint32_t e = kHitLists[l]->entries + kHitStride * i;
                 const uint32_t owner = word(rdram, e);
                 const uint32_t a = kirby_behind(rdram, owner, kirbies, n);
-                if (a == kSlots || a == d || !ability_attack(rdram, l, i) || (word(rdram, e + 0x10) & 0x40000000u) != 0 ||
+                if (a == kSlots || a == d) continue;
+                const bool spat = l == 1 && spat_hurts(rdram, ctx, owner);
+                if ((!spat && !ability_attack(rdram, l, i)) || (word(rdram, e + 0x10) & 0x40000000u) != 0 ||
                     ride_pair(place_of_slot(a), place_of_slot(d))) {  // (not a rider and its carrier: "ride")
                     continue;
                 }
                 // The attack as an enemy's entry: id, (grab bits), damage,
                 // kind, flags, immunities, then its shapes.
-                const uint32_t reaction = reaction_by(rdram, e);
+                const uint32_t reaction = spat ? 0 : reaction_by(rdram, e);  // (0: none)
                 const uint32_t at[10] = {owner, 0, float_bits(kFfDamage), hit_kind_of(reaction), 0, 0, 0,
                                          word(rdram, e + 0x18), word(rdram, e + 0x1C), word(rdram, e + 0x20)};
                 for (uint32_t k = 0; k < 10; k++) word(rdram, kFfAttack + 4 * k) = at[k];
@@ -151,6 +156,7 @@ void friendly_fire(uint8_t* rdram, recomp_context* ctx) {
                 call(rdram, ctx, g_hurt, kFfAttack, body, kFfContact);
                 word(rdram, kOmCurrentObj) = saved_current;
                 if (word(rdram, kHitResult + 4 * d) != 0) react_to(rdram, place_of_slot(d), reaction, a);
+                if (spat && word(rdram, kHitResult + 4 * d) != 0) spat_bursts(rdram, owner);
                 if (g_trace && word(rdram, kHitResult + 4 * d) != 0) {
                     fprintf(stdout, "[halberd] co-op trace: friendly fire: slot %02X's %s %08X (by %02X) hits %02X: result %X, health %.0f -> %.0f\n",
                             owner, l == 0 ? "body" : l == 1 ? "shot" : "effect", g_hit_from[l][i], a, d,

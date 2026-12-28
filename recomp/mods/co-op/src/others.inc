@@ -18,9 +18,9 @@ constexpr uint32_t kFarBody = 0x80EFFD00;   // a player's entry (kHitStride) for
 constexpr uint32_t kFarShape = 0x80EFFD40;  // and its shape, 0x28 bytes: a ball
 constexpr float kFarMiddle = 14.0f, kFarReach = 16.0f;
 // What a Kirby's PC says of it (Info): these, and in the first word whom it
-// rides on (its PC and player there, 0xFF nobody); its piece of the path, how
+// rides on (its PC, 0xFF nobody, and player there); its piece of the path, how
 // far along, the top of its head above its feet, the way it goes.
-enum InfoBits : uint32_t { kInfoCatch = 1, kInfoHurt = 2, kInfoStill = 4, kInfoCarries = 8, kInfoLeft = 16, kInfoHungry = 32, kInfoKisses = 64, kInfoBusy = 128, kInfoTakes = 1u << 24, kInfoCandy = 1u << 25, kInfoHolds = 1u << 26 };
+enum InfoBits : uint32_t { kInfoCatch = 1, kInfoHurt = 2, kInfoStill = 4, kInfoCarries = 8, kInfoLeft = 16, kInfoHungry = 32, kInfoKisses = 64, kInfoBusy = 128, kInfoInhales = 1u << 23, kInfoTakes = 1u << 24, kInfoCandy = 1u << 25, kInfoHolds = 1u << 26 };
 
 using halberd::visitors::Info;
 using halberd::visitors::Other;
@@ -28,7 +28,7 @@ std::vector<Other> g_others;  // this update's
 int others_here() { return static_cast<int>(g_others.size()); }
 
 int other_carrier_pc(const Other& o) { return static_cast<int>(o.info[0] >> 8 & 0xFF); }
-int other_carrier_pad(const Other& o) { return static_cast<int>(o.info[0] >> 16 & 0xFF); }
+int other_carrier_pad(const Other& o) { return static_cast<int>(o.info[0] >> 16 & 0x7F); }
 // The room's moving piece it stands on ("stood on"), in the first word's last five bits, from 1.
 constexpr uint32_t kInfoPieceAt = 27;
 bool others_stand_on(uint8_t piece) {
@@ -87,6 +87,11 @@ void hurt_other(const Other& o, float damage, const float from[3], uint32_t reac
     }
 }
 
+// One of another PC's that inhales, with that in front of it: it asks for it (far_powers).
+bool far_inhales(uint8_t* rdram, const Other& o, uint32_t slot) {
+    const float dx = word_float(rdram, kPosX + 4 * slot) - o.pos[0], dz = word_float(rdram, kPosZ + 4 * slot) - o.pos[2], th = std::bit_cast<float>(o.info[4]);
+    return (o.info[0] & kInfoInhales) != 0 && dx * halberd::same::sin(th) + dz * halberd::same::cos(th) > -kGulpSide;
+}
 // Friendly Fire: this frame's attacks of the Kirbys here (as friendly_fire has them).
 void hurt_others(uint8_t* rdram, recomp_context* ctx, const std::vector<Other>& all) {
     for (auto& pc : g_far_hurt) {
@@ -115,14 +120,17 @@ void hurt_others(uint8_t* rdram, recomp_context* ctx, const std::vector<Other>& 
             for (uint32_t i = 0; i < count && !hit; i++) {
                 const uint32_t e = kHitLists[l]->entries + kHitStride * i, owner = word(rdram, e);
                 const uint32_t by = kirby_behind(rdram, owner, kirbies, n);
-                if (by == kSlots || same_stack(o.pc, o.pad, place_person(place_of_slot(by))) || !ability_attack(rdram, l, i) || (word(rdram, e + 0x10) & 0x40000000u) != 0) continue;
+                if (by == kSlots || same_stack(o.pc, o.pad, place_person(place_of_slot(by)))) continue;
+                const bool spat = l == 1 && spat_hurts(rdram, ctx, owner) && !far_inhales(rdram, o, owner);
+                if ((!spat && !ability_attack(rdram, l, i)) || (word(rdram, e + 0x10) & 0x40000000u) != 0) continue;
                 const uint32_t at[10] = {owner, 0, float_bits(kFfDamage), 0, 0, 0, 0, word(rdram, e + 0x18), word(rdram, e + 0x1C), word(rdram, e + 0x20)};
                 for (uint32_t k = 0; k < 10; k++) word(rdram, kFfAttack + 4 * k) = at[k];
                 for (uint32_t k = 0; k < 9; k++) word(rdram, kFfContact + 4 * k) = 0;
                 if (call(rdram, ctx, g_overlap, kFarBody, kFfAttack, kFfContact) == 0) continue;
                 hit = true;
                 const float from[3] = {word_float(rdram, kPosX + 4 * owner), word_float(rdram, kPosY + 4 * owner), word_float(rdram, kPosZ + 4 * owner)};
-                hurt_other(o, kFfDamage, from, reaction_by(rdram, e));
+                hurt_other(o, kFfDamage, from, spat ? static_cast<uint32_t>(React::kNone) : reaction_by(rdram, e));
+                if (spat) spat_bursts(rdram, owner);
             }
         }
     }
