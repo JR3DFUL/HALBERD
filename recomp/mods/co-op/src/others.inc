@@ -702,7 +702,7 @@ void shows_hear(Reads& in, int pc);  // ("shows")
 void puffs_hear(uint8_t* rdram, const recomp_context* ctx, Reads& in, int pc);  // ("puffs")
 void blocks_hear(uint8_t* rdram, const recomp_context* ctx, uint32_t what, Reads& in);  // ("blocks")
 void blocks_say();
-void steps_hear(Reads& in, int pc);  // ("in step")
+void steps_hear(uint8_t* rdram, Reads& in, int pc);  // ("in step")
 void step_kept_hear(Reads& in, int pc);
 void steps_frame(uint8_t* rdram, const recomp_context* ctx);
 void shows_frame(uint8_t* rdram, const recomp_context* ctx, bool on);
@@ -745,7 +745,7 @@ void others_frame(uint8_t* rdram, recomp_context* ctx) {
         else if (what == kSayShow) shows_hear(in, m.from);
         else if (what == kSayPuffs) puffs_hear(rdram, ctx, in, m.from);
         else if (what == kSayBreak || what == kSayBroken) blocks_hear(rdram, ctx, what, in);
-        else if (what == kSaySteps) steps_hear(in, m.from);
+        else if (what == kSaySteps) steps_hear(rdram, in, m.from);
         else if (what == kSayKept) step_kept_hear(in, m.from);
     }
     g_others = halberd::visitors::others();

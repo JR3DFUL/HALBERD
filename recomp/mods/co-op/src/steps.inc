@@ -26,8 +26,9 @@
 constexpr uint32_t kMoveOf[] = {0x800DDC50, 0x800DDE10, 0x800DDFD0};  // gEntityFuncListIDArray, D_800DDE10, D_800DDFD0
 constexpr uint32_t kObjectLists = 0x8004A578, kProcessLists = 0x8004A560;  // omGObjListHead[32], omGObjProcList[4]
 // A room's large guarder is in no list, nor are a boss's parts that go by
-// themselves (Whispy Woods' small trees): those by the order they come in.
-constexpr uint32_t kGuarder = kThings, kPartsFrom = kThings + 1, kSteps = kPartsFrom + 8;
+// themselves (Whispy Woods' small trees, what Adeleine paints): those by what
+// they are, those alike by the order they were made in.
+constexpr uint32_t kGuarder = kThings, kPartsFrom = kThings + 1, kSteps = kPartsFrom + 16;
 constexpr int kMuchLonger = 45;  // updates: less apart and the first PC leads
 
 constexpr uint32_t kProcessesOf[] = {0x800DE510, 0x800DE6D0, 0x800DE890, 0x800DEA50, 0x800DEC10};  // gEntityGObjProcessArray and those after it
@@ -93,6 +94,9 @@ bool boss_like(uint8_t* rdram, uint32_t slot) {
     const uint32_t job = word(rdram, kJobKind + 4 * slot);
     return job == kMinibossJob || job == kBossJob;
 }
+// What a boss's part is: its kind, and which of its setups it goes through.
+constexpr uint32_t kPartSort = 0x800E7880;  // D_800E7880, u8 per slot
+uint8_t part_sort(uint8_t* rdram, uint32_t slot) { return static_cast<uint8_t>(half(rdram, kThingKind + 2 * slot) << 4 | (byte_at(rdram, kPartSort + slot) & 15)); }
 // Which it is that made what is in a slot (or it itself), kSteps: none.
 uint32_t step_of(uint8_t* rdram, uint32_t slot) {
     for (int depth = 0; depth < 5; depth++) {
@@ -290,7 +294,7 @@ bool step_begin(uint8_t* rdram, const recomp_context* ctx, Step& s) {
     if (!known(b.entry) || !std::all_of(b.calls.begin(), b.calls.end(), [&](uint32_t f) { return f == 0 || known(f); })) return false;
     const bool boss = boss_like(rdram, s.slot);
     if (boss && s.their_kept_of != b.number && s.apart < 40) return false;  // (that is on its way)
-    if (!boss && loop_of(rdram, s.slot) == 0 && s.assigned == 0) return false;  // (the game loads it yet; what it sets up for all its moves comes first)
+    if (loop_of(rdram, s.slot) == 0 && s.assigned == 0) return false;  // (the game loads it yet; what it sets up for all its moves comes first)
     s.begun = b.number;
     if (boss && s.their_kept_of == b.number) {
         for (uint32_t n = 0; n < kKept; n++) keep_taken(rdram, kKeeps + 4 * kSlots * n + 4 * s.slot, s.their_kept[n]);
@@ -553,7 +557,7 @@ void step_kept_hear(Reads& in, int pc) {
     if (!in.ok || i >= kSteps || g_steps[i].slot == 0 || g_steps[i].leader != pc) return;
     g_steps[i].their_kept = kept, g_steps[i].their_kept_of = static_cast<int>(number);
 }
-void steps_hear(Reads& in, int pc) {
+void steps_hear(uint8_t* rdram, Reads& in, int pc) {
     const int me = halberd::online::session_me();
     bool leads = false;  // a boss here
     for (uint32_t n = in.u8(); n > 0 && in.ok; n--) {
@@ -578,7 +582,7 @@ void steps_hear(Reads& in, int pc) {
         }
         if (!in.ok || i >= kSteps) return;
         Step& s = g_steps[i];
-        if (s.slot == 0 || (i < kThings && g_things[i].life != static_cast<uint8_t>(life))) continue;
+        if (s.slot == 0 || (i < kThings && g_things[i].life != static_cast<uint8_t>(life)) || (i >= kPartsFrom && part_sort(rdram, s.slot) != life)) continue;
         if (!step_senior(had, pc, s.had, me)) {
             if (s.leader == pc) s.leader = -1;
             continue;
@@ -633,7 +637,13 @@ void step_parts(uint8_t* rdram, std::array<uint32_t, kSteps - kPartsFrom>& parts
             if (c == 0 || c >= kSlots || word(rdram, kGObjOf + 4 * c) != o || !boss_like(rdram, c) || std::find(parts.begin(), parts.end(), c) != parts.end()) continue;
             const uint32_t parent = word(rdram, kParentOf + 4 * c);
             if (parent == 0 || parent >= kSlots || parent == c || thing_of(rdram, c) < kThings || !boss_like(rdram, parent) || step_of(rdram, parent) >= kPartsFrom) continue;
-            if (const auto free = std::find(parts.begin(), parts.end(), 0u); free != parts.end()) *free = c;
+            const size_t from = byte_at(rdram, kPartSort + c) % parts.size();
+            for (size_t k = 0; k < parts.size(); k++) {
+                if (uint32_t& at = parts[(from + k) % parts.size()]; at == 0) {
+                    at = c;
+                    break;
+                }
+            }
         }
     }
 }
@@ -719,7 +729,7 @@ void steps_frame(uint8_t* rdram, const recomp_context* ctx) {
     for (const uint32_t i : say) {
         const Step& s = g_steps[i];
         const bool placed = i == kGuarder || boss_like(rdram, s.slot);
-        b.u8(i).u8(i < kThings ? g_things[i].life : 0).u16(static_cast<uint32_t>(s.had)).u32(s.move);
+        b.u8(i).u8(i < kThings ? g_things[i].life : i >= kPartsFrom ? part_sort(rdram, s.slot) : 0).u16(static_cast<uint32_t>(s.had)).u32(s.move);
         for (const uint32_t v : s.began.state) b.u32(v);
         for (const uint32_t v : s.began.calls) b.u32(v);
         b.u32(s.began.entry).u8(s.began.process).u8(s.began.number).u16(static_cast<uint32_t>(std::min(s.age, 0xFFFF)));
