@@ -33,7 +33,7 @@ struct Shown {  // one told by another PC
     uint8_t from = 0;   // its slot there
     int pad = 0;
     bool itself = false;  // the Kirby himself, in another form
-    bool lies = false;    // a power star that can be inhaled
+    bool lies = false;    // a power star that can be inhaled, or what a Kirby spat or threw
     MadeOf of;
     float pos[3] = {}, turn[3] = {}, size[3] = {};
     std::vector<uint32_t> colors;  // of its materials (a power star's: its powers')
@@ -181,7 +181,9 @@ int shown_by(uint8_t* rdram, uint32_t slot) {
 
 // A star thrown at a Kirby of another PC gives it its power, as one here would
 // (far_powers); and a Kirby here inhales one that lies about on another PC: it
-// asks for it (kSayTakeStar), and gets the power if the star is still there.
+// asks for it (kSayTakeStar), and gets the power if the star is still there. What
+// flies by, spat or thrown there, it gets into its mouth (kSayMouthful): a star of
+// that power.
 // What he can't take (any more), and the power left over of two, goes back
 // (kSayBack): a star out of who threw it, as here.
 void power_back(int pc, int pad, int to, uint32_t power) {
@@ -211,6 +213,7 @@ void power_here(uint8_t* rdram, const recomp_context* ctx, int i, int pc, int th
         fflush(stdout);
     }
 }
+bool spat_by_one(uint8_t* rdram, uint32_t slot) { return in_flight(rdram, slot) && !stands_in(slot); }
 bool star_lies(uint8_t* rdram, uint32_t slot) {
     constexpr uint32_t kLying[] = {0x801BF618, 0x801C0958, 0x801C1718};  // func_801BF618_ovl7's kinds (not one on its way into a mouth, held up or thrown)
     return power_star(rdram, slot) && std::find(std::begin(kLying), std::end(kLying), word(rdram, kUpdateOf + 4 * slot)) != std::end(kLying) &&
@@ -218,11 +221,26 @@ bool star_lies(uint8_t* rdram, uint32_t slot) {
 }
 void star_taken(uint8_t* rdram, const recomp_context* ctx, int pc, int pad, int theirs, Reads& in) {
     const uint32_t slot = in.u8();
-    if (!in.ok || !star_lies(rdram, slot)) return;
-    if (g_assign_process == nullptr) return;
+    const bool flies = in.ok && spat_by_one(rdram, slot);
+    if (!in.ok || (!flies && !star_lies(rdram, slot)) || g_assign_process == nullptr) return;
+    const uint32_t power = flies ? carried_power(rdram, slot) : half(rdram, kItemId + 2 * slot);
     word(rdram, kUpdateOf + 4 * slot) = 0;  // (a second one who asks gets nothing)
     call(rdram, ctx, g_assign_process, word(rdram, kProcessOf + 4 * slot), kStarQuiet);
-    halberd::visitors::tell(Bytes{}.u8(kSayPower).u8(pc).u8(theirs).u8(pad).u8(half(rdram, kItemId + 2 * slot)).data);
+    halberd::visitors::tell(Bytes{}.u8(flies ? kSayMouthful : kSayPower).u8(pc).u8(theirs).u8(pad).u8(power).data);
+}
+// It is in Kirby i's mouth, if he still inhales; else back out of who spat it.
+void mouthful_here(uint8_t* rdram, recomp_context* ctx, int i, int pc, int theirs, Reads& in) {
+    const uint32_t power = in.u8();
+    if (!in.ok || power > kLastPower) return;
+    const int32_t star = other_plays(rdram, i) && gulp_free(rdram, i) && inhales(rdram, i) ? gulp_mouth_star(rdram, ctx, i, power) : -1;
+    if (star <= 0) return power_back(pc, theirs, g.k[i].person, power);
+    ks_set(rdram, i, kNumberInhaling, 2, ks_get(rdram, i, kNumberInhaling, 2) + 1);
+    ks_set(rdram, i, kKsNumberInhaled, 2, ks_get(rdram, i, kKsNumberInhaled, 2) + 1);
+    if (power != 0) gulp_record_power(rdram, i, power);
+    if (g_trace) {
+        fprintf(stdout, "[halberd] co-op trace: others: player %d inhales what PC %d's player %d spat (power %u)\n", g.k[i].person + 1, pc + 1, theirs + 1, power);
+        fflush(stdout);
+    }
 }
 
 void say_shows(uint8_t* rdram) {
@@ -237,7 +255,7 @@ void say_shows(uint8_t* rdram) {
         const uint32_t root = word(rdram, gobj + kGObjDObj);
         if (it == g_made_of.end() || it->second.draw == 0 || it->second.model != word(rdram, kModelSpecOf + 4 * slot) || root == 0 || !halberd::game_ram(root)) return;
         const MadeOf& m = it->second;
-        b.u8(slot).u8(static_cast<uint32_t>(pad) | (itself ? 8 : 0) | (star_lies(rdram, slot) ? 16 : 0)).u8(m.made).u8(m.moved);
+        b.u8(slot).u8(static_cast<uint32_t>(pad) | (itself ? 8 : 0) | (star_lies(rdram, slot) || spat_by_one(rdram, slot) ? 16 : 0)).u8(m.made).u8(m.moved);
         b.u8(m.model >> 16).u16(m.model).u16(m.draw).u8(m.link).u8(m.anim_count);
         for (uint32_t k = 0; k < m.anim_count; k++) b.u8(m.anims[k].first >> 16).u16(m.anims[k].first).u32(m.anims[k].second);
         for (const uint32_t a : {kDObjPosX, kDObjPosY, kDObjPosZ}) b.real(word_float(rdram, root + a));
@@ -273,7 +291,7 @@ void say_shows(uint8_t* rdram) {
     }
     for (uint32_t slot = 1; slot < kSlots; slot++) {
         const uint32_t job = word(rdram, kJobKind + 4 * slot);
-        if (job == kShotJob || job == kEffectJob || job == kStarJob) add(slot, shown_by(rdram, slot), false);
+        if (job == kShotJob || job == kEffectJob || job == kStarJob || spat_by_one(rdram, slot)) add(slot, shown_by(rdram, slot), false);
     }
     b.data[1] = static_cast<uint8_t>(n);
     if (static const bool all = std::getenv("HALBERD_SHOWS_TRACE") != nullptr; all) {

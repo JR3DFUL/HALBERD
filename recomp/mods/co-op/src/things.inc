@@ -93,7 +93,7 @@ int g_things_wait = 0;  // a room others are in: nothing comes until they said w
 bool g_things_come = false;  // the wait is over: next time the game looks (not while it is paused), all of it is new in the picture
 bool g_fight_waits = false;  // and nobody to fight until those on their way are here: else he is ahead for as long as he lives
 
-enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut, kSayKiss, kSayBack, kSayPower, kSayTakeStar, kSayOpens, kSayShow, kSayPuffs, kSayBreak, kSayBroken, kSaySteps, kSayKept };
+enum ThingsMessage : uint8_t { kSayThings = 1, kSayHit, kSayHurt, kSayCatch, kSayCaught, kSayHold, kSayOut, kSayKiss, kSayBack, kSayPower, kSayMouthful, kSayTakeStar, kSayOpens, kSayShow, kSayPuffs, kSayBreak, kSayBroken, kSaySteps, kSayKept };
 
 struct Bytes {  // a message
     std::vector<uint8_t> data;

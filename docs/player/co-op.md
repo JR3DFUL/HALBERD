@@ -40,6 +40,7 @@ A player joins with full health. A player who leaves and joins again has the sam
 | Share health | Touch another player after eating food. |
 | Throw another player | Inhale them, then press B. |
 | Swallow another player | Inhale them, then press down. |
+| Catch what another player spits or throws | Inhale it in the air. It can be an enemy, a star, an ability or a player. |
 | Combine abilities | Throw an ability star at an ability star that another player holds up. |
 
 ## Options

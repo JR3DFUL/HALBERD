@@ -336,6 +336,11 @@ struct FarGulp {
     Gulp u;           // (as of a partner held)
 };
 FarGulp g_far_gulps[kPlayers];  // by the holder's place
+// Whether the star in a slot stands in for a Kirby.
+bool stands_in(uint32_t slot) {
+    return std::any_of(std::begin(g.k), std::end(g.k), [&](const Kirby& k) { return k.gulp.phase != Gulp::kNone && k.gulp.star == slot; }) ||
+           std::any_of(std::begin(g_far_gulps), std::end(g_far_gulps), [&](const FarGulp& f) { return f.on && f.u.star == slot; });
+}
 bool holding_far(int i) { return i >= 0 && i < kPlayers && g_far_gulps[i].on; }
 
 // The lead and partner i changed places (swap_roles): so do whom another PC's holds, and whom they hold.
@@ -555,6 +560,7 @@ void power_here(uint8_t* rdram, const recomp_context* ctx, int i, int pc, int th
 void power_back(int pc, int pad, int to, uint32_t power);
 uint32_t loose_star(uint8_t* rdram, const recomp_context* ctx, uint32_t at, int owner, uint32_t power);
 void star_taken(uint8_t* rdram, const recomp_context* ctx, int pc, int pad, int theirs, Reads& in);
+void mouthful_here(uint8_t* rdram, recomp_context* ctx, int i, int pc, int theirs, Reads& in);
 
 // ---- the health share ("share", "smooch")
 
@@ -635,6 +641,7 @@ void others_hear(uint8_t* rdram, recomp_context* ctx, uint8_t what, Reads& in, i
     if (!in.ok || theirs >= kPlayers) return;
     if (what == kSayKiss) return kissed_here(rdram, ctx, i, in);
     if (what == kSayPower) return power_here(rdram, ctx, i, pc, theirs, in);
+    if (what == kSayMouthful) return mouthful_here(rdram, ctx, i, pc, theirs, in);
     if (what == kSayBack) {
         const uint32_t power = in.u8();
         if (in.ok) loose_star(rdram, ctx, kSlotOf[i], i, power);
@@ -706,7 +713,7 @@ void hear_away(uint8_t* rdram, const recomp_context* ctx, const halberd::visitor
     Reads away{m.data};
     const uint32_t what = away.u8(), to = away.u8(), pad = away.u8(), theirs = away.u8(), power = away.u8();
     if (!away.ok || to != static_cast<uint32_t>(halberd::online::session_me()) || theirs >= kPlayers || pad >= kPlayers) return;
-    if (what == kSayPower) power_back(m.from, static_cast<int>(theirs), static_cast<int>(pad), power);
+    if (what == kSayPower || what == kSayMouthful) power_back(m.from, static_cast<int>(theirs), static_cast<int>(pad), power);
     else if (const int i = place_of_person(static_cast<int>(pad)); what == kSayBack && i >= 0 && in_room) loose_star(rdram, ctx, kSlotOf[i], i, power);
 }
 
