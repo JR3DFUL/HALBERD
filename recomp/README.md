@@ -19,8 +19,8 @@ HALBERD is not affiliated with those projects. Report HALBERD problems here, not
 
 ## Building
 
-`Play HALBERD.bat` (Windows), `Play HALBERD.command` (macOS) and `play-halberd.sh` (Linux) in the
-main folder install the build tools, build HALBERD and start it. To build by hand:
+`Play HALBERD.bat` (Windows), `Play HALBERD.command` (macOS) and `play-halberd.sh` (Linux) in
+[`tools/oneclick`](tools/oneclick) install the build tools, build HALBERD and start it. To build by hand:
 
 ### Linux
 

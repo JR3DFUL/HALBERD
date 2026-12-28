@@ -124,8 +124,8 @@ recomp/build/halberd-recomp /path/to/your/kirby64.z64
 ```
 
 Windows and macOS instructions are in [`recomp/README.md`](recomp/README.md) under "Other
-platforms". Or run `Play HALBERD.bat` (Windows), `Play HALBERD.command` (macOS) or
-`play-halberd.sh` (Linux), which install the build tools (after asking), build and start HALBERD.
+platforms". Or run the script for your system in [`recomp/tools/oneclick`](recomp/tools/oneclick): it
+installs the build tools (after asking), builds and starts HALBERD.
 
 ## Contributing
 

@@ -1,5 +1,4 @@
-# HALBERD one-click for Windows: started by "Play HALBERD.bat" in the
-# repository's top folder.
+# HALBERD one-click for Windows: started by "Play HALBERD.bat" next to it.
 #
 # The first time, it gets what building needs (Git and Visual Studio 2022
 # Build Tools with clang, through winget, after asking once), downloads the
