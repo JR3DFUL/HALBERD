@@ -19,8 +19,8 @@ HALBERD is not affiliated with those projects. Report HALBERD problems here, not
 
 ## Building
 
-`Play HALBERD.bat` (Windows), `Play HALBERD.command` (macOS) and `play-halberd.sh` (Linux) in the
-main folder install the build tools, build HALBERD and start it. To build by hand:
+`Play HALBERD.bat` (Windows), `Play HALBERD.command` (macOS) and `play-halberd.sh` (Linux) in
+[`tools/oneclick`](tools/oneclick) install the build tools, build HALBERD and start it. To build by hand:
 
 ### Linux
 
@@ -118,6 +118,11 @@ recomp/build/halberd-recomp --renderer-test=4
 GitHub builds the Windows, Linux and macOS downloads and publishes the release. If it has no Mac
 free, choose macOS "without" to publish without that download. To add it later, run the workflow from
 the release's tag with macOS "add".
+
+`HALBERD-<tag>-Setup.exe` is the Windows installer (`installer/`): a small program of its own with the
+Windows `.zip` at its end. `tools/release.py setup <halberd-setup.exe> <zip> <out>` puts the two
+together. An installed copy finds the next one by its name and by the checksum GitHub gives it, so
+keep the name.
 
 A tag like `v0.4.0-beta1` makes a pre-release. To make one download by hand, run
 `recomp/tools/package.py --build-dir recomp/build`.

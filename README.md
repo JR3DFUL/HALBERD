@@ -39,7 +39,8 @@
 
 <a href="https://recomplauncher.com"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></a>
 
-Or download it from the [Releases page](https://github.com/JR3DFUL/HALBERD/releases/latest).
+Or download it from the [Releases page](https://github.com/JR3DFUL/HALBERD/releases/latest). On Windows, `HALBERD-v…-Setup.exe`
+installs it, and updates it from the Start Menu.
 
 The [documentation](docs/README.md) has pages for players ([install](docs/player/install.md),
 [controls](docs/player/controls.md), [settings](docs/player/settings.md), [mods](docs/player/mods.md),
@@ -123,8 +124,8 @@ recomp/build/halberd-recomp /path/to/your/kirby64.z64
 ```
 
 Windows and macOS instructions are in [`recomp/README.md`](recomp/README.md) under "Other
-platforms". Or run `Play HALBERD.bat` (Windows), `Play HALBERD.command` (macOS) or
-`play-halberd.sh` (Linux), which install the build tools (after asking), build and start HALBERD.
+platforms". Or run the script for your system in [`recomp/tools/oneclick`](recomp/tools/oneclick): it
+installs the build tools (after asking), builds and starts HALBERD.
 
 ## Contributing
 

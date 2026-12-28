@@ -1121,13 +1121,14 @@ Info other_info(uint8_t* rdram, uint32_t slot, int) {
     const int p = place_of_slot(slot), person = place_person(p);
     int pc = 0xFF, pad = 0xFF;
     if (person < 0 || !stack_below(halberd::online::session_me(), person, pc, pad)) pc = pad = 0xFF;
-    uint32_t bits = touch_info(rdram, slot) | static_cast<uint32_t>(pc) << 8 | static_cast<uint32_t>(pad) << 16;
+    uint32_t bits = touch_info(rdram, slot) | static_cast<uint32_t>(pc) << 8 | static_cast<uint32_t>(pad & 0x7F) << 16;
     const uint8_t action = static_cast<uint8_t>(ks_get(rdram, p, kKirbyAction, 1));
     const bool itself = person >= 0 && other_plays(rdram, p) && !held(p) && g_ride_on && health(rdram, p) > 0.0f && ks_get(rdram, p, kKsScripted, 1) == 0 &&
                         (word(rdram, kInWater + 4 * slot) & 6) == 0 && !is_scene_action(word(rdram, kFuncOf + 4 * slot));
     if (itself && !listed(kCarryNot, action)) bits |= kInfoCarries;
     if (itself && word(rdram, kOnGround + 4 * slot) != 0 && std::fabs(word_float(rdram, kPathSpeed + 4 * slot)) < kRideStill && listed(kCarryStart, action) && !carrying(person)) bits |= kInfoStill;
     if (word_float(rdram, kFacing + 4 * slot) < 0.0f) bits |= kInfoLeft;
+    if (person >= 0 && other_plays(rdram, p) && gulp_free(rdram, p) && inhales(rdram, p)) bits |= kInfoInhales;
     const uint32_t under = ks_get(rdram, p, kStandsOn, 1);
     if (under < 0x14 && word(rdram, kGrounded + 4 * slot) == 1 && person >= 0 && !on_head(g_ride[person]) && other_plays(rdram, p) && !held(p)) bits |= under + 1 << kInfoPieceAt;
     info[0] = bits;

@@ -12,7 +12,7 @@
 # Copyright (C) 2026 HALBERD contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/../../.."
 EXE=recomp/build/halberd-recomp
 STAMP=recomp/build/oneclick-built-from.txt
 head=$(git rev-parse HEAD 2>/dev/null || true)

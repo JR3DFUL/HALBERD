@@ -26,10 +26,12 @@
 constexpr uint32_t kMoveOf[] = {0x800DDC50, 0x800DDE10, 0x800DDFD0};  // gEntityFuncListIDArray, D_800DDE10, D_800DDFD0
 constexpr uint32_t kObjectLists = 0x8004A578, kProcessLists = 0x8004A560;  // omGObjListHead[32], omGObjProcList[4]
 // A room's large guarder is in no list, nor are a boss's parts that go by
-// themselves (Whispy Woods' small trees): those by the order they come in.
-constexpr uint32_t kGuarder = kThings, kPartsFrom = kThings + 1, kSteps = kPartsFrom + 8;
+// themselves (Whispy Woods' small trees, what Adeleine paints): those by what
+// they are, those alike by the order they were made in.
+constexpr uint32_t kGuarder = kThings, kPartsFrom = kThings + 1, kSteps = kPartsFrom + 16;
 constexpr int kMuchLonger = 45;  // updates: less apart and the first PC leads
 
+constexpr uint32_t kOffPath = 0x800E8E60;  // D_800E8E60, by slot: 0, it is on the path
 constexpr uint32_t kProcessesOf[] = {0x800DE510, 0x800DE6D0, 0x800DE890, 0x800DEA50, 0x800DEC10};  // gEntityGObjProcessArray and those after it
 constexpr uint32_t kCallsOf[] = {0x800DEF90, 0x800DF150, 0x800DF310};  // functions of an object, by slot
 constexpr uint32_t kKeeps = 0x800E93A0, kKept = 32;  // f32/s32 [kKept][kSlots]: what kinds of enemies keep for themselves
@@ -43,6 +45,7 @@ struct Began {  // how a move did
     std::array<uint32_t, 3> state{}, calls{};
     uint32_t entry = 0;  // 0: not with a process of its own
     uint32_t process = 0;
+    bool off = false;    // not on the path as it began
     uint8_t number = 0;  // which move of it that is
 };
 struct Step {
@@ -52,7 +55,7 @@ struct Step {
     int age = 0;                  // updates in the move
     uint32_t entry = 0, process = 0;  // its process began anew with that, since it was looked at
     uint32_t assigned = 0;        // the last its first process began anew with
-    bool jumped = false;          // it went to a move by the table since; then:
+    bool jumped = false, jump_off = false;  // it went to a move by the table since; then:
     Luck::Numbers jump_luck;
     std::array<uint32_t, 3> jump_state{}, jump_calls{};  // (some set the one after theirs at once)
     Kept kept{}, jump_kept{}, their_kept{};  // as its move began
@@ -93,6 +96,9 @@ bool boss_like(uint8_t* rdram, uint32_t slot) {
     const uint32_t job = word(rdram, kJobKind + 4 * slot);
     return job == kMinibossJob || job == kBossJob;
 }
+// What a boss's part is: its kind, and which of its setups it goes through.
+constexpr uint32_t kPartSort = 0x800E7880;  // D_800E7880, u8 per slot
+uint8_t part_sort(uint8_t* rdram, uint32_t slot) { return static_cast<uint8_t>(half(rdram, kThingKind + 2 * slot) << 4 | (byte_at(rdram, kPartSort + slot) & 15)); }
 // Which it is that made what is in a slot (or it itself), kSteps: none.
 uint32_t step_of(uint8_t* rdram, uint32_t slot) {
     for (int depth = 0; depth < 5; depth++) {
@@ -172,7 +178,7 @@ void around_table_jump(uint8_t* rdram, recomp_context* ctx, recomp_func_t* origi
     if (slot != 0 && slot < kSlots && process != 0 && process == word(rdram, kProcessesOf[0] + 4 * slot) && static_cast<uint32_t>(ctx->r4) < static_cast<uint32_t>(ctx->r5)) {
         for (Step& s : g_steps) {
             if (s.slot != slot || word(rdram, kMoveOf[0] + 4 * slot) != static_cast<uint32_t>(ctx->r4)) continue;
-            s.jumped = true;
+            s.jumped = true, s.jump_off = word(rdram, kOffPath + 4 * slot) != 0;
             s.jump_luck = {word(rdram, kRandomSeed), half(rdram, kSoftSeed)};
             s.jump_kept = keeps(rdram, slot);
             for (int k = 0; k < 3; k++) s.jump_state[k] = word(rdram, kMoveOf[k] + 4 * slot), s.jump_calls[k] = word(rdram, kCallsOf[k] + 4 * slot);
@@ -216,6 +222,7 @@ void step_look(uint8_t* rdram, Step& s) {  // after each of its updates
         s.kept = s.jumped ? s.jump_kept : keeps(rdram, s.slot);
         luck_of(s.slot).made = 0;
         s.began.entry = s.entry != 0 ? s.entry : !s.jumped ? 0 : loop != 0 ? loop : s.assigned, s.began.process = s.entry != 0 ? s.process : 0;
+        s.began.off = s.jumped ? s.jump_off : word(rdram, kOffPath + 4 * s.slot) != 0;
         if (++s.began.number == 0) s.began.number = 2;
         for (int k = 0; k < 3; k++) {
             s.began.state[k] = s.jumped ? s.jump_state[k] : word(rdram, kMoveOf[k] + 4 * s.slot);
@@ -279,6 +286,17 @@ void step_round(uint8_t* rdram, const recomp_context* ctx, const Which& which, b
     word(rdram, kHeap) = heads[4];
 }
 
+// On the path or not, as the leader's. What it makes is so too, and without a
+// piece of the path the game reads one that is not there.
+void step_path(uint8_t* rdram, const Step& s, bool off) {
+    uint32_t &own = word(rdram, kOffPath + 4 * s.slot), &node = word(rdram, kRailNode + 4 * s.slot);
+    if (off == (own != 0)) return;
+    if (!off && static_cast<int32_t>(node) < 0) {
+        if (s.node < 0 || !node_ok(rdram, static_cast<uint32_t>(s.node)) || !(s.along >= 0.0f && s.along <= 1.0f)) return;
+        node = static_cast<uint32_t>(s.node), word(rdram, kRailProgress + 4 * s.slot) = float_bits(s.along);
+    }
+    own = off ? 1 : 0;
+}
 // Into the leader's move, as it began. False: that was no process of its own.
 bool step_begin(uint8_t* rdram, const recomp_context* ctx, Step& s) {
     const Began& b = s.theirs;
@@ -290,13 +308,14 @@ bool step_begin(uint8_t* rdram, const recomp_context* ctx, Step& s) {
     if (!known(b.entry) || !std::all_of(b.calls.begin(), b.calls.end(), [&](uint32_t f) { return f == 0 || known(f); })) return false;
     const bool boss = boss_like(rdram, s.slot);
     if (boss && s.their_kept_of != b.number && s.apart < 40) return false;  // (that is on its way)
-    if (!boss && loop_of(rdram, s.slot) == 0 && s.assigned == 0) return false;  // (the game loads it yet; what it sets up for all its moves comes first)
+    if (loop_of(rdram, s.slot) == 0 && s.assigned == 0) return false;  // (the game loads it yet; what it sets up for all its moves comes first)
     s.begun = b.number;
     if (boss && s.their_kept_of == b.number) {
         for (uint32_t n = 0; n < kKept; n++) keep_taken(rdram, kKeeps + 4 * kSlots * n + 4 * s.slot, s.their_kept[n]);
         theirs_taken(rdram, s.their_kept.begin() + kKept);
     }
     for (int k = 0; k < 3; k++) word(rdram, kMoveOf[k] + 4 * s.slot) = b.state[k], word(rdram, kCallsOf[k] + 4 * s.slot) = b.calls[k];
+    step_path(rdram, s, b.off);
     call(rdram, ctx, g_assign_process, process, b.entry);
     if (b.process == 0) s.assigned = b.entry;
     step_luck(s, s.their_start);
@@ -553,7 +572,7 @@ void step_kept_hear(Reads& in, int pc) {
     if (!in.ok || i >= kSteps || g_steps[i].slot == 0 || g_steps[i].leader != pc) return;
     g_steps[i].their_kept = kept, g_steps[i].their_kept_of = static_cast<int>(number);
 }
-void steps_hear(Reads& in, int pc) {
+void steps_hear(uint8_t* rdram, Reads& in, int pc) {
     const int me = halberd::online::session_me();
     bool leads = false;  // a boss here
     for (uint32_t n = in.u8(); n > 0 && in.ok; n--) {
@@ -563,7 +582,9 @@ void steps_hear(Reads& in, int pc) {
         Began began;
         for (uint32_t& v : began.state) v = in.u32();
         for (uint32_t& v : began.calls) v = in.u32();
-        began.entry = in.u32(), began.process = in.u8(), began.number = static_cast<uint8_t>(in.u8());
+        began.entry = in.u32(), began.process = in.u8();
+        began.off = (began.process & 0x80) != 0, began.process &= 0x7F;
+        began.number = static_cast<uint8_t>(in.u8());
         const int age = static_cast<int>(in.u16());
         Luck::Numbers now, start;
         now.hard = in.u32(), now.soft = static_cast<uint16_t>(in.u16());
@@ -578,7 +599,7 @@ void steps_hear(Reads& in, int pc) {
         }
         if (!in.ok || i >= kSteps) return;
         Step& s = g_steps[i];
-        if (s.slot == 0 || (i < kThings && g_things[i].life != static_cast<uint8_t>(life))) continue;
+        if (s.slot == 0 || (i < kThings && g_things[i].life != static_cast<uint8_t>(life)) || (i >= kPartsFrom && part_sort(rdram, s.slot) != life)) continue;
         if (!step_senior(had, pc, s.had, me)) {
             if (s.leader == pc) s.leader = -1;
             continue;
@@ -633,7 +654,13 @@ void step_parts(uint8_t* rdram, std::array<uint32_t, kSteps - kPartsFrom>& parts
             if (c == 0 || c >= kSlots || word(rdram, kGObjOf + 4 * c) != o || !boss_like(rdram, c) || std::find(parts.begin(), parts.end(), c) != parts.end()) continue;
             const uint32_t parent = word(rdram, kParentOf + 4 * c);
             if (parent == 0 || parent >= kSlots || parent == c || thing_of(rdram, c) < kThings || !boss_like(rdram, parent) || step_of(rdram, parent) >= kPartsFrom) continue;
-            if (const auto free = std::find(parts.begin(), parts.end(), 0u); free != parts.end()) *free = c;
+            const size_t from = byte_at(rdram, kPartSort + c) % parts.size();
+            for (size_t k = 0; k < parts.size(); k++) {
+                if (uint32_t& at = parts[(from + k) % parts.size()]; at == 0) {
+                    at = c;
+                    break;
+                }
+            }
         }
     }
 }
@@ -719,10 +746,10 @@ void steps_frame(uint8_t* rdram, const recomp_context* ctx) {
     for (const uint32_t i : say) {
         const Step& s = g_steps[i];
         const bool placed = i == kGuarder || boss_like(rdram, s.slot);
-        b.u8(i).u8(i < kThings ? g_things[i].life : 0).u16(static_cast<uint32_t>(s.had)).u32(s.move);
+        b.u8(i).u8(i < kThings ? g_things[i].life : i >= kPartsFrom ? part_sort(rdram, s.slot) : 0).u16(static_cast<uint32_t>(s.had)).u32(s.move);
         for (const uint32_t v : s.began.state) b.u32(v);
         for (const uint32_t v : s.began.calls) b.u32(v);
-        b.u32(s.began.entry).u8(s.began.process).u8(s.began.number).u16(static_cast<uint32_t>(std::min(s.age, 0xFFFF)));
+        b.u32(s.began.entry).u8(s.began.process | (s.began.off ? 0x80 : 0)).u8(s.began.number).u16(static_cast<uint32_t>(std::min(s.age, 0xFFFF)));
         b.u32(s.now.hard).u16(s.now.soft).u32(s.start.hard).u16(s.start.soft);
         b.u8(static_cast<uint32_t>(s.aim_pc + 1)).u8(static_cast<uint32_t>(s.aim_pad)).u8(!placed ? 0 : word_float(rdram, kFacing + 4 * s.slot) < 0.0f ? 2 : 1);
         if (!placed) continue;

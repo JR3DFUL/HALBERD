@@ -30,6 +30,20 @@ and changed ROMs are rejected.
 
 [RecompLauncher](https://recomplauncher.com) installs and updates HALBERD. It asks for your ROM during setup.
 
+## Install on Windows with the installer
+
+1. Open the [Releases page](https://github.com/JR3DFUL/HALBERD/releases/latest).
+2. Download the file whose name ends in `Setup.exe`, then open it.
+3. Select **Install**.
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| Folder | `%LOCALAPPDATA%\Programs\HALBERD` | Where HALBERD goes. No administrator rights are needed. |
+| Start Menu shortcut | On | Adds HALBERD and HALBERD Setup to the Start Menu. |
+| Desktop shortcut | Off | Adds HALBERD to the desktop. |
+
+**HALBERD Setup** in the Start Menu starts, updates and removes HALBERD.
+
 ## Install by hand
 
 1. Open the [Releases page](https://github.com/JR3DFUL/HALBERD/releases/latest).
@@ -51,7 +65,7 @@ chmod +x HALBERD-*.AppImage
 
 Do not open the program from inside the archive. It needs the files next to it.
 
-HALBERD is not signed. Windows and macOS can show a warning the first time you open it.
+HALBERD and its installer are not signed. Windows and macOS can show a warning the first time you open them.
 
 ## First start
 
@@ -62,7 +76,13 @@ HALBERD keeps a copy of the ROM in its [data folder](saves.md#data-folder) and d
 
 ## Update
 
-RecompLauncher updates HALBERD. To update by hand:
+RecompLauncher updates HALBERD that it installed.
+
+If you used the Windows installer, open **HALBERD Setup** from the Start Menu. It asks GitHub for the newest release each
+time its window opens. When there is a newer version, select **Update**. The installer checks the download against the
+checksum that GitHub gives, then replaces the program's files. HALBERD Setup does not run in the background.
+
+To update by hand:
 
 1. Close HALBERD.
 2. Extract the new version into a new folder.
@@ -73,6 +93,12 @@ RecompLauncher updates HALBERD. To update by hand:
 Saves and settings stay in the data folder.
 
 ## Remove
+
+If you used the Windows installer, open **HALBERD Setup** from the Start Menu, or HALBERD in the Windows list of
+installed apps, and select **Remove**. Your saves, settings and mods stay, unless you select **Also delete my saves,
+settings and mods**.
+
+If you installed by hand:
 
 1. Copy your [saves](saves.md#back-up-a-save) if you want to keep them.
 2. Delete the program's folder or file.
