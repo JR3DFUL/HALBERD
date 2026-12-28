@@ -241,6 +241,7 @@ diff -r -x installed-files.txt -x halberd-setup.exe "$WORK/pkgx" "$to" || fail "
 echo mine > "$to/mine.txt"
 "$WORK/setup.exe" --quiet --folder "$(win "$to")" --no-start-menu || fail "installing over it failed"
 "$to/halberd-setup.exe" --remove --quiet || fail "the uninstaller failed"
+sleep 3  # (on another drive than Windows' temporary files its own file goes a moment later)
 [ "$(cd "$to" && find . -type f)" = "./mine.txt" ] || fail "the uninstaller left files, or took one that is not HALBERD's"
 
 # CI keeps the download that passed the checks above (HALBERD_CI_PACKAGE_OUT,

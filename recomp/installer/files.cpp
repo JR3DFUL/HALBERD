@@ -354,19 +354,33 @@ std::wstring uninstall(const fs::path& folder, bool and_data, Progress& progress
     set_shortcuts(false, false, folder);
     RegDeleteKeyW(HKEY_CURRENT_USER, kKey);
     // A program that runs cannot be deleted, but moved: to Windows' folder for
-    // temporary files, which Windows clears.
+    // temporary files, which Windows clears. Not to another drive: there a copy
+    // of it deletes this one, once it has ended (clear_away).
     const fs::path self = own_exe();
     if (lower(self.wstring()) == lower((folder / kStays).wstring())) {
         wchar_t temp[MAX_PATH + 1] = {};
         GetTempPathW(MAX_PATH, temp);
-        MoveFileExW(self.c_str(), (fs::path(temp) / (L"halberd-uninstall-" + std::to_wstring(GetTickCount64()) + L".exe")).c_str(), MOVEFILE_COPY_ALLOWED);
         SetCurrentDirectoryW(temp);
+        const fs::path away = fs::path(temp) / (L"halberd-uninstall-" + std::to_wstring(GetTickCount64()) + L".exe");
+        if (!MoveFileExW(self.c_str(), away.c_str(), 0) && CopyFileW(self.c_str(), away.c_str(), FALSE)) {
+            std::wstring line = L"\"" + away.wstring() + L"\" --clear \"" + folder.wstring() + L"\"";
+            STARTUPINFOW how{};
+            how.cb = sizeof(how);
+            PROCESS_INFORMATION made{};
+            if (CreateProcessW(away.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, temp, &how, &made)) CloseHandle(made.hThread), CloseHandle(made.hProcess);
+        }
     } else {
         fs::remove(folder / kStays, ec);
     }
     RemoveDirectoryW(folder.c_str());  // (only if it is empty)
     progress.part = 1.0f;
     return L"";
+}
+
+// The uninstaller left in `folder`, and that if it is empty then.
+void clear_away(const fs::path& folder) {
+    for (int k = 0; k < 40 && !DeleteFileW((folder / kStays).c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND; k++) Sleep(250);
+    RemoveDirectoryW(folder.c_str());
 }
 
 void start_game(const fs::path& folder) {
@@ -379,6 +393,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return 1;
     int n = 0;
     LPWSTR* args = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (n == 3 && std::wstring_view(args[1]) == L"--clear") return setup::clear_away(args[2]), 0;
     const bool stays = !setup::has_files();
     bool quiet = false, remove = false, now = false;
     setup::Wish wish;
