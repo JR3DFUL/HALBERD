@@ -32,7 +32,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/miniz_export.h" "#define MINIZ_EXPORT\n"
 target_include_directories(halberd-setup PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${MINIZ_DIR}")
 target_compile_features(halberd-setup PRIVATE cxx_std_20)
 target_compile_definitions(halberd-setup PRIVATE
-    "$<$<COMPILE_LANGUAGE:CXX>:HALBERD_VERSION=L\"${version}\";UNICODE;_UNICODE;NOMINMAX;_WIN32_WINNT=0x0A00;WINVER=0x0A00>")
+    "$<$<COMPILE_LANGUAGE:CXX>:HALBERD_VERSION=L\"${version}\";UNICODE;_UNICODE;NOMINMAX;_WIN32_WINNT=0x0A00;WINVER=0x0A00;_CRT_SECURE_NO_WARNINGS>")
 set_source_files_properties(setup.rc PROPERTIES
     COMPILE_DEFINITIONS "HALBERD_VERSION_NUMBERS=${numbers},0"
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/halberd.ico;${CMAKE_CURRENT_SOURCE_DIR}/setup.manifest;${CMAKE_CURRENT_SOURCE_DIR}/../../assets/halberd-logo.png")
