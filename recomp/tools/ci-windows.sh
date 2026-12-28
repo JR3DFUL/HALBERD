@@ -233,7 +233,7 @@ grep -q "game code : recompiled from your ROM at start" "$WORK/pkgver.txt" \
 
 step "installer (installer/): installs those files, updates and removes them"
 ninja -C "$BUILD" halberd-setup
-stub=$BUILD/installer/halberd-setup.exe
+stub=$BUILD/halberd-setup.exe
 "$PY" "$(win "$RECOMP")/tools/release.py" setup "$(win "$stub")" "$(win "$pkg")" "$(win "$WORK/setup.exe")"
 to=$WORK/installed/HALBERD
 "$WORK/setup.exe" --quiet --folder "$(win "$to")" --no-start-menu || fail "the installer failed"
