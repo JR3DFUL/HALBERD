@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <clocale>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -1318,7 +1319,19 @@ ultramodern::renderer::GraphicsConfig graphics_config_from_settings(const halber
 
 } // namespace
 
+#if defined(__linux__)
+extern "C" void gtk_disable_setlocale(void);  // (GTK is here for the file window, nfd_gtk.cpp)
+#endif
+
 int main(int argc, char** argv) {
+#if defined(__linux__)
+    // The system's language, but numbers with a point: settings.toml, the mods'
+    // options, online and the shader presets write and read them as text. GTK
+    // would switch those to the language's decimal comma when it starts.
+    std::setlocale(LC_ALL, "");
+    std::setlocale(LC_NUMERIC, "C");
+    gtk_disable_setlocale();
+#endif
 #if defined(_WIN32)
     // The MSVC runtime has no line buffering (_IOLBF is full buffering and
     // rejects a zero size); unbuffered keeps logs in order under a pipe.
