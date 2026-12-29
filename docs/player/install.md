@@ -35,6 +35,9 @@ and changed ROMs are rejected.
 1. Open the [Releases page](https://github.com/JR3DFUL/HALBERD/releases/latest).
 2. Download the file whose name ends in `Setup.exe`, then open it.
 3. Select **Install**.
+4. Next to **Kirby 64: The Crystal Shards (USA)**, select **Choose**, then select your ROM.
+5. Optional: add the Japanese ROM the same way. It is for [Japanese Version](enhancements.md#japanese-version).
+6. Select **Play**.
 
 | Setting | Default | Description |
 | --- | --- | --- |
@@ -42,7 +45,7 @@ and changed ROMs are rejected.
 | Start Menu shortcut | On | Adds HALBERD and HALBERD Setup to the Start Menu. |
 | Desktop shortcut | Off | Adds HALBERD to the desktop. |
 
-**HALBERD Setup** in the Start Menu starts, updates and removes HALBERD.
+**HALBERD Setup** in the Start Menu starts, updates and removes HALBERD. **ROMs** in it adds or changes a ROM.
 
 ## Install by hand
 
@@ -70,7 +73,8 @@ HALBERD and its installer are not signed. Windows and macOS can show a warning t
 ## First start
 
 1. Open HALBERD.
-2. Select your ROM when HALBERD asks for it.
+2. Select your ROM when HALBERD asks for it. If you added it in the Windows installer or in RecompLauncher, HALBERD does
+   not ask.
 
 HALBERD keeps a copy of the ROM in its [data folder](saves.md#data-folder) and does not ask again.
 

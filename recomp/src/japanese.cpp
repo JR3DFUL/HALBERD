@@ -47,7 +47,7 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr uint32_t kRoom = 0x500000;  // for one set of files; two, so that what is being loaded stays as it is
-constexpr const char* kStored = "kirby64.jp.z64";
+constexpr const char* kStored = halberd::kJapaneseRomFile;
 
 using namespace halberd::rom_files;
 
@@ -99,8 +99,9 @@ bool find_tables(std::span<const uint8_t> rom, std::span<const uint8_t> usa, Tab
     return false;
 }
 
-bool take(std::vector<uint8_t> rom, const std::string& name, std::string& why) {
-    if (rom.size() < 0x1000000 || std::memcmp(rom.data() + 0x3B, "NK4J", 4) != 0) {
+bool take(halberd::RomImage image, const std::string& name, std::string& why) {
+    std::vector<uint8_t>& rom = image.bytes;
+    if (image.order == nullptr || !halberd::is_japanese_rom(rom)) {
         why = name + " is not the Japanese game.";
         return false;
     }
@@ -344,7 +345,7 @@ uint32_t halberd::japanese_boot(uint32_t more_room) {
     for (const fs::path& path : {options().japanese_rom, options().data_dir / kStored, executable_dir() / kStored, executable_dir() / "baserom.jp.z64"}) {
         std::error_code ec;
         if (!fs::is_regular_file(path, ec)) continue;
-        if (take(read_rom(path), path.filename().string(), why)) break;
+        if (take(read_rom_image(path), path.filename().string(), why)) break;
         fprintf(stderr, "[halberd] Japanese version: %s\n", why.c_str());
         if (path == options().japanese_rom) g_problem = why;
     }
@@ -434,7 +435,7 @@ void halberd::japanese_choose() {
             if (NFD_OpenDialogU8(&out, filters, 1, nullptr) == NFD_OKAY && out != nullptr) {
                 const fs::path path = fs::u8path(out);
                 NFD_FreePathU8(out);
-                if (take(read_rom(path), path.filename().string(), why)) store(options().data_dir / kStored);
+                if (take(read_rom_image(path), path.filename().string(), why)) store(options().data_dir / kStored);
             }
             NFD_Quit();
         } else {

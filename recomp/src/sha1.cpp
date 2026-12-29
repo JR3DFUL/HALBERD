@@ -9,7 +9,7 @@
 #include <cstdio>
 #include <string>
 
-#include "halberd.hpp"
+#include "rom_image.hpp"
 
 namespace {
 

@@ -37,6 +37,7 @@
 #include "picture_packs.hpp"
 #include "picture_tap.hpp"
 #include "settings.hpp"
+#include "shader_filters.hpp"
 
 namespace {
 
@@ -704,6 +705,7 @@ public:
         halberd::stats().screen_updates.fetch_add(1, std::memory_order_relaxed);
         sync_widescreen();
         apply_menu_changes();
+        halberd::filters::screen_shape(app_.get());
         update_vi_shadow();
         note_frame_length();
         // RT64 shows a picture when the game sends one. With the game held by

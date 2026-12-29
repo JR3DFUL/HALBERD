@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace setup {
 
@@ -53,6 +54,13 @@ void open_notes(const Release& release);     // in the browser
 
 std::wstring wide(std::string_view s);  // UTF-8
 std::string narrow(const std::wstring& w);
+
+// The player's ROMs, which HALBERD keeps copies of in its data folder (roms.cpp).
+struct Roms {
+    bool usa = false, japanese = false;
+};
+Roms roms(const fs::path& folder);  // for HALBERD in `folder`
+std::wstring add_roms(const fs::path& folder, const std::vector<fs::path>& chosen);  // empty, or what is wrong
 
 fs::path own_exe();
 void start_game(const fs::path& folder);

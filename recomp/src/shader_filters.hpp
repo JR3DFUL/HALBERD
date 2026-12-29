@@ -91,6 +91,10 @@ std::filesystem::path user_folder();
 // --check-filters: librashader loads and reads every shipped preset.
 bool check();
 
+// The graphics thread, every screen update: what screen_present needs to know
+// of RT64's settings.
+void screen_shape(RT64::Application* app);
+
 // RT64's present thread, each presented frame, before the menu is drawn.
 void screen_present(RT64::Application* app, plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer);
 void screen_shutdown();

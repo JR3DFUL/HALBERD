@@ -22,6 +22,8 @@
 #include "librecomp/game.hpp"
 #include "librecomp/rsp.hpp"
 
+#include "rom_image.hpp"
+
 union SDL_Event;
 struct SDL_Window;
 
@@ -34,10 +36,9 @@ struct StepInput;
 }
 
 namespace halberd {
-    inline constexpr const char* kVersion = "0.3.7";
+    inline constexpr const char* kVersion = "0.3.8";
     extern const char* const kBuild;  // which source (cmake/build_id.cmake)
     inline constexpr const char* kModGameId = "kirby64";  // a mod.json's game_id
-    inline constexpr const char* kExpectedRomSha1 = "6cea2d46b929a3bb347b060a77fccc83526fb855";
     inline constexpr const char8_t* kGameId = u8"kirby64.n64.us.1.0";
     inline constexpr const char* kDisplayName = "Kirby 64: The Crystal Shards (US)";
 
@@ -266,9 +267,6 @@ namespace halberd {
     // render targets. Returns false if the list was left alone.
     bool fix_frame_margins(uint8_t* rdram, uint32_t dl_address);
 
-    // ------------------------------------------------------------ sha1.cpp
-    std::string sha1_hex(const uint8_t* data, size_t size);
-
     // ------------------------------------------------------------ rom.cpp
     struct RomInfo {
         std::filesystem::path path;
@@ -285,8 +283,6 @@ namespace halberd {
     // `why` when nothing usable is found.
     std::optional<RomInfo> find_rom(std::string& why);
     std::vector<std::filesystem::path> rom_search_paths();
-    // An N64 ROM (or a .zip holding one) in .z64 order; empty if it is none.
-    std::vector<uint8_t> read_rom(const std::filesystem::path& path);
 
     // Pictures of the Japanese game, from the player's own ROM of it (japanese.cpp).
     // `more` bytes after its own room, too: where they are.
