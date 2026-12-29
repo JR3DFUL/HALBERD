@@ -123,7 +123,8 @@ def notes(tag, path, macos):
     else:
         def number(t):
             return tuple(int(n) for n in t[1:].split("-")[0].split("."))
-        older = [p.stem for p in folder.glob("v*.md") if "-" not in p.stem and number(p.stem) < number(tag)]
+        older = [p.stem for p in folder.glob("v*.md") if "-" not in p.stem and number(p.stem) < number(tag)
+                 and "-macOS-" in p.read_text(encoding="utf-8")]  # (one that has the macOS file)
         line = MACOS_LINE + " not here yet, it will be added later."
         if older:
             last = max(older, key=number)
