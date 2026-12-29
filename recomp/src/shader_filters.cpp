@@ -981,6 +981,16 @@ void start_loading(ScreenFilter& s, Librashader& l, const hf::Preset& preset) {
     log_line("loading screen filter " + preset.id);
 }
 
+// RT64's resolution scale and border setting (screen_shape, once a game frame).
+// They are not read from RT64 here: its configuration lock must not be taken
+// inside the present loop. After a change of the window's size the thread that
+// draws the game holds that lock until every in-between picture is shown.
+struct Shape {
+    float scale_x, scale_y;
+};
+std::atomic<Shape> g_shape{Shape{1.0f, 1.0f}};
+std::atomic<bool> g_remove_borders{false};
+
 // The picture's place in the window and the source size for it: the game's
 // pixels at RT64's internal resolution.
 bool picture_rect(ScreenFilter& s, plume::RenderFramebuffer* framebuffer, float rect[4], uint32_t& sw, uint32_t& sh) {
@@ -988,14 +998,9 @@ bool picture_rect(ScreenFilter& s, plume::RenderFramebuffer* framebuffer, float 
     if (!vi.visible()) {
         return false;
     }
-    hlslpp::float2 res_scale;
-    bool remove_borders;
-    {
-        RT64::SharedQueueResources& shared = *s.app->sharedQueueResources;
-        std::lock_guard lock(shared.configurationMutex);
-        res_scale = shared.resolutionScale;
-        remove_borders = shared.enhancementConfig.presentation.removeBlackBorders;
-    }
+    const Shape shape = g_shape.load(std::memory_order_relaxed);
+    hlslpp::float2 res_scale(shape.scale_x, shape.scale_y);
+    const bool remove_borders = g_remove_borders.load(std::memory_order_relaxed);
     const halberd::Settings& set = halberd::settings();
     if (set.resolution != halberd::ResolutionMode::Window && set.supersampling > 1) {
         const float k = float(set.supersampling);  // (shown downsampled)
@@ -1238,6 +1243,14 @@ bool hf::check() {
     }
     fprintf(stdout, "[halberd] filters check passed\n");
     return true;
+}
+
+void hf::screen_shape(RT64::Application* app) {
+    if (halberd::settings().screen_filter_preset.empty()) return;
+    RT64::SharedQueueResources& shared = *app->sharedQueueResources;
+    std::lock_guard lock(shared.configurationMutex);
+    g_shape.store({float(shared.resolutionScale.x), float(shared.resolutionScale.y)}, std::memory_order_relaxed);
+    g_remove_borders.store(shared.enhancementConfig.presentation.removeBlackBorders, std::memory_order_relaxed);
 }
 
 void hf::screen_present(RT64::Application* app, plume::RenderCommandList* list, plume::RenderFramebuffer* framebuffer) {
