@@ -4,8 +4,8 @@
 // The in-game settings menu: Dear ImGui (built into RT64 already), drawn on
 // top of the game through RT64's render hook, themed after the game. Opened
 // with Escape (settings.toml [hotkeys] menu) or a controller's Back button.
-// Changes apply while the game runs and are saved to settings.toml when the
-// menu closes.
+// Changes apply while the game runs and are saved to settings.toml as they
+// are made.
 //
 // Threads: events arrive on the main thread (menu_handle_event); the menu
 // itself is built and drawn on RT64's present thread (menu_render.cpp);

@@ -2591,7 +2591,9 @@ void draw_waiting(float font, const std::string& name) {
 
 struct FrameState {
     bool was_open = false;
-    halberd::Settings before;
+    halberd::Settings before;  // as saved last
+    halberd::Settings seen;    // the last frame's, and since when they are so
+    std::chrono::steady_clock::time_point seen_since;
     int tab = 0;
     int requested_tab = -1;
     float applied_scale = -1.0f;
@@ -2621,6 +2623,23 @@ void save_if_changed() {
     }
     if (!halberd::save_settings_changes(halberd::options().settings_path, g_frame.before, halberd::settings(), why)) {
         fprintf(stderr, "[halberd] menu: could not save settings: %s\n", why.c_str());
+        return;  // (tried again with the next change)
+    }
+    g_frame.before = halberd::settings();
+}
+
+// Each frame of the open menu: a change is saved once it is made, however
+// HALBERD is closed after it. A slider still held waits until it rests.
+void save_changes(std::chrono::steady_clock::time_point now) {
+    static bool unsaved = false;
+    if (g_frame.seen != halberd::settings()) {
+        g_frame.seen = halberd::settings();
+        g_frame.seen_since = now;
+        unsaved = true;
+    }
+    if (unsaved && (!ImGui::IsAnyItemActive() || now - g_frame.seen_since > std::chrono::milliseconds(500))) {
+        unsaved = false;
+        save_if_changed();
     }
 }
 
@@ -2918,7 +2937,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
     if (open && !g_frame.was_open) {
         g_frame.was_open = true;
         halberd::texture_cache_measure();  // (Clear Filter Cache's size)
-        g_frame.before = settings();
+        g_frame.before = g_frame.seen = settings();
         g_frame.last = now;
         // Where it was left: the page and how far down it was, with what was
         // selected.
@@ -3120,6 +3139,7 @@ ImDrawData* halberd::menu_build_frame(int width, int height) {
         g_typing.store(io.WantTextInput);
     }
     ImGui::End();
+    save_changes(now);
     ImGui::Render();
     return ImGui::GetDrawData();
 }
