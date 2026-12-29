@@ -301,18 +301,18 @@ void Window::go(Page page) {
     } else if (page == kHome) {
         roms_ = setup::roms(wish_.folder);
         const auto play = [this] { roms_.usa ? (setup::start_game(wish_.folder), close()) : go(kRoms); };
-        std::vector<std::pair<const wchar_t*, std::function<void()>>> small;
+        std::vector<std::pair<const wchar_t*, std::function<void()>>> links;
         if (newer()) {
             add(Item::kButton, RectF(mid - 130.0f, 252.0f, 260.0f, 56.0f), L"Update", [this] { begin(kGetting); }, true);
-            small.push_back({L"Play", play});
-            small.push_back({L"What Is New", [this] { setup::open_notes(look_->latest); }});
+            links.push_back({L"Play", play});
+            links.push_back({L"What Is New", [this] { setup::open_notes(look_->latest); }});
         } else {
             add(Item::kButton, RectF(mid - 130.0f, 252.0f, 260.0f, 56.0f), L"Play", play, true);
-            if (looked_) small.push_back({L"Look Again", [this] { look(); }});
+            if (looked_) links.push_back({L"Look Again", [this] { look(); }});
         }
-        small.push_back({L"ROMs", [this] { go(kRoms); }});
-        small.push_back({L"Remove", [this] { go(kAsk); }});
-        for (size_t i = 0; i < small.size(); i++) add(Item::kSmall, RectF(mid + 140.0f * (static_cast<float>(i) - static_cast<float>(small.size()) / 2.0f) + 6.0f, 340.0f, 128.0f, 38.0f), small[i].first, small[i].second);
+        links.push_back({L"ROMs", [this] { go(kRoms); }});
+        links.push_back({L"Remove", [this] { go(kAsk); }});
+        for (size_t i = 0; i < links.size(); i++) add(Item::kSmall, RectF(mid + 140.0f * (static_cast<float>(i) - static_cast<float>(links.size()) / 2.0f) + 6.0f, 340.0f, 128.0f, 38.0f), links[i].first, links[i].second);
     } else if (page == kAsk) {
         add(Item::kButton, RectF(mid - 190.0f, 320.0f, 180.0f, 56.0f), L"Remove", [this] { begin(kRemoving); }, true);
         add(Item::kButton, RectF(mid + 10.0f, 320.0f, 180.0f, 56.0f), L"Keep It", [this] { task_ == Task::kRemove ? close() : go(first()); });
