@@ -36,7 +36,7 @@ struct StepInput;
 }
 
 namespace halberd {
-    inline constexpr const char* kVersion = "0.3.7";
+    inline constexpr const char* kVersion = "0.3.8";
     extern const char* const kBuild;  // which source (cmake/build_id.cmake)
     inline constexpr const char* kModGameId = "kirby64";  // a mod.json's game_id
     inline constexpr const char8_t* kGameId = u8"kirby64.n64.us.1.0";
