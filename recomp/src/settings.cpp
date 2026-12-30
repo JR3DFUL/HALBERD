@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <fstream>
 #include <set>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -1126,6 +1127,27 @@ const Settings& default_settings() {
     return d;
 }
 
+namespace {
+// Up to 0.3.9, Linux in a language with a decimal comma wrote 4.5 as 4,5.0 or
+// 4,5, and such a file could not be read again. True if there were any.
+bool mend_commas(std::string& text) {
+    static const std::regex number(R"(^([ \t]*[A-Za-z0-9_-]+[ \t]*=[ \t]*-?[0-9]+),([0-9]+)(\.0)?([ \t]*(#.*)?\r?)$)");
+    std::stringstream in(text);
+    std::string out;
+    bool any = false;
+    for (std::string line; std::getline(in, line);) {
+        std::smatch m;
+        if (std::regex_match(line, m, number)) {
+            line = m[1].str() + "." + m[2].str() + m[4].str();
+            any = true;
+        }
+        out += line + "\n";
+    }
+    if (any) text = out;
+    return any;
+}
+} // namespace
+
 int load_settings(const std::filesystem::path& file) {
     g_settings = make_defaults();
     const std::string label = file.string();
@@ -1153,9 +1175,15 @@ int load_settings(const std::filesystem::path& file) {
     }
     std::stringstream buf;
     buf << in.rdbuf();
+    std::string text = buf.str();
+    in.close();
+    if (mend_commas(text)) {
+        std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
+        fprintf(stdout, "[halberd] settings: decimal commas in %s are points again\n", label.c_str());
+    }
 
     toml::table t;
-    if (!parse_toml(buf.str(), label, t)) {
+    if (!parse_toml(text, label, t)) {
         fprintf(stderr, "[halberd] settings: %s is not valid TOML (above); using the defaults for everything "
                         "(the file is left as it is)\n", label.c_str());
         return 1;
