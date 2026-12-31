@@ -245,19 +245,24 @@ bool piece_lives(uint8_t* rdram, const PieceRan& r) {
 }
 
 // Once an update (things_frame), before the level's. `ran`, `updates`: this
-// room's here so far; `most`: the most of the other PCs in it.
+// room's here so far; `most`: the most of the other PCs in it. Who comes later
+// first walks in through its door: that one closes behind the comer by time too
+// (ahead of its Kirby, it would push that one out of the room).
 void pieces_pace(uint8_t* rdram, const recomp_context* ctx, uint32_t& ran, uint32_t updates, uint32_t most) {
     constexpr uint32_t kStands = 12, kComing = 60;  // (Kirby comes to stand; the room is only fading in: at once)
     constexpr uint32_t kCarry = 4, kRide = 900;     // (what one here stands on takes it along; not for long)
     constexpr uint32_t kFar = 120;                  // (longer than that: at once)
     const std::vector<PieceRan> pieces = std::exchange(g_pieces_ran, {});
-    const uint32_t behind = most > ran + 1 && updates >= kStands ? most - ran : 0;
+    static bool walks_in = false;
+    walks_in = updates < kStands || (walks_in && lead_in_scene(rdram));
+    const bool coming = walks_in || updates < kComing;
+    const uint32_t behind = most > ran + 1 && !walks_in ? most - ran : 0;
     bool carries = false;
     for (int p = 0; p < kPlayers && behind != 0; p++) {
         carries = carries || (other_plays(rdram, p) && word(rdram, kGrounded + 4 * kSlotOf[p]) == 1 && ks_get(rdram, p, kStandsOn, 1) < 0x14);
     }
     const uint32_t more = behind == 0 ? 0 : carries ? (behind > kRide ? 0 : std::min({behind, 1 + behind / 10, kCarry}))
-                          : updates < kComing ? std::min(behind, 300u) : behind > kFar ? std::min(behind, kFar) : std::min({behind, 1 + behind / 10, 8u});
+                          : coming ? std::min(behind, 300u) : behind > kFar ? std::min(behind, kFar) : std::min({behind, 1 + behind / 10, 8u});
     for (const PieceMore& m : g_pieces_more) {
         for (int k = 0; k < 3 && m.on; k++) word(rdram, kStepOf[k] + 4 * m.slot) = float_bits(m.step[k]);
     }
@@ -280,5 +285,5 @@ void pieces_pace(uint8_t* rdram, const recomp_context* ctx, uint32_t& ran, uint3
     }
     g_pieces_more = std::move(moved);
     ran += 1 + more;
-    g_room_behind = most > ran + 1 && updates < kComing;
+    g_room_behind = most > ran + 1 && coming;
 }
