@@ -59,6 +59,7 @@ extern u16 D_800ED510[];  // the HUD, RGBA5551
 #define OURS 0x4855
 
 static GObj* hud_object;
+static u32 skies;  // the level's, by their number
 static s32 paused, drawn_now, moved, new_hud;  // (paused: this update and the next)
 
 static void draw_hud(s32 pass);
@@ -130,6 +131,9 @@ extern u32 utilRectBoundLry;
 static s32 pause_fade;
 HOOK("func_800BCEEC") void on_hud(GObj* gobj) { hud_object = gobj, new_hud = 1, lay_out(); }
 HOOK("func_800BE098") void on_new_hud(void) { hud_object = 0, paused = 0, pause_fade = 0, lay_out(); }
+// A level's run is over: its HUD and sky are gone with it. (The game still says
+// it is in a level while the cutscene after a boss plays.)
+HOOK_RETURN("func_800F6AD4") void after_level(void) { hud_object = 0, skies = 0, lay_out(); }
 HOOK("draw_pause_bg") void on_pause(GObj* gobj) {
     if (D_800E9AA0[gobj->number] != 0) paused = 2;
 }
@@ -186,7 +190,6 @@ HOOK_RETURN("func_8001B28C") void after_perspective_b(void) { move(); }
 // first column and line, the last. (Set before they are drawn: in widescreen
 // and between frames HALBERD draws them, and has read it by then.)
 extern f32 D_8012BB98[][6];
-static u32 skies;  // by their number
 HOOK("func_80100790") void on_sky(GObj* gobj) {
     if (gobj->number < 32) skies |= 1u << gobj->number;
 }

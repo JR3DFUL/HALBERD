@@ -2189,10 +2189,47 @@ bool halberd::game_code_build(std::vector<uint8_t>&& rom, std::string& why) {
     return true;
 }
 
+// The game functions mods have hooks in are made anew, elsewhere, and their old
+// code is a jump to the new one (librecomp, patch_func). Where those are, found
+// when a crash report first asks (no allocation).
+struct MadeAnew {
+    uintptr_t at;
+    const char* name;
+};
+static std::pair<const MadeAnew*, size_t> made_anew() {
+    static MadeAnew list[512];
+    static size_t count = 0;
+    static bool looked = false;
+    if (looked) return {list, count};
+    looked = true;
+#if defined(__x86_64__) || defined(_M_X64)
+    constexpr uint8_t kJump[] = {0x48, 0xB8};  // movabs rax, to; jmp rax
+#else
+    constexpr uint8_t kJump[] = {0x42, 0x00, 0x00, 0x58, 0x40, 0x00, 0x1F, 0xD6};  // ldr x2, to; br x2
+#endif
+    for (const auto& [function, name] : g_func_names) {
+        const auto* code = reinterpret_cast<const uint8_t*>(function);
+        if (count == std::size(list) || function + sizeof(kJump) + sizeof(uintptr_t) > g_code_end) break;
+        if (std::memcmp(code, kJump, sizeof(kJump)) != 0) continue;
+        std::memcpy(&list[count].at, code + sizeof(kJump), sizeof(uintptr_t));
+        list[count++].name = name.c_str();
+    }
+    return {list, count};
+}
+
 bool halberd::game_code_describe(const void* address, char* out, size_t out_size) {
     const uintptr_t a = reinterpret_cast<uintptr_t>(address);
-    if (a < g_code_begin || a >= g_code_end || g_func_names.empty()) {
-        return false;
+    if (g_func_names.empty()) return false;
+    if (a < g_code_begin || a >= g_code_end) {
+        constexpr uintptr_t kLongest = 64 * 1024;
+        const MadeAnew* nearest = nullptr;
+        const auto [list, count] = made_anew();
+        for (const MadeAnew* f = list; f != list + count; f++) {
+            if (f->at <= a && a - f->at < kLongest && (nearest == nullptr || f->at > nearest->at)) nearest = f;
+        }
+        if (nearest == nullptr) return false;
+        snprintf(out, out_size, "code made for mods, from %s on +0x%zx", nearest->name, static_cast<size_t>(a - nearest->at));
+        return true;
     }
     auto it = std::upper_bound(g_func_names.begin(), g_func_names.end(), a,
                                [](uintptr_t v, const auto& e) { return v < e.first; });

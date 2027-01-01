@@ -889,11 +889,23 @@ void log_stack_scan(const CONTEXT* context) {
     raw_log(line);
 }
 
+// Whether recompiled game code is on this thread's stack.
+bool called_by_game_code(const CONTEXT* context) {
+    ULONG_PTR low = 0, high = 0;
+    GetCurrentThreadStackLimits(&low, &high);
+    const uintptr_t sp = static_cast<uintptr_t>(context->Rsp) & ~uintptr_t{7};
+    char where[200];
+    for (uintptr_t p = sp; sp >= low && p + 8 <= high && p < sp + 16 * 1024; p += 8) {
+        if (halberd::game_code_describe(*reinterpret_cast<const void* const*>(p), where, sizeof(where))) return true;
+    }
+    return false;
+}
+
 // A vectored handler sees an exception before Windows walks the stack for a
 // handler. That walk cannot get through recompiled code (it has no unwind
 // tables), so for a fault on a game thread the unhandled-exception filter
 // above is never reached; this reports it instead. Only faults in
-// HALBERD's own code (the program and the recompiled code) are reported;
+// HALBERD's own code (the program, the recompiled code and mods') are reported;
 // other modules (drivers) may handle their own.
 LONG CALLBACK on_vectored_exception(EXCEPTION_POINTERS* info) {
     const DWORD code = info->ExceptionRecord->ExceptionCode;
@@ -931,7 +943,12 @@ LONG CALLBACK on_vectored_exception(EXCEPTION_POINTERS* info) {
             return EXCEPTION_CONTINUE_SEARCH;
     }
     char where[320];
-    if (!describe_windows_address(info->ExceptionRecord->ExceptionAddress, where, sizeof(where))) {
+    bool own = describe_windows_address(info->ExceptionRecord->ExceptionAddress, where, sizeof(where));
+    if (!own && where[0] == '?' && called_by_game_code(info->ContextRecord)) {
+        own = true;  // (in no module: a mod's code)
+        snprintf(where, sizeof(where), "a mod's code (%p)", info->ExceptionRecord->ExceptionAddress);
+    }
+    if (!own) {
         static LONG logged = 0;
         if (InterlockedIncrement(&logged) <= 20) {
             char line[400];
